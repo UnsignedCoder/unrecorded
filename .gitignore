@@ -97,3 +97,7 @@ ehthumbs_vista.db
 # Linux
 .directory
 .Trash-*
+
+src/native/backend/ytm-desktop-backend.vcxproj
+src/native/backend/ytm-desktop-backend.vcxproj.filters
+ytm-desktop.sln
