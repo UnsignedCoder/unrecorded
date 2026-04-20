@@ -74,8 +74,7 @@ void unsignedhx::Logger::log ( const std::string& logCategory, const LogLevel lo
     // File opened in append mode to preserve existing log data
     m_logFile.open("ytma.log", std::ios::app);
     if (m_logFile.is_open()) {
-        m_logFile << "[" << std::ctime(&currentTime) << "][" << localLevel << "][" << logCategory << "] " << message <<
-                "\n";
+        m_logFile << "[" << std::ctime(&currentTime) << "][" << localLevel << "][" << logCategory << "] " << message << "\n";
         m_logFile.close();
     }
 }
