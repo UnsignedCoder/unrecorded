@@ -3,7 +3,3 @@
 //
 
 #pragma once
-
-
-class SearchAPI {
-};
