@@ -10,7 +10,9 @@
 param(
     [string]$Version = '6.12.1',
     [string]$Root = 'C:\dev',
-    [string[]]$Modules = @('qtbase', 'qtshadertools', 'qtsvg', 'qtimageformats', 'qtdeclarative')
+    [string[]]$Modules = @('qtbase', 'qtshadertools', 'qtsvg', 'qtimageformats', 'qtdeclarative'),
+    # Delete each module's build tree once it's installed (they reach 30+ GB with debug info).
+    [bool]$CleanBuildDirs = $true
 )
 
 $ErrorActionPreference = 'Stop'
@@ -20,7 +22,7 @@ $repoRoot = Split-Path $PSScriptRoot -Parent
 $majorMinor = ($Version -split '\.')[0..1] -join '.'
 $baseUrl    = "https://download.qt.io/official_releases/qt/$majorMinor/$Version/submodules"
 $srcRoot    = Join-Path $Root "qt-src\$Version"
-$buildRoot  = Join-Path $Root "qt-build\$Version"
+$buildRoot  = Join-Path $Root "qt-build\$Version-dr"
 $prefix     = Join-Path $Root "Qt\$Version\msvc2022_64"
 New-Item -ItemType Directory -Force $srcRoot, $buildRoot, $prefix | Out-Null
 
@@ -53,7 +55,9 @@ foreach ($module in $Modules) {
         if ($module -eq 'qtbase') {
             # Minimal, hardened qtbase: no SQL, no OpenSSL (Schannel only), system-independent
             # bundled libs, no examples/tests. -confirm-license = the open-source LGPLv3 terms (ADR-0004).
-            & "$src\configure.bat" -prefix $prefix -release -force-debug-info -opensource -confirm-license `
+            # -debug-and-release is required: MSVC can't mix a debug-CRT app with release-CRT Qt
+            # (std::wstring and other STL types change layout across the DLL boundary).
+            & "$src\configure.bat" -prefix $prefix -debug-and-release -force-debug-info -opensource -confirm-license `
                 -nomake examples -nomake tests -no-openssl -schannel -no-feature-sql `
                 -qt-zlib -qt-libpng -qt-libjpeg -qt-freetype -qt-harfbuzz -qt-pcre
         } else {
@@ -62,11 +66,18 @@ foreach ($module in $Modules) {
         if ($LASTEXITCODE) { throw "$module configure failed" }
         cmake --build . --parallel
         if ($LASTEXITCODE) { throw "$module build failed" }
-        cmake --install .
-        if ($LASTEXITCODE) { throw "$module install failed" }
-        New-Item -ItemType File (Join-Path $build '.installed') | Out-Null
+        # Multi-config build (debug-and-release): install both configurations.
+        foreach ($config in 'Debug', 'Release') {
+            cmake --install . --config $config
+            if ($LASTEXITCODE) { throw "$module install ($config) failed" }
+        }
         Write-Host "== $module installed to $prefix"
     } finally { Pop-Location }
+    if ($CleanBuildDirs) {
+        Remove-Item -Recurse -Force $build
+        New-Item -ItemType Directory -Force $build | Out-Null
+    }
+    New-Item -ItemType File (Join-Path $build '.installed') | Out-Null
 }
 
 Write-Host "Qt $Version ready at $prefix. Set QT_ROOT=$prefix (dev-shell.ps1 does this automatically)."

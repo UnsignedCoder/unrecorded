@@ -1,4 +1,4 @@
-# Performance
+﻿# Performance
 
 > **When to read this:** doing performance work, adding something to the startup or playback path, or recording a measurement before a release.
 
@@ -32,7 +32,7 @@ Related targets from other phases:
 | Local search | 50k tracks, < 5ms per query | 5.4.4 |
 | Seek accuracy | within 20ms | 4.11.2 |
 | Gapless boundary | no silence beyond 5ms | 4.11.3 |
-| Lyrics highlight | within ±100ms | M8 |
+| Lyrics highlight | within Â±100ms | M8 |
 | Jam drift | p95 < 300ms, aim < 50ms | 10.8.2 |
 | Jam failover | < 2s | M10 |
 
@@ -46,11 +46,11 @@ Related targets from other phases:
 
 | Date | Commit | Build | Machine | Warm start | RAM playing | CPU minimised | Installer | Notes |
 |---|---|---|---|---|---|---|---|---|
-| | | | | | | | | |
+| 2026-11-25 | Phase 0 | RelWithDebInfo | dev box (Win 11) | n/a | 66 MB working set / 81 MB private (Hello-Qt window, idle, nothing playing) | n/a | n/a | Baseline: Qt Quick window + engine core only. Every later feature is measured against this. |
 
 ## Tasks (from the plan)
 
-- [ ] 9.7.1–9.7.4 Measure and record each budget
+- [ ] 9.7.1â€“9.7.4 Measure and record each budget
 - [ ] 9.7.5 Profile with ETW/WPA and the QML profiler
 
 ## Open questions / to fill in during implementation

@@ -58,6 +58,9 @@ ctest --preset win-debug
 
 ## Gotchas
 
+- **Qt must have debug libraries for Debug builds.** MSVC can't mix a debug-CRT app with release-CRT Qt DLLs: STL types change layout across the boundary. (Found in Phase 0: `QString::fromStdWString` silently returned empty strings.) `tools/build-qt.ps1` builds `-debug-and-release`, and `app/CMakeLists.txt` refuses to build the app in Debug without `Qt6Cored.dll`.
+- **Log lines below Error are buffered.** A hard kill (`Stop-Process`, a crash) can lose recent Info lines. Close the app gracefully when you need a complete log. Crash handling in Phase 9 adds a flush-on-crash handler.
+
 - `/Zc:preprocessor` is required for `__VA_OPT__` in `YTM_LOG`.
 - Includes are written from the repo root (`#include "engine/Public/Core/Logger.h"`); the root is on the include path through `ytm_compile_options`.
 - The generated `Version.h` lives in `build/<preset>/generated/`.

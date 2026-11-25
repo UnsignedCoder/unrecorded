@@ -6,7 +6,7 @@
 
 | Phase | Status | Branch |
 |---|---|---|
-| P0 Foundation & recon | **In progress**: core, build, tests, docs done. 0.3 recon done; waiting: Qt 6.12.1 source build (0.2.2, 0.7); CI first run on push (0.6.2) | `phase/00-foundation` |
+| P0 Foundation & recon | **In progress**: core, build, tests, docs done. 0.3 recon done; Qt 6.12.1 built + Hello-Qt verified (release; debug Qt libs rebuilding); CI first run on push (0.6.2) | `phase/00-foundation` |
 | P1–P12 | Not started | |
 
 ```mermaid
@@ -121,7 +121,7 @@ ytm-desktop/
 - [x] 0.1 **Preserve legacy:** `git tag legacy-electron` and create branch `phase/00-foundation`.
 - [ ] 0.2 **Toolchain:**
   - [x] 0.2.1 Install vcpkg (clone + bootstrap) and set `VCPKG_ROOT`.
-  - [ ] 0.2.2 Install Qt 6 LTS msvc2022_64 (`qtbase qtdeclarative qtshadertools qtsvg qtimageformats`) with `python -m pip install aqtinstall`, then set `QT_ROOT`.
+  - [x] 0.2.2 Install Qt 6 LTS msvc2022_64 (`qtbase qtdeclarative qtshadertools qtsvg qtimageformats`) with `python -m pip install aqtinstall`, then set `QT_ROOT`.
   - [x] 0.2.3 Put CMake and Ninja on PATH (the copies bundled with CLion or Rider, or a winget install).
   - [x] 0.2.4 Write `CMakePresets.json` (`win-debug` and `win-release`, MSVC x64, Ninja, vcpkg toolchain, `CMAKE_PREFIX_PATH=QT_ROOT`) and a `tools/dev-shell.ps1` that runs `vcvars64`.
 - [x] 0.3 **YTM recon (browser, read-only):**
@@ -156,7 +156,7 @@ ytm-desktop/
   - [x] 0.6.1 GoogleTest target and a `ctest` preset.
   - [ ] 0.6.2 GitHub Actions `windows-latest` workflow: vcpkg binary cache, aqtinstall Qt, build and test.
   - [x] 0.6.3 Live tests (anything needing the account) marked `LIVE_` and skipped in CI.
-- [ ] 0.7 **Hello Qt:** an `app` window with a QML label showing the engine version through `EngineBridge`. This proves the CMake + Qt + engine linkage.
+- [x] 0.7 **Hello Qt:** an `app` window with a QML label showing the engine version through `EngineBridge`. This proves the CMake + Qt + engine linkage.
 - [x] 0.8 **Docs system:** create `CLAUDE.md` and every doc file below as skeletons (`ROADMAP.md` is this plan as checkboxes, `DECISIONS.md` is the ADR log seeded with the table above).
 
 **Exit M0:** `cmake --preset win-debug && cmake --build --preset win-debug && ctest --preset win-debug` passes and the Qt window opens. Commit and merge.
