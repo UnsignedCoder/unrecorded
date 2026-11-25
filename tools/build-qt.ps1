@@ -12,7 +12,10 @@ param(
     [string]$Root = 'C:\dev',
     [string[]]$Modules = @('qtbase', 'qtshadertools', 'qtsvg', 'qtimageformats', 'qtdeclarative'),
     # Delete each module's build tree once it's installed (they reach 30+ GB with debug info).
-    [bool]$CleanBuildDirs = $true
+    [bool]$CleanBuildDirs = $true,
+    # Parallel compile jobs. qtdeclarative's MSVC units can take 1-2 GB each; full core
+    # count exhausted 32 GB RAM, so cap it (0 = let CMake decide).
+    [int]$Jobs = 6
 )
 
 $ErrorActionPreference = 'Stop'
@@ -73,7 +76,7 @@ foreach ($module in $Modules) {
             & "$prefix\bin\qt-configure-module.bat" $src
         }
         if ($LASTEXITCODE) { throw "$module configure failed" }
-        cmake --build . --parallel
+        if ($Jobs -gt 0) { cmake --build . --parallel $Jobs } else { cmake --build . --parallel }
         if ($LASTEXITCODE) { throw "$module build failed" }
         # Multi-config build: install every configuration it actually has. With -force-debug-info
         # Qt's pair is Debug + RelWithDebInfo, not Release, so read the names from the cache.
