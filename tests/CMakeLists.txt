@@ -15,8 +15,12 @@ add_executable(ytm_engine_tests
         engine/Net/HttpClientTests.cpp
         engine/InnerTube/InnerTubeTests.cpp
         engine/InnerTube/ParserTests.cpp
+        engine/Audio/DecoderTests.cpp
 )
 target_link_libraries(ytm_engine_tests PRIVATE ytm_engine GTest::gtest GTest::gtest_main)
+if (WIN32)
+    target_link_libraries(ytm_engine_tests PRIVATE mfplat mfreadwrite mfuuid)
+endif ()
 target_compile_definitions(ytm_engine_tests PRIVATE YTM_TEST_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
 
 # Tests named LIVE_* hit the real account; they get the "live" label and are excluded from the default preset.
