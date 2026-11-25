@@ -1,0 +1,26 @@
+# ytm_engine — the YouTube Music engine. Pure C++23, no Qt: shared by the Qt app (main)
+# and the WebView2 web-shell (ui/web branch).
+
+add_library(ytm_engine STATIC
+        # --- Core ---
+        Private/Core/Logger.cpp
+        Private/Core/LogCategories.cpp
+        Private/Core/Result.cpp
+        Private/Core/Paths.cpp
+        Private/Core/TaskPool.cpp
+        Private/Core/RateLimiter.cpp
+        Private/Core/Settings.cpp
+        Private/Core/SchemaValidator.cpp
+)
+
+find_package(nlohmann_json CONFIG REQUIRED)
+find_package(valijson CONFIG REQUIRED)
+
+target_include_directories(ytm_engine PUBLIC ${PROJECT_BINARY_DIR}/generated)
+target_link_libraries(ytm_engine
+        PUBLIC ytm_compile_options nlohmann_json::nlohmann_json
+        PRIVATE valijson)
+
+if (WIN32)
+    target_link_libraries(ytm_engine PUBLIC shell32 ole32)
+endif ()

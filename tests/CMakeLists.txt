@@ -1,0 +1,24 @@
+find_package(GTest CONFIG REQUIRED)
+include(GoogleTest)
+
+add_executable(ytm_engine_tests
+        engine/Core/LoggerTests.cpp
+        engine/Core/ResultTests.cpp
+        engine/Core/EventBusTests.cpp
+        engine/Core/TaskPoolTests.cpp
+        engine/Core/RateLimiterTests.cpp
+        engine/Core/SettingsTests.cpp
+        engine/Core/PathsTests.cpp
+        engine/Core/SchemaValidatorTests.cpp
+)
+target_link_libraries(ytm_engine_tests PRIVATE ytm_engine GTest::gtest GTest::gtest_main)
+target_compile_definitions(ytm_engine_tests PRIVATE YTM_TEST_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
+
+# Tests named LIVE_* hit the real account; they get the "live" label and are excluded from the default preset.
+gtest_discover_tests(ytm_engine_tests
+        TEST_FILTER "-*LIVE_*"
+        PROPERTIES ENVIRONMENT "YTM_DESKTOP_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-home")
+gtest_discover_tests(ytm_engine_tests
+        TEST_FILTER "*LIVE_*"
+        TEST_SUFFIX ".live"
+        PROPERTIES LABELS live)

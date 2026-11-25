@@ -1,0 +1,18 @@
+{
+  "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
+  "name": "ytm-desktop",
+  "version-semver": "0.1.0",
+  "description": "Native YouTube Music desktop client",
+  "builtin-baseline": "2ab92b4e3e752f1f9d4bf4385f840c52d211e1ef",
+  "dependencies": [
+    "nlohmann-json",
+    "valijson"
+  ],
+  "features": {
+    "tests": {
+      "description": "Unit tests",
+      "dependencies": [ "gtest" ]
+    }
+  },
+  "default-features": [ "tests" ]
+}

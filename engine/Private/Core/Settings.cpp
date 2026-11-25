@@ -1,0 +1,128 @@
+#include "engine/Public/Core/Settings.h"
+
+#include <fstream>
+
+#include "engine/Public/Core/LogCategories.h"
+
+namespace unsignedhx {
+
+Result<void> Settings::Load(const std::filesystem::path& InFilePath) {
+    std::scoped_lock Lock(Mutex);
+    FilePath = InFilePath;
+    Document = nlohmann::json::object();
+
+    std::error_code Ec;
+    if (!std::filesystem::exists(FilePath, Ec)) {
+        Document["schema_version"] = CurrentSchemaVersion;
+        return {};
+    }
+
+    std::ifstream File(FilePath, std::ios::binary);
+    if (!File) {
+        return MakeError(ErrorCode::IoError, "Settings: cannot open " + FilePath.string());
+    }
+
+    // Parse without exceptions; a corrupt file is quarantined rather than fatal.
+    nlohmann::json Parsed = nlohmann::json::parse(File, nullptr, false);
+    File.close();
+    if (Parsed.is_discarded() || !Parsed.is_object()) {
+        std::filesystem::path Quarantine = FilePath;
+        Quarantine += ".corrupt";
+        std::filesystem::rename(FilePath, Quarantine, Ec);
+        YTM_LOG(LogCore, Error, "Settings file was corrupt; moved to {} and reset to defaults", Quarantine.string());
+        Document["schema_version"] = CurrentSchemaVersion;
+        return {};
+    }
+
+    Document = std::move(Parsed);
+    Migrate();
+    return {};
+}
+
+void Settings::Migrate() {
+    int Version = Document.value("schema_version", 0);
+    if (Version > CurrentSchemaVersion) {
+        // Written by a newer build: keep the values, but don't claim to understand them.
+        YTM_LOG(LogCore, Warning, "Settings schema v{} is newer than this build (v{}); unknown keys are kept as-is", Version, CurrentSchemaVersion);
+        return;
+    }
+    // Each migration step upgrades exactly one version: `if (Version == N) { ...; Version = N + 1; }`.
+    if (Version == 0) {
+        // v0 -> v1: first versioned format; nothing to transform.
+        Version = 1;
+    }
+    Document["schema_version"] = Version;
+}
+
+Result<void> Settings::Save() const {
+    std::scoped_lock Lock(Mutex);
+    if (FilePath.empty()) {
+        return MakeError(ErrorCode::InvalidState, "Settings: Save() before Load()");
+    }
+
+    std::filesystem::path TempPath = FilePath;
+    TempPath += ".tmp";
+    {
+        std::ofstream File(TempPath, std::ios::binary | std::ios::trunc);
+        if (!File) {
+            return MakeError(ErrorCode::IoError, "Settings: cannot write " + TempPath.string());
+        }
+        File << Document.dump(2);
+        if (!File) {
+            return MakeError(ErrorCode::IoError, "Settings: write failed for " + TempPath.string());
+        }
+    }
+
+    std::error_code Ec;
+    std::filesystem::rename(TempPath, FilePath, Ec); // replaces the existing file atomically on NTFS
+    if (Ec) {
+        return MakeError(ErrorCode::IoError, "Settings: cannot replace " + FilePath.string() + ": " + Ec.message());
+    }
+    return {};
+}
+
+nlohmann::json Settings::GetSnapshot() const {
+    std::scoped_lock Lock(Mutex);
+    return Document;
+}
+
+const nlohmann::json* Settings::Find(const std::string_view Key) const {
+    const nlohmann::json* Node = &Document;
+    std::size_t Start = 0;
+    while (Start <= Key.size()) {
+        const std::size_t Dot = Key.find('.', Start);
+        const std::string Segment(Key.substr(Start, Dot == std::string_view::npos ? std::string_view::npos : Dot - Start));
+        if (!Node->is_object()) {
+            return nullptr;
+        }
+        const auto It = Node->find(Segment);
+        if (It == Node->end()) {
+            return nullptr;
+        }
+        Node = &*It;
+        if (Dot == std::string_view::npos) {
+            break;
+        }
+        Start = Dot + 1;
+    }
+    return Node;
+}
+
+nlohmann::json& Settings::FindOrCreate(const std::string_view Key) {
+    nlohmann::json* Node = &Document;
+    std::size_t Start = 0;
+    while (true) {
+        const std::size_t Dot = Key.find('.', Start);
+        const std::string Segment(Key.substr(Start, Dot == std::string_view::npos ? std::string_view::npos : Dot - Start));
+        if (!Node->is_object()) {
+            *Node = nlohmann::json::object(); // a scalar in the way of a deeper key is replaced
+        }
+        Node = &(*Node)[Segment];
+        if (Dot == std::string_view::npos) {
+            return *Node;
+        }
+        Start = Dot + 1;
+    }
+}
+
+} // namespace unsignedhx
