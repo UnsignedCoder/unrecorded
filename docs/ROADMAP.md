@@ -6,7 +6,7 @@
 
 | Phase | Status | Branch |
 |---|---|---|
-| P0 Foundation & recon | **In progress** | `phase/00-foundation` |
+| P0 Foundation & recon | **In progress**: core, build, tests, docs done. Blocked: 0.3 recon (Chrome extension disconnected); waiting: Qt 6.12.1 source build (0.2.2, 0.7); CI first run on push (0.6.2) | `phase/00-foundation` |
 | P1–P12 | Not started | |
 
 ```mermaid
@@ -118,25 +118,25 @@ ytm-desktop/
 
 **Goal:** a reproducible toolchain, the new repo layout, the core libraries, test/CI infrastructure, YTM reconnaissance captured, and the documentation system in place.
 
-- [ ] 0.1 **Preserve legacy:** `git tag legacy-electron` and create branch `phase/00-foundation`.
+- [x] 0.1 **Preserve legacy:** `git tag legacy-electron` and create branch `phase/00-foundation`.
 - [ ] 0.2 **Toolchain:**
-  - [ ] 0.2.1 Install vcpkg (clone + bootstrap) and set `VCPKG_ROOT`.
+  - [x] 0.2.1 Install vcpkg (clone + bootstrap) and set `VCPKG_ROOT`.
   - [ ] 0.2.2 Install Qt 6 LTS msvc2022_64 (`qtbase qtdeclarative qtshadertools qtsvg qtimageformats`) with `python -m pip install aqtinstall`, then set `QT_ROOT`.
-  - [ ] 0.2.3 Put CMake and Ninja on PATH (the copies bundled with CLion or Rider, or a winget install).
-  - [ ] 0.2.4 Write `CMakePresets.json` (`win-debug` and `win-release`, MSVC x64, Ninja, vcpkg toolchain, `CMAKE_PREFIX_PATH=QT_ROOT`) and a `tools/dev-shell.ps1` that runs `vcvars64`.
+  - [x] 0.2.3 Put CMake and Ninja on PATH (the copies bundled with CLion or Rider, or a winget install).
+  - [x] 0.2.4 Write `CMakePresets.json` (`win-debug` and `win-release`, MSVC x64, Ninja, vcpkg toolchain, `CMAKE_PREFIX_PATH=QT_ROOT`) and a `tools/dev-shell.ps1` that runs `vcvars64`.
 - [ ] 0.3 **YTM recon (browser, read-only):**
   - [ ] 0.3.1 Open music.youtube.com in a new tab.
   - [ ] 0.3.2 Capture network traffic for each surface: home, explore/charts/moods, library tabs, liked songs, playlist (with continuation), album, artist, search plus suggestions, watch/`next`, `player`, `get_queue`, lyrics, related, like/dislike, add-to-playlist, account menu, history.
   - [ ] 0.3.3 Record the `INNERTUBE_CONTEXT` (clientName `WEB_REMIX`, clientVersion), the required headers (`Authorization: SAPISIDHASH`, `X-Goog-AuthUser`, `X-Goog-Visitor-Id`, `X-Origin`) and the player JS URL.
   - [ ] 0.3.4 Take a screenshot of every page into `local/reference/` (gitignored).
   - [ ] 0.3.5 Write the findings into `docs/engine/INNERTUBE.md`.
-- [ ] 0.4 **Repo restructure:**
-  - [ ] 0.4.1 Remove the Electron/webpack/forge/React/Tailwind files from `main` and create the layout above.
-  - [ ] 0.4.2 Root `CMakeLists.txt` with `engine`, `cli`, `app` and `tests` targets.
-  - [ ] 0.4.3 Rewrite `.gitignore`: add `local/`, `build/`, `out/`, `cookies.bin`, `*.ytmc`, `install_salt.bin` and the vcpkg/Qt build dirs, and keep the existing DLL rules.
-  - [ ] 0.4.4 Update `README.md` and add `LICENSE` (MIT, as in package.json) and `DISCLAIMER.md` (personal use only, see doc Â§8).
-- [ ] 0.5 **Core libraries (engine/core):**
-  - [ ] 0.5.1 **Logger upgrade** (doc Â§4.6):
+- [x] 0.4 **Repo restructure:**
+  - [x] 0.4.1 Remove the Electron/webpack/forge/React/Tailwind files from `main` and create the layout above.
+  - [x] 0.4.2 Root `CMakeLists.txt` with `engine`, `cli`, `app` and `tests` targets.
+  - [x] 0.4.3 Rewrite `.gitignore`: add `local/`, `build/`, `out/`, `cookies.bin`, `*.ytmc`, `install_salt.bin` and the vcpkg/Qt build dirs, and keep the existing DLL rules.
+  - [x] 0.4.4 Update `README.md` and add `LICENSE` (MIT, as in package.json) and `DISCLAIMER.md` (personal use only, see doc Â§8).
+- [x] 0.5 **Core libraries (engine/core):**
+  - [x] 0.5.1 **Logger upgrade** (doc Â§4.6):
     - categories through `DECLARE_LOG_CATEGORY`/`DEFINE_LOG_CATEGORY`-style macros
     - six levels (Trace to Critical)
     - `std::format` macros `YTM_LOG(Category, Level, fmt, ...)`
@@ -145,19 +145,19 @@ ytm-desktop/
     - the existing console colours
     - per-category enable and minimum level
     - a **redaction filter** for cookies and tokens
-  - [ ] 0.5.2 `Paths` for the app data, cache and log directories.
-  - [ ] 0.5.3 `Result<T, Error>` and error codes.
-  - [ ] 0.5.4 `TaskPool` (worker threads plus a cancellation token).
-  - [ ] 0.5.5 `EventBus`, a typed pub/sub that the UI adapters subscribe to.
-  - [ ] 0.5.6 `Settings`, a JSON-backed store with schema version and migrations.
-  - [ ] 0.5.7 `RateLimiter` (token bucket).
-  - [ ] 0.5.8 `SchemaValidator` (valijson, doc Â§4.8).
+  - [x] 0.5.2 `Paths` for the app data, cache and log directories.
+  - [x] 0.5.3 `Result<T, Error>` and error codes.
+  - [x] 0.5.4 `TaskPool` (worker threads plus a cancellation token).
+  - [x] 0.5.5 `EventBus`, a typed pub/sub that the UI adapters subscribe to.
+  - [x] 0.5.6 `Settings`, a JSON-backed store with schema version and migrations.
+  - [x] 0.5.7 `RateLimiter` (token bucket).
+  - [x] 0.5.8 `SchemaValidator` (valijson, doc Â§4.8).
 - [ ] 0.6 **Tests/CI:**
-  - [ ] 0.6.1 GoogleTest target and a `ctest` preset.
+  - [x] 0.6.1 GoogleTest target and a `ctest` preset.
   - [ ] 0.6.2 GitHub Actions `windows-latest` workflow: vcpkg binary cache, aqtinstall Qt, build and test.
-  - [ ] 0.6.3 Live tests (anything needing the account) marked `LIVE_` and skipped in CI.
+  - [x] 0.6.3 Live tests (anything needing the account) marked `LIVE_` and skipped in CI.
 - [ ] 0.7 **Hello Qt:** an `app` window with a QML label showing the engine version through `EngineBridge`. This proves the CMake + Qt + engine linkage.
-- [ ] 0.8 **Docs system:** create `CLAUDE.md` and every doc file below as skeletons (`ROADMAP.md` is this plan as checkboxes, `DECISIONS.md` is the ADR log seeded with the table above).
+- [x] 0.8 **Docs system:** create `CLAUDE.md` and every doc file below as skeletons (`ROADMAP.md` is this plan as checkboxes, `DECISIONS.md` is the ADR log seeded with the table above).
 
 **Exit M0:** `cmake --preset win-debug && cmake --build --preset win-debug && ctest --preset win-debug` passes and the Qt window opens. Commit and merge.
 
