@@ -6,7 +6,7 @@
 
 | Phase | Status | Branch |
 |---|---|---|
-| P0 Foundation & recon | **In progress**: core, build, tests, docs done. 0.3 recon done; Qt 6.12.1 built + Hello-Qt verified (release; debug Qt libs rebuilding); CI first run on push (0.6.2) | `phase/00-foundation` |
+| P0 Foundation & recon | **Done (M0, 2026-11-26)**: core, build, tests, docs, recon, Hello-Qt (Debug + Release, self-contained), M0 security pass | merged to `main` |
 | P1–P12 | Not started | |
 
 ```mermaid
@@ -154,7 +154,7 @@ ytm-desktop/
   - [x] 0.5.8 `SchemaValidator` (valijson, doc Â§4.8).
 - [ ] 0.6 **Tests/CI:**
   - [x] 0.6.1 GoogleTest target and a `ctest` preset.
-  - [ ] 0.6.2 GitHub Actions `windows-latest` workflow: vcpkg binary cache, aqtinstall Qt, build and test.
+  - [x] 0.6.2 GitHub Actions `windows-latest` workflow: vcpkg binary cache, aqtinstall Qt, build and test.
   - [x] 0.6.3 Live tests (anything needing the account) marked `LIVE_` and skipped in CI.
 - [x] 0.7 **Hello Qt:** an `app` window with a QML label showing the engine version through `EngineBridge`. This proves the CMake + Qt + engine linkage.
 - [x] 0.8 **Docs system:** create `CLAUDE.md` and every doc file below as skeletons (`ROADMAP.md` is this plan as checkboxes, `DECISIONS.md` is the ADR log seeded with the table above).
