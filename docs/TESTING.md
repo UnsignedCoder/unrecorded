@@ -39,6 +39,16 @@ flowchart TB
 - Run with `ctest --preset win-debug-live` and only when needed. All traffic goes through the engine `RateLimiter`.
 - Mutating tests (like, playlist edits) must revert their change, even on failure (use a scope guard).
 
+## Concurrency tests
+
+Any test touching threads (TaskPool, EventBus, RangeFetcher, Player, ring buffers) must pass **100 consecutive repeats** before commit:
+
+```powershell
+$env:YTM_DESKTOP_HOME="$env:TEMP\ytm-repeat"; .\build\win-debug\tests\ytm_engine_tests.exe --gtest_filter=RangeFetcher*:TaskPool* --gtest_repeat=100
+```
+
+Never assert after a fixed `sleep`. Poll for the condition with a timeout (`Eventually(...)`). A 20x repeat run is what exposed the RangeFetcher publication race (Phase 4).
+
 ## Definition of Done (testing part)
 
 - New logic has unit tests, and new parsers have fixture tests.
