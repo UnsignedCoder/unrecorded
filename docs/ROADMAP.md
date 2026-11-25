@@ -154,7 +154,7 @@ ytm-desktop/
   - [x] 0.5.8 `SchemaValidator` (valijson, doc Â§4.8).
 - [ ] 0.6 **Tests/CI:**
   - [x] 0.6.1 GoogleTest target and a `ctest` preset.
-  - [x] 0.6.2 GitHub Actions `windows-latest` workflow: vcpkg binary cache, aqtinstall Qt, build and test.
+  - [ ] 0.6.2 GitHub Actions `windows-latest` workflow: vcpkg binary cache, aqtinstall Qt, build and test. **(workflow written; not yet run: needs a push to GitHub, which is the user's decision)**
   - [x] 0.6.3 Live tests (anything needing the account) marked `LIVE_` and skipped in CI.
 - [x] 0.7 **Hello Qt:** an `app` window with a QML label showing the engine version through `EngineBridge`. This proves the CMake + Qt + engine linkage.
 - [x] 0.8 **Docs system:** create `CLAUDE.md` and every doc file below as skeletons (`ROADMAP.md` is this plan as checkboxes, `DECISIONS.md` is the ADR log seeded with the table above).
