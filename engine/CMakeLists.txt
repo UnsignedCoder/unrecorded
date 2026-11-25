@@ -13,16 +13,25 @@ add_library(ytm_engine STATIC
         Private/Core/SchemaValidator.cpp
         Private/Core/Json.cpp
         Private/Core/ProcessHardening.cpp
+        # --- Crypto ---
+        Private/Crypto/Hash.cpp
+        # --- Net ---
+        Private/Net/HttpClient.cpp
+        # --- Auth ---
+        Private/Auth/CookieJar.cpp
+        Private/Auth/SapisidHash.cpp
+        Private/Auth/CredentialStore.cpp
 )
 
 find_package(nlohmann_json CONFIG REQUIRED)
 find_package(valijson CONFIG REQUIRED)
+find_package(CURL REQUIRED)
 
 target_include_directories(ytm_engine PUBLIC ${PROJECT_BINARY_DIR}/generated)
 target_link_libraries(ytm_engine
         PUBLIC ytm_compile_options nlohmann_json::nlohmann_json
-        PRIVATE valijson)
+        PRIVATE valijson CURL::libcurl)
 
 if (WIN32)
-    target_link_libraries(ytm_engine PUBLIC shell32 ole32)
+    target_link_libraries(ytm_engine PUBLIC shell32 ole32 PRIVATE bcrypt crypt32 winhttp)
 endif ()

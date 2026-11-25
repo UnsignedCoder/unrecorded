@@ -1,0 +1,118 @@
+#include "engine/Public/Auth/CookieJar.h"
+
+#include <charconv>
+#include <vector>
+
+#include <nlohmann/json.hpp>
+
+namespace unsignedhx {
+
+void CookieJar::Set(std::string Name, std::string Value) {
+    Cookies.insert_or_assign(std::move(Name), std::move(Value));
+}
+
+std::optional<std::string> CookieJar::Get(const std::string_view Name) const {
+    if (const auto It = Cookies.find(Name); It != Cookies.end()) {
+        return It->second;
+    }
+    return std::nullopt;
+}
+
+bool CookieJar::HasSignedInSession() const {
+    const bool bHasApisid = Cookies.contains("SAPISID") || Cookies.contains("__Secure-3PAPISID");
+    const bool bHasSession = Cookies.contains("SID") || Cookies.contains("__Secure-1PSID") || Cookies.contains("__Secure-3PSID");
+    return bHasApisid && bHasSession;
+}
+
+std::string CookieJar::ToHeader() const {
+    std::string Header;
+    for (const auto& [Name, Value] : Cookies) {
+        if (!Header.empty()) {
+            Header += "; ";
+        }
+        Header += Name;
+        Header += '=';
+        Header += Value;
+    }
+    return Header;
+}
+
+nlohmann::json CookieJar::ToJson() const {
+    nlohmann::json Json = nlohmann::json::object();
+    for (const auto& [Name, Value] : Cookies) {
+        Json[Name] = Value;
+    }
+    return Json;
+}
+
+CookieJar CookieJar::FromJson(const nlohmann::json& Json) {
+    CookieJar Jar;
+    if (!Json.is_object()) {
+        return Jar;
+    }
+    for (const auto& [Name, Value] : Json.items()) {
+        if (Value.is_string()) {
+            Jar.Set(Name, Value.get<std::string>());
+        }
+    }
+    return Jar;
+}
+
+bool CookieJar::IsAllowedDomain(std::string_view Domain) {
+    if (Domain.starts_with('.')) {
+        Domain.remove_prefix(1);
+    }
+    const auto IsOrEndsWith = [Domain](const std::string_view Root) {
+        return Domain == Root || (Domain.size() > Root.size() && Domain.ends_with(Root) && Domain[Domain.size() - Root.size() - 1] == '.');
+    };
+    return IsOrEndsWith("youtube.com") || IsOrEndsWith("google.com");
+}
+
+Result<CookieJar> CookieJar::ParseNetscapeFile(const std::string_view Content, const std::int64_t NowUnixSeconds) {
+    CookieJar Jar;
+    std::size_t LineStart = 0;
+    while (LineStart <= Content.size()) {
+        std::size_t LineEnd = Content.find('\n', LineStart);
+        if (LineEnd == std::string_view::npos) {
+            LineEnd = Content.size();
+        }
+        std::string_view Line = Content.substr(LineStart, LineEnd - LineStart);
+        LineStart = LineEnd + 1;
+        if (!Line.empty() && Line.back() == '\r') {
+            Line.remove_suffix(1);
+        }
+        if (Line.starts_with("#HttpOnly_")) {
+            Line.remove_prefix(10);
+        } else if (Line.empty() || Line.starts_with('#')) {
+            continue;
+        }
+
+        std::vector<std::string_view> Fields;
+        std::size_t FieldStart = 0;
+        while (Fields.size() < 7) {
+            const std::size_t Tab = Line.find('\t', FieldStart);
+            if (Fields.size() == 6 || Tab == std::string_view::npos) {
+                Fields.push_back(Line.substr(FieldStart)); // value may legally contain tabs? keep the rest
+                break;
+            }
+            Fields.push_back(Line.substr(FieldStart, Tab - FieldStart));
+            FieldStart = Tab + 1;
+        }
+        if (Fields.size() != 7 || !IsAllowedDomain(Fields[0]) || Fields[5].empty()) {
+            continue;
+        }
+        std::int64_t Expiry = 0;
+        std::from_chars(Fields[4].data(), Fields[4].data() + Fields[4].size(), Expiry);
+        if (Expiry > 0 && Expiry < NowUnixSeconds) {
+            continue; // expired
+        }
+        Jar.Set(std::string(Fields[5]), std::string(Fields[6]));
+    }
+
+    if (Jar.IsEmpty()) {
+        return MakeError(ErrorCode::ParseError, "no YouTube/Google cookies found in the file");
+    }
+    return Jar;
+}
+
+} // namespace unsignedhx
