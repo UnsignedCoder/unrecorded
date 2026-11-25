@@ -33,6 +33,7 @@ add_library(ytm_engine STATIC
         Private/Audio/ByteSource.cpp
         Private/Audio/MiniaudioImpl.cpp
         Private/Audio/Player.cpp
+        Private/Audio/RangeFetcher.cpp
         # --- Model ---
         Private/Model/Models.cpp
         # --- DevTools ---

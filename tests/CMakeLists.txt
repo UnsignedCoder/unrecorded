@@ -17,6 +17,7 @@ add_executable(ytm_engine_tests
         engine/InnerTube/ParserTests.cpp
         engine/Audio/DecoderTests.cpp
         engine/Audio/PlayerTests.cpp
+        engine/Audio/RangeFetcherTests.cpp
 )
 target_link_libraries(ytm_engine_tests PRIVATE ytm_engine GTest::gtest GTest::gtest_main)
 if (WIN32)
