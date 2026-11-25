@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -47,6 +48,50 @@ TEST(LoggerRedaction, MasksJsonTokenFields) {
     EXPECT_EQ(Out.find("MnQ1234"), std::string::npos);
     EXPECT_EQ(Out.find("Cgt4eXo"), std::string::npos);
     EXPECT_NE(Out.find("dQw4w9WgXcQ"), std::string::npos) << "ids that aren't secrets stay readable";
+}
+
+TEST(LoggerRedaction, EscapedQuoteInJsonTokenDoesNotLeakTail) {
+    const std::string Out = Logger::Redact(R"({"token":"abc\"SECRETTAIL","videoId":"x"})");
+    EXPECT_EQ(Out.find("SECRETTAIL"), std::string::npos) << Out;
+    EXPECT_NE(Out.find(R"("videoId":"x")"), std::string::npos) << Out;
+}
+
+TEST(LoggerRedaction, MasksJsonAuthorizationField) {
+    const std::string Out = Logger::Redact(R"({"Authorization": "SAPISIDHASH 123_abcdef"})");
+    EXPECT_EQ(Out.find("abcdef"), std::string::npos) << Out;
+}
+
+// Regression (M0 security pass): the old std::regex redactor threw error_complexity on
+// ~1000-char upper-case runs next to a trigger word, terminating the process.
+TEST(LoggerRedaction, LongUppercaseRunsDoNotThrowAndStayFast) {
+    const std::string Run(5000, 'A');
+    const std::string Hostile = "token Cookie " + Run + "SID=secretvalue " + Run;
+    std::string Out;
+    EXPECT_NO_THROW(Out = Logger::Redact(Hostile));
+    EXPECT_EQ(Out.find("secretvalue"), std::string::npos);
+
+    std::string Huge;
+    for (int Index = 0; Index < 14000; ++Index) {
+        Huge += std::string(299, 'B') + " token ";
+    }
+    const auto Start = std::chrono::steady_clock::now();
+    EXPECT_NO_THROW((void)Logger::Redact(Huge));
+    EXPECT_NO_THROW((void)Logger::Sanitise(Huge));
+    EXPECT_LT(std::chrono::steady_clock::now() - Start, std::chrono::seconds(2)) << "redaction must be linear time";
+}
+
+TEST(LoggerSanitise, EscapesControlCharactersAndCapsLength) {
+    const std::string Out = Logger::Sanitise("title\r\n[2026-01-01T00:00:00.000Z][CRIT ][LogCore] forged\x1b[31mred");
+    EXPECT_EQ(Out.find('\n'), std::string::npos);
+    EXPECT_EQ(Out.find('\r'), std::string::npos);
+    EXPECT_EQ(Out.find('\x1b'), std::string::npos);
+    EXPECT_NE(Out.find("\\r\\n"), std::string::npos) << Out;
+    EXPECT_NE(Out.find("\\x1b"), std::string::npos) << Out;
+
+    const std::string Long(Logger::MaxMessageBytes + 500, 'z');
+    const std::string Capped = Logger::Sanitise(Long);
+    EXPECT_LT(Capped.size(), Logger::MaxMessageBytes + 64);
+    EXPECT_NE(Capped.find("[truncated 500 bytes]"), std::string::npos);
 }
 
 TEST(LoggerRedaction, LeavesPlainMessagesUntouched) {

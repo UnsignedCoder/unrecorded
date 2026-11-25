@@ -8,7 +8,6 @@
 #include <array>
 #include <chrono>
 #include <iostream>
-#include <regex>
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -136,41 +135,219 @@ std::vector<std::string> Logger::GetCategoryNames() const {
     return Names;
 }
 
+namespace {
+    bool IsCookieNameChar(const char Character) {
+        return (Character >= 'A' && Character <= 'Z') || (Character >= 'a' && Character <= 'z') ||
+               (Character >= '0' && Character <= '9') || Character == '_' || Character == '-';
+    }
+
+    bool IsSpace(const char Character) {
+        return Character == ' ' || Character == '\t';
+    }
+
+    /** True for cookie names that carry Google session credentials. */
+    bool IsSecretCookieName(const std::string_view Name) {
+        static constexpr std::array<std::string_view, 5> Exact = {
+            "LOGIN_INFO", "VISITOR_INFO1_LIVE", "VISITOR_PRIVACY_METADATA", "SIDCC", "NID"};
+        if (Name.starts_with("__Secure-")) {
+            return true;
+        }
+        if (std::ranges::find(Exact, Name) != Exact.end()) {
+            return true;
+        }
+        // SID, HSID, SSID, APISID, SAPISID, PSIDTS, ...: an upper-case token containing "SID".
+        const bool bUpperToken = std::ranges::all_of(Name, [](char C) { return (C >= 'A' && C <= 'Z') || (C >= '0' && C <= '9') || C == '_'; });
+        return bUpperToken && Name.find("SID") != std::string_view::npos;
+    }
+
+    /** Case-insensitive ASCII find. */
+    std::size_t FindInsensitive(const std::string_view Haystack, const std::string_view Needle, const std::size_t From) {
+        if (Needle.empty() || Haystack.size() < Needle.size()) {
+            return std::string_view::npos;
+        }
+        for (std::size_t Index = From; Index + Needle.size() <= Haystack.size(); ++Index) {
+            bool bMatch = true;
+            for (std::size_t Offset = 0; Offset < Needle.size(); ++Offset) {
+                const auto Lower = [](char C) { return (C >= 'A' && C <= 'Z') ? static_cast<char>(C - 'A' + 'a') : C; };
+                if (Lower(Haystack[Index + Offset]) != Lower(Needle[Offset])) {
+                    bMatch = false;
+                    break;
+                }
+            }
+            if (bMatch) {
+                return Index;
+            }
+        }
+        return std::string_view::npos;
+    }
+
+    /** Replaces Text[Begin, End) with "<redacted>" by recording a mask range. */
+    struct MaskRange {
+        std::size_t Begin;
+        std::size_t End;
+    };
+} // namespace
+
 std::string Logger::Redact(const std::string_view Text) {
-    // Cheap pre-check so the regex pass only runs on messages that could hold a secret;
-    // most Trace/Debug lines never touch it.
-    static constexpr std::array<std::string_view, 12> Triggers = {
-        "SID", "PSID", "APISID", "__Secure", "LOGIN_INFO", "uthorization", "token", "Token",
-        "visitorData", "VISITOR", "Cookie", "cookie"};
-    const bool bMightContainSecret = std::ranges::any_of(Triggers, [Text](std::string_view Trigger) {
-        return Text.find(Trigger) != std::string_view::npos;
-    });
-    if (!bMightContainSecret) {
+    // Linear-time scanner. The previous std::regex version could throw error_complexity
+    // (and burn CPU for seconds) on long upper-case runs, terminating the process.
+    // Found in the M0 security pass, see docs/SECURITY.md.
+    std::vector<MaskRange> Masks;
+
+    // 1) Cookie pairs: NAME = value, value ending at ';', whitespace, '"' or end.
+    //    Each '=' walks back over one identifier; identifiers between '=' signs don't
+    //    overlap, so the total work is linear.
+    for (std::size_t Equals = Text.find('='); Equals != std::string_view::npos; Equals = Text.find('=', Equals + 1)) {
+        std::size_t NameEnd = Equals;
+        while (NameEnd > 0 && IsSpace(Text[NameEnd - 1])) {
+            --NameEnd;
+        }
+        std::size_t NameBegin = NameEnd;
+        while (NameBegin > 0 && IsCookieNameChar(Text[NameBegin - 1])) {
+            --NameBegin;
+        }
+        if (NameBegin == NameEnd || !IsSecretCookieName(Text.substr(NameBegin, NameEnd - NameBegin))) {
+            continue;
+        }
+        std::size_t ValueBegin = Equals + 1;
+        while (ValueBegin < Text.size() && IsSpace(Text[ValueBegin])) {
+            ++ValueBegin;
+        }
+        std::size_t ValueEnd = ValueBegin;
+        while (ValueEnd < Text.size() && Text[ValueEnd] != ';' && Text[ValueEnd] != '"' && !IsSpace(Text[ValueEnd]) &&
+               Text[ValueEnd] != '\r' && Text[ValueEnd] != '\n') {
+            ++ValueEnd;
+        }
+        if (ValueEnd > ValueBegin) {
+            Masks.push_back({ValueBegin, ValueEnd});
+        }
+    }
+
+    // 2) Authorization header values: everything after "Authorization:" / "authorization=" to end of line or quote.
+    for (std::size_t Found = FindInsensitive(Text, "authorization", 0); Found != std::string_view::npos;
+         Found = FindInsensitive(Text, "authorization", Found + 1)) {
+        std::size_t Cursor = Found + std::string_view("authorization").size();
+        if (Cursor < Text.size() && Text[Cursor] == '"') {
+            ++Cursor; // JSON-style key: "Authorization": "..."
+        }
+        while (Cursor < Text.size() && IsSpace(Text[Cursor])) {
+            ++Cursor;
+        }
+        if (Cursor >= Text.size() || (Text[Cursor] != ':' && Text[Cursor] != '=')) {
+            continue;
+        }
+        ++Cursor;
+        while (Cursor < Text.size() && (IsSpace(Text[Cursor]) || Text[Cursor] == '"')) {
+            ++Cursor;
+        }
+        std::size_t ValueEnd = Cursor;
+        while (ValueEnd < Text.size() && Text[ValueEnd] != '"' && Text[ValueEnd] != '\r' && Text[ValueEnd] != '\n') {
+            ++ValueEnd;
+        }
+        if (ValueEnd > Cursor) {
+            Masks.push_back({Cursor, ValueEnd});
+        }
+    }
+
+    // 3) JSON string fields that carry tokens. The value runs to the first UNESCAPED quote,
+    //    so a value containing \" can no longer leak its tail.
+    static constexpr std::array<std::string_view, 10> TokenKeys = {
+        "\"access_token\"", "\"refresh_token\"", "\"id_token\"", "\"poToken\"", "\"po_token\"",
+        "\"visitorData\"", "\"token\"", "\"SAPISID\"", "\"cookie\"", "\"Cookie\""};
+    for (const std::string_view Key : TokenKeys) {
+        for (std::size_t Found = Text.find(Key); Found != std::string_view::npos; Found = Text.find(Key, Found + 1)) {
+            std::size_t Cursor = Found + Key.size();
+            while (Cursor < Text.size() && IsSpace(Text[Cursor])) {
+                ++Cursor;
+            }
+            if (Cursor >= Text.size() || Text[Cursor] != ':') {
+                continue;
+            }
+            ++Cursor;
+            while (Cursor < Text.size() && IsSpace(Text[Cursor])) {
+                ++Cursor;
+            }
+            if (Cursor >= Text.size() || Text[Cursor] != '"') {
+                continue;
+            }
+            const std::size_t ValueBegin = ++Cursor;
+            while (Cursor < Text.size() && Text[Cursor] != '"') {
+                Cursor += (Text[Cursor] == '\\') ? 2 : 1;
+            }
+            Masks.push_back({ValueBegin, std::min(Cursor, Text.size())});
+        }
+    }
+
+    if (Masks.empty()) {
         return std::string(Text);
     }
 
-    // Static regexes: compiled once, std::regex is safe for concurrent const use.
-    // 1) cookie pairs: NAME=value up to ; or whitespace
-    static const std::regex CookiePair(
-        R"(((?:__Secure-[0-9A-Za-z_-]+|[A-Z]*SID[A-Z0-9_]*|[A-Z]*APISID|LOGIN_INFO|VISITOR_INFO1_LIVE|VISITOR_PRIVACY_METADATA|SIDCC|NID)\s*=\s*)[^;\s"]+)");
-    // 2) Authorization header values (SAPISIDHASH, Bearer, ...)
-    static const std::regex AuthHeader(R"(([Aa]uthorization\s*[:=]\s*"?)[^"\r\n]+)");
-    // 3) JSON fields that carry tokens
-    static const std::regex JsonToken(
-        R"#(("(?:access_token|refresh_token|id_token|poToken|po_token|visitorData|token|SAPISID|cookie|Cookie)"\s*:\s*")[^"]*")#");
-
-    std::string Result(Text);
-    Result = std::regex_replace(Result, CookiePair, "$1<redacted>");
-    Result = std::regex_replace(Result, AuthHeader, "$1<redacted>");
-    Result = std::regex_replace(Result, JsonToken, "$1<redacted>\"");
+    std::ranges::sort(Masks, [](const MaskRange& A, const MaskRange& B) { return A.Begin < B.Begin; });
+    std::string Result;
+    Result.reserve(Text.size());
+    std::size_t Written = 0;
+    for (const MaskRange& Mask : Masks) {
+        if (Mask.End <= Written) {
+            continue; // fully inside an earlier (overlapping) mask
+        }
+        const std::size_t Begin = std::max(Mask.Begin, Written);
+        Result.append(Text.substr(Written, Begin - Written));
+        if (Begin == Mask.Begin) {
+            Result.append("<redacted>");
+        }
+        Written = Mask.End;
+    }
+    Result.append(Text.substr(std::min(Written, Text.size())));
     return Result;
 }
 
-void Logger::Log(const LogCategory& Category, const LogLevel Level, const std::string_view Message) {
+std::string Logger::Sanitise(std::string_view Message) {
+    std::string Truncated;
+    if (Message.size() > MaxMessageBytes) {
+        Truncated = std::format("{}...[truncated {} bytes]", Message.substr(0, MaxMessageBytes), Message.size() - MaxMessageBytes);
+        Message = Truncated;
+    }
+
+    const std::string Redacted = Redact(Message);
+
+    // Escape control characters so a logged title or response can't forge extra log lines
+    // (CR/LF) or drive the console with ANSI escape sequences.
+    std::string Result;
+    Result.reserve(Redacted.size());
+    for (const char Character : Redacted) {
+        const auto Byte = static_cast<unsigned char>(Character);
+        if (Character == '\n') {
+            Result += "\\n";
+        } else if (Character == '\r') {
+            Result += "\\r";
+        } else if (Character == '\t') {
+            Result += '\t';
+        } else if (Byte < 0x20 || Byte == 0x7F) {
+            Result += std::format("\\x{:02x}", Byte);
+        } else {
+            Result += Character;
+        }
+    }
+    return Result;
+}
+
+void Logger::Log(const LogCategory& Category, const LogLevel Level, const std::string_view Message) noexcept {
+    // Fail closed: logging must never take the process down. Any failure while building or
+    // writing the line (allocation, filesystem) drops the message instead of propagating.
+    try {
+        WriteLine(Category, Level, Message);
+    } catch (...) {
+#ifdef _WIN32
+        OutputDebugStringA("[ytm] Logger: dropped a message after an internal error\n");
+#endif
+    }
+}
+
+void Logger::WriteLine(const LogCategory& Category, const LogLevel Level, const std::string_view Message) {
     // ISO-8601 UTC with millisecond precision — replaces the old ctime() output, which
     // embedded a trailing newline inside the brackets.
     const auto Now = std::chrono::floor<std::chrono::milliseconds>(std::chrono::system_clock::now());
-    const std::string Line = std::format("[{:%FT%T}Z][{}][{}] {}\n", Now, LogLevelToString(Level), Category.Name, Redact(Message));
+    const std::string Line = std::format("[{:%FT%T}Z][{}][{}] {}\n", Now, LogLevelToString(Level), Category.Name, Sanitise(Message));
 
     std::scoped_lock Lock(Mutex);
 

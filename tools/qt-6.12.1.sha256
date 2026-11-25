@@ -1,0 +1,9 @@
+# Pinned SHA-256 of the official Qt 6.12.1 submodule source tarballs (download.qt.io).
+# Recorded 2026-11-25 from download.qt.io's .sha256 files (trust on first use; Qt publishes
+# no GPG signatures for these archives). build-qt.ps1 refuses any tarball, or any server
+# checksum file, that doesn't match these values. See docs/SECURITY.md (M0).
+cd837bb9fd631e20439a04eaa0c2f252f19ad92fdf5adf10229d0fbc2fab2d53  qtbase-everywhere-src-6.12.1.tar.xz
+f8c5b9c91eca0927198918c537d1b4d515f96dc9a3b178a88a1ff1d2f85c7877  qtshadertools-everywhere-src-6.12.1.tar.xz
+6a7157a9a0556a129ae6582c7fbe57a0d6c0b83083cfcbd38d5d4a93b30c46e1  qtsvg-everywhere-src-6.12.1.tar.xz
+20a40732228cf0734c5b2335d4a816c1cab97dcdcc6d13073c0b1065e1c6c608  qtimageformats-everywhere-src-6.12.1.tar.xz
+91853e52d7ba958bfd85ea46b5efcf4a3b28b02e7bcd0e7c97a7b797ed6d1ecc  qtdeclarative-everywhere-src-6.12.1.tar.xz

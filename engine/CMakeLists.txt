@@ -11,6 +11,8 @@ add_library(ytm_engine STATIC
         Private/Core/RateLimiter.cpp
         Private/Core/Settings.cpp
         Private/Core/SchemaValidator.cpp
+        Private/Core/Json.cpp
+        Private/Core/ProcessHardening.cpp
 )
 
 find_package(nlohmann_json CONFIG REQUIRED)

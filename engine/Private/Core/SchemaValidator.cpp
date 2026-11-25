@@ -36,8 +36,14 @@ Result<void> SchemaValidator::Validate(const nlohmann::json& Document) const {
     valijson::Validator Validator;
     valijson::ValidationResults Results;
     const valijson::adapters::NlohmannJsonAdapter Adapter(Document);
-    if (Validator.validate(Pimpl->Schema, Adapter, &Results)) {
-        return {};
+    try {
+        if (Validator.validate(Pimpl->Schema, Adapter, &Results)) {
+            return {};
+        }
+    } catch (const std::exception& Exception) {
+        // valijson can throw mid-validation (e.g. std::regex complexity errors on `pattern`).
+        // Keep it inside this boundary: an unvalidatable document is a rejected document.
+        return MakeError(ErrorCode::SchemaViolation, std::format("validation aborted: {}", Exception.what()));
     }
 
     std::string Message;

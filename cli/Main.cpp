@@ -3,6 +3,7 @@
 
 #include "engine/Public/Core/LogCategories.h"
 #include "engine/Public/Core/Paths.h"
+#include "engine/Public/Core/ProcessHardening.h"
 #include "engine/Public/Core/Version.h"
 
 using namespace unsignedhx;
@@ -16,6 +17,7 @@ using namespace unsignedhx;
  * @see docs/TESTING.md
  */
 int main(int ArgCount, char** Args) {
+    HardenProcess();
     const std::string_view Command = ArgCount > 1 ? std::string_view(Args[1]) : std::string_view("help");
 
     if (Command == "version") {

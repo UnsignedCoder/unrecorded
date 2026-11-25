@@ -155,8 +155,10 @@ namespace unsignedhx {
          * @param Level Severity level of the message.
          * @param Message The actual content to be logged.
          * @note Does NOT re-check Category.ShouldLog — the YTM_LOG macro already did.
+         * @note noexcept and fail-closed: an internal failure drops the message rather than
+         *       terminating the process (logging is called from worker threads everywhere).
          */
-        void Log(const LogCategory& Category, LogLevel Level, std::string_view Message);
+        void Log(const LogCategory& Category, LogLevel Level, std::string_view Message) noexcept;
 
         /** @brief Flushes the file stream. Called automatically for Error and above. */
         void Flush();
@@ -174,7 +176,22 @@ namespace unsignedhx {
          */
         static std::string Redact(std::string_view Text);
 
+        /**
+         * @brief Everything done to a message before it's written: cap at MaxMessageBytes,
+         *        Redact(), then escape control characters (CR/LF become \r \n, other C0
+         *        controls and DEL become \xNN) so logged data can't forge log lines or drive
+         *        the console with ANSI sequences.
+         * @note Linear time in the message length; safe on multi-megabyte inputs.
+         */
+        static std::string Sanitise(std::string_view Message);
+
+        /** Longest message body written; longer messages are truncated with a marker. */
+        static constexpr std::size_t MaxMessageBytes = 16 * 1024;
+
     private:
+        /** The throwing part of Log(), wrapped by its fail-closed try/catch. */
+        void WriteLine(const LogCategory& Category, LogLevel Level, std::string_view Message);
+
         friend struct LogCategory;
 
         Logger() = default;

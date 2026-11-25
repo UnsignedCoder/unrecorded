@@ -27,7 +27,20 @@ foreach ($dir in @("$vsCMake\CMake\bin", "$vsCMake\Ninja", "$clion\cmake\win\x64
 # vcvars points VCPKG_ROOT at Visual Studio's bundled vcpkg. Override it with our pinned,
 # audited clone (docs/DEPENDENCIES.md). YTM_VCPKG_ROOT can relocate it.
 $pinnedVcpkg = if ($env:YTM_VCPKG_ROOT) { $env:YTM_VCPKG_ROOT } else { 'C:\dev\vcpkg' }
-if (Test-Path "$pinnedVcpkg\vcpkg.exe") { $env:VCPKG_ROOT = $pinnedVcpkg }
+if (Test-Path "$pinnedVcpkg\vcpkg.exe") {
+    $env:VCPKG_ROOT = $pinnedVcpkg
+    # The clone must sit at the audited commit (vcpkg.json builtin-baseline); a moved
+    # checkout would silently change which port versions and scripts get used.
+    $manifest = Get-Content (Join-Path (Split-Path $PSScriptRoot -Parent) 'vcpkg.json') -Raw | ConvertFrom-Json
+    $head = (git -C $pinnedVcpkg rev-parse HEAD 2>$null)
+    if ($head -ne $manifest.'builtin-baseline') {
+        Write-Warning "vcpkg at $pinnedVcpkg is on $head, expected the audited baseline $($manifest.'builtin-baseline'). Run: git -C $pinnedVcpkg checkout $($manifest.'builtin-baseline')"
+    }
+    $sig = Get-AuthenticodeSignature "$pinnedVcpkg\vcpkg.exe"
+    if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') {
+        Write-Warning "vcpkg.exe signature is not a valid Microsoft signature ($($sig.Status)). Do not build until resolved."
+    }
+}
 else { Write-Warning "Pinned vcpkg not found at $pinnedVcpkg. See docs/BUILD.md" }
 
 if (-not $env:QT_ROOT -and (Test-Path 'C:\dev\Qt\6.12.1\msvc2022_64')) { $env:QT_ROOT = 'C:\dev\Qt\6.12.1\msvc2022_64' }

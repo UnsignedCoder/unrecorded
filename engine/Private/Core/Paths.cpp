@@ -51,6 +51,20 @@ namespace {
 
 Result<void> Paths::Initialise() {
     if (const std::filesystem::path Override = ReadEnvPath(L"YTM_DESKTOP_HOME"); !Override.empty()) {
+        // The override decides where settings, logs and (later) credentials live, so it must
+        // be a local absolute path. A UNC path (\\server\share, \\?\UNC\...) would send them
+        // off the machine and leak the user's NTLM hash on connect (M0 security pass).
+        const std::wstring Raw = Override.wstring();
+        const bool bUnc = Raw.starts_with(L"\\\\") || Raw.starts_with(L"//");
+        if (bUnc || !Override.is_absolute() || !Override.has_root_name()) {
+            return MakeError(ErrorCode::InvalidArgument, "YTM_DESKTOP_HOME must be a local absolute path like C:\\dir (UNC/network/relative paths are rejected)");
+        }
+#ifdef _WIN32
+        const std::wstring Root = Override.root_name().wstring() + L"\\";
+        if (GetDriveTypeW(Root.c_str()) == DRIVE_REMOTE) {
+            return MakeError(ErrorCode::InvalidArgument, "YTM_DESKTOP_HOME points at a network drive; use a local disk");
+        }
+#endif
         DataDir = Override / "roaming";
         LocalDir = Override / "local";
     } else {

@@ -10,6 +10,7 @@ add_executable(ytm_engine_tests
         engine/Core/SettingsTests.cpp
         engine/Core/PathsTests.cpp
         engine/Core/SchemaValidatorTests.cpp
+        engine/Core/JsonTests.cpp
 )
 target_link_libraries(ytm_engine_tests PRIVATE ytm_engine GTest::gtest GTest::gtest_main)
 target_compile_definitions(ytm_engine_tests PRIVATE YTM_TEST_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")

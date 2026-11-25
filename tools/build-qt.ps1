@@ -26,11 +26,20 @@ $buildRoot  = Join-Path $Root "qt-build\$Version-dr"
 $prefix     = Join-Path $Root "Qt\$Version\msvc2022_64"
 New-Item -ItemType Directory -Force $srcRoot, $buildRoot, $prefix | Out-Null
 
+# Hashes pinned in the repo (tools/qt-<version>.sha256). The server's .sha256 must agree
+# with them, so a compromised server or mirror can't swap in different sources unnoticed.
+$pinFile = Join-Path $PSScriptRoot "qt-$Version.sha256"
+if (-not (Test-Path $pinFile)) { throw "No pinned hashes at $pinFile. Record and review them before building a new Qt version." }
+$pinned = @{}
+Get-Content $pinFile | Where-Object { $_ -match '^([0-9a-f]{64})\s+(\S+)$' } | ForEach-Object { $pinned[$matches[2]] = $matches[1] }
+
 function Get-VerifiedSource([string]$Module) {
     $file    = "$Module-everywhere-src-$Version.tar.xz"
     $archive = Join-Path $srcRoot $file
-    $expected = ((Invoke-WebRequest "$baseUrl/$file.sha256" -UseBasicParsing).Content | Out-String).Trim().Split(' ')[0].ToLower()
-    if ($expected -notmatch '^[0-9a-f]{64}$') { throw "Bad checksum file for $file" }
+    $expected = $pinned[$file]
+    if (-not $expected) { throw "No pinned SHA-256 for $file in $pinFile" }
+    $served = ((Invoke-WebRequest "$baseUrl/$file.sha256" -UseBasicParsing).Content | Out-String).Trim().Split(' ')[0].ToLower()
+    if ($served -ne $expected) { throw "Server checksum for $file ($served) differs from the pinned value ($expected). Aborting." }
 
     if (-not (Test-Path $archive) -or (Get-FileHash $archive -Algorithm SHA256).Hash.ToLower() -ne $expected) {
         Write-Host "Downloading $file"
@@ -66,8 +75,12 @@ foreach ($module in $Modules) {
         if ($LASTEXITCODE) { throw "$module configure failed" }
         cmake --build . --parallel
         if ($LASTEXITCODE) { throw "$module build failed" }
-        # Multi-config build (debug-and-release): install both configurations.
-        foreach ($config in 'Debug', 'Release') {
+        # Multi-config build: install every configuration it actually has. With -force-debug-info
+        # Qt's pair is Debug + RelWithDebInfo, not Release, so read the names from the cache.
+        $configLine = Select-String -Path (Join-Path $build 'CMakeCache.txt') -Pattern '^CMAKE_CONFIGURATION_TYPES:\w+=(.+)$' | Select-Object -First 1
+        $configs = if ($configLine) { $configLine.Matches[0].Groups[1].Value -split ';' } else { @('Debug', 'RelWithDebInfo') }
+        Write-Host "Installing configurations: $($configs -join ', ')"
+        foreach ($config in $configs) {
             cmake --install . --config $config
             if ($LASTEXITCODE) { throw "$module install ($config) failed" }
         }

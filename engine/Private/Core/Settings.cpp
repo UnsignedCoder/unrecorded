@@ -2,6 +2,7 @@
 
 #include <fstream>
 
+#include "engine/Public/Core/Json.h"
 #include "engine/Public/Core/LogCategories.h"
 
 namespace unsignedhx {
@@ -17,15 +18,25 @@ Result<void> Settings::Load(const std::filesystem::path& InFilePath) {
         return {};
     }
 
-    std::ifstream File(FilePath, std::ios::binary);
-    if (!File) {
-        return MakeError(ErrorCode::IoError, "Settings: cannot open " + FilePath.string());
+    // Settings are small; anything past 4 MB is not a settings file we wrote.
+    constexpr std::uintmax_t MaxSettingsBytes = 4ull * 1024 * 1024;
+    const std::uintmax_t FileSize = std::filesystem::file_size(FilePath, Ec);
+    std::string Text;
+    if (!Ec && FileSize <= MaxSettingsBytes) {
+        std::ifstream File(FilePath, std::ios::binary);
+        if (!File) {
+            return MakeError(ErrorCode::IoError, "Settings: cannot open " + FilePath.string());
+        }
+        Text.resize(static_cast<std::size_t>(FileSize));
+        File.read(Text.data(), static_cast<std::streamsize>(Text.size()));
     }
 
-    // Parse without exceptions; a corrupt file is quarantined rather than fatal.
-    nlohmann::json Parsed = nlohmann::json::parse(File, nullptr, false);
-    File.close();
-    if (Parsed.is_discarded() || !Parsed.is_object()) {
+    // Size/depth-limited, exception-free parse (see Json.h); a corrupt or hostile file is
+    // quarantined rather than fatal.
+    Result<nlohmann::json> Parsed = (Ec || FileSize > MaxSettingsBytes)
+        ? Result<nlohmann::json>(MakeError(ErrorCode::InvalidArgument, "settings file too large"))
+        : ParseJson(Text, JsonLimits{.MaxDepth = 64, .MaxBytes = MaxSettingsBytes});
+    if (!Parsed || !Parsed->is_object()) {
         std::filesystem::path Quarantine = FilePath;
         Quarantine += ".corrupt";
         std::filesystem::rename(FilePath, Quarantine, Ec);
@@ -34,7 +45,7 @@ Result<void> Settings::Load(const std::filesystem::path& InFilePath) {
         return {};
     }
 
-    Document = std::move(Parsed);
+    Document = std::move(*Parsed);
     Migrate();
     return {};
 }
