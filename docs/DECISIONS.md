@@ -43,5 +43,17 @@
 - QtNetwork is never used for untrusted traffic; the engine's curl client is.
 **Consequences:** Phase 3's JsRuntime becomes an IPC helper process (`ytm-jsbox.exe`) instead of in-process. Full details are in `docs/DEPENDENCIES.md`.
 
+### ADR-0011: SQLite for listening history, plaintext at rest (2026-11-26)
+**Context:** listening history needs indexed time-range queries, durability through crashes, and migrations. The MCP plan audit (M7, M9) required explicit build hardening and an at-rest decision.
+**Decision:** a pinned SQLite amalgamation (SHA3-verified) with hardened compile flags (`DQS=0`, no load_extension, `TRUSTED_SCHEMA=0`, …) and `DBCONFIG_DEFENSIVE`. One writer thread, WAL. **Plaintext at rest** under the user-profile ACL, the same posture as browser history. Excluded from diagnostic bundles and dumps. BitLocker guidance. SQLCipher reconsidered on user demand.
+**Consequences:** fast local stats. A same-user attacker can read history, which is documented in SECURITY.md.
+
+### ADR-0012: Own MCP / JSON-RPC implementation, no sampling or elicitation (2026-11-26)
+**Decision:** implement MCP ourselves (small surface, auditable, reuses `ParseJson` + valijson, fuzzed, golden conformance transcripts) instead of a third-party SDK. Pin one spec revision. Do not declare sampling, elicitation or roots: sampling amplifies prompt injection, and consent must only ever happen in our own UI.
+
+### ADR-0013: MCP transport is a named pipe + stdio shim, no TCP (2026-11-26)
+**Decision:** no localhost HTTP listener, which avoids DNS-rebinding and browser-CSRF classes. The pipe is created with `FIRST_PIPE_INSTANCE`, an owner-only DACL and `PIPE_REJECT_REMOTE_CLIENTS`; squatting raises an alert. The shim verifies the server process and signer. Clients are paired per client and revocable; identity comes from the verified parent process, not the self-reported `clientInfo`.
+**Consequences:** works with every stdio MCP client. Same-user malware remains out of scope to fully prevent (documented).
+
 ### ADR-0009: Dependency security gate and milestone security pass (2026-11-25)
 **Decision:** every dependency is CVE-checked and provenance-verified before install (we write our own when in doubt), and every milestone gets a security review plus research into real-world exploits of comparable software. See `docs/DEPENDENCIES.md` and `docs/SECURITY.md`.

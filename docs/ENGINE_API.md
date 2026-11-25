@@ -73,7 +73,12 @@ Fill in signatures as they're frozen.
 |---|---|---|
 | `PlaybackStateChanged` | state, position | player state machine transitions |
 | `library-updated` | | LibraryCacheManager swaps in a new library |
-| | | |
+| `PlaybackInstanceStarted` | instance_id, canonical_video_id, source_context, media_ms | A new play instance begins (each replay or repeat-one gets a new id). **Required before the 6.1 freeze** (AI_AND_MCP §5) |
+| `PlaybackInstanceProgress` | instance_id, rendered_media_ms_delta | Media time actually rendered to the device (crossfade overlap counted per track; ±2% rate = media time) |
+| `PlaybackInstancePaused` / `Resumed` | instance_id, reason (user, device_lost, suspend) | Counting stops or resumes |
+| `PlaybackInstanceSeeked` | instance_id, from_ms, to_ms, by_user | Jam hard seeks have by_user = false |
+| `PlaybackInstanceEnded` | instance_id, reason (completed, skipped, replaced, stopped, error) | The instance closes |
+| `QueueChanged` | revision, change summary | Every queue mutation. `revision` backs AI optimistic concurrency |
 
 ## Tasks (from the plan)
 

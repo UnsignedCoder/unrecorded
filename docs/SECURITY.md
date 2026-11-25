@@ -17,6 +17,9 @@
    - Cookie and token theft by infostealers (where our credentials live and how they're protected)
    - WebSocket/REST servers (The Jam: auth bypass, DoS, injection, room enumeration)
    - YouTube downloader/client tooling incidents (malicious forks and packages, poisoned dependencies)
+   - LLM tool/prompt injection and MCP server attacks (confused deputy, exfiltration through tool arguments, consent fatigue)
+   - Named-pipe squatting and impersonation; local IPC client spoofing
+   - Streaming/SSE parser bugs; API-key leakage through redirects, logs or crash dumps
 3. **Fix or mitigate** every finding before merging, and record it below.
 
 ## Threat model (living)

@@ -7,7 +7,8 @@
 | Phase | Status | Branch |
 |---|---|---|
 | P0 Foundation & recon | **Done (M0, 2026-11-26)**: core, build, tests, docs, recon, Hello-Qt (Debug + Release, self-contained), M0 security pass | merged to `main` |
-| P1–P12 | Not started | |
+| P1 Auth + InnerTube | **In progress**: HttpClient, SAPISIDHASH, cookie jar, DPAPI store done | `phase/01-auth-innertube` |
+| P2–P13 | Not started | |
 
 ```mermaid
 flowchart LR
@@ -154,7 +155,7 @@ ytm-desktop/
   - [x] 0.5.8 `SchemaValidator` (valijson, doc Â§4.8).
 - [ ] 0.6 **Tests/CI:**
   - [x] 0.6.1 GoogleTest target and a `ctest` preset.
-  - [ ] 0.6.2 GitHub Actions `windows-latest` workflow: vcpkg binary cache, aqtinstall Qt, build and test. **(workflow written; not yet run: needs a push to GitHub, which is the user's decision)**
+  - [ ] 0.6.2 GitHub Actions `windows-latest` workflow: vcpkg binary cache, build and test (the app target is skipped in CI because Qt is source-built locally). **The workflow is written but hasn't run, because nothing has been pushed. Pushing to GitHub is the user's decision.** **(workflow written; not yet run: needs a push to GitHub, which is the user's decision)**
   - [x] 0.6.3 Live tests (anything needing the account) marked `LIVE_` and skipped in CI.
 - [x] 0.7 **Hello Qt:** an `app` window with a QML label showing the engine version through `EngineBridge`. This proves the CMake + Qt + engine linkage.
 - [x] 0.8 **Docs system:** create `CLAUDE.md` and every doc file below as skeletons (`ROADMAP.md` is this plan as checkboxes, `DECISIONS.md` is the ADR log seeded with the table above).
@@ -349,6 +350,14 @@ ytm-desktop/
   - [ ] 5.7.3 Uncached tracks greyed out.
 - [ ] 5.8 **ThumbnailCache:** disk + memory LRU, size variants through URL params (`=w544-h544`).
 
+- [ ] 5.9 **HistoryRecorder + listening.db** (see `docs/ai/AI_AND_MCP.md` §1; moved here from Phase 13 so history builds up early)
+  - [ ] 5.9.1 SQLite through the dependency gate (pinned amalgamation, SHA3, hardened flags, ADR-0011)
+  - [ ] 5.9.2 Schema + single writer thread + WAL + migrations with backup + quick_check/quarantine
+  - [ ] 5.9.3 Play-instance recorder on rendered media time (crossfade, rate, Jam, fallback, suspend, DST, 15s checkpoints)
+  - [ ] 5.9.4 ATV/OMV canonicalisation, multi-artist credit
+  - [ ] 5.9.5 Privacy: incognito, pause recording, delete range/all (rollups, audit, backups, VACUUM), export JSON/CSV, retention + monthly coarsening, first-run notice
+  - [ ] 5.9.6 One-time `FEmusic_history` backfill into `imported_history` (excluded from stats)
+  - [ ] 5.9.7 Simulated-clock recorder tests + 100k-play perf budget
 **Exit M5:**
 - With the network disconnected, the app browses the library and plays cached and pinned tracks.
 - The search benchmark passes.
@@ -600,6 +609,27 @@ For each page, first check the matching YTM page in the browser for **informatio
   - [ ] 12.2.5 `docs/ui/WEB_UI_BRANCH.md`.
 - [ ] 12.3 **What the collaborator owns:** all UI pages and CSS theming (`.ytmtheme` CSS variables with an allowlist, per doc Â§5.3). The Qt pages serve as the parity checklist.
 - [ ] 12.4 **Sync policy:** merge `main` into `ui/web` after every engine-API change. API changes are versioned, with a changelog in `ENGINE_API.md`.
+
+---
+
+---
+
+## Phase 13: AI & MCP listening intelligence → M13 "Your music, your AI"
+
+Plan v2 (audited): `docs/ai/AI_AND_MCP.md`. Depends on P5 (recorder, queue), P2 (InnerTube search/related), P6 (API events), P8 (card renderer), P9 (signing), P10 (Jam rules).
+
+- [ ] 13.1 StatsService (rollup-based stats, discovery rate, streaks, personality) + perf budget
+- [ ] 13.2 MCP core: own JSON-RPC 2.0, pinned spec revision, negotiation, ping, cancel, progress, pagination, structuredContent/outputSchema, limits, no sampling/elicitation/roots (ADR-0012), fuzzed + golden transcripts
+- [ ] 13.3 Transport: named pipe (FIRST_PIPE_INSTANCE, DACL, reject remote, squat alert) + `unrecorded-mcp.exe` shim (server PID/image/signer verification, hardened, static CRT) + per-client pairing UI (ADR-0013)
+- [ ] 13.4 Tools (MVP read + queue writes), valijson input schemas, id resolution, output sanitisation, AI-specific InnerTube buckets, `exclude_known`
+- [ ] 13.5 ConsentGate: app-computed diff, Deny default, 700ms lock, timeouts, budgets, no `queue_replace` grants, prompt-spam lockout, queue revisions, undo snapshots, Jam rules, tray toasts
+- [ ] 13.6 AI activity panel + "Disconnect all AI" + per-client switches + "AI doesn't train my recommendations"
+- [ ] 13.7 Built-in assistant: Anthropic + OpenAI-compatible adapters, per-provider data consent, local-only mode, DPAPI keys + redaction, HTTPS/loopback only + no redirects, own fuzzed SSE parser, tool/token/spend caps, safe Markdown (no remote images)
+- [ ] 13.8 Liner Notes: local stats + optional AI narrative + animated QML story cards + share images (name cleared with 9.11.1)
+- [ ] 13.9 Client setup UI (config snippets for Claude Desktop / Claude Code / generic MCP clients, absolute shim path)
+- [ ] 13.10 M13 security pass incl. prompt-injection fixture catalogue, pipe-squatting/wrong-signer tests, optional LIVE red-team scoring
+
+**Exit M13:** an external client (e.g. Claude Desktop) pairs, reads stats, discovers artists, and adds to the queue through consent with undo. The built-in assistant does the same with a local model. Liner Notes render and share. Every invariant test passes.
 
 ---
 
