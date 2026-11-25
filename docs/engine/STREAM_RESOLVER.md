@@ -1,0 +1,87 @@
+# Stream resolver
+
+> **When to read this:** touching `/player`, the cipher or n-param transform, PoToken, format selection, URL expiry, or when playback breaks after a YouTube change (start in `TROUBLESHOOTING.md`).
+
+**Status:** Planned (Phase 3). Highest-risk phase, so it opens with a time-boxed spike.
+
+## Resolve flow
+
+```mermaid
+flowchart TD
+    A["Resolve videoId"] --> P["POST /player<br/>signatureTimestamp, client strategy chain"]
+    P --> PS{"playabilityStatus"}
+    PS -- "UNPLAYABLE / LOGIN_REQUIRED / AGE_CHECK" --> ERR["typed error<br/>UI shows reason"]
+    PS -- OK --> SD{"adaptiveFormats<br/>offered?"}
+    SD -- "SABR only" --> NF["NeedsFallback"]
+    SD -- yes --> JS["PlayerJsCache<br/>base.js per player id"]
+    JS --> QJ["JsRuntime QuickJS<br/>memory + time limits"]
+    QJ --> SIG["decipher signature"]
+    QJ --> N["transform n-param"]
+    PT["PoToken<br/>feature-flagged"] -.-> URL
+    SIG --> URL["playable URL"]
+    N --> URL
+    URL --> FS["FormatSelector<br/>quality + codec"]
+    FS --> OUT["URL + expire + loudnessDb<br/>+ playbackTracking"]
+```
+
+## URL lifecycle
+
+```mermaid
+stateDiagram-v2
+    [*] --> Resolved
+    Resolved --> Fetching: ranged GET, max 10MB per range
+    Fetching --> Fetching: next range
+    Fetching --> ReResolving: HTTP 403
+    Resolved --> ReResolving: expire approaching
+    ReResolving --> Fetching: resume at byte offset
+    ReResolving --> Fallback: resolve fails or SABR only
+    Fetching --> [*]: track complete
+```
+
+## Design decisions
+
+- **Client strategy chain:** `WEB_REMIX` with cookies first, then ordered alternates. The spike (3.0) decides the order.
+- **QuickJS-ng runs only YouTube's snippets** (signature decipher, n-param, BotGuard). It has memory and time limits. Function sources are extracted with a multi-pattern regex list (yt-dlp style) and cached per player version.
+- **PoToken:** BotGuard challenge run in QuickJS with a minimal DOM shim (bgutils approach). GVS PoToken bound to `visitorData`/`dataSyncId`, cached with a TTL. Behind a feature flag, on only if the spike shows it's needed.
+- **Formats:** Auto (Premium 256k), High, Normal, Low, plus a codec preference (Opus or AAC). Audio-only formats preferred. Premium itags: **774** (Opus ~256k) and **141** (AAC 256k).
+- **Ranged chunks ≤10MB** (`&range=`) to avoid throttling. On 403, re-resolve and resume from the byte offset. Re-resolve proactively before `expire`.
+- **SABR-only** responses return `NeedsFallback` and the `FallbackBackend` takes over.
+- **Health canary:** startup self-test on a known track plus `ytm-cli resolve <id>`. On failure: switch to fallback, show a non-blocking banner, log under `LogStream`.
+
+## Tasks (from the plan)
+
+- [ ] 3.0 Spike: which client contexts return `adaptiveFormats`, is PoToken required, is SABR enforced, are itags 774/141 reachable. Record results here and in `DECISIONS.md`.
+- [ ] 3.1 `/player` request, `playabilityStatus`, `adaptiveFormats`, `audioConfig.loudnessDb`, `playbackTracking`
+- [ ] 3.2 base.js cache, QuickJS runtime, cipher + n-param extraction, tests on stored base.js fixtures
+- [ ] 3.3 PoToken (flagged)
+- [ ] 3.4 FormatSelector
+- [ ] 3.5 URL lifecycle: `expire`, proactive re-resolve, ≤10MB ranges, 403 resume
+- [ ] 3.6 SABR detection → `NeedsFallback`
+- [ ] 3.7 Health canary and banner
+
+**Exit M3:** 50 varied tracks resolve (Premium quality where available), region-locked tracks report UNPLAYABLE cleanly, the fallback plays a track.
+
+## Spike results
+
+| Question | Answer | Date |
+|---|---|---|
+| Client contexts returning `adaptiveFormats` | | |
+| PoToken required? | | |
+| SABR enforced? | | |
+| itag 774 / 141 reachable? | | |
+
+## Breakage playbook
+
+1. Run `ytm-cli resolve <known id>` and read `LogStream` at Debug.
+2. Decide which stage failed: `/player` status, base.js regex match, QuickJS execution, PoToken, or 403 on fetch.
+3. Regex miss: grab the new base.js into `local/`, add a pattern to the list, add a fixture with a known input/output pair.
+4. Confirm the fallback kicked in for users meanwhile.
+5. Log the incident in `TROUBLESHOOTING.md` with the fix commit.
+
+## Open questions / to fill in during implementation
+
+- Order of the client strategy chain after the spike.
+- QuickJS memory and time limits that are safe but sufficient.
+- PoToken TTL and what invalidates it.
+- How far ahead of `expire` to re-resolve.
+- Canary track id (stable, globally available).

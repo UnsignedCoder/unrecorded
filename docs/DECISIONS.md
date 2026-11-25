@@ -1,0 +1,47 @@
+# Architecture Decision Records
+
+> **When to read this:** before reversing or working around a design choice. Each ADR has the context, the decision and its consequences. Append new ADRs; never rewrite old ones (supersede them instead).
+
+### ADR-0001: Replace Electron with a purpose-built YouTube Music engine (2026-11-25)
+**Context:** the original design embedded a hidden Chromium (Electron BrowserView) running music.youtube.com, plus a second Chromium for the UI. That's heavy (two Chromium instances, 200MB+) and built from general-purpose browser tooling.
+**Decision:** a native C++23 engine that speaks only YouTube Music. InnerTube API with the user's Premium cookies, own stream resolution (QuickJS limited to YouTube's cipher/n-param/PoToken snippets), FFmpeg decode and miniaudio/WASAPI output.
+**Consequences:** far lower RAM/CPU and full control of buffering and playback rate (The Jam needs this). In exchange, stream resolution can break when YouTube changes anti-bot measures. That risk is isolated in `engine/*/Stream` and covered by ADR-0002.
+
+### ADR-0002: Emergency WebView2 fallback player (2026-11-25)
+**Decision:** a minimal hidden WebView2 locked to music.youtube.com (strict navigation and request allowlist) behind `IPlaybackBackend`. Used only when native resolution fails (SABR-only, canary failure) or for non-Premium accounts (so ads still play, see ADR-0008). The same component hosts the one-time Google login window.
+**Consequences:** the app keeps working through YouTube changes. In fallback mode The Jam can only hard-seek (no rate control).
+
+### ADR-0003: Drop the Python/ytmusicapi layer (2026-11-25)
+**Decision:** metadata comes from the engine's own InnerTube client, normalised to the original `metadata.json` schema.
+**Consequences:** no Python runtime to ship, one login instead of separate OAuth, and parsers we own (with fixture tests and `LogParserDrift`).
+
+### ADR-0004: Qt 6 Quick/QML for the main UI (2026-11-25)
+**Decision:** Qt Quick, with user customisation in two tiers: `theme.json` tokens (allowlisted) and full QML skin folders (hot reload, network blocked).
+**Consequences:** one native process, GPU rendering, and deeper customisation than CSS. Qt is LGPL, so it must be linked dynamically.
+
+### ADR-0005: TypeScript/CSS web UI on branch `ui/web` (2026-11-25)
+**Decision:** a separate long-lived branch where the collaborator builds a TS/CSS UI in a WebView2 shell against the same `EngineApi`. Only the shell and bridge are scaffolded for them.
+**Consequences:** `engine/` must stay Qt-free, and the engine API is versioned.
+
+### ADR-0006: Windows first (2026-11-25)
+**Decision:** ship on Windows. Platform-specific code goes behind interfaces so macOS/Linux ports are possible later (Qt, FFmpeg, miniaudio, curl and QuickJS are all portable).
+
+### ADR-0007: PascalCase members instead of `m_` (2026-11-25)
+**Context:** the original Logger used `m_logFile`. The author's broader C++ style (used across their game projects) is PascalCase members with `b`-prefixed bools and no `m_`.
+**Decision:** follow the broader style everywhere. The Logger was migrated in its upgrade.
+
+### ADR-0008: Native engine only for Premium accounts (2026-11-25)
+**Context:** the native engine never plays ads. The original design promised the app "does not strip advertisements".
+**Decision:** non-Premium accounts use the fallback backend, which runs YouTube's own ad-supported playback.
+
+### ADR-0010: Dependency pins from the 2026-11-25 audit (2026-11-25)
+**Decision:**
+- Qt **6.12.1** LTS (6.8 open-source LTS has ended).
+- vcpkg pinned to a reviewed `master` commit (the 2026.10.16 baseline ships zlib 1.3.2 with CVE-2026-85091). Target versions: zlib 1.4, brotli 1.2.1, nghttp2 1.71.0, curl 8.23.0, FFmpeg ≥ 9.0.
+- **quickjs-ng v0.18.0 vendored at an exact commit and run out of process** (sandboxed low-integrity/AppContainer helper with job-object memory/CPU limits; no bytecode loading, no std/os modules), because upstream no longer issues CVEs.
+- Minimal hardened builds: curl HTTP-only with no NTLM/Negotiate/Digest/proxy auth; FFmpeg `--disable-everything` plus only the matroska/mov demuxers and opus/aac decoders; miniaudio with `MA_NO_DECODING`/`MA_NO_ENCODING`, WASAPI only.
+- QtNetwork is never used for untrusted traffic; the engine's curl client is.
+**Consequences:** Phase 3's JsRuntime becomes an IPC helper process (`ytm-jsbox.exe`) instead of in-process. Full details are in `docs/DEPENDENCIES.md`.
+
+### ADR-0009: Dependency security gate and milestone security pass (2026-11-25)
+**Decision:** every dependency is CVE-checked and provenance-verified before install (we write our own when in doubt), and every milestone gets a security review plus research into real-world exploits of comparable software. See `docs/DEPENDENCIES.md` and `docs/SECURITY.md`.

@@ -1,0 +1,81 @@
+﻿# Dependencies
+
+> **When to read this:** before adding, upgrading or installing ANY dependency or tool, and at every milestone security pass (re-check every row).
+
+**Rule (CLAUDE.md #2):** pin an exact version, check for CVEs (NVD, GHSA, OSV.dev, vendor), verify provenance, and write our own implementation if anything is suspicious or unverifiable. Update the tables below with the date and the result.
+
+```mermaid
+flowchart LR
+    A[Need a dependency] --> B[Pin exact version]
+    B --> C{CVEs in NVD / GHSA /<br/>OSV / vendor?}
+    C -- "unpatched, affects us" --> D[Pick patched version<br/>or disable component]
+    D --> C
+    C -- clean --> E{Provenance OK?<br/>official source, checksums,<br/>maintainers, install scripts}
+    E -- no / unsure --> F[Write our own implementation]
+    E -- yes --> G[Record here + install]
+    G --> H[Re-check every milestone]
+```
+
+## Ongoing watch items
+- **quickjs-ng** has no CVE feed: check upstream commits monthly and re-vendor.
+- **libcurl**: track the next release (early December 2026).
+- Re-run the audit before every release and at every milestone.
+
+---
+
+## Audit 2026-11-25 (pre-Phase 0 install)
+# Dependency security audit: ytm-desktop (2026-11-25)
+
+Research only; nothing installed. Sources: vendor security pages, GitHub releases/advisories, OSV API (queried directly), NVD API (partially; rate-limited), PyPI/NuGet JSON. **Caveat:** OSV's GIT-ecosystem matching for very new tags often returns empty because they aren't indexed yet, so "no OSV hits" â‰  "clean". CVE IDs below are as published by the vendors/trackers; I did not independently confirm every NVD record.
+
+## Key findings (read first)
+
+1. **vcpkg's latest release baseline (2026.10.16) ships stale, vulnerable ports:** zlib 1.3.2 (CVE-2026-85091), brotli 1.2.0, nghttp2 1.70.0, and quickjs-ng 0.16.2, which is missing the 0.17/0.18 memory-safety fixes. vcpkg `master` already has zlib 1.4, brotli 1.2.1, nghttp2 1.71.0 and FFmpeg 9.1. quickjs-ng is still 0.16.2 on master.
+2. **Qt 6.8 open-source LTS is over.** 6.8.9/6.8.10 are commercial-only, and download.qt.io no longer has a 6.8 directory. The current open-source LTS is **Qt 6.12** (released 2026-09-30, latest patch **6.12.1**).
+3. **aqtinstall 3.3.0 (the latest PyPI release, June 2025) probably can't install Qt 6.11+ on Windows x64.** That support ("Support Qt 6.11+ for Windows X64 (#1000)") is still listed under *Unreleased* in its changelog.
+4. **quickjs-ng no longer accepts private security reports and no longer issues CVEs** (per its SECURITY.md). CVE feeds won't warn us about it, so we have to watch its commits ourselves.
+5. **Toolchain:** Node v25 reached end of life on 2026-06-01. Git for Windows 2.53.0 has known NTLM-leak CVEs. Python 3.14.3 is 7 patch releases behind.
+
+## Dependency table
+
+| Dependency | Pin | Source | CVE status | Provenance notes | Verdict |
+|---|---|---|---|---|---|
+| **vcpkg** (registry) | Release tag `2026.10.16` = `9eec002df1cd109f8f104cd966a763daf9751489` **plus `overrides`** (or a vetted master commit, e.g. `2ab92b4e3e752f1f9d4bf4385f840c52d211e1ef` of 2026-11-25, after reviewing it) | github.com/microsoft/vcpkg | No advisories on these tags. GHSA-p322-v6vw-vrq9 (OpenSSL packaging on Windows, fixed 2026.03.18) doesn't apply to us because we use schannel; make sure no port pulls in openssl. | Microsoft-owned, signed commits. Ports run CMake/portfile scripts at install time; this is code execution from the registry. | **USE WITH CONDITIONS**: pin baseline and override the ports listed below |
+| **vcpkg-tool** | `2026-10-29` | github.com/microsoft/vcpkg-tool | None found | The release ships SHA-256 checksums and a GitHub release attestation. `scripts/vcpkg-tool-metadata.txt` pins SHA-512 hashes for the non-Windows binaries. **Unverified:** whether the Windows bootstrap checks a hash; check the Authenticode signature of `vcpkg.exe` by hand. | **USE** |
+| **Qt 6** (qtbase, qtdeclarative, qtshadertools, qtsvg, qtimageformats) | **6.12.1** LTS, msvc2022_64 | download.qt.io/official_releases/qt/6.12/6.12.1 | 6.12.1 fixes every 2025â€“2026 entry on the Qt CVE list. Relevant ones: QtSvg CVE-2026-8168 and CVE-2026-6210; VectorImage CVE-2026-105923 and CVE-2025-14576; Quick Context2D CVE-2026-79616; QtCore JSON/CBOR CVE-2026-101201 and CVE-2026-105924; QtNetwork HTTP/2 CVE-2026-95620 and CVE-2026-96432; QtNetwork HTTP CVE-2026-116337 (fixed only in 6.12.1 / 6.8.10). Fallback 6.11.3 is still exposed to CVE-2026-105924 and CVE-2026-116337. | Official binaries; download.qt.io publishes sha256 lists. Qt Commercial added CRA-compliance claims in 6.12. | **USE (pin 6.12.1)**. Don't use QtNetwork for untrusted traffic (curl is the HTTP stack). Don't feed QtSvg or image formats remote content you don't control without size limits. Leave out qtimageformats plugins we don't need (only ship the codecs used for album art). |
+| **aqtinstall** | 3.3.0 (PyPI) | pypi.org/project/aqtinstall â†’ github.com/miurahr/aqtinstall | No CVEs or OSV entries. No record of a malicious release found. | **Single maintainer** (miurahr). Uploads use Trusted Publishing with PyPI attestations. It verifies SHA-256 from download.qt.io; that hash comes from the same origin, so it protects against bad mirrors but not a compromise of download.qt.io. Has an `--UNSAFE-ignore-hash` flag; never use it. Pure Python wheel, no install scripts. **Qt 6.11+ Windows x64 support is unreleased.** | **USE WITH CONDITIONS**: first test whether 3.3.0 installs 6.12.1. If it can't, use the official `qt-online-installer` CLI (Qt account required) instead of installing aqtinstall from an unreleased git commit. Install in an isolated venv with `--require-hashes`. |
+| **libcurl** | **8.23.0** (2026-10-14) | curl.se / github.com/curl/curl | 8.23.0 fixes 21 CVEs, including **CVE-2026-92392 (HIGH, HTTP/2 upload UAF, affects 8.12.0â€“8.22.0)**. Earlier 2026 HTTP/2 UAFs: CVE-2026-18924 (server push) and CVE-2026-10536. Many 2026 CVEs involve Negotiate/NTLM/Digest auth, proxy and cookie connection reuse. None name schannel. | Tarballs GPG-signed by Daniel Stenberg. The next release is likely around early December 2026 (8-week cadence). | **USE WITH CONDITIONS**: build HTTP(S)-only (`HTTP_ONLY`); turn off NTLM, Negotiate/SSPI auth, Digest auth, proxy auth, cookie/HSTS file persistence, and WebSockets unless needed; disable HTTP/2 server push. |
+| **nghttp2** | **1.71.0** (2026-11-02) | github.com/nghttp2/nghttp2 | CVE-2026-27135 (assertion DoS; fixed well before 1.70). CVE-2026-58055 is in nghttpx, the proxy, not the library. | Library-only build (`ENABLE_LIB_ONLY`) | **USE (1.71.0 via override)** |
+| **brotli** | **1.2.1** (2026-10-21) | github.com/google/brotli | OSV links 1.2.0 to CVE-2026-115946 (a Perl binding that bundles brotli, fixed when the bundled copy went to 1.2.1). I couldn't verify the upstream bug details. | Google | **USE (1.2.1 via override)** |
+| **zlib** | **1.4** (2026-11-04) | zlib.net / github.com/madler/zlib | 1.3.2 and older: **CVE-2026-85091** (gzwrite heap overflow, CVSS 7.4), CVE-2026-4738, CVE-2026-22184 (untgz contrib). curl uses only inflate, so real exposure is low, but upgrade anyway. | Signed tarballs on zlib.net. 1.4 raises the minimum CMake to 3.15. | **USE (1.4 via override)** |
+| **nlohmann/json** | **3.12.0** (2025-04-11) | github.com/nlohmann/json | No CVEs or OSV entries for 3.11.3 or 3.12.0 | Release notes include SHA-256 for `json.hpp`. Single main maintainer, no change. | **USE**: upgrading from vendored 3.11.3 to 3.12.0 is optional, not security-driven. Verify `json.hpp` against the published hash. |
+| **valijson** | **1.1.4** (vcpkg master) | github.com/tristanpenman/valijson | None found | v1.1.5 came out 2026-11-23, two days ago; let it age. Small single-maintainer project. Regex-based `pattern` keywords can cause ReDoS with `std::regex`, so only use our own schemas. | **USE (1.1.4)** |
+| **quickjs-ng** | **v0.18.0** (2026-11-01), **vendored** (vcpkg has only 0.16.2) | github.com/quickjs-ng/quickjs | Fixed before 0.18.0: CVE-2026-0821, CVE-2026-1144, CVE-2026-1145, CVE-2026-37630, CVE-2026-3979, CVE-2026-120438/39/40; GHSA-m53g-qx47-3h38 (critical RCE, fixed in 0.15.0); 8 GHSAs from 2026-07-31 (fixed in 0.16.0). 0.17.0 fixed an OOB read in JS_NewTypedArray. 0.18.0 fixed UAFs on OOM and in WeakMap. CVE-2026-88378 (OOB write in `JS_ReadFunctionTag`) is in bytecode loading, which upstream treats as out of scope. The steady flow of memory-safety bugs means we should expect more. | **No CVEs or private reports any more**, so we have to track commits ourselves. | **USE WITH CONDITIONS**: run the engine in a separate low-privilege process (AppContainer / low integrity, job object with memory and CPU limits), not just in-process limits. Never call `JS_ReadObject` on untrusted bytecode. Disable SharedArrayBuffer/Atomics, `std`/`os` modules and workers. Re-vendor monthly. |
+| **FFmpeg** | **9.1** "Gauss" (2026-11-20); fallback **9.0.2** | ffmpeg.org (git tag `n9.1`) | Recent CVEs in components we use: **mov.c CVE-2026-40962** (CENC overflow, fixed 8.1) and **CVE-2026-96611** (HEIF ispe overflow, fixed 9.0). The other 2026 CVEs are in components we compile out: MagicYUV CVE-2026-8461, AV1, RASC, LCL, RSCC, TIFF, VobSub, MACE6, LCEVC (CVE-2026-125262, â‰¤9.0.2), libmodplug (CVE-2026-135706, fixed 9.1). I found **no 2025â€“2026 CVEs for matroskadec, aacdec, opusdec or swresample**, but my NVD keyword search was rate-limited, so I can't rule it out. **Minimum safe version: 9.0.** | Tarballs PGP-signed (`FCF986EA15E6E293A5644F10B4322F04D67658D8`); git tags EdDSA-signed | **USE WITH CONDITIONS**: `--disable-everything --enable-demuxer=matroska,mov --enable-decoder=opus,aac --enable-parser=opus,aac --enable-protocol=file` (or custom AVIO only), `--disable-network --disable-programs --disable-autodetect`; LGPL only; verify the signature. |
+| **libopus** | Not needed (FFmpeg has a native Opus decoder). If needed: **1.6.1** | gitlab.xiph.org/xiph/opus | None found | Xiph | **SKIP** (use 1.6.1 if it turns out to be needed) |
+| **miniaudio** | **0.11.25** (or 0.11.26, 2026-10-31) | github.com/mackron/miniaudio | CVE-2024-41147 (FLAC decoder OOB write, 0.11.21) | Single maintainer | **USE WITH CONDITIONS**: `MA_NO_DECODING`, `MA_NO_ENCODING`, `MA_NO_FLAC/MP3/WAV`, `MA_ENABLE_ONLY_SPECIFIC_BACKENDS` + `MA_ENABLE_WASAPI`. We only feed it PCM. |
+| **GoogleTest** | **1.18.0** | github.com/google/googletest | None | Test-only; never ships | **USE** |
+| **WebView2 SDK** | NuGet `Microsoft.Web.WebView2` **1.0.4370.26** | nuget.org (Microsoft-signed package) | No OSV/NuGet advisories. Security depends on the **Evergreen runtime**, which Microsoft updates. | Verify the NuGet author signature | **USE WITH CONDITIONS**: Evergreen runtime only (never Fixed Version). Restrict navigation to accounts.google.com / music.youtube.com. Disable host objects, DevTools and `AreDefaultScriptDialogsEnabled` in release builds. |
+| **WIL** | **v1.0.260126.7** | github.com/microsoft/wil / NuGet | None | Microsoft | **USE** |
+
+## Installed toolchain
+
+| Tool | Installed | Latest | Status |
+|---|---|---|---|
+| CMake | 4.3.1 | 4.5.1 (2026-11-19) | No CVEs found (not searched deeply). Upgrade optional. |
+| Ninja | 1.13.2 | 1.13.2 | Current. OK. |
+| Git for Windows | 2.53.0 | **2.56.1.windows.1** | **Vulnerable:** CVE-2025-66413 (NTLM hash leak on clone, fixed 2.53.0(2)), CVE-2026-32631 (symlink â†’ NTLM leak, fixed 2.53.0.windows.3), CVE-2026-62960 (bundle-URI SMB/NTLM leak; I couldn't confirm the fix version). **Upgrade.** |
+| Node.js | v25.9.0 | 24.22.3 LTS / 26.13.1 LTS | **v25 is an odd, non-LTS line, EOL since 2026-06-01.** It gets no security fixes, and the 2026 security releases list 25.x as affected. **Switch to Node 24 or 26 LTS.** |
+| Python | 3.14.3 | 3.14.10 | Behind on several 2026 tarfile/zipfile fixes: CVE-2026-11940 (HIGH), CVE-2026-7774, CVE-2026-114583, CVE-2026-115791. I didn't confirm exactly which patch release fixes each. **Upgrade** (it runs aqtinstall, which extracts archives). |
+
+## Action items
+
+1. **Upgrade the toolchain first:** Git for Windows â†’ 2.56.1, Node â†’ 24 or 26 LTS (uninstall 25), Python â†’ 3.14.10.
+2. **vcpkg:** pin `builtin-baseline` to `9eec002dâ€¦` (2026.10.16) and add `overrides` for zlib 1.4, brotli 1.2.1, nghttp2 1.71.0, FFmpeg 9.1 (or 9.0.2) and valijson 1.1.4. You can also move the baseline to a reviewed master commit that already has these. Commit `vcpkg-configuration.json`, and turn on binary caching with hashes.
+3. **Qt:** target **6.12.1 LTS**, not 6.8. Test whether aqtinstall 3.3.0 can install it. If not, use the official Qt online installer CLI. Check the sha256 against download.qt.io.
+4. **quickjs-ng:** vendor v0.18.0 at an exact commit, run it out-of-process in an AppContainer with job-object limits, and check upstream commits every month (there's no CVE feed).
+5. **curl:** add feature-minimizing CMake options (HTTP only, no NTLM/Negotiate/Digest/proxy auth, no cookie/HSTS files) and watch for the December 2026 curl release.
+6. **FFmpeg / miniaudio:** use the whitelist-only configure flags above. Add fuzzing (libFuzzer / OSS-Fuzz corpora) for our demux â†’ decode path.
+7. **Verify signatures** for FFmpeg (PGP), curl (GPG) and zlib, and the hashes for nlohmann `json.hpp` and the vcpkg-tool attestation. Never use `--UNSAFE-ignore-hash`.
+8. **Set up an ongoing OSV/Dependabot-style scan** of the vcpkg manifest and re-run this audit before each release. Several "clean" results above only mean OSV hasn't indexed those tags yet.
+

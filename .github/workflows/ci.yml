@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  push:
+    branches: [main, "phase/**"]
+  pull_request:
+
+# Least privilege: CI only needs to read the repo.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Must match builtin-baseline in vcpkg.json (docs/DEPENDENCIES.md).
+  VCPKG_COMMIT: 2ab92b4e3e752f1f9d4bf4385f840c52d211e1ef
+  YTM_VCPKG_ROOT: ${{ github.workspace }}\..\vcpkg
+  VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}\..\vcpkg-bincache
+
+jobs:
+  engine:
+    name: Engine + CLI + tests (Windows, MSVC)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      # Actions are pinned to full commit SHAs (supply-chain hardening, see docs/SECURITY.md).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Fetch pinned vcpkg
+        shell: pwsh
+        run: |
+          git clone --filter=blob:none https://github.com/microsoft/vcpkg "$env:YTM_VCPKG_ROOT"
+          git -C "$env:YTM_VCPKG_ROOT" checkout $env:VCPKG_COMMIT
+          & "$env:YTM_VCPKG_ROOT\bootstrap-vcpkg.bat" -disableMetrics
+          $sig = Get-AuthenticodeSignature "$env:YTM_VCPKG_ROOT\vcpkg.exe"
+          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') {
+            throw "vcpkg.exe signature check failed: $($sig.Status) $($sig.SignerCertificate.Subject)"
+          }
+          New-Item -ItemType Directory -Force "$env:VCPKG_DEFAULT_BINARY_CACHE" | Out-Null
+
+      - name: Cache vcpkg binaries
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
+          key: vcpkg-${{ env.VCPKG_COMMIT }}-${{ hashFiles('vcpkg.json') }}
+
+      - name: Configure, build, test
+        shell: pwsh
+        run: |
+          . .\tools\dev-shell.ps1
+          cmake --preset win-debug -DYTM_BUILD_APP=OFF
+          cmake --build --preset win-debug
+          ctest --preset win-debug
