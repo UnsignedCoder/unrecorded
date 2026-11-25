@@ -37,6 +37,20 @@ qt_add_qml_module(ytm-desktop
 target_include_directories(ytm-desktop PRIVATE ${PROJECT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/Public/Bridge)
 target_link_libraries(ytm-desktop PRIVATE ytm_engine Qt6::Quick)
 
+# Deploy Qt next to the exe after every build, exactly as the installer will. HardenProcess()
+# removes PATH and the CWD from DLL search, so a dev run must not depend on Qt's bin folder
+# being on PATH (Phase 0 finding: QML plugins failed to load their dependencies otherwise).
+get_target_property(_ytmQmake Qt6::qmake IMPORTED_LOCATION)
+get_filename_component(_ytmQtBin "${_ytmQmake}" DIRECTORY)
+find_program(YTM_WINDEPLOYQT windeployqt HINTS "${_ytmQtBin}" NO_DEFAULT_PATH REQUIRED)
+add_custom_command(TARGET ytm-desktop POST_BUILD
+        COMMAND "${YTM_WINDEPLOYQT}" --qmldir "${CMAKE_CURRENT_SOURCE_DIR}/qml"
+                --no-translations --no-system-d3d-compiler --no-opengl-sw --no-compiler-runtime
+                $<IF:$<CONFIG:Debug>,--debug,--release>
+                "$<TARGET_FILE:ytm-desktop>"
+        COMMENT "windeployqt: deploying Qt runtime next to ytm-desktop.exe"
+        VERBATIM)
+
 if (MSVC)
     # C4702 (unreachable code) fires inside Qt's own inline headers (qvariant.h, qjsengine.h)
     # at code generation, where /external:W0 can't suppress it. Ours would also be hidden,
