@@ -1,108 +1,65 @@
-# Dependencies
-node_modules/
-.pnp
-.pnp.js
-
-# Package manager files
-pnpm-lock.yaml
-package-lock.json
-yarn.lock
-.pnpm-debug.log*
-
+# ---------------------------------------------------------------------------
 # Build outputs
-dist/
-out/
-.webpack/
+# ---------------------------------------------------------------------------
 build/
-
-# Electron Forge outputs
 out/
-*.app
+cmake-build-*/
+vcpkg_installed/
+*.obj
+*.o
+*.pdb
+*.ilk
+*.exp
+*.lib
+*.dll
+*.dll.a
+*.so
+*.dylib
 *.exe
-*.dmg
-*.deb
-*.rpm
-*.AppImage
+*.node
 
-# TypeScript
-*.tsbuildinfo
-*.tsbuildinfo.*
+# ---------------------------------------------------------------------------
+# Secrets and user data: NEVER COMMIT
+# ---------------------------------------------------------------------------
+cookies.bin
+cookies.txt
+oauth.json
+install_salt.bin
+cache_key.bin
+*.ytmc
+settings.json
+metadata.json
 
-# Testing
-coverage/
-.nyc_output/
+# Raw captures from the real account (unscrubbed fixtures, reference screenshots)
+local/
 
-# IDE
-.vscode/
-.idea/
-*.swp
-*.swo
-*~
-.DS_Store
-
-# OS
-Thumbs.db
-Desktop.ini
-$RECYCLE.BIN/
-
-# Environment variables
-.env
-.env.local
-.env.development.local
-.env.test.local
-.env.production.local
-
-# Logs
+# ---------------------------------------------------------------------------
+# Runtime data
+# ---------------------------------------------------------------------------
 logs/
 *.log
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-pnpm-debug.log*
-lerna-debug.log*
+cache/
 
-# Temporary files
-*.tmp
-*.temp
-.cache/
-.parcel-cache/
+# ---------------------------------------------------------------------------
+# Node (Jam server, ui/web branch)
+# ---------------------------------------------------------------------------
+node_modules/
+dist/
+*.tsbuildinfo
+.env
+.env.*
 
-# Native modules
-src/native/build/
-src/native/node_modules/
-
-# Debug
-.vscode-test/
-*.cpuprofile
-*.heapsnapshot
-
-# Webpack
-.webpack/
-webpack-stats.json
-
-# Tailwind
-.tailwindcss
-
-# macOS
-.AppleDouble
-.LSOverride
-Icon
-._*
-
-# Windows
+# ---------------------------------------------------------------------------
+# IDE / OS
+# ---------------------------------------------------------------------------
+.vscode/
+.idea/
+*.iml
+*.swp
+*~
+.DS_Store
+Thumbs.db
 [Dd]esktop.ini
-ehthumbs.db
-ehthumbs_vista.db
 
-# Linux
-.directory
-.Trash-*
-
-src/native/backend/ytm-desktop-backend.vcxproj
-src/native/backend/ytm-desktop-backend.vcxproj.filters
-ytm-desktop.sln
-
-# Native build artifacts
-src/native/cmake-build-debug/
-src/native/*.dll
-src/native/*.dll.a
+# Legacy native sub-project leftovers (pre-restructure CLion build)
+src/native/

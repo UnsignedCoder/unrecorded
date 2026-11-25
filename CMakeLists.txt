@@ -1,0 +1,48 @@
+cmake_minimum_required(VERSION 3.28)
+
+project(ytm_desktop
+        VERSION 0.1.0
+        DESCRIPTION "Lightweight native YouTube Music desktop client"
+        LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+option(YTM_BUILD_TESTS "Build engine unit tests" ON)
+option(YTM_BUILD_APP   "Build the Qt Quick application (needs Qt 6)" ON)
+option(YTM_BUILD_CLI   "Build ytm-cli" ON)
+
+# Shared warning/conformance flags for every first-party target.
+add_library(ytm_compile_options INTERFACE)
+if (MSVC)
+    target_compile_options(ytm_compile_options INTERFACE
+            /W4 /permissive- /utf-8
+            /Zc:preprocessor      # standard __VA_OPT__ for YTM_LOG
+            /Zc:__cplusplus
+            /EHsc)
+    target_compile_definitions(ytm_compile_options INTERFACE
+            WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE _WIN32_WINNT=0x0A00)
+else ()
+    target_compile_options(ytm_compile_options INTERFACE -Wall -Wextra -Wpedantic)
+endif ()
+# Includes are written from the repo root: #include "engine/Public/Core/Logger.h"
+target_include_directories(ytm_compile_options INTERFACE ${PROJECT_SOURCE_DIR})
+
+configure_file(engine/Public/Core/Version.h.in ${PROJECT_BINARY_DIR}/generated/engine/Public/Core/Version.h @ONLY)
+
+add_subdirectory(engine)
+
+if (YTM_BUILD_CLI)
+    add_subdirectory(cli)
+endif ()
+
+if (YTM_BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
+endif ()
+
+if (YTM_BUILD_APP)
+    add_subdirectory(app)
+endif ()

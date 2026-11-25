@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 380" width="960" height="380" font-family="Segoe UI, Inter, Arial, sans-serif">
+  <title>YTM Desktop — synced lyrics highlight</title>
+  <desc>Animated: four placeholder lyric lines. As the playhead moves along the bottom bar, the active line fills from left to right, then dims when the next line becomes active. The accent bar on the left marks the active line.</desc>
+  <defs>
+    <style>
+      .h{fill:#93c5fd;font-size:12px;font-weight:700;letter-spacing:1px}
+      .s{fill:#8b949e;font-size:11px}
+      .ts{fill:#6b7280;font-size:12px;font-family:Consolas, monospace}
+      .dim{fill:#4b5563;font-size:22px;font-weight:600}
+      .lit{fill:#e6edf3;font-size:22px;font-weight:600}
+    </style>
+    <clipPath id="c0"><rect x="180" y="86" height="34" width="0">
+      <animate attributeName="width" values="0;350;350" keyTimes="0;0.25;1" dur="8s" repeatCount="indefinite"/>
+    </rect></clipPath>
+    <clipPath id="c1"><rect x="180" y="136" height="34" width="0">
+      <animate attributeName="width" values="0;0;330;330" keyTimes="0;0.25;0.5;1" dur="8s" repeatCount="indefinite"/>
+    </rect></clipPath>
+    <clipPath id="c2"><rect x="180" y="186" height="34" width="0">
+      <animate attributeName="width" values="0;0;400;400" keyTimes="0;0.5;0.75;1" dur="8s" repeatCount="indefinite"/>
+    </rect></clipPath>
+    <clipPath id="c3"><rect x="180" y="236" height="34" width="0">
+      <animate attributeName="width" values="0;0;320" keyTimes="0;0.75;1" dur="8s" repeatCount="indefinite"/>
+    </rect></clipPath>
+  </defs>
+
+  <rect width="960" height="380" fill="#0d1117"/>
+  <text x="40" y="40" class="h">SYNCED LYRICS</text>
+  <text x="40" y="60" class="s">Active line fills with the audio sample clock · past lines dim · ±50ms per-track offset nudge</text>
+
+  <rect x="40" y="76" width="880" height="210" rx="12" fill="#161b22" stroke="#30363d" stroke-width="1.5"/>
+
+  <!-- Accent bar on the active line -->
+  <rect x="160" y="88" width="4" height="30" rx="2" fill="#f472b6">
+    <animate attributeName="y" values="88;138;188;238" dur="8s" calcMode="discrete" repeatCount="indefinite"/>
+  </rect>
+
+  <!-- Timestamps -->
+  <text x="60" y="110" class="ts">[00:12.40]</text>
+  <text x="60" y="160" class="ts">[00:14.40]</text>
+  <text x="60" y="210" class="ts">[00:16.40]</text>
+  <text x="60" y="260" class="ts">[00:18.40]</text>
+
+  <!-- Dim base text -->
+  <text x="180" y="110" class="dim" textLength="350">Here is the first line of the verse</text>
+  <text x="180" y="160" class="dim" textLength="330">The highlight follows the playhead</text>
+  <text x="180" y="210" class="dim" textLength="400">Word by word, driven by the sample clock</text>
+  <text x="180" y="260" class="dim" textLength="320">Past lines dim, the next one waits</text>
+
+  <!-- Bright copies revealed by the clip rects -->
+  <text x="180" y="110" class="lit" textLength="350" clip-path="url(#c0)">Here is the first line of the verse
+    <animate attributeName="opacity" values="1;1;0.45;0.45" keyTimes="0;0.25;0.27;1" dur="8s" repeatCount="indefinite"/>
+  </text>
+  <text x="180" y="160" class="lit" textLength="330" clip-path="url(#c1)">The highlight follows the playhead
+    <animate attributeName="opacity" values="1;1;0.45;0.45" keyTimes="0;0.5;0.52;1" dur="8s" repeatCount="indefinite"/>
+  </text>
+  <text x="180" y="210" class="lit" textLength="400" clip-path="url(#c2)">Word by word, driven by the sample clock
+    <animate attributeName="opacity" values="1;1;0.45;0.45" keyTimes="0;0.75;0.77;1" dur="8s" repeatCount="indefinite"/>
+  </text>
+  <text x="180" y="260" class="lit" textLength="320" clip-path="url(#c3)">Past lines dim, the next one waits</text>
+
+  <!-- Playhead -->
+  <rect x="180" y="316" width="700" height="6" rx="3" fill="#1f2937"/>
+  <rect x="180" y="316" width="0" height="6" rx="3" fill="#60a5fa">
+    <animate attributeName="width" values="0;700" dur="8s" repeatCount="indefinite"/>
+  </rect>
+  <circle cx="180" cy="319" r="7" fill="#60a5fa">
+    <animate attributeName="cx" values="180;880" dur="8s" repeatCount="indefinite"/>
+  </circle>
+  <text x="60" y="323" class="ts">playhead</text>
+  <text x="180" y="352" class="s">Sample clock → LyricsSync (binary search for the active line) → QML, interpolated at the display refresh rate</text>
+</svg>

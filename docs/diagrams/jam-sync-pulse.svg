@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 480" width="960" height="480" font-family="Segoe UI, Inter, Arial, sans-serif">
+  <title>The Jam — sync pulse and drift correction</title>
+  <desc>Animated: the host sends a pos_ms pulse every second from its audio sample clock. The Jam server fans it out to every guest. Each guest compares its own playhead with the host's: under 50ms it does nothing, between 50 and 300ms it nudges playback rate by up to 2% until it converges, and over 300ms it hard-seeks.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#6b7280"/>
+    </marker>
+    <filter id="glow"><feGaussianBlur stdDeviation="2.5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+    <style>
+      .box{fill:#161b22;stroke:#30363d;stroke-width:1.5}
+      .eng{fill:#111827;stroke:#3b82f6;stroke-width:1.5}
+      .srv{fill:#1a1626;stroke:#a855f7;stroke-width:1.5}
+      .t{fill:#e6edf3;font-size:14px;font-weight:600}
+      .s{fill:#8b949e;font-size:11px}
+      .h{fill:#93c5fd;font-size:12px;font-weight:700;letter-spacing:1px}
+      .wire{fill:none;stroke:#374151;stroke-width:2;stroke-dasharray:4 5}
+      .track{fill:#1f2937}
+    </style>
+  </defs>
+
+  <rect width="960" height="480" fill="#0d1117"/>
+  <text x="24" y="34" class="h">THE JAM: SYNC PULSE</text>
+
+  <!-- Wires -->
+  <path class="wire" d="M240,240 L300,240" marker-end="url(#arrow)"/>
+  <path class="wire" d="M500,240 L600,95" marker-end="url(#arrow)"/>
+  <path class="wire" d="M500,240 L600,240" marker-end="url(#arrow)"/>
+  <path class="wire" d="M500,240 L600,385" marker-end="url(#arrow)"/>
+
+  <!-- Pulse ring around the host (1s) -->
+  <circle cx="140" cy="240" r="40" fill="none" stroke="#60a5fa" stroke-width="2">
+    <animate attributeName="r" values="40;120" dur="1s" repeatCount="indefinite"/>
+    <animate attributeName="opacity" values="0.7;0" dur="1s" repeatCount="indefinite"/>
+  </circle>
+
+  <!-- Pulse packets (under boxes) -->
+  <circle r="5" fill="#60a5fa" filter="url(#glow)"><animateMotion dur="1s" repeatCount="indefinite" path="M140,240 L400,240 L600,95"/></circle>
+  <circle r="5" fill="#60a5fa" filter="url(#glow)"><animateMotion dur="1s" repeatCount="indefinite" path="M140,240 L400,240 L600,240"/></circle>
+  <circle r="5" fill="#60a5fa" filter="url(#glow)"><animateMotion dur="1s" repeatCount="indefinite" path="M140,240 L400,240 L600,385"/></circle>
+
+  <!-- Host -->
+  <rect x="40" y="200" width="200" height="80" rx="10" class="eng"/>
+  <text x="56" y="226" class="t">Host</text>
+  <text x="56" y="246" class="s">pos_ms from sample clock</text>
+  <text x="56" y="264" class="s">pulse every 1s</text>
+  <text x="40" y="310" class="s">clock sync (min-RTT ping/pong):</text>
+  <text x="40" y="326" class="s">offset = server_ts − (local_ts − RTT/2)</text>
+
+  <!-- Server -->
+  <rect x="300" y="200" width="200" height="80" rx="10" class="srv"/>
+  <text x="316" y="226" class="t">Jam server</text>
+  <text x="316" y="246" class="s">gateway fan-out</text>
+  <text x="316" y="264" class="s">per-room seq</text>
+
+  <!-- Guest A: under 50ms -->
+  <rect x="600" y="40" width="330" height="110" rx="10" class="box"/>
+  <text x="616" y="64" class="t">Guest A · drift 30ms</text>
+  <text x="616" y="84" class="s" fill="#34d399" style="fill:#34d399">under 50ms: do nothing</text>
+  <rect x="616" y="106" width="298" height="6" rx="3" class="track"/>
+  <rect x="799" y="100" width="2" height="18" fill="#e6edf3"/>
+  <circle cx="794" cy="109" r="6" fill="#34d399">
+    <animate attributeName="cx" values="793;796;793" dur="2s" repeatCount="indefinite"/>
+  </circle>
+  <text x="616" y="138" class="s">within tolerance</text>
+
+  <!-- Guest B: 50-300ms -->
+  <rect x="600" y="185" width="330" height="110" rx="10" class="box"/>
+  <text x="616" y="209" class="t">Guest B · drift 140ms</text>
+  <text x="616" y="229" class="s" style="fill:#fbbf24">50–300ms: rate ±2%, converge 1–2s</text>
+  <rect x="616" y="251" width="298" height="6" rx="3" class="track"/>
+  <rect x="799" y="245" width="2" height="18" fill="#e6edf3"/>
+  <circle cx="760" cy="254" r="6" fill="#fbbf24">
+    <animate attributeName="cx" values="760;800;800" keyTimes="0;0.6;1" dur="3s" repeatCount="indefinite"/>
+  </circle>
+  <text x="616" y="283" class="s">RateController speeds up, then returns to 1.0×</text>
+
+  <!-- Guest C: over 300ms -->
+  <rect x="600" y="330" width="330" height="110" rx="10" class="box"/>
+  <text x="616" y="354" class="t">Guest C · drift 450ms</text>
+  <text x="616" y="374" class="s" style="fill:#f87171">over 300ms: hard seek</text>
+  <rect x="616" y="396" width="298" height="6" rx="3" class="track"/>
+  <rect x="799" y="390" width="2" height="18" fill="#e6edf3"/>
+  <circle cx="690" cy="399" r="6" fill="#f87171">
+    <animate attributeName="cx" values="690;800" dur="3s" calcMode="discrete" repeatCount="indefinite"/>
+  </circle>
+  <text x="616" y="428" class="s">jumps straight to the host playhead</text>
+
+  <!-- Legend -->
+  <g font-size="11" fill="#8b949e">
+    <circle cx="44" cy="400" r="5" fill="#60a5fa"/><text x="56" y="404">pos_ms pulse</text>
+    <rect x="43" y="416" width="2" height="14" fill="#e6edf3"/><text x="56" y="427">host playhead</text>
+    <circle cx="44" cy="446" r="5" fill="#9ca3af"/><text x="56" y="450">guest playhead</text>
+  </g>
+</svg>

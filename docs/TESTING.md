@@ -1,0 +1,50 @@
+# Testing
+
+> **When to read this:** before writing tests, recording fixtures, running live tests, or checking a milestone exit.
+
+```mermaid
+flowchart TB
+    subgraph Fast["Default: ctest --preset win-debug (CI)"]
+        U["Unit tests<br/>GoogleTest, pure logic"]
+        F["Fixture tests<br/>scrubbed InnerTube JSON → parsers"]
+        Q["QML tests<br/>Qt Quick Test (Phase 6+)"]
+        G["Golden images<br/>share cards (Phase 8)"]
+    end
+    subgraph Live["Deliberate: ctest --preset win-debug-live"]
+        L["LIVE_* tests<br/>real account, rate-limited, self-reverting"]
+    end
+    subgraph Manual["Milestone exits"]
+        M["App or ytm-cli session<br/>screenshots in local/"]
+        D["drift-meter<br/>(lyrics, Jam)"]
+        J["Jam FR integration<br/>load + chaos (P10/P11)"]
+    end
+    REC["tools/fixture-recorder → local/"] --> SCR["tools/fixture-scrubber"] --> F
+```
+
+## Layout and naming
+
+- `tests/engine/<Feature>/<Thing>Tests.cpp` mirrors `engine/Public/<Feature>/`.
+- `TEST(Suite, BehaviourInPlainWords)`. Name a test **`LIVE_…`** if it touches the network or the real account. `gtest_discover_tests` labels those `live`, and the default preset excludes them.
+- ctest runs with `YTM_DESKTOP_HOME=<build>/tests/test-home`, so tests never touch the real `%APPDATA%`.
+
+## Fixtures
+
+1. `tools/fixture-recorder` saves raw responses to `local/fixtures/` (gitignored).
+2. `tools/fixture-scrubber` replaces names, channel IDs, emails, avatars, tokens, cookies and visitorData with stable fakes, and writes the result to `tests/fixtures/`.
+3. Review the scrubbed diff before committing. **Never commit an unscrubbed capture.**
+4. The `YTM_TEST_FIXTURES_DIR` compile definition points tests at `tests/fixtures`.
+
+## Live tests
+
+- Run with `ctest --preset win-debug-live` and only when needed. All traffic goes through the engine `RateLimiter`.
+- Mutating tests (like, playlist edits) must revert their change, even on failure (use a scope guard).
+
+## Definition of Done (testing part)
+
+- New logic has unit tests, and new parsers have fixture tests.
+- `ctest --preset win-debug` is green.
+- The feature was exercised for real (app or `ytm-cli`) and the result checked.
+
+## Manual session script (M7 onward)
+
+_To be written in Phase 7: browse → play → queue edits → like → add to playlist → search in a playlist → settings → offline check._

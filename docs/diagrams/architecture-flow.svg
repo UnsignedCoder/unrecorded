@@ -1,0 +1,133 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 560" width="960" height="560" font-family="Segoe UI, Inter, Arial, sans-serif">
+  <title>YTM Desktop — live data flow</title>
+  <desc>Animated: commands flow from the UI into the engine and out to YouTube Music; audio bytes stream from googlevideo through fetch, decode and rate control to the speakers; events flow back up to the UI.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#6b7280"/>
+    </marker>
+    <filter id="glow"><feGaussianBlur stdDeviation="2.5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+    <style>
+      .box{fill:#161b22;stroke:#30363d;stroke-width:1.5;rx:10}
+      .eng{fill:#111827;stroke:#3b82f6;stroke-width:1.5}
+      .ext{fill:#1f1416;stroke:#ef4444;stroke-width:1.5}
+      .t{fill:#e6edf3;font-size:14px;font-weight:600}
+      .s{fill:#8b949e;font-size:11px}
+      .h{fill:#93c5fd;font-size:12px;font-weight:700;letter-spacing:1px}
+      .wire{fill:none;stroke:#374151;stroke-width:2;stroke-dasharray:4 5}
+      .wire-solid{fill:none;stroke:#374151;stroke-width:2}
+    </style>
+  </defs>
+
+  <rect width="960" height="560" fill="#0d1117"/>
+
+  <!-- UI layer -->
+  <text x="24" y="30" class="h">UI ADAPTER</text>
+  <rect x="24" y="42" width="912" height="70" class="box" rx="10"/>
+  <text x="44" y="72" class="t">Qt Quick UI (main)  ·  Web UI in WebView2 (ui/web)</text>
+  <text x="44" y="94" class="s">Pages, player bar, lyrics, Jam. Theme tokens + QML skins. GUI thread only, never blocks.</text>
+
+  <!-- Engine frame -->
+  <text x="24" y="146" class="h">ENGINE (C++23, no Qt)</text>
+  <rect x="24" y="156" width="912" height="268" rx="12" fill="none" stroke="#1e3a8a" stroke-width="1.5" stroke-dasharray="6 4"/>
+
+  <rect x="44"  y="176" width="200" height="64" rx="10" class="eng"/>
+  <text x="58" y="202" class="t">EngineApi</text>
+  <text x="58" y="222" class="s">commands in, futures out</text>
+
+  <rect x="44"  y="340" width="200" height="64" rx="10" class="eng"/>
+  <text x="58" y="366" class="t">EventBus</text>
+  <text x="58" y="386" class="s">typed events → UI thread</text>
+
+  <rect x="290" y="176" width="200" height="64" rx="10" class="eng"/>
+  <text x="304" y="202" class="t">InnerTube Client</text>
+  <text x="304" y="222" class="s">auth · rate limiter · parsers</text>
+
+  <rect x="290" y="258" width="200" height="64" rx="10" class="eng"/>
+  <text x="304" y="284" class="t">Stream Resolver</text>
+  <text x="304" y="304" class="s">cipher · n-param · PoToken</text>
+
+  <rect x="290" y="340" width="200" height="64" rx="10" class="eng"/>
+  <text x="304" y="366" class="t">Library · Queue · Lyrics</text>
+  <text x="304" y="386" class="s">sync · local search · cache</text>
+
+  <rect x="536" y="258" width="120" height="64" rx="10" class="eng"/>
+  <text x="550" y="284" class="t">Fetcher</text>
+  <text x="550" y="304" class="s">ranged chunks</text>
+
+  <rect x="676" y="258" width="120" height="64" rx="10" class="eng"/>
+  <text x="690" y="284" class="t">Decoder</text>
+  <text x="690" y="304" class="s">FFmpeg → PCM</text>
+
+  <rect x="816" y="258" width="104" height="64" rx="10" class="eng"/>
+  <text x="828" y="284" class="t">Output</text>
+  <text x="828" y="304" class="s">±2% · WASAPI</text>
+
+  <rect x="536" y="176" width="384" height="64" rx="10" class="eng"/>
+  <text x="550" y="202" class="t">Encrypted cache (AES-256-GCM)</text>
+  <text x="550" y="222" class="s">played songs · AoT prefetch · offline pins</text>
+
+  <!-- External -->
+  <text x="24" y="458" class="h">OUTSIDE</text>
+  <rect x="24"  y="468" width="300" height="64" rx="10" class="ext"/>
+  <text x="40" y="494" class="t">music.youtube.com / InnerTube</text>
+  <text x="40" y="514" class="s">your Premium session</text>
+  <rect x="360" y="468" width="296" height="64" rx="10" class="ext"/>
+  <text x="376" y="494" class="t">*.googlevideo.com</text>
+  <text x="376" y="514" class="s">audio streams (Opus / AAC 256k)</text>
+  <rect x="692" y="468" width="244" height="64" rx="10" class="box"/>
+  <text x="708" y="494" class="t">🔊 Speakers / headphones</text>
+  <text x="708" y="514" class="s">default device, follows changes</text>
+
+  <!-- Wires -->
+  <path id="cmd"    class="wire" d="M144,112 L144,176" marker-end="url(#arrow)"/>
+  <path id="cmd2"   class="wire" d="M244,208 L290,208" marker-end="url(#arrow)"/>
+  <path id="api"    class="wire" d="M390,240 L390,258" marker-end="url(#arrow)"/>
+  <path id="tube"   class="wire" d="M300,240 C 220,320 200,420 174,468" marker-end="url(#arrow)"/>
+  <path id="audio"  class="wire-solid" d="M508,468 L596,322" marker-end="url(#arrow)"/>
+  <path id="pipe1"  class="wire-solid" d="M656,290 L676,290" marker-end="url(#arrow)"/>
+  <path id="pipe2"  class="wire-solid" d="M796,290 L816,290" marker-end="url(#arrow)"/>
+  <path id="spk"    class="wire-solid" d="M868,322 L840,468" marker-end="url(#arrow)"/>
+  <path id="cachew" class="wire" d="M596,258 L596,240" marker-end="url(#arrow)"/>
+  <path id="evt"    class="wire" d="M290,372 L244,372" marker-end="url(#arrow)"/>
+  <path id="evtup"  class="wire" d="M100,340 L100,112" marker-end="url(#arrow)"/>
+  <path id="resolve" class="wire" d="M490,290 L536,290" marker-end="url(#arrow)"/>
+
+  <!-- Animated packets: commands (blue) -->
+  <circle r="5" fill="#60a5fa" filter="url(#glow)">
+    <animateMotion dur="1.6s" repeatCount="indefinite" path="M144,112 L144,176 L244,208 L290,208"/>
+  </circle>
+  <circle r="5" fill="#60a5fa" filter="url(#glow)">
+    <animateMotion dur="2.4s" begin="0.4s" repeatCount="indefinite" path="M300,240 C 220,320 200,420 174,468"/>
+  </circle>
+  <!-- stream URL handoff (purple) -->
+  <circle r="5" fill="#c084fc" filter="url(#glow)">
+    <animateMotion dur="1.2s" repeatCount="indefinite" path="M490,290 L536,290"/>
+  </circle>
+  <!-- Audio bytes (green) -->
+  <circle r="4" fill="#34d399" filter="url(#glow)">
+    <animateMotion dur="1.4s" repeatCount="indefinite" path="M508,468 L596,322 L656,290 L676,290 L796,290 L816,290 L868,322 L840,468"/>
+  </circle>
+  <circle r="4" fill="#34d399" filter="url(#glow)">
+    <animateMotion dur="1.4s" begin="0.47s" repeatCount="indefinite" path="M508,468 L596,322 L656,290 L676,290 L796,290 L816,290 L868,322 L840,468"/>
+  </circle>
+  <circle r="4" fill="#34d399" filter="url(#glow)">
+    <animateMotion dur="1.4s" begin="0.94s" repeatCount="indefinite" path="M508,468 L596,322 L656,290 L676,290 L796,290 L816,290 L868,322 L840,468"/>
+  </circle>
+  <!-- cache write (amber) -->
+  <circle r="4" fill="#fbbf24" filter="url(#glow)">
+    <animateMotion dur="1.8s" repeatCount="indefinite" path="M596,258 L596,240"/>
+  </circle>
+  <!-- Events back to the UI (pink) -->
+  <circle r="5" fill="#f472b6" filter="url(#glow)">
+    <animateMotion dur="2s" repeatCount="indefinite" path="M290,372 L244,372 L100,340 L100,112"/>
+  </circle>
+
+  <!-- Legend -->
+  <g font-size="11" fill="#8b949e">
+    <circle cx="560" cy="140" r="5" fill="#60a5fa"/><text x="570" y="144">command / API request</text>
+    <circle cx="700" cy="140" r="5" fill="#c084fc"/><text x="710" y="144">stream URL</text>
+    <circle cx="790" cy="140" r="5" fill="#34d399"/><text x="800" y="144">audio bytes</text>
+    <circle cx="560" cy="124" r="5" fill="#f472b6"/><text x="570" y="128">event → UI</text>
+    <circle cx="700" cy="124" r="5" fill="#fbbf24"/><text x="710" y="128">encrypted cache write</text>
+  </g>
+</svg>
