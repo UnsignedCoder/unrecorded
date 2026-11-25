@@ -43,6 +43,11 @@
 - QtNetwork is never used for untrusted traffic; the engine's curl client is.
 **Consequences:** Phase 3's JsRuntime becomes an IPC helper process (`ytm-jsbox.exe`) instead of in-process. Full details are in `docs/DEPENDENCIES.md`.
 
+### ADR-0014: Decode with Windows Media Foundation (AAC), not FFmpeg (2026-11-26)
+**Context:** the plan called for a minimal FFmpeg build (WebM/Opus + MP4/AAC). FFmpeg is the largest third-party C attack surface in the design (2026 demuxer CVEs in the components we'd use), and vcpkg's port can't select individual demuxers or decoders. YouTube Music serves **AAC in MP4 to every client** (itag 140 at 128k; **itag 141 at 256k for Premium**), and Media Foundation decodes that natively on every supported Windows, patched by Windows Update.
+**Decision:** Phase 4 decodes MP4/AAC with Media Foundation (`IMFSourceReader` over our own `IMFByteStream`, which wraps the range fetcher or the encrypted cache). FormatSelector prefers 141, then 140. Opus/WebM (251/774) is not used. FFmpeg is dropped from the dependency plan. miniaudio stays for output (WASAPI, device changes), with `MA_NO_DECODING`/`MA_NO_ENCODING`.
+**Consequences:** no third-party decoder. Same top quality for Premium (256k AAC). Windows-only decode path, which macOS/Linux ports replace with AudioToolbox/GStreamer behind the same `IAudioDecoder` interface. Re-check if YouTube ever stops serving AAC.
+
 ### ADR-0011: SQLite for listening history, plaintext at rest (2026-11-26)
 **Context:** listening history needs indexed time-range queries, durability through crashes, and migrations. The MCP plan audit (M7, M9) required explicit build hardening and an at-rest decision.
 **Decision:** a pinned SQLite amalgamation (SHA3-verified) with hardened compile flags (`DQS=0`, no load_extension, `TRUSTED_SCHEMA=0`, …) and `DBCONFIG_DEFENSIVE`. One writer thread, WAL. **Plaintext at rest** under the user-profile ACL, the same posture as browser history. Excluded from diagnostic bundles and dumps. BitLocker guidance. SQLCipher reconsidered on user demand.
