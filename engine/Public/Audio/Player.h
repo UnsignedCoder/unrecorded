@@ -1,0 +1,126 @@
+#pragma once
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+
+#include "engine/Public/Audio/AudioDecoder.h"
+#include "engine/Public/Audio/SpscRing.h"
+#include "engine/Public/Core/Result.h"
+
+namespace unsignedhx {
+    /** @brief Player state machine (docs/engine/AUDIO_PIPELINE.md). */
+    enum class PlayerState : std::uint8_t {
+        Idle,
+        Loading,
+        Buffering,
+        Playing,
+        Paused,
+        Ended,
+        Error,
+    };
+
+    const char* PlayerStateName(PlayerState State);
+
+    /** @brief Output options. */
+    struct PlayerOptions {
+        /** Use miniaudio's null backend (no audio device): tests and CI. */
+        bool bNullOutput = false;
+        /** Ring buffer size (the jitter buffer). 2s matches the Jam doc §10.3. */
+        std::chrono::milliseconds BufferLength{2000};
+    };
+
+    /**
+     * @brief Plays one track at a time: decode thread → SpscRing → miniaudio (WASAPI) callback.
+     *
+     * Threads:
+     * - **caller** (engine worker): Load/Play/Pause/Seek/Stop. Returns quickly.
+     * - **decode thread** (owned): pulls PCM from the decoder into the ring and handles seeks.
+     * - **audio callback** (miniaudio, real-time): reads the ring, applies volume, counts
+     *   frames. No locks, allocation or logging there.
+     *
+     * Position is sample-accurate: the base position of the last seek plus frames actually
+     * delivered to the device since then. The lyrics sync (P8) and the Jam drift
+     * controller (P10) read this clock.
+     *
+     * @note Phase 4 scope so far: single track. Gapless/crossfade (4.5), loudness (4.6) and
+     *       rate control (4.7) build on this.
+     */
+    class Player {
+    public:
+        using StateCallback = std::function<void(PlayerState)>;
+
+        explicit Player(PlayerOptions InOptions = {});
+        ~Player();
+
+        Player(const Player&) = delete;
+        Player& operator=(const Player&) = delete;
+
+        /** @brief Opens a track and starts buffering. Doesn't start output until Play(). */
+        Result<void> Load(std::unique_ptr<IAudioDecoder> Decoder);
+        /** @brief Starts or resumes output. */
+        void Play();
+        /** @brief Pauses output; the decode buffer stays filled. */
+        void Pause();
+        /** @brief Jumps to Position; buffered audio is discarded. */
+        void Seek(std::chrono::milliseconds Position);
+        /** @brief Stops and unloads. */
+        void Stop();
+
+        /** @brief 0..1 linear slider value; a perceptual (cubic) curve is applied. */
+        void SetVolume(float Linear);
+        float GetVolume() const { return Volume.load(); }
+
+        PlayerState GetState() const { return State.load(); }
+        /** @brief Sample-accurate playback position. */
+        std::chrono::milliseconds GetPosition() const;
+        std::chrono::milliseconds GetDuration() const { return std::chrono::milliseconds{DurationMs.load()}; }
+        /** @brief Callback-thread underruns since Load (diagnostics; should stay 0). */
+        std::uint64_t GetUnderrunCount() const { return Underruns.load(); }
+
+        /** @brief Called on every state change, from whichever thread caused it. Keep it fast. */
+        void SetStateCallback(StateCallback Callback);
+
+        /** @brief miniaudio data callback trampoline target. Public only for the C callback; not API. */
+        void RenderAudio(float* Out, std::uint32_t FrameCount);
+
+    private:
+        void DecodeLoop(std::stop_token Token);
+        void SetState(PlayerState NewState);
+        void StartDevice(const PcmFormat& Format);
+        void StopDevice();
+
+        PlayerOptions Options;
+
+        // --- Shared with the audio callback (atomics only) ---
+        std::atomic<PlayerState> State{PlayerState::Idle};
+        std::atomic<bool> bOutputRunning{false};
+        std::atomic<float> Volume{1.0f};
+        std::atomic<float> Gain{1.0f};
+        std::atomic<std::uint64_t> FramesSinceBase{0};
+        std::atomic<long long> BasePositionMs{0};
+        std::atomic<long long> DurationMs{0};
+        std::atomic<std::uint64_t> Underruns{0};
+        std::atomic<bool> bDecodeFinished{false};
+        std::atomic<std::uint32_t> Channels{2};
+        std::atomic<std::uint32_t> SampleRate{44100};
+
+        // --- Decode thread control ---
+        std::mutex ControlMutex;
+        std::condition_variable_any ControlCv;
+        std::unique_ptr<IAudioDecoder> Decoder;
+        long long PendingSeekMs = -1;
+        std::unique_ptr<SpscRing> Ring;
+        std::jthread DecodeThread;
+
+        StateCallback OnState;
+        std::mutex CallbackMutex;
+
+        /** Opaque miniaudio device (ma_device*). */
+        void* Device = nullptr;
+    };
+} // namespace unsignedhx

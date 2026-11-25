@@ -31,6 +31,8 @@ add_library(ytm_engine STATIC
         Private/InnerTube/Parsers/Pages.cpp
         # --- Audio ---
         Private/Audio/ByteSource.cpp
+        Private/Audio/MiniaudioImpl.cpp
+        Private/Audio/Player.cpp
         # --- Model ---
         Private/Model/Models.cpp
         # --- DevTools ---
@@ -47,6 +49,8 @@ endif ()
 find_package(nlohmann_json CONFIG REQUIRED)
 find_package(valijson CONFIG REQUIRED)
 find_package(CURL REQUIRED)
+find_path(MINIAUDIO_INCLUDE_DIR miniaudio.h REQUIRED)
+target_include_directories(ytm_engine SYSTEM PRIVATE ${MINIAUDIO_INCLUDE_DIR})
 
 target_include_directories(ytm_engine PUBLIC ${PROJECT_BINARY_DIR}/generated)
 target_link_libraries(ytm_engine

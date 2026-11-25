@@ -10,6 +10,7 @@
       "default-features": false,
       "features": [ "ssl", "http2", "brotli" ]
     },
+    "miniaudio",
     "nlohmann-json",
     "valijson",
     { "name": "webview2", "platform": "windows" }
