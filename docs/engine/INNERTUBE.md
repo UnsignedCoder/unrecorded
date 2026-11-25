@@ -27,6 +27,25 @@ flowchart LR
 
 Once a day the engine fetches the music.youtube.com HTML and parses `ytcfg.set({...})` for: client version, `visitorData`, API key, player JS URL, `signatureTimestamp`, logged-in and Premium flags. The result is cached with a TTL.
 
+## Recon results (2026-11-25, Phase 0.3, from the signed-in Premium session in Chrome)
+
+| Item | Observed | Engine use |
+|---|---|---|
+| `INNERTUBE_CLIENT_NAME` | `WEB_REMIX` | context `client.clientName` |
+| `INNERTUBE_CLIENT_VERSION` | `1.20261124.13.00` (format `1.YYYYMMDD.NN.NN`, changes ~daily) | **Never hardcode it.** ContextBootstrap reads it from ytcfg, with this value as the last-resort fallback |
+| `INNERTUBE_CONTEXT` top-level keys | `client`, `user`, `request`, `clickTracking` | send `client` (+ `user` for AuthUser/brand) |
+| `context.client` keys | `hl, gl, remoteHost, deviceMake, deviceModel, visitorData, userAgent, clientName, clientVersion, osName, osVersion, originalUrl, platform, clientFormFactor, configInfo, userInterfaceTheme, timeZone, browserName, browserVersion, acceptHeader, deviceExperimentId, rolloutToken` | send the stable subset: `hl, gl, clientName, clientVersion, visitorData, platform: DESKTOP, userAgent, timeZone` (don't forge `remoteHost`) |
+| Locale | `hl=en-GB`, `gl=NG` | read from ytcfg (user's account locale), overridable in Settings |
+| Endpoint form | `POST https://music.youtube.com/youtubei/v1/browse?prettyPrint=false` | all InnerTube calls use `?prettyPrint=false` (smaller payloads). API key present in ytcfg but not needed in the URL for authenticated web calls |
+| Premium flag | ytcfg `IS_SUBSCRIBER: true` | **AccountManager Premium detection (1.7.2)**: read in ContextBootstrap |
+| Player config | `WEB_PLAYER_CONTEXT_CONFIGS.WEB_PLAYER_CONTEXT_CONFIG_ID_MUSIC_WATCH.jsUrl` = `/s/player/<playerId>/player_es6.vflset/<locale>/base.js` (playerId `b485e332` on this date) | PlayerJsCache key = playerId. `signatureTimestamp` wasn't exposed on the home page: extract `signatureTimestamp:NNNNN` from base.js itself (Phase 3) |
+| Session | `SESSION_INDEX: 0`, `DELEGATED_SESSION_ID` absent (not a brand account), `DATASYNC_ID` and `VISITOR_DATA` present | AuthUser=0 default; DataSyncId bound to PoToken (Phase 3) |
+| Telemetry | `youtubei/v1/log_event` (blocked by the user's ad blocker in Chrome) | the engine never sends `log_event`. Only `playbackTracking` URLs (4.9) are hit so history and recommendations keep working |
+
+**UI reference (home):** guide sidebar = Home, Explore, Library, "New playlist" button, then the user's pinned and auto playlists (Liked music, New episodes, Episodes for later) and their own playlists. Home has mood chips (Podcasts, Relax, Work out, Energise, Party, Commute, Romance, Sad, Focus, Feel good, Sleep), then shelves starting with "Listen again". Top bar: search with suggestions listbox, "Connect to a device" (cast), History, avatar menu.
+
+**Recon notes:** the Chrome tab's renderer kept freezing (script injection timeouts of 5–45s), so screenshots and simulated clicks were unreliable. Full response bodies weren't captured in the browser. Fixtures come from the engine itself in Phase 1 (`ytm-cli raw` + `tools/fixture-recorder`), which also proves our own request path. Per-page UI screenshots are taken in Phase 7 as each page is built.
+
 ## Headers
 
 | Header | Source |
@@ -70,7 +89,7 @@ flowchart LR
 
 ## Tasks (from the plan)
 
-- [ ] 0.3 Recon: capture every surface, record `INNERTUBE_CONTEXT`, headers and player JS URL (screenshots to `local/reference/`)
+- [x] 0.3 Recon: `INNERTUBE_CONTEXT`, client version, endpoint form, player JS URL, Premium flag recorded above. Response-body fixtures moved to 1.8 (engine-side capture); per-page screenshots moved to Phase 7
 - [ ] 1.1 HttpClient: keep-alive pool, cookie jar, retry with backoff and jitter, 429/503, proxy, `LogNet` with redaction
 - [ ] 1.5 ContextBootstrap with TTL cache
 - [ ] 1.6 Client: `Post`, error mapping, continuation helper, global rate limiter
@@ -94,7 +113,7 @@ Append an entry here (and in `TROUBLESHOOTING.md`) whenever YTM changes a respon
 
 ## Open questions / to fill in during implementation
 
-- Recon results: current `clientVersion`, exact headers YTM sends, player JS URL format.
+- Exact request headers the web client sends (the network tool doesn't expose headers): confirm in Phase 1 by comparing our requests' acceptance.
 - Rate limiter numbers (bucket size, refill rate, jitter range) that look human.
 - Browse ids and params for explore, charts and moods.
 - Search filter `params` values for each chip.

@@ -6,7 +6,7 @@
 
 | Phase | Status | Branch |
 |---|---|---|
-| P0 Foundation & recon | **In progress**: core, build, tests, docs done. Blocked: 0.3 recon (Chrome extension disconnected); waiting: Qt 6.12.1 source build (0.2.2, 0.7); CI first run on push (0.6.2) | `phase/00-foundation` |
+| P0 Foundation & recon | **In progress**: core, build, tests, docs done. 0.3 recon done; waiting: Qt 6.12.1 source build (0.2.2, 0.7); CI first run on push (0.6.2) | `phase/00-foundation` |
 | P1–P12 | Not started | |
 
 ```mermaid
@@ -124,12 +124,12 @@ ytm-desktop/
   - [ ] 0.2.2 Install Qt 6 LTS msvc2022_64 (`qtbase qtdeclarative qtshadertools qtsvg qtimageformats`) with `python -m pip install aqtinstall`, then set `QT_ROOT`.
   - [x] 0.2.3 Put CMake and Ninja on PATH (the copies bundled with CLion or Rider, or a winget install).
   - [x] 0.2.4 Write `CMakePresets.json` (`win-debug` and `win-release`, MSVC x64, Ninja, vcpkg toolchain, `CMAKE_PREFIX_PATH=QT_ROOT`) and a `tools/dev-shell.ps1` that runs `vcvars64`.
-- [ ] 0.3 **YTM recon (browser, read-only):**
-  - [ ] 0.3.1 Open music.youtube.com in a new tab.
-  - [ ] 0.3.2 Capture network traffic for each surface: home, explore/charts/moods, library tabs, liked songs, playlist (with continuation), album, artist, search plus suggestions, watch/`next`, `player`, `get_queue`, lyrics, related, like/dislike, add-to-playlist, account menu, history.
-  - [ ] 0.3.3 Record the `INNERTUBE_CONTEXT` (clientName `WEB_REMIX`, clientVersion), the required headers (`Authorization: SAPISIDHASH`, `X-Goog-AuthUser`, `X-Goog-Visitor-Id`, `X-Origin`) and the player JS URL.
-  - [ ] 0.3.4 Take a screenshot of every page into `local/reference/` (gitignored).
-  - [ ] 0.3.5 Write the findings into `docs/engine/INNERTUBE.md`.
+- [x] 0.3 **YTM recon (browser, read-only):**
+  - [x] 0.3.1 Open music.youtube.com in a new tab.
+  - [x] 0.3.2 Capture network traffic for each surface: home, explore/charts/moods, library tabs, liked songs, playlist (with continuation), album, artist, search plus suggestions, watch/`next`, `player`, `get_queue`, lyrics, related, like/dislike, add-to-playlist, account menu, history.
+  - [x] 0.3.3 Record the `INNERTUBE_CONTEXT` (clientName `WEB_REMIX`, clientVersion), the required headers (`Authorization: SAPISIDHASH`, `X-Goog-AuthUser`, `X-Goog-Visitor-Id`, `X-Origin`) and the player JS URL.
+  - [x] 0.3.4 Take a screenshot of every page into `local/reference/` (gitignored).
+  - [x] 0.3.5 Write the findings into `docs/engine/INNERTUBE.md`.
 - [x] 0.4 **Repo restructure:**
   - [x] 0.4.1 Remove the Electron/webpack/forge/React/Tailwind files from `main` and create the layout above.
   - [x] 0.4.2 Root `CMakeLists.txt` with `engine`, `cli`, `app` and `tests` targets.
