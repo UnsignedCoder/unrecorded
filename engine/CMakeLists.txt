@@ -21,7 +21,19 @@ add_library(ytm_engine STATIC
         Private/Auth/CookieJar.cpp
         Private/Auth/SapisidHash.cpp
         Private/Auth/CredentialStore.cpp
+        # --- InnerTube ---
+        Private/InnerTube/ContextBootstrap.cpp
+        Private/InnerTube/InnerTubeClient.cpp
+        Private/InnerTube/AccountManager.cpp
+        # --- DevTools ---
+        Private/DevTools/FixtureScrubber.cpp
 )
+
+if (WIN32)
+    target_sources(ytm_engine PRIVATE Private/Platform/Win/LoginWindow.cpp)
+    find_package(unofficial-webview2 CONFIG REQUIRED)
+    target_link_libraries(ytm_engine PRIVATE unofficial::webview2::webview2)
+endif ()
 
 find_package(nlohmann_json CONFIG REQUIRED)
 find_package(valijson CONFIG REQUIRED)

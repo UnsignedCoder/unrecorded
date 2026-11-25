@@ -12,8 +12,7 @@
     },
     "nlohmann-json",
     "valijson",
-    { "name": "webview2", "platform": "windows" },
-    { "name": "wil", "platform": "windows" }
+    { "name": "webview2", "platform": "windows" }
   ],
   "features": {
     "tests": {

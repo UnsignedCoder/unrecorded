@@ -8,6 +8,12 @@ set(VCPKG_TARGET_ARCHITECTURE x64)
 set(VCPKG_CRT_LINKAGE dynamic)
 set(VCPKG_LIBRARY_LINKAGE dynamic)
 
+if (PORT STREQUAL "webview2")
+    # Link the WebView2 loader statically: no WebView2Loader.dll next to the exe that could be
+    # planted or swapped (DLL hijacking, see docs/SECURITY.md M0).
+    set(VCPKG_LIBRARY_LINKAGE static)
+endif ()
+
 if (PORT STREQUAL "curl")
     # HTTP(S) client only. Strips every protocol and auth scheme we never use, which removes
     # most of curl's 2026 CVE surface (NTLM/Negotiate/Digest, connection-reuse auth bugs,

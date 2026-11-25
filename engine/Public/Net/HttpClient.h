@@ -53,6 +53,13 @@ namespace unsignedhx {
     };
 
     /**
+     * Desktop Chrome UA matching the WebView2/Edge major version installed on dev machines.
+     * YouTube serves the full WEB_REMIX experience to it. Bump together with Edge.
+     */
+    inline constexpr const char* DefaultUserAgent =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36";
+
+    /**
      * @brief Thread-safe HTTPS client over libcurl (Schannel TLS, HTTP/2, gzip/brotli).
      *
      * Every engine network call goes through here: InnerTube, googlevideo, lyrics. Handles
