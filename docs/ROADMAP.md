@@ -489,6 +489,12 @@ For each page, first check the matching YTM page in the browser for **informatio
   - [ ] 9.10.4 Release workflow in CI.
   - [ ] 9.10.5 Version stamping.
 
+- [ ] 9.11 **Brand + animated startup**
+  - [ ] 9.11.1 Pick the app name: shortlist, then check it against existing apps, trademarks (USPTO/EUIPO/WIPO), the Microsoft Store, GitHub and domains. No "YouTube"/"YTM" in the product name (Google trademarks). The user makes the final choice
+  - [ ] 9.11.2 Logo: an original vector mark (SVG master), monochrome and colour variants, sized app icon set (.ico 16–256, tray, taskbar), installer art
+  - [ ] 9.11.3 Animated startup: a short (≤1.2s), smooth QML/Shader animation of the logo forming plus the name reveal. **It plays while the warm-start library load runs, so it never adds to the 800ms startup budget.** Skippable (click/key), shortened on warm starts, honours Windows "reduce animations", runs at 60fps on the GPU
+  - [ ] 9.11.4 Rename across the app: window titles, About, installer, `%APPDATA%` folder migration (ytm-desktop to the new name, moving existing data), README, and docs
+
 **Exit M9:** clean-VM install, sign in, play, uninstall. Release `v1.0.0` drafted.
 
 ---
