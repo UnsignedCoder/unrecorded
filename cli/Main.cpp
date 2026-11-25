@@ -21,6 +21,10 @@
 #include "engine/Public/InnerTube/AccountManager.h"
 #include "engine/Public/InnerTube/ContextBootstrap.h"
 #include "engine/Public/InnerTube/InnerTubeClient.h"
+#include "engine/Public/InnerTube/MusicApi.h"
+#include "engine/Public/InnerTube/Parsers/Pages.h"
+
+using nlohmann::json;
 #include "engine/Public/Net/HttpClient.h"
 
 using namespace unsignedhx;
@@ -77,7 +81,10 @@ namespace {
                     "  login-import <cookies.txt>      import a Netscape cookies.txt export instead\n"
                     "  logout                          delete the stored session and login profile\n"
                     "  whoami                          show the signed-in account and Premium status\n"
-                    "  raw <endpoint> <json-body>      POST to an InnerTube endpoint, print the JSON\n"
+                    "  browse home|explore|charts|moods|library|history|liked\n"
+                    "  browse playlist|album|artist|search|next <id-or-query>\n"
+                    "                                  fetch + parse a page, print canonical JSON\n"
+                    "  raw <endpoint> <json-body>    POST to an InnerTube endpoint, print the JSON\n"
                     "  record <endpoint> <json> <name> save a raw response to local/fixtures/<name>.json\n"
                     "  scrub <in.json> <out.json>      scrub personal data from a recorded fixture\n");
     }
@@ -166,6 +173,48 @@ int main(int ArgCount, char** Args) {
         }
         std::printf("name:    %s\nhandle:  %s\npremium: %s\n", Info->Name.c_str(), Info->Handle.c_str(), Info->bIsPremium ? "true" : "false");
         return 0;
+    }
+    if (Command == "browse" && Argv.size() >= 3) {
+        MusicApi Api(Session.InnerTube);
+        const std::string What(Argv[2]);
+        const std::string Arg = Argv.size() >= 4 ? std::string(Argv[3]) : std::string();
+        json Out;
+        const auto Emit = [&](const auto& R) -> int {
+            if (!R) {
+                return Fail(R.error());
+            }
+            std::printf("%s\n", ToJson(*R).dump(2).c_str());
+            return 0;
+        };
+        if (What == "home") { return Emit(Api.GetShelfPage(Pages::BrowseIds::Home)); }
+        if (What == "explore") { return Emit(Api.GetShelfPage(Pages::BrowseIds::Explore)); }
+        if (What == "charts") { return Emit(Api.GetShelfPage(Pages::BrowseIds::Charts)); }
+        if (What == "moods") { return Emit(Api.GetShelfPage(Pages::BrowseIds::MoodsAndGenres)); }
+        if (What == "library") { return Emit(Api.GetShelfPage(Pages::BrowseIds::LibraryPlaylists)); }
+        if (What == "history") { return Emit(Api.GetShelfPage(Pages::BrowseIds::History)); }
+        if (What == "liked") { return Emit(Api.GetPlaylist("LM", 200)); }
+        if (What == "playlist" && !Arg.empty()) { return Emit(Api.GetPlaylist(Arg, 200)); }
+        if (What == "album" && !Arg.empty()) { return Emit(Api.GetAlbum(Arg)); }
+        if (What == "artist" && !Arg.empty()) { return Emit(Api.GetArtist(Arg)); }
+        if (What == "search" && !Arg.empty()) {
+            const auto R = Api.Search(Arg);
+            if (!R) { return Fail(R.error()); }
+            json Doc = {{"page", ToJson(R->Page)}};
+            if (R->TopResult) { Doc["top_result"] = ToJson(*R->TopResult); }
+            std::printf("%s\n", Doc.dump(2).c_str());
+            return 0;
+        }
+        if (What == "next" && !Arg.empty()) {
+            const auto R = Api.GetWatchNext(Arg);
+            if (!R) { return Fail(R.error()); }
+            json Queue = json::array();
+            for (const Track& T : R->Queue) { Queue.push_back(ToJson(T)); }
+            std::printf("%s\n", json({{"queue", Queue}, {"lyrics_browse_id", R->LyricsBrowseId}, {"related_browse_id", R->RelatedBrowseId},
+                                       {"playlist_id", R->PlaylistId}}).dump(2).c_str());
+            return 0;
+        }
+        PrintUsage();
+        return 1;
     }
     if ((Command == "raw" && Argv.size() == 4) || (Command == "record" && Argv.size() == 5)) {
         Result<nlohmann::json> Body = ParseJson(Argv[3]);

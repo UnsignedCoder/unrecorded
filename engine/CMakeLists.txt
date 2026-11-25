@@ -25,6 +25,7 @@ add_library(ytm_engine STATIC
         Private/InnerTube/ContextBootstrap.cpp
         Private/InnerTube/InnerTubeClient.cpp
         Private/InnerTube/AccountManager.cpp
+        Private/InnerTube/MusicApi.cpp
         Private/InnerTube/Parsers/Nav.cpp
         Private/InnerTube/Parsers/Renderers.cpp
         Private/InnerTube/Parsers/Pages.cpp
