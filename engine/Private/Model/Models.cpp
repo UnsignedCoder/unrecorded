@@ -1,0 +1,136 @@
+#include "engine/Public/Model/Models.h"
+
+#include <nlohmann/json.hpp>
+
+namespace unsignedhx {
+
+namespace {
+    const char* LikeName(const LikeStatus Like) {
+        switch (Like) {
+            case LikeStatus::Indifferent: return "INDIFFERENT";
+            case LikeStatus::Like:        return "LIKE";
+            case LikeStatus::Dislike:     return "DISLIKE";
+        }
+        return "INDIFFERENT";
+    }
+
+    template <typename T>
+    nlohmann::json ArrayOf(const std::vector<T>& Items) {
+        nlohmann::json Array = nlohmann::json::array();
+        for (const T& Item : Items) {
+            Array.push_back(ToJson(Item));
+        }
+        return Array;
+    }
+} // namespace
+
+const char* ItemKindName(const ItemKind Kind) {
+    switch (Kind) {
+        case ItemKind::Unknown:  return "unknown";
+        case ItemKind::Song:     return "song";
+        case ItemKind::Video:    return "video";
+        case ItemKind::Album:    return "album";
+        case ItemKind::Single:   return "single";
+        case ItemKind::Playlist: return "playlist";
+        case ItemKind::Artist:   return "artist";
+        case ItemKind::Podcast:  return "podcast";
+        case ItemKind::Episode:  return "episode";
+        case ItemKind::Mood:     return "mood";
+    }
+    return "unknown";
+}
+
+nlohmann::json ToJson(const ArtistRef& Value) { return {{"id", Value.Id}, {"name", Value.Name}}; }
+nlohmann::json ToJson(const AlbumRef& Value) { return {{"id", Value.Id}, {"name", Value.Name}}; }
+
+nlohmann::json ToJson(const Track& Value) {
+    return {
+        {"video_id", Value.VideoId},
+        {"title", Value.Title},
+        {"artists", ArrayOf(Value.Artists)},
+        {"album", ToJson(Value.Album)},
+        {"duration_seconds", Value.DurationSeconds},
+        {"duration_label", Value.DurationLabel},
+        {"explicit", Value.bExplicit},
+        {"thumbnail_url", Value.ThumbnailUrl},
+        {"set_video_id", Value.SetVideoId},
+        {"like_status", LikeName(Value.Like)},
+        {"is_available", Value.bIsAvailable},
+        {"feedback_tokens", {{"add", Value.FeedbackAddToken}, {"remove", Value.FeedbackRemoveToken}}},
+    };
+}
+
+Track TrackFromJson(const nlohmann::json& Json) {
+    Track Value;
+    if (!Json.is_object()) {
+        return Value;
+    }
+    Value.VideoId = Json.value("video_id", "");
+    Value.Title = Json.value("title", "");
+    if (const auto It = Json.find("artists"); It != Json.end() && It->is_array()) {
+        for (const auto& A : *It) {
+            if (A.is_object()) {
+                Value.Artists.push_back({A.value("id", ""), A.value("name", "")});
+            }
+        }
+    }
+    if (const auto It = Json.find("album"); It != Json.end() && It->is_object()) {
+        Value.Album = {It->value("id", ""), It->value("name", "")};
+    }
+    Value.DurationSeconds = Json.value("duration_seconds", 0);
+    Value.DurationLabel = Json.value("duration_label", "");
+    Value.bExplicit = Json.value("explicit", false);
+    Value.ThumbnailUrl = Json.value("thumbnail_url", "");
+    Value.SetVideoId = Json.value("set_video_id", "");
+    const std::string Like = Json.value("like_status", "INDIFFERENT");
+    Value.Like = Like == "LIKE" ? LikeStatus::Like : Like == "DISLIKE" ? LikeStatus::Dislike : LikeStatus::Indifferent;
+    Value.bIsAvailable = Json.value("is_available", true);
+    if (const auto It = Json.find("feedback_tokens"); It != Json.end() && It->is_object()) {
+        Value.FeedbackAddToken = It->value("add", "");
+        Value.FeedbackRemoveToken = It->value("remove", "");
+    }
+    return Value;
+}
+
+nlohmann::json ToJson(const Card& Value) {
+    return {{"kind", ItemKindName(Value.Kind)}, {"title", Value.Title},       {"subtitle", Value.Subtitle},
+            {"browse_id", Value.BrowseId},      {"video_id", Value.VideoId},   {"playlist_id", Value.PlaylistId},
+            {"thumbnail_url", Value.ThumbnailUrl}, {"artists", ArrayOf(Value.Artists)}, {"year", Value.Year},
+            {"explicit", Value.bExplicit}};
+}
+
+nlohmann::json ToJson(const Shelf& Value) {
+    return {{"title", Value.Title},          {"strapline", Value.Strapline}, {"more_browse_id", Value.MoreBrowseId},
+            {"cards", ArrayOf(Value.Cards)}, {"tracks", ArrayOf(Value.Tracks)}, {"continuation", Value.ContinuationToken}};
+}
+
+nlohmann::json ToJson(const Playlist& Value) {
+    return {{"playlist_id", Value.Id},   {"title", Value.Title},          {"description", Value.Description},
+            {"author", Value.Author},    {"privacy", Value.Privacy},      {"track_count", Value.TrackCount},
+            {"thumbnail_url", Value.ThumbnailUrl}, {"owned", Value.bOwned}, {"tracks", ArrayOf(Value.Tracks)},
+            {"continuation", Value.ContinuationToken}};
+}
+
+nlohmann::json ToJson(const Album& Value) {
+    return {{"browse_id", Value.BrowseId}, {"audio_playlist_id", Value.AudioPlaylistId}, {"title", Value.Title},
+            {"type", Value.Type},          {"year", Value.Year},                          {"artists", ArrayOf(Value.Artists)},
+            {"thumbnail_url", Value.ThumbnailUrl}, {"description", Value.Description},   {"track_count", Value.TrackCount},
+            {"duration_label", Value.DurationLabel}, {"explicit", Value.bExplicit},       {"tracks", ArrayOf(Value.Tracks)}};
+}
+
+nlohmann::json ToJson(const Artist& Value) {
+    return {{"channel_id", Value.ChannelId}, {"name", Value.Name},           {"description", Value.Description},
+            {"thumbnail_url", Value.ThumbnailUrl}, {"subscribers", Value.SubscriberCountText},
+            {"subscribed", Value.bSubscribed},     {"shuffle_id", Value.ShuffleId}, {"radio_id", Value.RadioId},
+            {"shelves", ArrayOf(Value.Shelves)}};
+}
+
+nlohmann::json ToJson(const ShelfPage& Value) {
+    nlohmann::json Chips = nlohmann::json::array();
+    for (const auto& [Label, Params] : Value.Chips) {
+        Chips.push_back({{"label", Label}, {"params", Params}});
+    }
+    return {{"title", Value.Title}, {"shelves", ArrayOf(Value.Shelves)}, {"chips", Chips}, {"continuation", Value.ContinuationToken}};
+}
+
+} // namespace unsignedhx
