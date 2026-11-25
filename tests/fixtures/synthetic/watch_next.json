@@ -1,0 +1,19 @@
+{
+  "contents": { "singleColumnMusicWatchNextResultsRenderer": { "tabbedRenderer": { "watchNextTabbedResultsRenderer": { "tabs": [
+    { "tabRenderer": { "content": { "musicQueueRenderer": { "content": { "playlistPanelRenderer": {
+      "playlistId": "RDAMVMsong",
+      "contents": [ { "playlistPanelVideoWrapperRenderer": {
+        "primaryRenderer": { "playlistPanelVideoRenderer": {
+          "videoId": "song1111111",
+          "title": { "runs": [ { "text": "S" } ] },
+          "lengthText": { "runs": [ { "text": "2:00" } ] },
+          "longBylineText": { "runs": [
+            { "text": "Artist A", "navigationEndpoint": { "browseEndpoint": { "browseId": "UCaaa" } } },
+            { "text": " • " },
+            { "text": "Alb", "navigationEndpoint": { "browseEndpoint": { "browseId": "MPREb_a" } } } ] } } },
+        "counterpart": [ { "counterpartRenderer": { "playlistPanelVideoRenderer": { "videoId": "video222222" } } } ] } } ]
+    } } } } } },
+    { "tabRenderer": { "endpoint": { "browseEndpoint": { "browseId": "MPLYt_abc" } } } },
+    { "tabRenderer": { "endpoint": { "browseEndpoint": { "browseId": "MPTRt_def" } } } }
+  ] } } } }
+}
