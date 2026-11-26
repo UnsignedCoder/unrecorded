@@ -211,33 +211,33 @@ ytm-desktop/
 
 ## Phase 2: Data model and parsers → M2 "Engine can read all of YTM" *(parallel: one subagent per parser family)*
 
-- [ ] 2.1 **Canonical models:**
+- [x] 2.1 **Canonical models:** (live-validated 2026-11-26: every LIVE_ parser test checks its tracks and cards against the metadata schema)
   - [x] 2.1.1 Track, Album, Artist, Playlist, Shelf, SearchResult, LyricsRef, Account and Thumbnail sets, extending the doc's track schema (`video_id, title, artists[], album{}, duration_seconds, duration_label, explicit, thumbnail_url, set_video_id`) with `like_status, is_available, feedback_tokens`.
   - [x] 2.1.2 `resources/metadata_schema.json`.
 - [x] 2.2 **Parser framework:**
   - [x] 2.2.1 A `JsonPath` safe navigator with defaults.
   - [x] 2.2.2 Every miss is logged under `LogParserDrift`, which is the early warning that YTM changed its markup.
   - [x] 2.2.3 Shared renderer helpers: `musicResponsiveListItemRenderer`, `musicTwoRowItemRenderer`, `musicShelfRenderer`, `musicCarouselShelfRenderer`, thumbnails, runs and navigation endpoints.
-- [ ] 2.3 **Read parsers**, each with a fixture-based test and a `LIVE_` smoke test:
-  - [ ] 2.3.1 home (`FEmusic_home` plus continuations)
-  - [ ] 2.3.2 explore: new releases, charts, moods and genres
-  - [ ] 2.3.3 library: playlists, songs, albums, artists, subscriptions
-  - [ ] 2.3.4 liked songs (`VLLM`)
-  - [ ] 2.3.5 history
-  - [ ] 2.3.6 playlist (`VL…`, more than 5000 tracks via continuations)
-  - [ ] 2.3.7 album (`MPREb…`)
-  - [ ] 2.3.8 artist (`UC…`): top songs, albums, singles, videos, similar
-  - [ ] 2.3.9 search with filter params, plus search suggestions
-  - [ ] 2.3.10 `next` (up next, related browseId, lyrics browseId)
-  - [ ] 2.3.11 `browse` lyrics (`MPLYt…`)
-  - [ ] 2.3.12 `music/get_queue`
-- [ ] 2.4 **Mutations**, each with a live test that reverts itself:
-  - [ ] 2.4.1 like, dislike and remove-like
-  - [ ] 2.4.2 playlist create and delete
-  - [ ] 2.4.3 edit playlist: add, remove and move, using `setVideoId`
-  - [ ] 2.4.4 add/remove album in the library (feedback tokens)
-  - [ ] 2.4.5 subscribe/unsubscribe to an artist
-  - [ ] 2.4.6 remove from history
+- [x] 2.3 **Read parsers**, each with a fixture-based test and a `LIVE_` smoke test: (recorded fixtures in `tests/fixtures/recorded`, `RecordedFixtures.*`; `LiveParsers.*` all passed 2026-11-26, 24 requests)
+  - [x] 2.3.1 home (`FEmusic_home` plus continuations)
+  - [x] 2.3.2 explore: new releases, charts, moods and genres
+  - [x] 2.3.3 library: playlists, songs, albums, artists, subscriptions
+  - [x] 2.3.4 liked songs (`VLLM`)
+  - [x] 2.3.5 history (rows carry their "Remove from history" token)
+  - [x] 2.3.6 playlist (`VL…`, more than 5000 tracks via continuations). Live test: a public 4,805-track playlist through 3 continuation batches (bounded on purpose); the full walk is CollectionStore's and LibrarySync's (`GetPlaylist`, up to 10,000)
+  - [x] 2.3.7 album (`MPREb…`)
+  - [x] 2.3.8 artist (`UC…`): top songs, albums, singles, videos, similar
+  - [x] 2.3.9 search with filter params, plus search suggestions
+  - [x] 2.3.10 `next` (up next, related browseId, lyrics browseId)
+  - [x] 2.3.11 `browse` lyrics (`MPLYt…`)
+  - [x] 2.3.12 `music/get_queue`
+- [x] 2.4 **Mutations**, each with a live test that reverts itself: (`LiveMutations.*`, each passed live once on 2026-11-26 and left the account as found; see TESTING.md)
+  - [x] 2.4.1 like, dislike and remove-like
+  - [x] 2.4.2 playlist create and delete
+  - [x] 2.4.3 edit playlist: add, remove and move, using `setVideoId`
+  - [x] 2.4.4 add/remove album in the library (via the header toggle's `likeEndpoint` on the album's audio playlist, not a feedback token: `MusicApi::RatePlaylist`)
+  - [x] 2.4.5 subscribe/unsubscribe to an artist
+  - [x] 2.4.6 remove from history (only an entry the test itself created; it skips unless it can prove that)
 - [x] 2.5 **CLI:** `ytm-cli browse home|library|playlist <id>|album|artist|search "q"` dumps canonical JSON and validates it against the schema.
 
 **Exit M2:** every fixture parses and validates, and the live smoke tests pass against the user's account.

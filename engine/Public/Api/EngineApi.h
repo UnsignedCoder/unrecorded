@@ -190,7 +190,8 @@ namespace unsignedhx {
                             Completion<std::string> Done);
         void DeletePlaylist(const std::string& PlaylistId, Completion<void> Done);
         void EditPlaylist(const std::string& PlaylistId, const std::vector<PlaylistEdit>& Edits, Completion<void> Done);
-        void SetSubscribed(const std::string& ChannelId, bool bSubscribe, Completion<void> Done);
+        /** @brief Subscribe or unsubscribe. Params: Artist::SubscribeParams (sent with a subscribe, as the web client does; may be empty). */
+        void SetSubscribed(const std::string& ChannelId, bool bSubscribe, Completion<void> Done, const std::string& Params = {});
 
         // --- Offline downloads (v3) ---
         /**

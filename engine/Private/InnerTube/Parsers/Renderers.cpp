@@ -60,13 +60,20 @@ namespace {
         }
     }
 
-    /** Library add/remove feedback tokens from a row's menu. */
+    /** Library add/remove and "Remove from history" feedback tokens from a row's menu. */
     void ReadFeedbackTokens(const json& Item, Track& Out) {
         const json* Items = Nav::Find(Item, {"menu", "menuRenderer", "items"});
         if (!Items || !Items->is_array()) {
             return;
         }
         for (const auto& Entry : *Items) {
+            if (const json* Service = Nav::Find(Entry, {"menuServiceItemRenderer"})) {
+                // Only history rows carry this item; the token removes that one history entry.
+                if (Nav::String(*Service, {"icon", "iconType"}) == "REMOVE_FROM_HISTORY") {
+                    Out.FeedbackHistoryRemoveToken = Nav::String(*Service, {"serviceEndpoint", "feedbackEndpoint", "feedbackToken"});
+                }
+                continue;
+            }
             const json* Toggle = Nav::Find(Entry, {"toggleMenuServiceItemRenderer"});
             if (!Toggle) {
                 continue;

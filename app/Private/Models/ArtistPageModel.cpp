@@ -19,13 +19,13 @@ ArtistPageModel::ArtistPageModel(QObject* Parent)
         }
         E->GetArtist(S(Id), std::move(Done));
     };
-    Subscriber = [](const QString& Id, const bool bSubscribe, std::function<void(Result<void>)> Done) {
+    Subscriber = [this](const QString& Id, const bool bSubscribe, std::function<void(Result<void>)> Done) {
         Engine* E = AppContext::GetEngine();
         if (!E) {
             Done(MakeError(ErrorCode::InvalidState, "no engine"));
             return;
         }
-        E->SetSubscribed(S(Id), bSubscribe, std::move(Done));
+        E->SetSubscribed(S(Id), bSubscribe, std::move(Done), S(SubscribeParams)); // the button's params (2.4.5)
     };
     SignedIn = [] {
         Engine* E = AppContext::GetEngine();
@@ -77,6 +77,7 @@ void ArtistPageModel::Show(const Artist& Value) {
               {"subscribed", Value.bSubscribed},
               {"shuffleId", Q(Value.ShuffleId)},
               {"radioId", Q(Value.RadioId)}};
+    SubscribeParams = Q(Value.SubscribeParams);
     QList<QVariantMap> Shelves;
     for (const Shelf& S : Value.Shelves) {
         if (S.Cards.empty() && S.Tracks.empty()) {
