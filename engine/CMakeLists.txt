@@ -72,6 +72,13 @@ add_library(ytm_engine STATIC
         Private/Lyrics/LyricsCache.cpp
         Private/Lyrics/LyricsOffsetStore.cpp
         Private/Lyrics/LyricsService.cpp
+        # --- Assistant (13.7) ---
+        Private/Assistant/SseParser.cpp
+        Private/Assistant/ProviderAdapters.cpp
+        Private/Assistant/UntrustedText.cpp
+        Private/Assistant/SafeMarkdown.cpp
+        Private/Assistant/SpendLedger.cpp
+        Private/Assistant/AssistantSession.cpp
         # --- Update ---
         Private/Update/UpdateChecker.cpp
         # --- Model ---
@@ -85,7 +92,7 @@ add_library(ytm_engine STATIC
 )
 
 if (WIN32)
-    target_sources(ytm_engine PRIVATE Private/Platform/Win/LoginWindow.cpp Private/Platform/Win/MfDecoder.cpp Private/Platform/Win/NetworkMonitor.cpp Private/Platform/Win/JsSandbox.cpp Private/Platform/Win/FallbackBackend.cpp Private/Platform/Win/WebView2Runtime.cpp Private/Platform/Win/CrashReporter.cpp)
+    target_sources(ytm_engine PRIVATE Private/Platform/Win/LoginWindow.cpp Private/Platform/Win/MfDecoder.cpp Private/Platform/Win/NetworkMonitor.cpp Private/Platform/Win/JsSandbox.cpp Private/Platform/Win/FallbackBackend.cpp Private/Platform/Win/WebView2Runtime.cpp Private/Platform/Win/CrashReporter.cpp Private/Platform/Win/ApiKeyStore.cpp)
     target_link_libraries(ytm_engine PRIVATE mfplat mfreadwrite mfuuid propsys)
     find_package(unofficial-webview2 CONFIG REQUIRED)
     target_link_libraries(ytm_engine PRIVATE unofficial::webview2::webview2)

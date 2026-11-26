@@ -26,3 +26,4 @@ YTM_DECLARE_LOG_CATEGORY(LogFallback);    ///< WebView2 fallback player and logi
 YTM_DECLARE_LOG_CATEGORY(LogUI);          ///< UI adapters (Qt bridge / web bridge)
 YTM_DECLARE_LOG_CATEGORY(LogPlatform);    ///< Windows integration: SMTC, tray, taskbar, hotkeys, links, Discord
 YTM_DECLARE_LOG_CATEGORY(LogUpdate);      ///< Update check against GitHub Releases (notify only)
+YTM_DECLARE_LOG_CATEGORY(LogAssistant);   ///< Built-in AI assistant: provider requests (method and host only), caps, consent

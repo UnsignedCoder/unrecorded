@@ -32,17 +32,61 @@ namespace {
         std::size_t MaxBytes = 0;
         bool bTooLarge = false;
         const std::stop_token* Token = nullptr;
+        /** Streaming sink (null = collect the body). */
+        const std::function<bool(std::string_view)>* Sink = nullptr;
+        /** The transfer's handle (to read the status before streaming). */
+        CURL* Handle = nullptr;
+        /** Bytes streamed to Sink. */
+        std::size_t Streamed = 0;
+        /** The sink asked to stop. */
+        bool bSinkStopped = false;
     };
 
     size_t OnBody(char* Data, size_t Size, size_t Count, void* User) {
         auto* Context = static_cast<TransferContext*>(User);
         const size_t Bytes = Size * Count;
+        if (Context->Sink && *Context->Sink) {
+            long Status = 0;
+            curl_easy_getinfo(Context->Handle, CURLINFO_RESPONSE_CODE, &Status);
+            if (Status >= 200 && Status < 300) {
+                if (Context->Streamed + Bytes > Context->MaxBytes) {
+                    Context->bTooLarge = true;
+                    return 0;
+                }
+                Context->Streamed += Bytes;
+                if (!(*Context->Sink)(std::string_view(Data, Bytes))) {
+                    Context->bSinkStopped = true;
+                    return 0;
+                }
+                return Bytes;
+            }
+            // An error body is small JSON: keep up to 64 KB of it for the caller.
+            const size_t Keep = std::min<size_t>(Bytes, 64 * 1024 - std::min<size_t>(Context->Response->Body.size(), 64 * 1024));
+            Context->Response->Body.append(Data, Keep);
+            return Bytes;
+        }
         if (Context->Response->Body.size() + Bytes > Context->MaxBytes) {
             Context->bTooLarge = true;
             return 0; // aborts the transfer with CURLE_WRITE_ERROR
         }
         Context->Response->Body.append(Data, Bytes);
         return Bytes;
+    }
+
+    /** Dotted-quad component: 0..255, decimal, no leading zero (so "0177" isn't read as octal by anyone). */
+    bool ParseOctet(std::string_view Text, int& Out) {
+        if (Text.empty() || Text.size() > 3 || (Text.size() > 1 && Text.front() == '0')) {
+            return false;
+        }
+        int Value = 0;
+        for (const char C : Text) {
+            if (C < '0' || C > '9') {
+                return false;
+            }
+            Value = Value * 10 + (C - '0');
+        }
+        Out = Value;
+        return Value <= 255;
     }
 
     size_t OnHeader(char* Data, size_t Size, size_t Count, void* User) {
@@ -166,6 +210,71 @@ std::chrono::milliseconds HttpClient::ComputeBackoff(const int Attempt, const do
     return std::chrono::milliseconds{Base + static_cast<long long>(Jitter)};
 }
 
+bool HttpClient::IsLoopbackHttpUrl(const std::string_view Url) {
+    if (!Url.starts_with("http://")) {
+        return false;
+    }
+    std::string_view Rest = Url.substr(7);
+    const std::size_t AuthorityEnd = Rest.find_first_of("/?#");
+    const std::string_view Authority = Rest.substr(0, AuthorityEnd);
+    if (Authority.find('@') != std::string_view::npos || Authority.empty()) {
+        return false; // user info hides the real host from a reader
+    }
+    std::string_view Host = Authority;
+    std::string_view Port;
+    if (Authority.front() == '[') {
+        const std::size_t Close = Authority.find(']');
+        if (Close == std::string_view::npos) {
+            return false;
+        }
+        Host = Authority.substr(0, Close + 1);
+        const std::string_view After = Authority.substr(Close + 1);
+        if (!After.empty()) {
+            if (After.front() != ':') {
+                return false;
+            }
+            Port = After.substr(1);
+        }
+        if (Host != "[::1]") {
+            return false;
+        }
+    } else {
+        if (const std::size_t Colon = Authority.find(':'); Colon != std::string_view::npos) {
+            Host = Authority.substr(0, Colon);
+            Port = Authority.substr(Colon + 1);
+        }
+        int Octets[4] = {};
+        int Index = 0;
+        std::size_t Begin = 0;
+        while (Index < 4) {
+            const std::size_t Dot = Host.find('.', Begin);
+            const std::string_view Part = Host.substr(Begin, Dot == std::string_view::npos ? std::string_view::npos : Dot - Begin);
+            if (!ParseOctet(Part, Octets[Index])) {
+                return false;
+            }
+            ++Index;
+            if (Dot == std::string_view::npos) {
+                break;
+            }
+            Begin = Dot + 1;
+        }
+        if (Index != 4 || Host.find('.', Begin) != std::string_view::npos || Octets[0] != 127) {
+            return false;
+        }
+    }
+    if (!Port.empty()) {
+        if (Port.size() > 5 || !std::ranges::all_of(Port, [](const char C) { return C >= '0' && C <= '9'; })) {
+            return false;
+        }
+        int Value = 0;
+        std::from_chars(Port.data(), Port.data() + Port.size(), Value);
+        if (Value < 1 || Value > 65535) {
+            return false;
+        }
+    }
+    return true;
+}
+
 std::string HttpClient::DescribeForLog(const HttpMethod Method, const std::string_view Url) {
     // Strip scheme and query: URLs to googlevideo carry signatures, InnerTube URLs can carry keys.
     std::string_view Rest = Url;
@@ -177,8 +286,9 @@ std::string HttpClient::DescribeForLog(const HttpMethod Method, const std::strin
 }
 
 Result<HttpResponse> HttpClient::Send(const HttpRequest& Request, const std::stop_token& Token) {
-    if (!Request.Url.starts_with("https://")) {
-        return MakeError(ErrorCode::InvalidArgument, "HttpClient only allows https:// URLs");
+    const bool bLoopbackHttp = Request.bAllowLoopbackHttp && IsLoopbackHttpUrl(Request.Url);
+    if (!Request.Url.starts_with("https://") && !bLoopbackHttp) {
+        return MakeError(ErrorCode::InvalidArgument, "HttpClient only allows https:// URLs (or http:// to a literal loopback IP when asked)");
     }
 
     std::mt19937 Random{std::random_device{}()};
@@ -190,7 +300,10 @@ Result<HttpResponse> HttpClient::Send(const HttpRequest& Request, const std::sto
         Result<HttpResponse> Outcome = PerformOnce(Request, Token);
         const bool bRetryable = Outcome ? IsRetryableStatus(Outcome->Status)
                                         : (Outcome.error().Code == ErrorCode::NetworkUnavailable || Outcome.error().Code == ErrorCode::Timeout);
-        if (!bRetryable || Attempt >= Request.MaxRetries || Token.stop_requested()) {
+        // A streamed body may already have reached its consumer: never replay it (the assistant
+        // handles 429/529 itself, honouring retry-after).
+        const int MaxRetries = Request.OnBodyChunk ? 0 : Request.MaxRetries;
+        if (!bRetryable || Attempt >= MaxRetries || Token.stop_requested()) {
             if (Outcome) {
                 YTM_LOG(LogNet, Debug, "{} -> {} ({} bytes)", DescribeForLog(Request.Method, Request.Url), Outcome->Status, Outcome->Body.size());
             } else if (Outcome.error().Code == ErrorCode::Cancelled) {
@@ -231,15 +344,19 @@ Result<HttpResponse> HttpClient::PerformOnce(const HttpRequest& Request, const s
 
     HttpResponse Response;
     TransferContext Context{&Response, Request.MaxResponseBytes, false, &Token};
+    Context.Sink = Request.OnBodyChunk ? &Request.OnBodyChunk : nullptr;
+    Context.Handle = Curl;
+    const bool bLoopbackHttp = Request.bAllowLoopbackHttp && IsLoopbackHttpUrl(Request.Url);
     curl_slist* HeaderList = nullptr;
     for (const auto& [Name, Value] : Request.Headers) {
         HeaderList = curl_slist_append(HeaderList, std::format("{}: {}", Name, Value).c_str());
     }
 
     curl_easy_setopt(Curl, CURLOPT_URL, Request.Url.c_str());
-    curl_easy_setopt(Curl, CURLOPT_PROTOCOLS_STR, "https");
+    // Plain http only for a literal loopback IP, and then never redirected or proxied.
+    curl_easy_setopt(Curl, CURLOPT_PROTOCOLS_STR, bLoopbackHttp ? "http" : "https");
     curl_easy_setopt(Curl, CURLOPT_REDIR_PROTOCOLS_STR, "https");
-    curl_easy_setopt(Curl, CURLOPT_FOLLOWLOCATION, Request.bFollowRedirects ? 1L : 0L);
+    curl_easy_setopt(Curl, CURLOPT_FOLLOWLOCATION, (Request.bFollowRedirects && !bLoopbackHttp) ? 1L : 0L);
     curl_easy_setopt(Curl, CURLOPT_MAXREDIRS, 5L);
     curl_easy_setopt(Curl, CURLOPT_SSL_VERIFYPEER, 1L);
     curl_easy_setopt(Curl, CURLOPT_SSL_VERIFYHOST, 2L);
@@ -248,7 +365,12 @@ Result<HttpResponse> HttpClient::PerformOnce(const HttpRequest& Request, const s
     curl_easy_setopt(Curl, CURLOPT_USERAGENT, UserAgent.c_str());
     curl_easy_setopt(Curl, CURLOPT_HTTPHEADER, HeaderList);
     curl_easy_setopt(Curl, CURLOPT_TIMEOUT_MS, static_cast<long>(Request.Timeout.count()));
-    curl_easy_setopt(Curl, CURLOPT_CONNECTTIMEOUT_MS, 10'000L);
+    curl_easy_setopt(Curl, CURLOPT_CONNECTTIMEOUT_MS, static_cast<long>(Request.ConnectTimeout.count()));
+    if (Request.IdleTimeout.count() > 0) {
+        // "Below 1 byte/s for N seconds" is curl's idle timeout.
+        curl_easy_setopt(Curl, CURLOPT_LOW_SPEED_LIMIT, 1L);
+        curl_easy_setopt(Curl, CURLOPT_LOW_SPEED_TIME, std::max(1L, static_cast<long>(Request.IdleTimeout.count() / 1000)));
+    }
     curl_easy_setopt(Curl, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(Curl, CURLOPT_WRITEFUNCTION, &OnBody);
     curl_easy_setopt(Curl, CURLOPT_WRITEDATA, &Context);
@@ -257,7 +379,9 @@ Result<HttpResponse> HttpClient::PerformOnce(const HttpRequest& Request, const s
     curl_easy_setopt(Curl, CURLOPT_XFERINFOFUNCTION, &OnProgress);
     curl_easy_setopt(Curl, CURLOPT_XFERINFODATA, &Context);
     curl_easy_setopt(Curl, CURLOPT_NOPROGRESS, 0L);
-    if (!Proxy.empty()) {
+    if (bLoopbackHttp) {
+        curl_easy_setopt(Curl, CURLOPT_NOPROXY, "*"); // a local model server never goes through a proxy
+    } else if (!Proxy.empty()) {
         curl_easy_setopt(Curl, CURLOPT_PROXY, Proxy.c_str());
     }
     switch (Request.Method) {
@@ -284,6 +408,9 @@ Result<HttpResponse> HttpClient::PerformOnce(const HttpRequest& Request, const s
     }
     if (Context.bTooLarge) {
         return MakeError(ErrorCode::IoError, std::format("response exceeded {} bytes", Request.MaxResponseBytes));
+    }
+    if (Context.bSinkStopped) {
+        return MakeError(ErrorCode::Cancelled, "stream stopped by its consumer");
     }
     switch (Code) {
         case CURLE_ABORTED_BY_CALLBACK:

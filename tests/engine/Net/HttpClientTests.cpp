@@ -14,6 +14,24 @@ TEST(HttpClient, RefusesPlainHttp) {
     EXPECT_EQ(Response.error().Code, ErrorCode::InvalidArgument);
 }
 
+// 13.7: plain http only to a literal loopback IP, and only when the request asks for it.
+TEST(HttpClient, LoopbackHttpNeedsTheFlagAndALiteralLoopbackIp) {
+    HttpClient Client("ytm-tests");
+    EXPECT_FALSE(Client.Send(HttpRequest{.Url = "http://127.0.0.1:9/"})) << "flag off";
+    HttpRequest Named{.Url = "http://localhost:9/"};
+    Named.bAllowLoopbackHttp = true;
+    const auto R = Client.Send(Named);
+    ASSERT_FALSE(R);
+    EXPECT_EQ(R.error().Code, ErrorCode::InvalidArgument) << "names are refused, only literal IPs";
+    for (const char* Ok : {"http://127.0.0.1", "http://127.0.0.1:11434/v1", "http://127.255.0.9/x", "http://[::1]:1234/v1"}) {
+        EXPECT_TRUE(HttpClient::IsLoopbackHttpUrl(Ok)) << Ok;
+    }
+    for (const char* Bad : {"http://127.0.0.1.nip.io/", "http://0x7f.0.0.1/", "http://127.000.0.1/", "http://a@127.0.0.1/", "http://[::2]/",
+                            "http://127.0.0.1:0/", "http://127.0.0.1:99999/", "https://127.0.0.1/", "http://10.0.0.1/"}) {
+        EXPECT_FALSE(HttpClient::IsLoopbackHttpUrl(Bad)) << Bad;
+    }
+}
+
 TEST(HttpClient, LogDescriptionDropsSchemeQueryAndFragment) {
     EXPECT_EQ(HttpClient::DescribeForLog(HttpMethod::Post, "https://music.youtube.com/youtubei/v1/browse?prettyPrint=false&key=SECRET"),
               "POST music.youtube.com/youtubei/v1/browse");
