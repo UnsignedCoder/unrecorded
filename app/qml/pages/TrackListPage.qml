@@ -56,7 +56,12 @@ ListView {
                 Button { text: qsTr("Shuffle"); iconName: "shuffle"; variant: "tonal"; enabled: tracks.count > 0; onClicked: tracks.shuffleAll() }
             }
             Skeleton { visible: tracks.loading; width: 240; height: 16 }
-            Label { visible: tracks.error !== ""; color: Theme.danger; text: qsTr("Couldn't load: %1").arg(tracks.error) }
+            ErrorState {
+                visible: tracks.error !== "" && !tracks.loading
+                text: page.kind === "album" ? qsTr("Couldn't load this album") : qsTr("Couldn't load this playlist")
+                detail: tracks.error
+                onRetry: tracks.reload()
+            }
         }
     }
 

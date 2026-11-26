@@ -38,6 +38,18 @@ namespace unsignedhx {
         bool bOnline = true;
         /** Last load error shown to the user (empty if none). */
         std::string LastError;
+        /** Code of LastError (None if none). v3: the UI tells "not available in your region" (Unplayable, RegionRestricted) from other failures. */
+        ErrorCode LastErrorCode = ErrorCode::None;
+        /** Video id LastError is about (empty if none). v3. */
+        std::string LastErrorVideoId;
+        /**
+         * Tracks this session that YouTube refused as Unplayable or RegionRestricted, oldest first
+         * (at most MaxUnavailableIds). v3: rows show "not available in your region". Skipped
+         * tracks clear LastError once the next one plays, so this list is how the UI learns of them.
+         */
+        std::vector<std::string> UnavailableVideoIds;
+        /** Cap of UnavailableVideoIds (the oldest id is dropped first). */
+        static constexpr std::size_t MaxUnavailableIds = 256;
     };
 
     /** @brief Why a play instance closed (maps to HistoryRecorder's PlayEndReason). */

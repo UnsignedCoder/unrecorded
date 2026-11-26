@@ -4,21 +4,31 @@ import YtmDesktop
 
 // A tile in a shelf or grid: artwork + title + subtitle (album, playlist, artist, mood).
 // `card` is a card map from the models (Convert::ToVariant(Card)). Emits `opened(card)` on
-// click/Enter and `menuRequested(card, x, y)` on right-click / Menu key.
+// click/Enter and `menuRequested(card, x, y)` on right-click / Menu key, then (unless `autoMenu`
+// is false) opens the shared CardMenu or TrackMenu through ItemMenus (7.11).
 T.ItemDelegate {
     id: control
     property var card: ({})
     property real artSize: 168
+    /** Open the shared menu (ItemMenus) on menu requests; false = the page handles menuRequested itself. */
+    property bool autoMenu: true
     signal opened(var card)
     signal menuRequested(var card, real x, real y)
 
     readonly property bool isArtist: card.kind === "artist"
+
+    /** Emits menuRequested and opens the shared menu there (x, y in this card's coordinates). */
+    function openMenu(x, y) {
+        menuRequested(card, x, y)
+        if (autoMenu)
+            ItemMenus.openCard(card, control, x, y)
+    }
     implicitWidth: artSize
     implicitHeight: artSize + Theme.spacing.s + titleText.implicitHeight + subtitleText.implicitHeight
     focusPolicy: Qt.StrongFocus
     Accessible.name: (card.title || "") + (card.subtitle ? ", " + card.subtitle : "")
     onClicked: opened(card)
-    Keys.onMenuPressed: menuRequested(card, width / 2, height / 2)
+    Keys.onMenuPressed: openMenu(width / 2, height / 2)
 
     contentItem: Column {
         spacing: 2
@@ -29,6 +39,30 @@ T.ItemDelegate {
             round: control.isArtist
             scale: control.hovered ? 1.02 : 1.0
             Behavior on scale { NumberAnimation { duration: Theme.motion.normal; easing.type: Easing.OutCubic } }
+            // "More" button over the artwork (7.11), shown on hover or keyboard focus.
+            Rectangle {
+                anchors.top: parent.top
+                anchors.right: parent.right
+                anchors.margins: Theme.spacing.xs
+                width: 36
+                height: 36
+                radius: width / 2
+                color: Theme.overlay
+                visible: control.hovered || control.visualFocus || moreButton.hovered
+                IconButton {
+                    id: moreButton
+                    anchors.centerIn: parent
+                    width: 32
+                    height: 32
+                    iconSize: 18
+                    iconName: "more"
+                    toolTip: qsTr("More actions")
+                    onClicked: {
+                        const p = mapToItem(control, width / 2, height)
+                        control.openMenu(p.x, p.y)
+                    }
+                }
+            }
         }
         Item { width: 1; height: Theme.spacing.s - 2 }
         Text {
@@ -61,6 +95,6 @@ T.ItemDelegate {
 
     TapHandler {
         acceptedButtons: Qt.RightButton
-        onTapped: (point) => control.menuRequested(control.card, point.position.x, point.position.y)
+        onTapped: (point) => control.openMenu(point.position.x, point.position.y)
     }
 }

@@ -44,13 +44,26 @@ Rectangle {
     }
 
     NavItem {
+        id: settingsNav
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: appearance.top
+        anchors.margins: Theme.spacing.s
+        anchors.bottomMargin: 0
+        text: qsTr("Settings")
+        iconName: "settings"
+        selected: side.router.current.page === "settings"
+        onClicked: side.router.go("settings", {})
+    }
+
+    NavItem {
         id: appearance
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         anchors.margins: Theme.spacing.s
         text: qsTr("Appearance")
-        iconName: "settings"
+        iconName: "explore"
         selected: side.router.current.page === "themes"
         onClicked: side.router.go("themes", {})
     }
@@ -58,7 +71,7 @@ Rectangle {
     ListView {
         anchors.top: nav.bottom
         anchors.topMargin: Theme.spacing.s
-        anchors.bottom: appearance.top
+        anchors.bottom: settingsNav.top
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.margins: Theme.spacing.s

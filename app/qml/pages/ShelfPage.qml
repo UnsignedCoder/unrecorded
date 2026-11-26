@@ -78,11 +78,11 @@ ListView {
                 Repeater { model: 5; delegate: Skeleton { width: 168; height: 168; radius: Theme.radius.m } }
             }
         }
-        Label {
-            visible: shelves.error !== ""
-            role: "body"
-            color: Theme.danger
-            text: qsTr("Couldn't load this page: %1").arg(shelves.error)
+        // 7.14: a failed load offers a retry (search mode re-runs the same query).
+        ErrorState {
+            visible: shelves.error !== "" && !shelves.loading
+            detail: shelves.error
+            onRetry: shelves.reload()
         }
     }
 

@@ -8,6 +8,8 @@ T.MenuItem {
     property string iconName: ""
     implicitWidth: 240
     implicitHeight: 36
+    // Hidden entries collapse, so menus can show items conditionally (TrackMenu, CardMenu).
+    height: visible ? implicitHeight : 0
     leftPadding: Theme.spacing.m
     rightPadding: Theme.spacing.m
     font.family: Theme.fontFamily

@@ -89,6 +89,12 @@ TEST(Settings, TypeConfusedFilesAreQuarantinedNotFatal) {
         R"({"schema_version":1,"ui":{"skins":"all"}})",
         R"({"schema_version":1,"ui":{"skins":{"trusted":"skin-a"}}})",
         R"({"schema_version":1,"ui":{"skins":{"trusted":["ok",7]}}})",
+        R"({"schema_version":1,"playback":"loud"})",
+        R"({"schema_version":1,"playback":{"crossfade_seconds":"5"}})",
+        R"({"schema_version":1,"playback":{"exclusive":1}})",
+        R"({"schema_version":1,"jam":{"server_url":["wss://x"]}})",
+        R"({"schema_version":1,"logs":{"levels":{"LogNet":3}}})",
+        R"({"schema_version":1,"logs":"verbose"})",
     };
     int Index = 0;
     for (const char* Text : Hostile) {

@@ -141,6 +141,29 @@ TEST(PlaybackController, RetriesOnTheFallbackOnlyWhereItCanHelp) {
     EXPECT_EQ(Fallback.GetLoads().size(), 1u);
     EXPECT_EQ(C.GetSnapshot().Current->Song.VideoId, "okokokokok0");
     EXPECT_EQ(C.GetSnapshot().Source, "native");
+    // The skipped track is remembered for the UI's region-unavailable state (v3); the error
+    // itself is cleared because the next track plays.
+    EXPECT_EQ(C.GetSnapshot().UnavailableVideoIds, (std::vector<std::string>{"regionlock0"}));
+    EXPECT_TRUE(C.GetSnapshot().LastError.empty());
+    EXPECT_EQ(C.GetSnapshot().LastErrorCode, ErrorCode::None);
+}
+
+TEST(PlaybackController, ReportsTheCodeAndIdOfTheLastFailure) {
+    QueueModel Queue;
+    Queue.SetQueue(Tracks({"unplayable0"}), 0, {});
+    FakeBackend Native("native");
+    Native.Failures["unplayable0"] = ErrorCode::Unplayable;
+    PlaybackController C(Queue, {.Native = &Native});
+    C.PlayCurrent();
+    C.WaitIdle();
+    const PlaybackSnapshot S = C.GetSnapshot();
+    EXPECT_EQ(S.LastErrorCode, ErrorCode::Unplayable);
+    EXPECT_EQ(S.LastErrorVideoId, "unplayable0");
+    EXPECT_FALSE(S.LastError.empty());
+    EXPECT_EQ(S.UnavailableVideoIds, (std::vector<std::string>{"unplayable0"}));
+    C.PlayCurrent(); // the same failure again isn't listed twice
+    C.WaitIdle();
+    EXPECT_EQ(C.GetSnapshot().UnavailableVideoIds.size(), 1u);
 }
 
 // Sign-out destroys the fallback: the controller must stop it, unhook, and ask for a new one later.

@@ -125,6 +125,16 @@ bool Logger::SetCategoryEnabled(const std::string_view CategoryName, const bool 
     return false;
 }
 
+std::optional<LogLevel> Logger::GetCategoryLevel(const std::string_view CategoryName) const {
+    std::scoped_lock Lock(Mutex);
+    for (const LogCategory* Category : Categories) {
+        if (CategoryName == Category->Name) {
+            return Category->MinimumLevel.load(std::memory_order_relaxed);
+        }
+    }
+    return std::nullopt;
+}
+
 std::vector<std::string> Logger::GetCategoryNames() const {
     std::scoped_lock Lock(Mutex);
     std::vector<std::string> Names;

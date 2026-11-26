@@ -246,8 +246,72 @@ flowchart LR
 - *Scope toggle (7.9.3):* a `SegmentedControl` switches **YouTube Music** (network search, run once on first show) and **Your library** (local and instant: matching playlists/albums/artists as cards, then songs). Signed out with no library, library scope offers Sign in; no matches offers to search YouTube Music.
 - Results open through the Router: cards via `router.openCard` (album, playlist, artist, mood), artist/album links on rows, songs and videos play.
 
-**History (7.10).** `HistoryModel` reads the engine's local listening history (`listening.db`), newest first, so it works signed out and offline. Rows are grouped by the play's own local day (its stored UTC offset): Today, Yesterday, weekday names for the last week, then dates. Each row shows the time, the track (artwork from the library, else the video still: ADR-0031), and a remove button; the row menu has Play from here, Play next, Add to queue, Start radio and Remove from history. **Clear all history** asks first. Removing is optimistic (the row goes at once; a failure reloads), and both deletes go through the engine's residue-free delete APIs (M6). The model reloads shortly after each play ends.
+**History (7.10).** `HistoryModel` reads the engine's local listening history (`listening.db`), newest first, so it works signed out and offline. Rows are grouped by the play's own local day (its stored UTC offset): Today, Yesterday, weekday names for the last week, then dates. Each row shows the time, the track (artwork from the library, else the video still: ADR-0031), and a remove button; the row menu is the shared TrackMenu (7.11: play next, add to queue, radio, add to playlist, ...), and a row plays the history from there. **Clear all history** asks first. Removing is optimistic (the row goes at once; a failure reloads), and both deletes go through the engine's residue-free delete APIs (M6). The model reloads shortly after each play ends.
 
 **Design components added:** `EmptyState` (icon disc, headline, body, optional action) and `SegmentedControl` (pill toggle with a sliding highlight; Left/Right keys).
 
 Verified in the running app (signed out, screenshots in `local/p7-a2d/`): the signed-out Library and History states; live suggestions for "daft pu" with keyboard selection; real network search for "daft punk" with grouped results, the Songs and Albums chips, and the library-scope signed-out state; and, with a synthetic library and history seeded into a temp `YTM_DESKTOP_HOME`, the playlist grid, songs list, "evora" filtering "Évora" across songs and albums, the sort menu, library matches in the dropdown, library-scope results, and the day-grouped History page. Tests: `AppBridgeTests` (library songs/cards filter and sort, suggestion debounce/coalescing/cache, recent-search persistence, history grouping and deletes, search chips), `tst_search_library.qml`, `HistoryRecorderTests` and `ParserTests` (flat search shape).
+## Context menus, settings and error UX (7.11, 7.12, 7.14)
+
+```mermaid
+flowchart LR
+    subgraph Pages["Any page or skin"]
+        TR["TrackRow"]
+        CD["Card"]
+        X["custom item"]
+    end
+    TR -- "right-click · Menu key · more" --> IM["ItemMenus (QML singleton)<br/>openTrack / openCard"]
+    CD -- "right-click · Menu key · more" --> IM
+    X -- "ItemMenus.openTrack(track, item, x, y)" --> IM
+    IM -- "host (set by Main.qml)" --> MH["MenuHost<br/>TrackMenu · CardMenu · PlaylistPicker"]
+    MH --> AC["Actions (ActionBridge)<br/>ids validated"]
+    MH --> EB["EngineBridge<br/>radio · like"]
+    MH --> RT["Router<br/>go to album / artist"]
+    AC --> ENG["Engine: Queue · EditPlaylist ·<br/>CreatePlaylist · SetDownloaded"]
+    AC -- "toast(message)" --> TH["ToastHost"]
+    SP["SettingsPage"] --> AS["AppSettings (SettingsBridge)<br/>allowlisted keys"]
+    AS -- "load · set · save" --> SJ[("settings.json")]
+    AS -- "live" --> ENG
+    SJ -- "main(): EngineOptions, log levels" --> ENG
+    PB["PlayerBridge<br/>unavailable set · playbackError"] --> TH
+    PB --> TR
+```
+
+### Context menus (7.11): the API for pages
+
+- **Nothing to do for rows and cards.** `TrackRow` and `Card` open the shared menu on right-click, the Menu key and their "more" button (cards show it over the artwork on hover/focus). They still emit `menuRequested` first. Set `autoMenu: false` to handle the menu yourself.
+- **Anything else** (a now-playing header, a queue row built from scratch, a skin):
+  `ItemMenus.openTrack(track, item, x, y)` with a track map (model keys: `videoId`, `title`, `artists[{id,name}]`, `albumId`, `albumName`, `like`, ...) or `ItemMenus.openCard(card, item, x, y)` with a card map (`kind`, `browseId`, `playlistId`, `videoId`, `artists`). `(x, y)` are in `item`'s coordinates. Both return false when no host exists (tests). Song/video cards get the track menu.
+- **Track menu:** Play next, Add to queue, Start radio, Add to playlist… (picker; signed-out state with a Sign in button; "New playlist" creates a private one and adds), Like / Remove from liked songs, Download / Remove download, Go to album, Go to artist, Copy link. Entries that don't apply are hidden (hidden `MenuItem`s collapse to 0 height) or disabled (like/download signed out; queue/download for unavailable tracks).
+- **Card menu:** Open, Play next / Add to queue (albums and playlists: one `GetAlbum`/`GetPlaylist` request, then the tracks are queued), Start radio (cards with a video id), Go to artist, Copy link.
+- **`Actions` singleton (C++):** `queueTracks(tracks, next)`, `queueCollection(kind, id, next)`, `addToPlaylist(playlistId, title, videoIds)`, `createPlaylistWith(title, videoIds)`, `setDownloaded(track, bool)`, `isDownloaded(id)` + `downloadsRevision`, `downloads`, `editablePlaylists` (owned playlists from the library snapshot), `shareUrl(kind, id)`, `copyShareLink(kind, id)`, signal `toast(message)`. Ids are validated before anything reaches the engine or the clipboard (ADR-0032); share links are only ever `https://music.youtube.com/watch?v=`, `/playlist?list=`, `/browse/MPRE...` or `/channel/UC...`.
+
+### Settings (7.12)
+
+`SettingsPage` (route `settings`, sidebar "Settings") binds every control to an `AppSettings` key:
+
+| Section | Keys / actions | Applied |
+|---|---|---|
+| Account | `EngineBridge.accountName/Photo/premium`, sign in, sign out (confirm dialog) | now |
+| Playback | `playback.quality` (auto/normal/low), `playback.codec` (auto/aac/opus, stored), `playback.normalize`, `playback.crossfade_seconds` (0..12), `playback.gapless` (stored), `playback.output_device` (from `outputDevices`, enumerated off the GUI thread), `playback.exclusive` | normalise and crossfade live; the rest after a restart |
+| Storage | `cache.max_mb` (256 MB..100 GB), folder (read-only), Clear cache (downloads kept), downloads list with Remove | live |
+| General | `library.sync_interval_minutes` (manual, 15 min..1 day; signed in only), `startup.page` (home/explore/library), Appearance shortcut, `jam.server_url` (https/wss only, stored) | live / next start |
+| Shortcuts | the current key map (display) | |
+| Logs | Open folder (only the logs folder, allowed by ExternalUrlGuard), `logs.levels.<Category>` per category | live |
+| About | version, API level, PolyForm Noncommercial, third-party licences (from `docs/DEPENDENCIES.md`) | |
+
+`AppSettings.setValue(key, value)` returns `""` or the reason it refused (unknown key, wrong type, out of range, not a choice, insecure Jam URL). It re-reads the file before saving so ThemeManager's and SkinManager's keys survive (ADR-0033). New design components for this page: `Toggle`, `Select` (emits `picked(value)` only on user choice), `TextField`.
+
+### Error UX (7.14)
+
+- **Toasts:** `EngineBridge.showToast(text)` from any page or skin; `Actions.toast`, `AppSettings.toast`, `EngineBridge.toast` and `PlayerBridge.playbackError` all land in the shell's `ToastHost`.
+- **Retry:** `ErrorState { detail: model.error; onRetry: model.reload() }` replaces the bare error label on `ShelfPage` (search re-runs the same query) and `TrackListPage`; it adds an offline hint when `EngineBridge.online` is false.
+- **Fallback banner:** unchanged, bound to `EngineBridge.showFallbackBanner` (verified wired).
+- **Region-unavailable:** the engine's `PlaybackSnapshot.UnavailableVideoIds` feeds `PlayerBridge.isUnavailable(id)` / `unavailableRevision`. `TrackRow` greys such rows, says "Not available in your region" in place of the artists and in its accessible name, and won't play them; the menu disables queueing and download. A skipped unavailable track raises one toast.
+- **WebView2 too old:** sign-in failing with `WebViewOutdated` (or the fallback player reporting it) opens a dialog "Update Microsoft Edge WebView2 to sign in" naming `EngineBridge.webViewMinimumVersion` (157.0.4341.46). Closing the sign-in window (`Cancelled`) no longer toasts an error.
+
+**Fixed on the way:** the sidebar never received its router (`item.router !== undefined` is false for an unset `property var`), so its nav clicks threw; Main.qml now checks `"router" in item`. Menu separators drew a 9 px bar; they're a 1 px line now.
+
+**Tests:** `ytm_app_tests` +8 (share links and id validation, actions without an engine, settings validation and persistence, hand-edited values, Jam URL rules, log levels, region-unavailable and playback errors, sign-in failure routing). `tst_menus.qml` (11 cases: menu entries per track/card kind, router navigation, host registration, right-click opens the shared menu with a plain track copy, ErrorState retry, Select, the settings page). Engine: `PlaybackController.ReportsTheCodeAndIdOfTheLastFailure`, `EngineApi.AudioCacheInfoAndDownloadsSignedOut`, extra hostile `settings.json` cases, `Logger::GetCategoryLevel`.
+
+**Live check (signed out, 2026-11-26):** right-click on a Quick picks row opened the track menu; Copy link put `https://music.youtube.com/watch?v=xRVY1QfwMis` on the clipboard with a "Link copied" toast; a playlist card's Add to queue queued 57 songs; the settings page listed the three real output devices, saved `playback.exclusive` with the restart toast, flagged `http://` as a Jam URL, showed all 15 log categories and opened the logs folder in Explorer. Screenshots: `local/p7-*.png`. Not exercised live: downloads, add to playlist and the WebView2/region states (they need a signed-in account or a failing stream; covered by the tests above).

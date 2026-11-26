@@ -47,7 +47,7 @@ TEST(EngineApi, StartsSignedOutAndPublishesTheStartupEvents) {
     EXPECT_EQ(E.GetBackendDecision().Choice, BackendChoice::Native); // fallback disabled in this test
     EXPECT_NE(E.GetLibrary(), nullptr);
     EXPECT_TRUE(E.SearchLibrary("anything").empty());
-    EXPECT_EQ(EngineApiVersion, 2);
+    EXPECT_EQ(EngineApiVersion, 3);
 }
 
 // M6: sign-out must not leave the Google session in the WebView2 profile on disk.
@@ -130,4 +130,34 @@ TEST(EngineApi, LIVE_BrowsesAndPlaysThroughTheFacade) {
     EXPECT_GT(E.Playback().GetSnapshot().Position.count(), 500);
     E.Playback().Stop();
     E.Queue().ClearUpcoming();
+}
+
+// v3 (7.12.3): the settings page's view of the audio cache and the download commands, signed out.
+TEST(EngineApi, AudioCacheInfoAndDownloadsSignedOut) {
+    auto Created = Engine::Create(Headless());
+    ASSERT_TRUE(Created) << Created.error().ToString();
+    Engine& E = **Created;
+    const AudioCacheInfo Info = E.GetAudioCacheInfo();
+    ASSERT_TRUE(Info.bAvailable);
+    EXPECT_FALSE(Info.Directory.empty());
+    EXPECT_FALSE(E.IsDownloaded("dQw4w9WgXcQ"));
+
+    auto Call = [](auto&& Start) {
+        std::promise<Result<void>> Outcome;
+        Start([&Outcome](Result<void> R) { Outcome.set_value(std::move(R)); });
+        auto Future = Outcome.get_future();
+        EXPECT_EQ(Future.wait_for(30s), std::future_status::ready);
+        return Future.get();
+    };
+    // Downloading an uncached track needs a session (a signed-out stream stops after a minute).
+    const Result<void> Download = Call([&](Completion<void> Done) { E.SetDownloaded("dQw4w9WgXcQ", true, std::move(Done)); });
+    ASSERT_FALSE(Download);
+    EXPECT_EQ(Download.error().Code, ErrorCode::NotSignedIn);
+    // Releasing something that isn't cached is a no-op, and clearing an empty cache succeeds.
+    EXPECT_TRUE(Call([&](Completion<void> Done) { E.SetDownloaded("dQw4w9WgXcQ", false, std::move(Done)); }));
+    EXPECT_TRUE(Call([&](Completion<void> Done) { E.ClearAudioCache(std::move(Done)); }));
+    E.SetAudioCacheLimit(512ull * 1024 * 1024);
+    E.SetLoudnessNormalization(false);
+    E.SetCrossfadeSeconds(40); // clamped, never a crash
+    EXPECT_TRUE(E.GetAudioCacheInfo().Downloads.empty());
 }

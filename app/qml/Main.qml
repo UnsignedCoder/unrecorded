@@ -16,6 +16,12 @@ Window {
     title: qsTr("YTM Desktop")
 
     Router { id: appRouter }
+    // Settings > "Start on" (7.12.4): the first page, without a history entry.
+    Component.onCompleted: {
+        const start = AppSettings.value("startup.page")
+        if (start === "explore" || start === "library")
+            appRouter.current = { page: start, props: {} }
+    }
 
     WindowChrome {
         id: windowChrome
@@ -44,8 +50,8 @@ Window {
         width: item ? item.implicitWidth : 240
         // Reading `revision` makes the binding re-run on every skin (re)load: a bare function call wouldn't.
         source: SkinManager.revision >= 0 ? SkinManager.componentUrl("Sidebar") : ""
-        // `"router" in item`, not `item.router !== undefined`: an unset var property *is* undefined,
-        // so that test never passed and the sidebar's nav did nothing.
+        // `"router" in item`, not `item.router !== undefined`: an unset `property var` reads as undefined too,
+        // so the old check never handed the sidebar its router (nav clicks threw "go of undefined").
         onLoaded: if ("router" in item) item.router = appRouter
     }
 
@@ -70,6 +76,7 @@ Window {
             case "album": return trackListPage
             case "artist": return artistPage
             case "themes": return themesPage
+            case "settings": return settingsPage
             }
             return homePage
         }
@@ -102,6 +109,7 @@ Window {
     }
     Component { id: libraryPage; LibraryPage { router: appRouter } }
     Component { id: themesPage; ThemesPage {} }
+    Component { id: settingsPage; SettingsPage { router: appRouter } }
     Component {
         id: artistPage
         PlaceholderPage { title: appRouter.current.props.title || qsTr("Artist"); note: qsTr("Artist pages arrive with Phase 7.8.") }
@@ -158,6 +166,52 @@ Window {
         function onReloaded() { toasts.show(qsTr("Skin reloaded")) }
     }
 
+    // --- 7.11 context menus / 7.14 error UX ---
+    // The shared TrackMenu / CardMenu / playlist picker every TrackRow and Card opens (ItemMenus).
+    MenuHost {
+        anchors.fill: parent
+        z: 20
+        router: appRouter
+    }
+    // Sign-in and the fallback player refuse a WebView2 runtime older than the security minimum.
+    Dialog {
+        id: webViewOutdatedDialog
+        property string detail
+        title: qsTr("Update Microsoft Edge WebView2 to sign in")
+        acceptText: qsTr("OK")
+        rejectText: ""
+        Column {
+            width: 440
+            spacing: Theme.spacing.s
+            Label {
+                width: parent.width
+                wrapMode: Text.Wrap
+                text: qsTr("Signing in and YouTube's own player need the Microsoft Edge WebView2 Runtime %1 or newer, which fixes security issues that are being exploited. Update it through Windows Update or Microsoft Edge (Settings > About Microsoft Edge), then try again.").arg(EngineBridge.webViewMinimumVersion)
+            }
+            Label {
+                width: parent.width
+                visible: webViewOutdatedDialog.detail !== ""
+                wrapMode: Text.Wrap
+                role: "caption"
+                secondary: true
+                text: webViewOutdatedDialog.detail
+            }
+        }
+    }
+    Connections {
+        target: Actions
+        function onToast(message) { toasts.show(message) }
+    }
+    Connections {
+        target: AppSettings
+        function onToast(message) { toasts.show(message) }
+    }
+    Connections {
+        target: PlayerBridge
+        function onPlaybackError(message, regionUnavailable) { toasts.show(message) }
+        function onWebViewOutdated(detail) { webViewOutdatedDialog.detail = detail; webViewOutdatedDialog.open() }
+    }
+
     ToastHost {
         id: toasts
         anchors.bottom: banners.top
@@ -168,6 +222,7 @@ Window {
         target: EngineBridge
         function onToast(message) { toasts.show(message) }
         function onSignInFinished(ok, message) { toasts.show(ok ? qsTr("Signed in as %1").arg(message) : qsTr("Sign-in failed: %1").arg(message)) }
+        function onWebViewOutdated(requiredVersion, detail) { webViewOutdatedDialog.detail = detail; webViewOutdatedDialog.open() }
     }
 
     // Mouse back/forward buttons (4/5) anywhere in the window.

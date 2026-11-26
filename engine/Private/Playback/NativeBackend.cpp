@@ -19,7 +19,7 @@ Result<void> NativeBackend::Load(const std::string& VideoId) {
     if (!Decoder) {
         return std::unexpected(Decoder.error());
     }
-    Output.SetTrackLoudnessDb(Opened->Stream.LoudnessDb ? static_cast<float>(*Opened->Stream.LoudnessDb) : 0.0f);
+    Output.SetTrackLoudnessDb(bNormalize.load() && Opened->Stream.LoudnessDb ? static_cast<float>(*Opened->Stream.LoudnessDb) : 0.0f);
     if (Result<void> Loaded = Output.Load(std::move(*Decoder)); !Loaded) {
         return Loaded;
     }

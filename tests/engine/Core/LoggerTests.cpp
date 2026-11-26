@@ -108,6 +108,8 @@ TEST(LoggerCategory, LevelFilteringAndRuntimeOverride) {
     Logger::GetLogger().SetCategoryEnabled("LogTestLogger", true);
     Logger::GetLogger().SetCategoryLevel("LogTestLogger", LogLevel::Info);
     EXPECT_FALSE(Logger::GetLogger().SetCategoryLevel("NoSuchCategory", LogLevel::Info));
+    EXPECT_EQ(Logger::GetLogger().GetCategoryLevel("LogTestLogger"), LogLevel::Info);
+    EXPECT_FALSE(Logger::GetLogger().GetCategoryLevel("NoSuchCategory").has_value());
 }
 
 TEST(LoggerCategory, ArgumentsNotEvaluatedWhenFiltered) {
