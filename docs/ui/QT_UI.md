@@ -2,7 +2,7 @@
 
 > **When to read this:** working in `app/`: the EngineBridge, list models, routing, QML components or pages.
 
-**Status:** Planned (Phase 6). Pages and the player UI land in Phase 7.
+**Status:** 6.2 bridge + models implemented (2026-11-26). Design system, shell and pages follow (6.3 to 6.8, Phase 7).
 
 ## Bridge and models
 
@@ -95,3 +95,41 @@ Context menus everywhere: play next, add to queue, add to playlist, start radio,
 - Palette extraction algorithm and caching per artwork.
 - Mini player: separate `QQuickWindow` sharing models, or its own bridge instance?
 - Keyboard shortcut map (shared with accessibility work in Phase 9).
+
+## As built: bridges and models (6.2)
+
+```mermaid
+flowchart LR
+    subgraph Engine threads
+        EV["EventBus events"]
+        CB["Completion callbacks"]
+    end
+    subgraph GUI thread
+        EB["EngineBridge (singleton)<br/>account · backend · online · sync"]
+        PB["PlayerBridge (singleton)<br/>now playing · transport · 250 ms poll"]
+        M["TrackListModel · ShelfPageModel<br/>QueueListModel · LibraryModel"]
+        QML["QML pages / skins"]
+    end
+    EV -- "PostToGui (queued, QPointer-guarded)" --> EB & PB & M
+    CB -- "PostToGui" --> M
+    EB & PB & M --> QML
+    QML -- "Q_INVOKABLE commands" --> EB & PB & M
+```
+
+| Type | QML | What it does |
+|---|---|---|
+| `EngineBridge` | singleton | `signedIn`, `accountName/Handle/Photo`, `premium`, `backend` + `backendReason` + `showFallbackBanner`, `online`, `syncing` + `syncStatus`, `libraryRevision`; `signIn()`, `signOut()`, `syncLibrary()`, `searchLibrary(q, playlistId)`, `playTracks(tracks, i, title)`, `playRadio(id)`, `rateTrack(id, like/dislike/none)`, `isPlayable(id)`; `toast(message)` signal |
+| `PlayerBridge` | singleton | `state`, `playing`, `hasTrack`, `track` (map), `position`/`duration` (ms), `source` (native/fallback/cache), `ad`, `lastError`, `volume`; `togglePause/next/previous/seek/stop/setVolume` |
+| `TrackListModel` | element | `kind` (playlist/album/liked) + `sourceId` → rows of tracks, `header` map, `loading`/`error`; `playAt(i)`, `shuffleAll()` |
+| `ShelfPageModel` | element | `browseId` (home, explore, ...) → rows of shelves (title, strapline, moreBrowseId, cards[], tracks[]); `chips`, `topResult`; `search(q, chip)`; continuations via `canFetchMore`/`fetchMore` |
+| `QueueListModel` | element | queue rows (track keys + itemId, userAdded, source, current), `currentIndex`, `shuffle`, `repeat`, `contextTitle`; `playIndex/remove/move/clearUpcoming/playNext/addToQueue` |
+| `LibraryModel` | element | `section` (playlists with Liked music first, albums, artists, subscriptions) → cards; live on LibraryUpdated |
+
+Rules, as built:
+- **One row convention:** every model is a `VariantListModel`, whose rows are maps and whose keys are the roles, with the same keys as `Convert::ToVariant`. Delegates and skins read `model.title` and so on, and `get(i)` returns a whole row (to pass back to `playTracks`).
+- **Threading:** nothing touches a bridge property off the GUI thread. Every callback or event goes through `PostToGui`, a queued invocation that is dropped if the object is gone (tested).
+- **Stale replies:** each load carries a generation number, so switching playlists mid-load never shows the old one (tested with out-of-order worker replies).
+- **Lifetime:** `main()` creates the Engine, sets `AppContext`, then creates and destroys QML inside a scope, so every bridge subscription is gone before the Engine shuts down.
+- **Tests:** `ytm_app_tests` (QtTest, offline, injected loaders): 8 cases, all passing.
+- **Live check (2026-11-26):** the app started signed out, the backend event reached QML ("fallback, signed out"), and home loaded 0.8 to 1.4 s after start (screenshot in `local/`). Five fresh-profile launches all loaded home and exited with code 0. The very first launch showed home still loading after 14 s and an empty log. It hadn't crashed (it was still running later; Info lines were simply still buffered), and the slow first load did not reproduce. The logger now flushes warnings too, so a real crash leaves its last warnings on disk; minidumps arrive with 9.9.
+

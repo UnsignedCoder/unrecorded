@@ -1,6 +1,7 @@
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 
+#include "app/Public/Bridge/BridgeSupport.h"
 #include "engine/Public/Core/LogCategories.h"
 #include "engine/Public/Core/Paths.h"
 #include "engine/Public/Core/ProcessHardening.h"
@@ -36,16 +37,30 @@ int main(int ArgCount, char* Args[]) {
     QGuiApplication::setApplicationName("YTM Desktop");
     QGuiApplication::setOrganizationName("unsignedhx");
 
-    QQmlApplicationEngine Engine;
-    QObject::connect(&Engine, &QQmlApplicationEngine::objectCreationFailed, &App,
-                     [] {
-                         YTM_LOG(LogUI, Critical, "Main.qml failed to load");
-                         QCoreApplication::exit(1);
-                     },
-                     Qt::QueuedConnection);
-    Engine.loadFromModule("YtmDesktop", "Main");
+    // The engine first: QML's singletons and models read it through AppContext. It starts its
+    // network work (account, backend choice) in the background, so this returns quickly.
+    Result<std::unique_ptr<Engine>> Core = Engine::Create();
+    if (!Core) {
+        YTM_LOG(LogCore, Critical, "Engine failed to start: {}", Core.error().ToString());
+        return 1;
+    }
+    AppContext::SetEngine(Core->get());
 
-    const int ExitCode = QGuiApplication::exec();
+    int ExitCode = 0;
+    {
+        // Scoped so QML (and every bridge subscription) is gone before the engine shuts down.
+        QQmlApplicationEngine Qml;
+        QObject::connect(&Qml, &QQmlApplicationEngine::objectCreationFailed, &App,
+                         [] {
+                             YTM_LOG(LogUI, Critical, "Main.qml failed to load");
+                             QCoreApplication::exit(1);
+                         },
+                         Qt::QueuedConnection);
+        Qml.loadFromModule("YtmDesktop", "Main");
+        ExitCode = QGuiApplication::exec();
+    }
+    AppContext::SetEngine(nullptr);
+    Core->reset();
     YTM_LOG(LogCore, Info, "ytm-desktop exiting with code {}", ExitCode);
     return ExitCode;
 }

@@ -19,10 +19,19 @@ endif ()
 
 qt_standard_project_setup(REQUIRES 6.12)
 
+# Bridges and models: compiled into the app's QML module (that's what registers them with
+# QML) and again into the QtTest target.
+set(YTM_APP_BRIDGE_SOURCES
+        Private/Bridge/BridgeSupport.cpp       Public/Bridge/BridgeSupport.h
+        Private/Bridge/EngineBridge.cpp        Public/Bridge/EngineBridge.h
+        Private/Bridge/PlayerBridge.cpp        Public/Bridge/PlayerBridge.h
+        Private/Models/VariantListModel.cpp    Public/Models/VariantListModel.h
+        Private/Models/PageModels.cpp          Public/Models/PageModels.h
+)
+
 qt_add_executable(ytm-desktop WIN32
         Private/Main.cpp
-        Private/Bridge/EngineBridge.cpp
-        Public/Bridge/EngineBridge.h
+        ${YTM_APP_BRIDGE_SOURCES}
 )
 
 qt_add_qml_module(ytm-desktop
@@ -34,7 +43,7 @@ qt_add_qml_module(ytm-desktop
 
 # The repo root for our "app/Public/..." includes, plus every Public/ folder that holds a
 # QML_ELEMENT header: qmltyperegistrar's generated code includes those by bare file name.
-target_include_directories(ytm-desktop PRIVATE ${PROJECT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/Public/Bridge)
+target_include_directories(ytm-desktop PRIVATE ${PROJECT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/Public/Bridge ${CMAKE_CURRENT_SOURCE_DIR}/Public/Models)
 target_link_libraries(ytm-desktop PRIVATE ytm_engine Qt6::Quick)
 
 # Deploy Qt next to the exe after every build, exactly as the installer will. HardenProcess()
@@ -50,6 +59,31 @@ add_custom_command(TARGET ytm-desktop POST_BUILD
                 "$<TARGET_FILE:ytm-desktop>"
         COMMENT "windeployqt: deploying Qt runtime next to ytm-desktop.exe"
         VERBATIM)
+
+# The engine runs the JS sandbox from the executable's folder (installed layout).
+add_dependencies(ytm-desktop ytm-jsbox)
+add_custom_command(TARGET ytm-desktop POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:ytm-jsbox> $<TARGET_FILE_DIR:ytm-desktop>/
+        COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different $<TARGET_FILE_DIR:ytm-jsbox>/ejs $<TARGET_FILE_DIR:ytm-desktop>/ejs
+        VERBATIM)
+
+# Bridge/model tests (QtTest), no QML engine and no network.
+find_package(Qt6 6.12 QUIET COMPONENTS Test)
+if (Qt6Test_FOUND AND YTM_BUILD_TESTS)
+    qt_add_executable(ytm_app_tests ${PROJECT_SOURCE_DIR}/tests/app/AppBridgeTests.cpp ${YTM_APP_BRIDGE_SOURCES})
+    target_include_directories(ytm_app_tests PRIVATE ${PROJECT_SOURCE_DIR})
+    target_link_libraries(ytm_app_tests PRIVATE ytm_engine Qt6::Quick Qt6::Test)
+    if (MSVC)
+        target_compile_options(ytm_app_tests PRIVATE /wd4702)
+    endif ()
+    # Same Qt runtime next to the test exe as for the app (HardenProcess-free, but keep it uniform).
+    add_custom_command(TARGET ytm_app_tests POST_BUILD
+            COMMAND "${YTM_WINDEPLOYQT}" --no-translations --no-system-d3d-compiler --no-opengl-sw --no-compiler-runtime --no-quick-import
+                    $<IF:$<CONFIG:Debug>,--debug,--release> "$<TARGET_FILE:ytm_app_tests>"
+            VERBATIM)
+    add_test(NAME ytm_app_tests COMMAND ytm_app_tests)
+    set_tests_properties(ytm_app_tests PROPERTIES ENVIRONMENT "YTM_DESKTOP_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-home;QT_QPA_PLATFORM=offscreen")
+endif ()
 
 if (MSVC)
     # C4702 (unreachable code) fires inside Qt's own inline headers (qvariant.h, qjsengine.h)
