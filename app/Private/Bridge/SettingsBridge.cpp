@@ -200,7 +200,7 @@ QString SettingsBridge::GetLogsDirectory() const {
 }
 
 QString SettingsBridge::GetAppVersion() const {
-    return QString::fromUtf8(EngineVersion);
+    return QString::fromUtf8(BuildVersion); // "1.2.3", or "1.2.3-dev+<sha>" outside release builds
 }
 
 QVariant SettingsBridge::value(const QString& Key) const {

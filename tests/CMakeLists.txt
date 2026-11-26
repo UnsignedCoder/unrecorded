@@ -10,6 +10,7 @@ add_executable(ytm_engine_tests
         engine/Core/RateLimiterTests.cpp
         engine/Core/SettingsTests.cpp
         engine/Core/PathsTests.cpp
+        engine/Core/VersionTests.cpp
         engine/Core/SchemaValidatorTests.cpp
         engine/Core/JsonTests.cpp
         engine/Core/ProcessHardeningTests.cpp
