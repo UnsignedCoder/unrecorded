@@ -68,3 +68,22 @@ Never assert after a fixed `sleep`. Poll for the condition with a timeout (`Even
 ## Manual session script (M7 onward)
 
 _To be written in Phase 7: browse → play → queue edits → like → add to playlist → search in a playlist → settings → offline check._
+
+## Dev board
+
+`tools/devboard/index.html` is a local dashboard of tests, security findings, roadmap progress, commits and dependency audits. Double-click it to open it in a browser; it reads `tools/devboard/data.js` from disk and makes no network requests.
+
+```mermaid
+flowchart LR
+  ctest[ctest log + Qt JUnit] --> exp[export.py]
+  sec[docs/security/findings.json] --> exp
+  road[docs/ROADMAP.md] --> exp
+  git[git history + worktrees] --> exp
+  deps[docs/DEPENDENCIES.md] --> exp
+  exp --> data[data.js] --> board[index.html polls every 6 s]
+```
+
+- `.	ools\devboardefresh.ps1` re-reads the last test run, git and docs.
+- `-RunTests` runs every unit, app and QML test first.
+- `-Watch 20` keeps refreshing; an open board animates what changed (new lights, flipped statuses, counters).
+- Security findings live in `docs/security/findings.json`: add or update an entry whenever a finding is opened or fixed.
