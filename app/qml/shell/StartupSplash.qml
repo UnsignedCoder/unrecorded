@@ -107,6 +107,14 @@ Item {
         }
     }
 
+    // Safety net on the wall clock: frames stop when the window isn't exposed (locked session,
+    // display off, minimised), and the overlay must never outlive its time because of that.
+    Timer {
+        interval: root.duration + 1000
+        running: !root.done
+        onTriggered: root.finish(false)
+    }
+
     Connections {
         target: Startup
         function onUserInput() { root.skip() }

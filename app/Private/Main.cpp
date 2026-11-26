@@ -24,6 +24,7 @@
 #ifdef Q_OS_WIN
 #include <windows.h>
 #include <shellapi.h>
+#include <shobjidl_core.h>
 
 #include "app/Public/Platform/Win/SingleInstance.h"
 #endif
@@ -71,6 +72,11 @@ namespace {
  */
 int main(int ArgCount, char* Args[]) {
     HardenProcess();
+#ifdef Q_OS_WIN
+    // The same id as the installer's Start-menu shortcut (tools/installer/Unrecorded.iss), so the
+    // taskbar button, pinning and notifications belong to that shortcut (9.10.2).
+    SetCurrentProcessExplicitAppUserModelID(L"Unsignedhx.Unrecorded");
+#endif
 
     const Result<void> PathsReady = Paths::Initialise();
 
