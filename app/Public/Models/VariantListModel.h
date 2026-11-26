@@ -24,10 +24,10 @@ namespace unsignedhx {
         QVariant data(const QModelIndex& Index, int Role) const override;
         QHash<int, QByteArray> roleNames() const override;
 
-        /** @brief Row Index as a map (empty if out of range). */
-        Q_INVOKABLE QVariantMap get(int Index) const;
+        /** @brief Row Index as a map (empty if out of range). Virtual: a model may build rows on demand. */
+        Q_INVOKABLE virtual QVariantMap get(int Index) const;
         /** @brief All rows. */
-        Q_INVOKABLE QVariantList rows() const;
+        Q_INVOKABLE virtual QVariantList rows() const;
 
         /** @brief Replaces every row (one reset). */
         void SetRows(QList<QVariantMap> NewRows);

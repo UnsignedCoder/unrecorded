@@ -52,6 +52,16 @@ namespace unsignedhx {
         void PlayNext(const std::vector<Track>& Tracks, const std::string& Source = "user");
         /** @brief Appends at the end. */
         void AddToQueue(const std::vector<Track>& Tracks, const std::string& Source = "user");
+        /**
+         * @brief Adds more tracks of the context that is playing (a long playlist still loading
+         *        its later batches). API v3.
+         *
+         * Only applies while the queue's context is still Type + ContextId; otherwise nothing
+         * changes and it returns false. Unshuffled, the tracks go after the last context item
+         * (before anything added with "Add to queue" or by a radio); shuffled, they're scattered
+         * through the upcoming items, and turning shuffle off puts them back in playlist order.
+         */
+        bool ExtendContext(QueueContext::Kind Type, const std::string& ContextId, const std::vector<Track>& Tracks);
         /** @brief Appends radio/autoplay continuation results. */
         void AppendRadio(const std::vector<Track>& Tracks);
         bool Move(std::size_t From, std::size_t To);

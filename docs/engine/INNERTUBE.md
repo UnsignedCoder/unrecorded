@@ -64,7 +64,7 @@ Once a day the engine fetches the music.youtube.com HTML and parses `ytcfg.set({
 | Library | playlists, songs, albums, artists, subscriptions | 2.3.3 |
 | Liked songs | `browse` `VLLM` | 2.3.4 |
 | History | `browse` history | 2.3.5 |
-| Playlist | `browse` `VL…`, >5000 tracks via continuations | 2.3.6 |
+| Playlist | `browse` `VL…`, >5000 tracks via continuations. Since 2026-11 the shelf's last item is a `continuationItemRenderer` whose endpoint is a `commandExecutorCommand` (a "Reload for updates" popup plus the `continuationCommand`); the token is read from whichever command carries it (before that fix every playlist stopped at 100 tracks). The header's second subtitle can lead with a view count ("2.8k views • 427 tracks • 23 hours"), which is skipped. `GetPlaylistFirstPage` / `GetPlaylistContinuation` let the UI fetch batch by batch (ADR-0037) | 2.3.6 |
 | Album | `browse` `MPREb…` | 2.3.7 |
 | Artist | `browse` `UC…` (top songs, albums, singles, videos, similar) | 2.3.8 |
 | Search | `search` with filter params, plus suggestions. Unfiltered results arrive as a flat run of `itemSectionRenderer` rows (late 2026) and are grouped by kind (ADR-0030); a filtered search is one `musicShelfRenderer` | 2.3.9 |

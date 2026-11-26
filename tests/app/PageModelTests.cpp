@@ -1,3 +1,5 @@
+#include <atomic>
+#include <chrono>
 #include <set>
 #include <thread>
 
@@ -32,6 +34,64 @@ namespace {
         }
         return Out;
     }
+
+    /** Tracks "<Prefix>0".."<Prefix>N-1" with 11-character video ids (Prefix + zero-padded index). */
+    std::vector<Track> Many(const int Count, const std::string& Prefix, const int Start = 0) {
+        std::vector<Track> Out;
+        for (int I = Start; I < Start + Count; ++I) {
+            std::string Id = Prefix + std::to_string(I);
+            Id.insert(Prefix.size(), 11 - std::min<std::size_t>(11, Id.size()), '0');
+            Out.push_back(Track{.VideoId = Id, .Title = Prefix + " song " + std::to_string(I), .Artists = {{"UC1", I % 10 == 7 ? "Sade" : "Band"}},
+                                .DurationSeconds = 200});
+        }
+        return Out;
+    }
+
+    /**
+     * A long playlist served like the engine does: a first batch, then continuation batches
+     * answered on another thread. Counts requests and how many are ever in flight at once.
+     */
+    struct FakeLongPlaylist {
+        int Total = 300;
+        int BatchSize = 100;
+        int HeaderCount = 300;
+        std::string Prefix = "t";
+        std::atomic<int> Loads{0};
+        std::atomic<int> Continuations{0};
+        std::atomic<int> InFlight{0};
+        std::atomic<int> MaxInFlight{0};
+        std::atomic<int> FailAt{-1}; ///< continuation number that fails once (-1 = none)
+
+        QVariantMap Header() const {
+            return {{"kind", "playlist"}, {"title", "Long"}, {"playlistId", "PLlong"}, {"trackCount", HeaderCount}, {"owned", false}};
+        }
+        void Install(CollectionStore& Store) {
+            Store.SetLoader([this](const QString&, const QString&, std::function<void(Result<CollectionLoaded>)> Done) {
+                ++Loads;
+                Done(CollectionLoaded{Header(), Many(std::min(BatchSize, Total), Prefix), Total > BatchSize ? "c" + std::to_string(BatchSize) : ""});
+            });
+            Store.SetContinuation([this](const std::string& Token, std::function<void(Result<CollectionBatch>)> Done) {
+                const int Now = ++InFlight;
+                MaxInFlight = std::max(MaxInFlight.load(), Now);
+                const int Number = ++Continuations;
+                std::thread([this, Token, Done, Number] {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+                    --InFlight;
+                    if (Number == FailAt) {
+                        FailAt = -1;
+                        Done(MakeError(ErrorCode::HttpError, "429"));
+                        return;
+                    }
+                    const int From = std::stoi(Token.substr(1));
+                    const int Count = std::min(BatchSize, Total - From);
+                    const std::string Next = From + Count < Total ? "c" + std::to_string(From + Count) : "";
+                    Done(CollectionBatch{Many(Count, Prefix, From), Next});
+                }).detach();
+            });
+            Store.SetLibraryLookup([](const QString&, const QString&) { return std::optional<CollectionLoaded>{}; });
+            Store.SetQueueExtender([](QueueContext::Kind, const std::string&, const std::vector<Track>&) { return false; });
+        }
+    };
 } // namespace
 
 /** Phase 7 page models (7.4, 7.5, 7.7, 7.8): no engine, no network, no account; every engine call is injected. */
@@ -231,6 +291,228 @@ private slots:
         Model.download();
         QVERIFY(!bCalled);
         QCOMPARE(Toasts.count(), 1);
+    }
+
+    // --- Full playlists (7.7, ADR-0037) ---
+
+    void FirstBatchShowsAtOnceAndTheRestStreamsInOneRequestAtATime() {
+        CollectionStore Store;
+        FakeLongPlaylist Ytm;
+        Ytm.Total = Ytm.HeaderCount = 5200; // a very long playlist: 52 batches
+        Ytm.Install(Store);
+        CollectionPageModel Model;
+        Model.SetStore(&Store);
+        QSignalSpy Inserts(&Model, &QAbstractItemModel::rowsInserted);
+        QSignalSpy Resets(&Model, &QAbstractItemModel::modelReset);
+        Model.SetKind(QStringLiteral("playlist"));
+        Model.SetSourceId(QStringLiteral("PLlong"));
+        QTRY_COMPARE(Model.rowCount(), 100); // the first batch, before any continuation lands
+        QVERIFY(Model.IsLoadingAll());
+        QVERIFY(!Model.IsComplete());
+        QCOMPARE(Model.GetExpectedCount(), 5200);
+        const int ResetsAfterFirst = Resets.count();
+
+        QTRY_VERIFY_WITH_TIMEOUT(Model.IsComplete(), 20000);
+        QCOMPARE(Model.rowCount(), 5200);
+        QCOMPARE(Model.GetTotalCount(), 5200);
+        QVERIFY(!Model.IsLoadingAll());
+        QCOMPARE(Ytm.Loads.load(), 1);
+        QCOMPARE(Ytm.Continuations.load(), 51);
+        QCOMPARE(Ytm.MaxInFlight.load(), 1);     // sequential, never a parallel burst
+        QCOMPARE(Inserts.count(), 51);           // one batched insert per continuation
+        QCOMPARE(Resets.count(), ResetsAfterFirst); // appends never reset the view
+        QCOMPARE(Model.get(5199).value("sourceIndex").toInt(), 5199);
+        QCOMPARE(Model.GetHeader().value("trackCount").toInt(), 5200);
+        QVERIFY(!Model.GetHeader().value("durationLabel").toString().isEmpty()); // filled from every track
+    }
+
+    void TheFilterCoversBatchesThatArriveLater() {
+        CollectionStore Store;
+        FakeLongPlaylist Ytm;
+        Ytm.Install(Store);
+        CollectionPageModel Model;
+        Model.SetStore(&Store);
+        Model.SetKind(QStringLiteral("playlist"));
+        Model.SetSourceId(QStringLiteral("PLlong"));
+        QTRY_VERIFY(Model.rowCount() >= 100);
+        Model.SetFilter(QStringLiteral("SADE")); // every 10th track, folded
+        QTRY_VERIFY(Model.IsComplete());
+        QCOMPARE(Model.rowCount(), 30);
+        QCOMPARE(Model.GetFilterSource(), QStringLiteral("page"));
+        QCOMPARE(Model.get(29).value("sourceIndex").toInt(), 297);
+        Model.SetFilter({});
+        QCOMPARE(Model.rowCount(), 300);
+    }
+
+    void ReopeningIsInstantFromMemoryAndAnUnchangedRefreshCostsOneRequest() {
+        CollectionStore Store;
+        Store.SetRefreshIntervalMs(0);
+        FakeLongPlaylist Ytm;
+        Ytm.Install(Store);
+        {
+            CollectionPageModel First;
+            First.SetStore(&Store);
+            First.SetKind(QStringLiteral("playlist"));
+            First.SetSourceId(QStringLiteral("PLlong"));
+            QTRY_VERIFY(First.IsComplete());
+        }
+        const int ContinuationsBefore = Ytm.Continuations;
+        CollectionPageModel Again;
+        Again.SetStore(&Store);
+        Again.SetKind(QStringLiteral("playlist"));
+        Again.SetSourceId(QStringLiteral("PLlong"));
+        QCOMPARE(Again.rowCount(), 300); // synchronously: no waiting on the network
+        QTRY_COMPARE(Ytm.Loads.load(), 2);  // a background refresh of the first batch...
+        QTRY_VERIFY(!Store.Find(CollectionStore::KeyOf("playlist", "PLlong"))->bRefreshing);
+        QCOMPARE(Ytm.Continuations.load(), ContinuationsBefore); // ...that saw no change, so nothing else
+        QCOMPARE(Again.rowCount(), 300);
+    }
+
+    void ARefreshThatFindsChangesSwapsTheNewListInAtTheEnd() {
+        CollectionStore Store;
+        Store.SetRefreshIntervalMs(0);
+        FakeLongPlaylist Ytm;
+        Ytm.Install(Store);
+        // The synced library has an older, shorter copy of this playlist.
+        Store.SetLibraryLookup([&](const QString&, const QString&) {
+            QVariantMap H = Ytm.Header();
+            H.insert("trackCount", 4);
+            return std::optional<CollectionLoaded>{CollectionLoaded{H, Playlist4(), {}}};
+        });
+        CollectionPageModel Model;
+        Model.SetStore(&Store);
+        QSignalSpy Inserts(&Model, &QAbstractItemModel::rowsInserted);
+        Model.SetKind(QStringLiteral("playlist"));
+        Model.SetSourceId(QStringLiteral("PLlong"));
+        QCOMPARE(Model.rowCount(), 4); // the library copy, at once
+        QVERIFY(Model.IsComplete());
+        QTRY_COMPARE(Model.rowCount(), 300); // swapped in whole once the refresh had every batch
+        QCOMPARE(Inserts.count(), 0);         // the stale list never grew mid-refresh
+        QCOMPARE(Ytm.Continuations.load(), 2);
+        QCOMPARE(Model.GetHeader().value("trackCount").toInt(), 300);
+    }
+
+    void AShortLibraryCopyShowsAtOnceAndThenLoadsInFull() {
+        // Synced before the continuation fix: 100 of 300 tracks, header says 300. Seen live on 2026-11-26.
+        CollectionStore Store;
+        FakeLongPlaylist Ytm;
+        Ytm.Install(Store);
+        Store.SetLibraryLookup([&](const QString&, const QString&) { return std::optional<CollectionLoaded>{CollectionLoaded{Ytm.Header(), Many(100, "t"), {}}}; });
+        CollectionPageModel Model;
+        Model.SetStore(&Store);
+        Model.SetKind(QStringLiteral("playlist"));
+        Model.SetSourceId(QStringLiteral("PLlong"));
+        QCOMPARE(Model.rowCount(), 100); // at once
+        QVERIFY(!Model.IsComplete());
+        QTRY_VERIFY(Model.IsLoadingAll());
+        QTRY_VERIFY(Model.IsComplete());
+        QCOMPARE(Model.rowCount(), 300);
+
+        // Reopened later: the count matches and the list was fetched whole, so one request is enough.
+        Store.SetRefreshIntervalMs(0);
+        const int Continuations = Ytm.Continuations;
+        CollectionPageModel Again;
+        Again.SetStore(&Store);
+        Again.SetKind(QStringLiteral("playlist"));
+        Again.SetSourceId(QStringLiteral("PLlong"));
+        QTRY_VERIFY(!Store.Find(CollectionStore::KeyOf("playlist", "PLlong"))->bRefreshing);
+        QCOMPARE(Ytm.Continuations.load(), Continuations);
+        QCOMPARE(Again.rowCount(), 300);
+    }
+
+    void AFailedBatchKeepsWhatLoadedAndRetryResumes() {
+        CollectionStore Store;
+        FakeLongPlaylist Ytm;
+        Ytm.FailAt = 1;
+        Ytm.Install(Store);
+        CollectionPageModel Model;
+        Model.SetStore(&Store);
+        Model.SetKind(QStringLiteral("playlist"));
+        Model.SetSourceId(QStringLiteral("PLlong"));
+        QTRY_VERIFY(!Model.GetLoadAllError().isEmpty());
+        QCOMPARE(Model.rowCount(), 100);
+        QVERIFY(!Model.IsLoadingAll());
+        QVERIFY(Model.GetLoadAllError().contains(QStringLiteral("429")));
+        Model.retryLoadAll();
+        QTRY_VERIFY(Model.IsComplete());
+        QCOMPARE(Model.rowCount(), 300);
+        QVERIFY(Model.GetLoadAllError().isEmpty());
+    }
+
+    void AQueueStartedEarlyGrowsWithEveryLaterBatch() {
+        CollectionStore Store;
+        FakeLongPlaylist Ytm;
+        Ytm.Install(Store);
+        std::vector<std::string> Extended;
+        bool bWrongContext = false;
+        Store.SetQueueExtender([&](QueueContext::Kind Type, const std::string& Id, const std::vector<Track>& Tracks) {
+            bWrongContext = bWrongContext || Type != QueueContext::Kind::Playlist || Id != "PLlong";
+            for (const Track& T : Tracks) { Extended.push_back(T.VideoId); }
+            return true;
+        });
+        CollectionPageModel Model;
+        Model.SetStore(&Store);
+        Model.SetKind(QStringLiteral("playlist"));
+        Model.SetSourceId(QStringLiteral("PLlong"));
+        QTRY_COMPARE(Model.rowCount(), 100);
+        // What PlayFrom does once the engine has the first 100 tracks queued.
+        Store.FollowQueue(CollectionStore::KeyOf("playlist", "PLlong"), QueueContext::Kind::Playlist, "PLlong", 100);
+        QTRY_VERIFY(Model.IsComplete());
+        QCOMPARE(Extended.size(), 200u);
+        QVERIFY(!bWrongContext);
+        QCOMPARE(Extended.front(), Many(1, "t", 100).front().VideoId);
+
+        // Once the user plays something else the store stops following.
+        CollectionPageModel Other;
+        FakeLongPlaylist Ytm2;
+        Ytm2.Prefix = "u";
+        CollectionStore Store2;
+        Ytm2.Install(Store2);
+        int Calls = 0;
+        Store2.SetQueueExtender([&](QueueContext::Kind, const std::string&, const std::vector<Track>&) { ++Calls; return false; });
+        Other.SetStore(&Store2);
+        Other.SetKind(QStringLiteral("playlist"));
+        Other.SetSourceId(QStringLiteral("PLlong"));
+        QTRY_COMPARE(Other.rowCount(), 100);
+        Store2.FollowQueue(CollectionStore::KeyOf("playlist", "PLlong"), QueueContext::Kind::Playlist, "PLlong", 100);
+        QTRY_VERIFY(Other.IsComplete());
+        QCOMPARE(Calls, 1);
+    }
+
+    void ADownloadAskedForWhileLoadingCoversTheLaterBatches() {
+        CollectionStore Store;
+        FakeLongPlaylist Ytm;
+        Ytm.Install(Store);
+        CollectionPageModel Model;
+        std::vector<std::string> Queued;
+        Model.SetSignedInCheck([] { return true; });
+        Model.SetDownloader({.Download = [&](const std::vector<std::string>& Ids) { Queued.insert(Queued.end(), Ids.begin(), Ids.end()); },
+                             .IsDownloaded = [](const std::string&) { return false; }});
+        Model.SetStore(&Store);
+        Model.SetKind(QStringLiteral("playlist"));
+        Model.SetSourceId(QStringLiteral("PLlong"));
+        QTRY_COMPARE(Model.rowCount(), 100);
+        QVERIFY(Model.IsLoadingAll());
+        Model.download();
+        QTRY_VERIFY(Model.IsComplete());
+        QCOMPARE(Queued.size(), 300u);
+        QCOMPARE(std::set<std::string>(Queued.begin(), Queued.end()).size(), 300u); // each once
+    }
+
+    void TheStoreEvictsIdleListsButNeverOneOnScreen() {
+        CollectionStore Store;
+        Store.SetLimits(2, 100'000);
+        CollectionPageModel Shown;
+        Shown.SetStore(&Store);
+        Store.Put("playlist", "A", {{"playlistId", "A"}}, Playlist4());
+        Shown.SetKind(QStringLiteral("playlist"));
+        Shown.SetSourceId(QStringLiteral("A")); // retained from here on
+        Store.Put("playlist", "B", {}, Playlist4());
+        Store.Put("playlist", "C", {}, Playlist4());
+        Store.Put("playlist", "D", {}, Playlist4());
+        QVERIFY(Store.Find(CollectionStore::KeyOf("playlist", "A")) != nullptr);
+        QVERIFY(Store.Size() <= 3u);
+        QCOMPARE(Shown.rowCount(), 4);
     }
 
     void ArtistShelvesAreTaggedAndSubscribeRevertsOnFailure() {

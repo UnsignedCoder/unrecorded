@@ -1,0 +1,554 @@
+#include "app/Public/Models/CollectionStore.h"
+
+#include <algorithm>
+
+#include <QCoreApplication>
+#include <QDateTime>
+#include <QPointer>
+
+#include "app/Public/Bridge/BridgeSupport.h"
+#include "engine/Public/Core/LogCategories.h"
+#include "engine/Public/Library/LibraryCache.h"
+
+namespace unsignedhx {
+
+namespace {
+    /** No collection grows past this (a runaway continuation chain stops here). */
+    constexpr std::size_t MaxTracksPerCollection = 25'000;
+
+    /** "1 hr 5 min" / "42 min" from a total in seconds (used when YTM gave no label). */
+    QString TotalDuration(const std::vector<Track>& Tracks) {
+        long long Seconds = 0;
+        for (const Track& T : Tracks) {
+            Seconds += T.DurationSeconds;
+        }
+        if (Seconds <= 0) {
+            return {};
+        }
+        const long long Hours = Seconds / 3600;
+        const long long Minutes = (Seconds % 3600 + 59) / 60;
+        return Hours > 0 ? QStringLiteral("%1 hr %2 min").arg(Hours).arg(Minutes) : QStringLiteral("%1 min").arg(Minutes);
+    }
+
+    QVariantList ShelvesOf(const std::vector<Shelf>& Shelves) {
+        QVariantList Out;
+        for (const Shelf& S : Shelves) {
+            Out.push_back(Convert::ToVariant(S));
+        }
+        return Out;
+    }
+
+    /** The page header of a playlist (network or synced library copy). */
+    QVariantMap PlaylistHeader(const Playlist& P, const bool bLiked) {
+        return {{"kind", QStringLiteral("playlist")},
+                {"title", bLiked ? QStringLiteral("Liked music") : Q(P.Title)},
+                {"typeLabel", QStringLiteral("Playlist")},
+                {"owner", Q(P.Author)},
+                {"ownerId", Q(P.AuthorId)},
+                {"year", Q(P.Year)},
+                {"trackCount", P.TrackCount > 0 ? P.TrackCount : static_cast<int>(P.Tracks.size())},
+                {"durationLabel", Q(P.DurationLabel)},
+                {"description", Q(P.Description)},
+                {"thumbnail", Q(P.ThumbnailUrl)},
+                {"playlistId", Q(P.Id)},
+                {"privacy", Q(P.Privacy)},
+                {"explicit", false},
+                {"owned", P.bOwned && !bLiked}, // liked songs aren't renamed or reordered
+                {"moreShelves", QVariantList{}}};
+    }
+
+    std::vector<QString> FoldAll(const std::vector<Track>& Tracks) {
+        std::vector<QString> Out;
+        Out.reserve(Tracks.size());
+        for (const Track& T : Tracks) {
+            Out.push_back(CollectionStore::Haystack(T));
+        }
+        return Out;
+    }
+
+    std::int64_t NowMs() { return QDateTime::currentMSecsSinceEpoch(); }
+
+    /** Carries a result plus its folded text across to the GUI thread. */
+    template <typename T>
+    struct Folded {
+        Result<T> Value;
+        std::vector<QString> Text;
+    };
+} // namespace
+
+CollectionStore::CollectionStore(QObject* Parent)
+    : QObject(Parent), Loader(DefaultLoader()), Continuation(DefaultContinuation()), LibraryLookup(DefaultLibraryLookup()), QueueExtend(DefaultQueueExtender()) {}
+
+CollectionStore::~CollectionStore() = default;
+
+CollectionStore& CollectionStore::Instance() {
+    static QPointer<CollectionStore> Shared;
+    if (!Shared) {
+        Shared = new CollectionStore(QCoreApplication::instance());
+    }
+    return *Shared;
+}
+
+QString CollectionStore::KeyOf(const QString& Kind, const QString& Id) {
+    return Kind == QStringLiteral("liked") ? QStringLiteral("liked:LM") : Kind + QLatin1Char(':') + Id;
+}
+
+CollectionStore::Entry* CollectionStore::Find(const QString& Key) {
+    const auto It = Entries.find(Key);
+    return It == Entries.end() ? nullptr : It->second.get();
+}
+
+const CollectionStore::Entry* CollectionStore::Find(const QString& Key) const {
+    const auto It = Entries.find(Key);
+    return It == Entries.end() ? nullptr : It->second.get();
+}
+
+QString CollectionStore::Fold(const QString& Text) {
+    const QString Decomposed = Text.normalized(QString::NormalizationForm_KD).toCaseFolded();
+    QString Out;
+    Out.reserve(Decomposed.size());
+    for (const QChar C : Decomposed) {
+        if (C.category() != QChar::Mark_NonSpacing) {
+            Out.append(C);
+        }
+    }
+    return Out;
+}
+
+QString CollectionStore::Haystack(const Track& T) {
+    return Fold(Q(T.Title) + QLatin1Char(' ') + Convert::ArtistsText(T.Artists) + QLatin1Char(' ') + Q(T.Album.Name));
+}
+
+// --- Engine defaults ---
+
+CollectionStore::LoaderFn CollectionStore::DefaultLoader() {
+    return [](const QString& Kind, const QString& Id, std::function<void(Result<CollectionLoaded>)> Done) {
+        Engine* E = AppContext::GetEngine();
+        if (!E) {
+            Done(MakeError(ErrorCode::InvalidState, "no engine"));
+            return;
+        }
+        if (Kind == QStringLiteral("album")) {
+            E->GetAlbum(S(Id), [Done](Result<Album> R) {
+                if (!R) {
+                    Done(std::unexpected(R.error()));
+                    return;
+                }
+                QVariantMap H{{"kind", QStringLiteral("album")},
+                              {"title", Q(R->Title)},
+                              {"typeLabel", R->Type.empty() ? QStringLiteral("Album") : Q(R->Type)},
+                              {"artists", Convert::ToVariant(R->Artists)},
+                              {"artistsText", Convert::ArtistsText(R->Artists)},
+                              {"owner", Convert::ArtistsText(R->Artists)},
+                              {"ownerId", R->Artists.empty() ? QString() : Q(R->Artists.front().Id)},
+                              {"year", Q(R->Year)},
+                              {"trackCount", R->TrackCount > 0 ? R->TrackCount : static_cast<int>(R->Tracks.size())},
+                              {"durationLabel", R->DurationLabel.empty() ? TotalDuration(R->Tracks) : Q(R->DurationLabel)},
+                              {"description", Q(R->Description)},
+                              {"thumbnail", Q(R->ThumbnailUrl)},
+                              {"playlistId", Q(R->AudioPlaylistId)},
+                              {"explicit", R->bExplicit},
+                              {"owned", false},
+                              {"moreShelves", ShelvesOf(R->MoreShelves)}};
+                Done(CollectionLoaded{std::move(H), std::move(R->Tracks), {}}); // album pages list every track
+            });
+            return;
+        }
+        const bool bLiked = Kind == QStringLiteral("liked");
+        E->GetPlaylistFirstPage(bLiked ? std::string("LM") : S(Id), [Done, bLiked](Result<Playlist> R) {
+            if (!R) {
+                Done(std::unexpected(R.error()));
+                return;
+            }
+            QVariantMap H = PlaylistHeader(*R, bLiked);
+            Done(CollectionLoaded{std::move(H), std::move(R->Tracks), std::move(R->ContinuationToken)});
+        });
+    };
+}
+
+CollectionStore::ContinuationFn CollectionStore::DefaultContinuation() {
+    return [](const std::string& Token, std::function<void(Result<CollectionBatch>)> Done) {
+        Engine* E = AppContext::GetEngine();
+        if (!E) {
+            Done(MakeError(ErrorCode::InvalidState, "no engine"));
+            return;
+        }
+        E->GetPlaylistContinuation(Token, [Done](Result<Playlist> R) {
+            if (!R) {
+                Done(std::unexpected(R.error()));
+                return;
+            }
+            Done(CollectionBatch{std::move(R->Tracks), std::move(R->ContinuationToken)});
+        });
+    };
+}
+
+CollectionStore::LibraryLookupFn CollectionStore::DefaultLibraryLookup() {
+    return [](const QString& Kind, const QString& Id) -> std::optional<CollectionLoaded> {
+        Engine* E = AppContext::GetEngine();
+        if (!E || Kind == QStringLiteral("album")) {
+            return std::nullopt;
+        }
+        const bool bLiked = Kind == QStringLiteral("liked");
+        const std::shared_ptr<const LibrarySnapshot> Library = E->GetLibrary();
+        const Playlist* P = Library ? Library->FindPlaylist(bLiked ? std::string("LM") : S(Id)) : nullptr;
+        if (!P || P->Tracks.empty()) {
+            return std::nullopt;
+        }
+        return CollectionLoaded{PlaylistHeader(*P, bLiked), P->Tracks, {}};
+    };
+}
+
+CollectionStore::QueueExtendFn CollectionStore::DefaultQueueExtender() {
+    return [](const QueueContext::Kind Type, const std::string& ContextId, const std::vector<Track>& Tracks) {
+        Engine* E = AppContext::GetEngine();
+        return E && E->Queue().ExtendContext(Type, ContextId, Tracks);
+    };
+}
+
+// --- Lifecycle ---
+
+CollectionStore::Entry& CollectionStore::Create(const QString& Key, const QString& Kind, const QString& Id) {
+    auto Made = std::make_unique<Entry>();
+    Made->Kind = Kind;
+    Made->Id = Kind == QStringLiteral("liked") ? QStringLiteral("LM") : Id;
+    Made->LastUsed = ++UseClock;
+    Entry& Out = *Made;
+    Entries[Key] = std::move(Made);
+    Evict();
+    return Out;
+}
+
+void CollectionStore::Evict() {
+    std::size_t Total = 0;
+    for (const auto& [Key, E] : Entries) {
+        Total += E->Tracks.size();
+    }
+    while (Entries.size() > MaxEntries || Total > MaxTracks) {
+        auto Oldest = Entries.end();
+        for (auto It = Entries.begin(); It != Entries.end(); ++It) {
+            const Entry& E = *It->second;
+            // The newest entry is the one being opened right now: never evict it.
+            const bool bBusy = E.Refs > 0 || E.bLoadingFirst || E.bFetching || E.bRefreshing || It->first == Following.Key || E.LastUsed == UseClock;
+            if (!bBusy && (Oldest == Entries.end() || E.LastUsed < Oldest->second->LastUsed)) {
+                Oldest = It;
+            }
+        }
+        if (Oldest == Entries.end()) {
+            return; // everything left is in use
+        }
+        Total -= Oldest->second->Tracks.size();
+        Entries.erase(Oldest);
+    }
+}
+
+void CollectionStore::Retain(const QString& Key) {
+    if (Entry* E = Find(Key)) {
+        ++E->Refs;
+        E->LastUsed = ++UseClock;
+    }
+}
+
+void CollectionStore::Release(const QString& Key) {
+    if (Entry* E = Find(Key)) {
+        E->Refs = std::max(0, E->Refs - 1);
+    }
+    Evict();
+}
+
+QString CollectionStore::Open(const QString& Kind, const QString& Id) {
+    const QString Key = KeyOf(Kind, Id);
+    if (Entry* E = Find(Key)) {
+        E->LastUsed = ++UseClock;
+        if (E->bLoadingFirst || E->bFetching || E->bRefreshing) {
+            return Key; // already on it
+        }
+        if (!E->Error.isEmpty()) {
+            Reload(Key); // the last attempt failed: try again
+        } else if (!E->FetchError.isEmpty()) {
+            Resume(Key);
+        } else if (E->bComplete && NowMs() - E->LastRefreshMs >= RefreshIntervalMs) {
+            E->Origin = QStringLiteral("memory");
+            FetchFirst(Key, true);
+        }
+        return Key;
+    }
+    Entry& E = Create(Key, Kind, Id);
+    if (std::optional<CollectionLoaded> Library = LibraryLookup ? LibraryLookup(Kind, Id) : std::nullopt) {
+        E.Header = std::move(Library->Header);
+        E.Tracks = std::move(Library->Tracks);
+        E.Folded = FoldAll(E.Tracks);
+        E.SourceCount = E.Header.value("trackCount").toInt();
+        E.Origin = QStringLiteral("library");
+        // A copy synced before 2026-11-26 stopped at 100 tracks (the continuation token moved):
+        // show it at once, but load the whole list like a first visit.
+        const bool bShort = static_cast<int>(E.Tracks.size()) < E.SourceCount;
+        E.bComplete = !bShort;
+        emit reset(Key);
+        FetchFirst(Key, !bShort);
+        return Key;
+    }
+    E.Origin = QStringLiteral("network");
+    FetchFirst(Key, false);
+    return Key;
+}
+
+void CollectionStore::Reload(const QString& Key) {
+    Entry* E = Find(Key);
+    if (!E || !Loader) {
+        return;
+    }
+    E->Generation = ++NextGeneration; // anything still in flight is ignored
+    E->bFetching = E->bRefreshing = false;
+    E->Staging.clear();
+    E->StagingFolded.clear();
+    E->Error.clear();
+    E->FetchError.clear();
+    FetchFirst(Key, false);
+}
+
+void CollectionStore::Resume(const QString& Key) {
+    Entry* E = Find(Key);
+    if (!E || E->bFetching) {
+        return;
+    }
+    if (E->ResumeToken.empty()) {
+        Reload(Key); // the first batch itself failed: start over
+        return;
+    }
+    E->FetchError.clear();
+    E->bFetching = true;
+    emit stateChanged(Key);
+    FetchNext(Key, E->Generation, E->ResumeToken, false);
+}
+
+QString CollectionStore::Put(const QString& Kind, const QString& Id, QVariantMap Header, std::vector<Track> Tracks) {
+    const QString Key = KeyOf(Kind, Id);
+    Entry* E = Find(Key);
+    if (!E) {
+        E = &Create(Key, Kind, Id);
+    }
+    E->Generation = ++NextGeneration;
+    E->Header = std::move(Header);
+    E->Tracks = std::move(Tracks);
+    E->Folded = FoldAll(E->Tracks);
+    E->SourceCount = E->Header.value("trackCount").toInt();
+    E->Origin = QStringLiteral("memory");
+    E->bLoadingFirst = E->bFetching = E->bRefreshing = false;
+    E->bComplete = true;
+    E->bFetchedWhole = true;
+    E->Error.clear();
+    E->FetchError.clear();
+    E->LastRefreshMs = NowMs();
+    emit reset(Key);
+    emit stateChanged(Key);
+    return Key;
+}
+
+void CollectionStore::NotifyReset(const QString& Key) {
+    emit reset(Key);
+    emit stateChanged(Key);
+}
+
+void CollectionStore::NotifyState(const QString& Key) {
+    emit stateChanged(Key);
+}
+
+// --- Fetching ---
+
+void CollectionStore::FetchFirst(const QString& Key, const bool bRefresh) {
+    Entry* E = Find(Key);
+    if (!E || !Loader) {
+        return;
+    }
+    const std::uint64_t Generation = E->Generation = ++NextGeneration;
+    E->LastRefreshMs = NowMs();
+    if (bRefresh) {
+        E->bRefreshing = true;
+    } else {
+        E->bLoadingFirst = E->Tracks.empty();
+        E->bFetching = !E->Tracks.empty(); // a short copy is on screen: show "Loading all N songs…" from now
+        E->bComplete = false;
+    }
+    emit stateChanged(Key);
+    Loader(E->Kind, E->Id, [this, Self = QPointer<QObject>(this), Key, Generation, bRefresh](Result<CollectionLoaded> R) {
+        // Fold on the delivering (engine worker) thread, not the GUI thread.
+        auto Carried = std::make_shared<Folded<CollectionLoaded>>(Folded<CollectionLoaded>{std::move(R), {}});
+        if (Carried->Value) {
+            Carried->Text = FoldAll(Carried->Value->Tracks);
+        }
+        PostToGui(Self, [this, Key, Generation, bRefresh, Carried] {
+            Entry* E = Find(Key);
+            if (!E || E->Generation != Generation) {
+                return; // superseded or evicted
+            }
+            Result<CollectionLoaded>& Got = Carried->Value;
+            if (!Got) {
+                YTM_LOG(LogUI, Warning, "Collection '{}' failed: {}", S(Key), Got.error().ToString());
+                E->bLoadingFirst = false;
+                E->bRefreshing = false;
+                E->bFetching = false;
+                if (!bRefresh && E->Tracks.empty()) {
+                    E->Error = Q(Got.error().Message);
+                } else if (!bRefresh) {
+                    E->FetchError = Q(Got.error().Message); // a copy is on screen: keep it, offer a retry
+                    E->ResumeToken.clear();
+                }
+                emit stateChanged(Key); // a failed refresh keeps the copy that's shown
+                return;
+            }
+            const int NewCount = Got->Header.value("trackCount").toInt();
+            if (bRefresh) {
+                // Unchanged (same count, same first tracks): keep what's shown, take the new header.
+                const std::size_t Prefix = std::min(Got->Tracks.size(), E->Tracks.size());
+                const bool bSamePrefix = std::equal(Got->Tracks.begin(), Got->Tracks.begin() + static_cast<std::ptrdiff_t>(Prefix), E->Tracks.begin(),
+                                                    [](const Track& A, const Track& B) { return A.VideoId == B.VideoId; });
+                // A list that never followed every continuation must also be as long as YTM says.
+                const bool bWhole = E->bFetchedWhole || static_cast<int>(E->Tracks.size()) >= NewCount;
+                if (NewCount == E->SourceCount && bSamePrefix && bWhole && (Got->ContinuationToken.empty() ? Got->Tracks.size() == E->Tracks.size() : true)) {
+                    E->Header = std::move(Got->Header);
+                    E->bRefreshing = false;
+                    Finish(*E, Key, false, false);
+                    return;
+                }
+                // Changed: fetch the whole list into a staging copy and swap it in at the end.
+                E->Header = std::move(Got->Header);
+                E->SourceCount = NewCount;
+                E->Staging = std::move(Got->Tracks);
+                E->StagingFolded = std::move(Carried->Text);
+                if (Got->ContinuationToken.empty()) {
+                    Finish(*E, Key, true, true);
+                } else {
+                    FetchNext(Key, Generation, Got->ContinuationToken, true);
+                }
+                emit stateChanged(Key);
+                return;
+            }
+            E->Header = std::move(Got->Header);
+            E->SourceCount = NewCount;
+            E->Tracks = std::move(Got->Tracks);
+            E->Folded = std::move(Carried->Text);
+            E->bLoadingFirst = false;
+            E->Error.clear();
+            emit reset(Key);
+            if (Got->ContinuationToken.empty()) {
+                Finish(*E, Key, false, true);
+            } else {
+                E->bFetching = true;
+                FetchNext(Key, Generation, Got->ContinuationToken, false);
+            }
+            emit stateChanged(Key);
+        });
+    });
+}
+
+void CollectionStore::FetchNext(const QString& Key, const std::uint64_t Generation, const std::string& Token, const bool bStaging) {
+    if (!Continuation) {
+        return;
+    }
+    // One request at a time: the next one is only asked for once this reply is handled.
+    Continuation(Token, [this, Self = QPointer<QObject>(this), Key, Generation, Token, bStaging](Result<CollectionBatch> R) {
+        auto Carried = std::make_shared<Folded<CollectionBatch>>(Folded<CollectionBatch>{std::move(R), {}});
+        if (Carried->Value) {
+            Carried->Text = FoldAll(Carried->Value->Tracks);
+        }
+        PostToGui(Self, [this, Key, Generation, Token, bStaging, Carried] {
+            Entry* E = Find(Key);
+            if (!E || E->Generation != Generation) {
+                return;
+            }
+            Result<CollectionBatch>& Got = Carried->Value;
+            if (!Got) {
+                YTM_LOG(LogUI, Warning, "Collection '{}' stopped at {} tracks: {}", S(Key), E->Tracks.size(), Got.error().ToString());
+                if (bStaging) {
+                    E->bRefreshing = false; // keep the old copy; the next open tries again
+                    E->Staging.clear();
+                    E->StagingFolded.clear();
+                } else {
+                    E->bFetching = false;
+                    E->FetchError = Q(Got.error().Message);
+                    E->ResumeToken = Token;
+                }
+                emit stateChanged(Key);
+                return;
+            }
+            std::vector<Track>& Into = bStaging ? E->Staging : E->Tracks;
+            std::vector<QString>& FoldInto = bStaging ? E->StagingFolded : E->Folded;
+            const std::size_t From = Into.size();
+            const std::size_t Room = MaxTracksPerCollection - std::min(MaxTracksPerCollection, From);
+            const std::size_t Take = std::min(Room, Got->Tracks.size());
+            Into.insert(Into.end(), std::make_move_iterator(Got->Tracks.begin()), std::make_move_iterator(Got->Tracks.begin() + static_cast<std::ptrdiff_t>(Take)));
+            FoldInto.insert(FoldInto.end(), std::make_move_iterator(Carried->Text.begin()), std::make_move_iterator(Carried->Text.begin() + static_cast<std::ptrdiff_t>(Take)));
+            if (!bStaging && Take > 0) {
+                emit appended(Key, static_cast<int>(From), static_cast<int>(Take));
+                ExtendQueue(Key, From);
+            }
+            if (Got->ContinuationToken.empty() || Take == 0 || Into.size() >= MaxTracksPerCollection) {
+                Finish(*E, Key, bStaging, true);
+                return;
+            }
+            emit stateChanged(Key);
+            FetchNext(Key, Generation, Got->ContinuationToken, bStaging);
+        });
+    });
+}
+
+void CollectionStore::Finish(Entry& E, const QString& Key, const bool bStaging, const bool bWhole) {
+    E.bFetchedWhole = E.bFetchedWhole || bWhole;
+    if (bStaging) {
+        E.Tracks = std::move(E.Staging);
+        E.Folded = std::move(E.StagingFolded);
+        E.Staging.clear();
+        E.StagingFolded.clear();
+        emit reset(Key);
+        if (Following.Key == Key && Following.Queued < E.Tracks.size()) {
+            ExtendQueue(Key, Following.Queued);
+        }
+    }
+    E.bLoadingFirst = E.bFetching = E.bRefreshing = false;
+    E.bComplete = true;
+    E.FetchError.clear();
+    E.ResumeToken.clear();
+    // The header covers the whole list now: fill what YTM didn't say.
+    if (E.Header.value("trackCount").toInt() <= 0) {
+        E.Header.insert("trackCount", static_cast<int>(E.Tracks.size()));
+    }
+    if (E.Header.value("durationLabel").toString().isEmpty()) {
+        E.Header.insert("durationLabel", TotalDuration(E.Tracks));
+    }
+    if (Following.Key == Key) {
+        Following = {}; // nothing more will arrive
+    }
+    emit stateChanged(Key);
+    Evict();
+}
+
+// --- Queue ---
+
+void CollectionStore::FollowQueue(const QString& Key, const QueueContext::Kind Type, const std::string& ContextId, const std::size_t QueuedCount) {
+    const Entry* E = Find(Key);
+    if (!E || E->bComplete) {
+        Following = {}; // complete: the queue already has everything
+        return;
+    }
+    Following = {Key, Type, ContextId, QueuedCount};
+}
+
+void CollectionStore::ExtendQueue(const QString& Key, const std::size_t From) {
+    Entry* E = Find(Key);
+    if (!E || Following.Key != Key || !QueueExtend) {
+        return;
+    }
+    const std::size_t Start = std::max(From, Following.Queued);
+    if (Start >= E->Tracks.size()) {
+        return;
+    }
+    const std::vector<Track> More(E->Tracks.begin() + static_cast<std::ptrdiff_t>(Start), E->Tracks.end());
+    if (!QueueExtend(Following.Type, Following.ContextId, More)) {
+        Following = {}; // the user played something else since
+        return;
+    }
+    Following.Queued = E->Tracks.size();
+}
+
+} // namespace unsignedhx

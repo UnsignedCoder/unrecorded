@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <unordered_map>
+#include <unordered_set>
 
 #include <nlohmann/json.hpp>
 
@@ -134,6 +135,52 @@ void QueueModel::AddToQueue(const std::vector<Track>& Tracks, const std::string&
         OriginalOrder.push_back(Items.back().ItemId);
     }
     Touch();
+}
+
+bool QueueModel::ExtendContext(const QueueContext::Kind Type, const std::string& ContextId, const std::vector<Track>& Tracks) {
+    std::scoped_lock Lock(Mutex);
+    if (Items.empty() || ContextId.empty() || Context.Type != Type || Context.Id != ContextId) {
+        return false; // the user has moved on to something else
+    }
+    if (Tracks.empty()) {
+        return true;
+    }
+    // Unshuffled, the new tracks go right after the last context item, before anything the
+    // user or a radio added at the end.
+    std::size_t Insert = Current + 1;
+    for (std::size_t I = Items.size(); I > Current + 1; --I) {
+        if (Items[I - 1].Source == "context") {
+            Insert = I;
+            break;
+        }
+    }
+    // Shuffled, they're scattered through the upcoming items, and remembered after the last
+    // context item of the original order so turning shuffle off puts them in playlist order.
+    std::size_t OriginalInsert = OriginalOrder.size();
+    if (bShuffled) {
+        std::unordered_set<std::uint64_t> ContextIds;
+        for (const QueueItem& I : Items) {
+            if (I.Source == "context") { ContextIds.insert(I.ItemId); }
+        }
+        for (std::size_t I = OriginalOrder.size(); I > 0; --I) {
+            if (ContextIds.contains(OriginalOrder[I - 1])) {
+                OriginalInsert = I;
+                break;
+            }
+        }
+    }
+    for (const Track& T : Tracks) {
+        const QueueItem Item{T, NextId(), false, "context"};
+        if (bShuffled) {
+            const std::size_t At = std::uniform_int_distribution<std::size_t>(Current + 1, Items.size())(Random);
+            Items.insert(Items.begin() + static_cast<std::ptrdiff_t>(At), Item);
+            OriginalOrder.insert(OriginalOrder.begin() + static_cast<std::ptrdiff_t>(OriginalInsert++), Item.ItemId);
+        } else {
+            Items.insert(Items.begin() + static_cast<std::ptrdiff_t>(Insert++), Item);
+        }
+    }
+    Touch();
+    return true;
 }
 
 void QueueModel::AppendRadio(const std::vector<Track>& Tracks) {

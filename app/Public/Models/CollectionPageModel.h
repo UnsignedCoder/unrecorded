@@ -1,13 +1,18 @@
 #pragma once
 #include <functional>
+#include <memory>
 #include <optional>
 #include <vector>
 
+#include <QPointer>
 #include <QString>
+#include <QStringList>
+#include <QTimer>
 #include <QVariantList>
 #include <QVariantMap>
 #include <QtQml/qqmlregistration.h>
 
+#include "app/Public/Models/CollectionStore.h"
 #include "app/Public/Models/VariantListModel.h"
 #include "engine/Public/Core/EventBus.h"
 #include "engine/Public/Core/Result.h"
@@ -19,9 +24,14 @@ namespace unsignedhx {
      * @brief The playlist and album page (plan 7.7, 7.8): header, tracks, in-playlist search,
      *        owner edits, offline download and radio.
      *
-     * Set `kind` ("playlist", "album" or "liked") and `sourceId`, and it loads. Rows are the
-     * **visible** tracks: all of them, or the ones matching `filter`. Each row carries
-     * `sourceIndex` (its position in the full list) and `downloaded`.
+     * Set `kind` ("playlist", "album" or "liked") and `sourceId`, and it loads through the
+     * shared CollectionStore: the first batch shows at once and the rest of the playlist
+     * streams in behind it (`loadingAll`, `loadedCount` of `expectedCount`), see ADR-0037.
+     * Rows are the **visible** tracks: all of them, or the ones matching `filter`. Each row
+     * carries `sourceIndex` (its position in the full list) and `downloaded`.
+     *
+     * Rows are not materialised: `data()` reads the track it needs, so appending a batch of a
+     * 5000-track playlist is one `beginInsertRows` and no per-row work on the GUI thread.
      *
      * **In-playlist search (7.7.2, the headline feature).** Typing in `filter` narrows the list
      * instantly, with no network:
@@ -30,7 +40,12 @@ namespace unsignedhx {
      *   `filterSource` is "library";
      * - anything else (an album, a public playlist) uses a local token filter over title,
      *   artists and album, also diacritic- and case-folded; `filterSource` is "page".
-     * Matches keep playlist order. Playing a filtered row plays the whole list from that track.
+     * Matches keep playlist order, and batches that arrive while a filter is active are
+     * filtered as they land. Playing a filtered row plays the whole list from that track.
+     *
+     * **Play and shuffle while loading** use what's loaded; the queue then grows with every
+     * later batch (CollectionStore::FollowQueue → QueueModel::ExtendContext). A download asked
+     * for while loading also covers the later batches.
      *
      * **Owner edits (7.7.3)** exist only when `header.owned` is true (the parser saw the
      * editable header, which YTM sends only to the owner). Each edit applies to the rows at
@@ -38,17 +53,28 @@ namespace unsignedhx {
      * through `toast`. Reordering is refused while a filter is active (row positions would be
      * ambiguous).
      *
-     * @note Every engine call is injectable (SetLoader, SetLocalSearch, SetMutator,
+     * @note Every engine call is injectable (SetLoader, SetStore, SetLocalSearch, SetMutator,
      *       SetDownloader) so tests run with no engine, no network and no account.
-     * @see docs/ui/QT_UI.md (Playlist, album and artist pages)
+     * @see docs/ui/QT_UI.md (Playlist, album and artist pages; Full playlists)
      */
     class CollectionPageModel : public VariantListModel {
         Q_OBJECT
         QML_ELEMENT
         Q_PROPERTY(QString kind READ GetKind WRITE SetKind NOTIFY sourceChanged)
         Q_PROPERTY(QString sourceId READ GetSourceId WRITE SetSourceId NOTIFY sourceChanged)
+        /** The first batch is on its way (nothing to show yet). */
         Q_PROPERTY(bool loading READ IsLoading NOTIFY loadingChanged)
         Q_PROPERTY(QString error READ GetError NOTIFY loadingChanged)
+        /** Later batches are being fetched in the background. */
+        Q_PROPERTY(bool loadingAll READ IsLoadingAll NOTIFY loadingChanged)
+        /** Every track of the list is loaded. */
+        Q_PROPERTY(bool complete READ IsComplete NOTIFY loadingChanged)
+        /** A later batch failed: what's loaded stays; `retryLoadAll()` resumes. */
+        Q_PROPERTY(QString loadAllError READ GetLoadAllError NOTIFY loadingChanged)
+        /** Tracks loaded so far. */
+        Q_PROPERTY(int loadedCount READ GetTotalCount NOTIFY loadingChanged)
+        /** Tracks YTM says the list has (header count; the loaded count when it gave none). */
+        Q_PROPERTY(int expectedCount READ GetExpectedCount NOTIFY loadingChanged)
         /** title, typeLabel, owner, ownerId, artists, artistsText, year, trackCount, durationLabel, description, thumbnail, playlistId, privacy, owned, explicit, moreShelves. */
         Q_PROPERTY(QVariantMap header READ GetHeader NOTIFY headerChanged)
         /** In-playlist search text. Empty shows every track. */
@@ -56,7 +82,7 @@ namespace unsignedhx {
         /** "library" (engine SearchEngine) or "page" (local filter) for the active filter. */
         Q_PROPERTY(QString filterSource READ GetFilterSource NOTIFY filterChanged)
         /** Tracks in the full list (count is the visible rows). */
-        Q_PROPERTY(int totalCount READ GetTotalCount NOTIFY headerChanged)
+        Q_PROPERTY(int totalCount READ GetTotalCount NOTIFY loadingChanged)
         /** Owner edits are allowed (owned and signed in). */
         Q_PROPERTY(bool editable READ IsEditable NOTIFY headerChanged)
         /** Tracks of the full list pinned for offline use. */
@@ -65,13 +91,10 @@ namespace unsignedhx {
         Q_PROPERTY(bool downloading READ IsDownloading NOTIFY downloadsChanged)
 
     public:
-        /** Header + tracks of a page. */
-        struct Loaded {
-            QVariantMap Header;
-            std::vector<Track> Tracks;
-        };
+        /** Header + tracks of a page (+ the token for the rest). */
+        using Loaded = CollectionLoaded;
         /** Loads a page: (kind, id) → header + tracks. */
-        using LoaderFn = std::function<void(const QString& Kind, const QString& Id, std::function<void(Result<Loaded>)> Done)>;
+        using LoaderFn = CollectionStore::LoaderFn;
         /** Library search in one playlist: positions of the hits, or nullopt if the playlist isn't in the library. */
         using LocalSearchFn = std::function<std::optional<std::vector<LibraryHit>>(const QString& Query, const QString& PlaylistId)>;
         /** Sends playlist edits; Done may run on any thread. */
@@ -85,18 +108,30 @@ namespace unsignedhx {
         };
 
         explicit CollectionPageModel(QObject* Parent = nullptr);
+        ~CollectionPageModel() override;
+
+        int rowCount(const QModelIndex& Parent = {}) const override;
+        QVariant data(const QModelIndex& Index, int Role) const override;
+        /** @brief Visible row Row as a map (built on demand). */
+        QVariantMap get(int Row) const override;
+        /** @brief Every visible row as maps (built on demand; avoid on big lists). */
+        QVariantList rows() const override;
 
         QString GetKind() const { return Kind; }
         void SetKind(const QString& Value);
         QString GetSourceId() const { return SourceId; }
         void SetSourceId(const QString& Value);
-        bool IsLoading() const { return bLoading; }
-        QString GetError() const { return Error; }
-        QVariantMap GetHeader() const { return Header; }
+        bool IsLoading() const;
+        QString GetError() const;
+        bool IsLoadingAll() const;
+        bool IsComplete() const;
+        QString GetLoadAllError() const;
+        int GetExpectedCount() const;
+        QVariantMap GetHeader() const;
         QString GetFilter() const { return Filter; }
         void SetFilter(const QString& Value);
         QString GetFilterSource() const { return FilterSource; }
-        int GetTotalCount() const { return static_cast<int>(Tracks.size()); }
+        int GetTotalCount() const;
         bool IsEditable() const;
         int GetDownloadedCount() const { return DownloadedCount; }
         bool IsDownloading() const { return bDownloading; }
@@ -108,11 +143,13 @@ namespace unsignedhx {
         Q_INVOKABLE void shuffleAll();
         /** @brief Starts this playlist's or album's radio (RDAMPL + playlist id). */
         Q_INVOKABLE void startRadio();
-        /** @brief Loads again (clears the filter's cached matches). */
+        /** @brief Loads the whole list again from the network. */
         Q_INVOKABLE void reload();
+        /** @brief Resumes the background load after a batch failed. */
+        Q_INVOKABLE void retryLoadAll();
 
         // --- Offline (7.7.1) ---
-        /** @brief Downloads and pins every track that isn't yet. */
+        /** @brief Downloads and pins every track that isn't yet (and the later batches, if still loading). */
         Q_INVOKABLE void download();
         /** @brief Releases the offline pins of this list. */
         Q_INVOKABLE void removeDownload();
@@ -128,18 +165,23 @@ namespace unsignedhx {
         Q_INVOKABLE void move(int From, int To);
 
         // --- Test seams ---
-        void SetLoader(LoaderFn InLoader) { Loader = std::move(InLoader); }
+        /** @brief Loads through a private store with this loader (tests; continuations then come from SetContinuation). */
+        void SetLoader(LoaderFn InLoader);
+        /** @brief Continuation batches for the private store SetLoader made. */
+        void SetContinuation(CollectionStore::ContinuationFn InContinuation);
+        /** @brief Uses Store instead of the app-wide one (tests). Not owned. */
+        void SetStore(CollectionStore* InStore);
         void SetLocalSearch(LocalSearchFn InSearch) { LocalSearch = std::move(InSearch); }
         void SetMutator(MutatorFn InMutator) { Mutator = std::move(InMutator); }
         void SetDownloader(Downloader InDownloader) { Downloads = std::move(InDownloader); RefreshDownloads(); }
         /** @brief Overrides the signed-in check (tests). */
         void SetSignedInCheck(std::function<bool()> InCheck) { SignedIn = std::move(InCheck); emit headerChanged(); }
-        /** @brief Shows a page directly (tests). */
+        /** @brief Shows a page directly (tests): a complete list in a private store. */
         void Show(QVariantMap InHeader, std::vector<Track> InTracks);
         /** @brief The local (non-library) filter: indices of Tracks matching Query, in order. Public for tests. */
         static std::vector<int> FilterTracks(const std::vector<Track>& Tracks, const QString& Query);
         /** @brief Folds case and diacritics ("Beyoncé" → "beyonce"). Public for tests. */
-        static QString Fold(const QString& Text);
+        static QString Fold(const QString& Text) { return CollectionStore::Fold(Text); }
 
     signals:
         void sourceChanged();
@@ -151,30 +193,49 @@ namespace unsignedhx {
         void toast(const QString& message);
 
     private:
-        LoaderFn DefaultLoader();
-        /** Rebuilds the visible rows from Tracks and Filter. */
+        /** The entry shown (null before a load). */
+        CollectionStore::Entry* Current() const;
+        const std::vector<Track>& AllTracks() const;
+        /** Points the page at (Kind, SourceId) in the store and opens it. */
+        void Attach();
+        /** Stops showing the current key. */
+        void Detach();
+        /** Connects to a store's signals (once per store). */
+        void ConnectStore(CollectionStore* InStore);
+        /** The private store SetLoader/Show use. */
+        CollectionStore& OwnStore();
+        /** Rebuilds the visible rows from the tracks and Filter (one reset). */
         void Rebuild();
-        /** Recounts downloaded tracks and the pending state. */
+        /** Store signals for the shown key. */
+        void OnReset(const QString& InKey);
+        void OnAppended(const QString& InKey, int From, int Count);
+        void OnState(const QString& InKey);
+        /** Recounts downloaded tracks and the pending state (coalesced through DownloadsTimer). */
         void RefreshDownloads();
         /** Sends Edits (optimistic rows already applied); reloads on failure. */
         void SendEdits(std::vector<PlaylistEdit> Edits, const QString& What);
-        /** Plays Tracks from Index with this page as the context. */
+        /** Plays the tracks from Index with this page as the context. */
         void PlayFrom(int Index);
+        /** The id YTM knows this list by (the "LM" liked list, or the header's playlist id). */
+        QString PlaylistIdForSearch() const;
+        /** Tokens of the active filter (folded). */
+        QStringList FilterTokens() const;
 
         QString Kind;
         QString SourceId;
-        bool bLoading = false;
-        QString Error;
-        QVariantMap Header;
+        QString Key;
         QString Filter;
         QString FilterSource;
-        /** The full list; rows are a filtered view of it. */
-        std::vector<Track> Tracks;
+        /** Indices into the entry's tracks, in order. */
+        std::vector<int> Visible;
         int DownloadedCount = 0;
         bool bDownloading = false;
-        /** Ignores replies from an older load. */
-        int Generation = 0;
-        LoaderFn Loader;
+        /** download() was asked for while loading: later batches are queued too. */
+        bool bDownloadFollow = false;
+        QPointer<CollectionStore> Store;
+        std::unique_ptr<CollectionStore> PrivateStore;
+        std::vector<CollectionStore*> Connected;
+        QTimer DownloadsTimer;
         LocalSearchFn LocalSearch;
         MutatorFn Mutator;
         Downloader Downloads;

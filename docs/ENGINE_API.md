@@ -154,6 +154,17 @@ flowchart LR
 | `Artist::MonthlyListenersText` | "635M monthly audience" in the artist header |
 | `ShelfPage::Countries`, `ShelfPage::Country` | Charts country picker: option names paired with their ISO codes from `frameworkUpdates` mutations; the selected one |
 
+#### v3 additions for full playlists (plan 7.7, ADR-0037)
+
+Additions only. `GetPlaylist` keeps following every continuation in one call (the CLI and the library sync use it); the page fetches batch by batch so it can show the first one at once.
+
+| Addition | What for |
+|---|---|
+| `GetPlaylistFirstPage(playlistId, done)` | Header and the first batch (about 100 tracks) in one request, `ContinuationToken` set when there are more |
+| `GetPlaylistContinuation(token, done)` | The next batch: only `Tracks` and `ContinuationToken` are set (empty = last). One rate-limited request; callers chain them sequentially |
+| `QueueModel::ExtendContext(type, contextId, tracks)` | Adds later batches to a queue started early from the same playlist; refuses (false) once the context changed. Unshuffled after the last context item, shuffled scattered among the upcoming items |
+| `MusicApi::GetPlaylistFirstPage` / `GetPlaylistContinuation` | The same, synchronous |
+
 #### v3 additions for the player UI (plan 7.1, 7.2, 7.3)
 
 Additions only. The output device id is the same one `EngineOptions::OutputDeviceId` takes at startup; the settings key `playback.output_device` now applies live through `SetOutputDevice`.

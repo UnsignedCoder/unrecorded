@@ -10,51 +10,52 @@
 namespace unsignedhx {
 
 namespace {
+    /** Row roles, in the order of CollectionRoleKeys(). */
+    enum RoleKey : int {
+        VideoId, Title, Artists, ArtistsTextKey, AlbumId, AlbumName, Duration, DurationLabel, Explicit, Thumbnail, SetVideoId, Like, Available, Playable,
+        SourceIndex, Downloaded
+    };
+
     QStringList CollectionRoleKeys() {
         QStringList Keys = {"videoId",  "title",     "artists",    "artistsText", "albumId",   "albumName", "duration",    "durationLabel",
                             "explicit", "thumbnail", "setVideoId", "like",        "available", "playable",  "sourceIndex", "downloaded"};
         return Keys;
     }
 
-    /** "1 hr 5 min" / "42 min" from a total in seconds (used when YTM gave no label). */
-    QString TotalDuration(const std::vector<Track>& Tracks) {
-        long long Seconds = 0;
-        for (const Track& T : Tracks) {
-            Seconds += T.DurationSeconds;
-        }
-        if (Seconds <= 0) {
-            return {};
-        }
-        const long long Hours = Seconds / 3600;
-        const long long Minutes = (Seconds % 3600 + 59) / 60;
-        return Hours > 0 ? QStringLiteral("%1 hr %2 min").arg(Hours).arg(Minutes) : QStringLiteral("%1 min").arg(Minutes);
+    const std::vector<Track>& NoTracks() {
+        static const std::vector<Track> Empty;
+        return Empty;
     }
 
-    QVariantList ShelvesOf(const std::vector<Shelf>& Shelves) {
-        QVariantList Out;
-        for (const Shelf& S : Shelves) {
-            Out.push_back(Convert::ToVariant(S));
-        }
-        return Out;
+    bool Matches(const QString& Haystack, const QStringList& Tokens) {
+        return std::ranges::all_of(Tokens, [&](const QString& Token) { return Haystack.contains(Token); });
     }
 } // namespace
 
-CollectionPageModel::CollectionPageModel(QObject* Parent)
-    : VariantListModel(CollectionRoleKeys(), Parent), Loader(DefaultLoader()) {
-    Engine* E = AppContext::GetEngine();
+CollectionPageModel::CollectionPageModel(QObject* Parent) : VariantListModel(CollectionRoleKeys(), Parent) {
+    DownloadsTimer.setSingleShot(true);
+    DownloadsTimer.setInterval(200); // a big download sends an event per track: recount at most 5 times a second
+    connect(&DownloadsTimer, &QTimer::timeout, this, [this] { RefreshDownloads(); });
     SignedIn = [] {
         Engine* Now = AppContext::GetEngine();
         return Now && Now->IsSignedIn();
     };
+    Store = &CollectionStore::Instance();
+    ConnectStore(Store);
+    Engine* E = AppContext::GetEngine();
     if (!E) {
         return;
     }
-    LocalSearch = [](const QString& Query, const QString& PlaylistId) -> std::optional<std::vector<LibraryHit>> {
+    LocalSearch = [this](const QString& Query, const QString& PlaylistId) -> std::optional<std::vector<LibraryHit>> {
         Engine* Now = AppContext::GetEngine();
-        if (!Now || !Now->GetLibrary()->FindPlaylist(S(PlaylistId))) {
+        const std::shared_ptr<const LibrarySnapshot> Library = Now ? Now->GetLibrary() : nullptr;
+        const Playlist* Synced = Library ? Library->FindPlaylist(S(PlaylistId)) : nullptr;
+        // The library index only knows the synced copy: if the page holds more (a copy that
+        // stopped short, or tracks added since the sync), the page filter sees everything.
+        if (!Synced || Synced->Tracks.size() < AllTracks().size()) {
             return std::nullopt;
         }
-        return Now->SearchLibrary(S(Query), S(PlaylistId), 5000);
+        return Now->SearchLibrary(S(Query), S(PlaylistId), 25'000);
     };
     Mutator = [](const QString& PlaylistId, std::vector<PlaylistEdit> Edits, std::function<void(Result<void>)> Done) {
         Engine* Now = AppContext::GetEngine();
@@ -80,7 +81,7 @@ CollectionPageModel::CollectionPageModel(QObject* Parent)
     };
     Subscriptions.push_back(E->Events().Subscribe<Events::DownloadProgressChanged>([this, Self = QPointer<QObject>(this)](const Events::DownloadProgressChanged& Ev) {
         PostToGui(Self, [this, P = Ev.Progress] {
-            RefreshDownloads();
+            DownloadsTimer.start();
             if (P.bFinished && P.Failed > 0) {
                 emit toast(tr("%1 of %2 downloads failed: %3").arg(P.Failed).arg(P.Total).arg(Q(P.Error)));
             }
@@ -96,13 +97,87 @@ CollectionPageModel::CollectionPageModel(QObject* Parent)
     }));
 }
 
+CollectionPageModel::~CollectionPageModel() {
+    Detach();
+}
+
+// --- Store plumbing ---
+
+void CollectionPageModel::ConnectStore(CollectionStore* InStore) {
+    if (!InStore || std::ranges::find(Connected, InStore) != Connected.end()) {
+        return;
+    }
+    Connected.push_back(InStore);
+    // Only the store this page uses right now is listened to (the key alone isn't enough: a
+    // private test store and the shared one can both hold "playlist:PL1").
+    connect(InStore, &CollectionStore::reset, this, [this, InStore](const QString& K) { if (InStore == Store) { OnReset(K); } });
+    connect(InStore, &CollectionStore::appended, this, [this, InStore](const QString& K, int From, int Count) { if (InStore == Store) { OnAppended(K, From, Count); } });
+    connect(InStore, &CollectionStore::stateChanged, this, [this, InStore](const QString& K) { if (InStore == Store) { OnState(K); } });
+}
+
+CollectionStore& CollectionPageModel::OwnStore() {
+    if (!PrivateStore) {
+        PrivateStore = std::make_unique<CollectionStore>();
+        PrivateStore->SetRefreshIntervalMs(0);
+    }
+    return *PrivateStore;
+}
+
+void CollectionPageModel::SetStore(CollectionStore* InStore) {
+    if (!InStore || InStore == Store) {
+        return;
+    }
+    Detach();
+    Store = InStore;
+    ConnectStore(Store);
+    Attach();
+}
+
+void CollectionPageModel::SetLoader(LoaderFn InLoader) {
+    OwnStore().SetLoader(std::move(InLoader));
+    SetStore(PrivateStore.get());
+}
+
+void CollectionPageModel::SetContinuation(CollectionStore::ContinuationFn InContinuation) {
+    OwnStore().SetContinuation(std::move(InContinuation));
+}
+
+CollectionStore::Entry* CollectionPageModel::Current() const {
+    return Store && !Key.isEmpty() ? Store->Find(Key) : nullptr;
+}
+
+const std::vector<Track>& CollectionPageModel::AllTracks() const {
+    const CollectionStore::Entry* E = Current();
+    return E ? E->Tracks : NoTracks();
+}
+
+void CollectionPageModel::Detach() {
+    if (Store && !Key.isEmpty()) {
+        Store->Release(Key);
+    }
+    Key.clear();
+    bDownloadFollow = false;
+}
+
+void CollectionPageModel::Attach() {
+    Detach();
+    if (Store && !Kind.isEmpty() && (!SourceId.isEmpty() || Kind == QStringLiteral("liked"))) {
+        Key = Store->Open(Kind, SourceId);
+        Store->Retain(Key);
+    }
+    Rebuild();
+    RefreshDownloads();
+    emit headerChanged();
+    emit loadingChanged();
+}
+
 void CollectionPageModel::SetKind(const QString& Value) {
     if (Kind == Value) {
         return;
     }
     Kind = Value;
     emit sourceChanged();
-    reload();
+    Attach();
 }
 
 void CollectionPageModel::SetSourceId(const QString& Value) {
@@ -111,130 +186,241 @@ void CollectionPageModel::SetSourceId(const QString& Value) {
     }
     SourceId = Value;
     emit sourceChanged();
-    reload();
-}
-
-CollectionPageModel::LoaderFn CollectionPageModel::DefaultLoader() {
-    return [](const QString& InKind, const QString& Id, std::function<void(Result<Loaded>)> Done) {
-        Engine* E = AppContext::GetEngine();
-        if (!E) {
-            Done(MakeError(ErrorCode::InvalidState, "no engine"));
-            return;
-        }
-        if (InKind == QStringLiteral("album")) {
-            E->GetAlbum(S(Id), [Done](Result<Album> R) {
-                if (!R) {
-                    Done(std::unexpected(R.error()));
-                    return;
-                }
-                QVariantMap H{{"kind", QStringLiteral("album")},
-                              {"title", Q(R->Title)},
-                              {"typeLabel", R->Type.empty() ? QStringLiteral("Album") : Q(R->Type)},
-                              {"artists", Convert::ToVariant(R->Artists)},
-                              {"artistsText", Convert::ArtistsText(R->Artists)},
-                              {"owner", Convert::ArtistsText(R->Artists)},
-                              {"ownerId", R->Artists.empty() ? QString() : Q(R->Artists.front().Id)},
-                              {"year", Q(R->Year)},
-                              {"trackCount", R->TrackCount > 0 ? R->TrackCount : static_cast<int>(R->Tracks.size())},
-                              {"durationLabel", R->DurationLabel.empty() ? TotalDuration(R->Tracks) : Q(R->DurationLabel)},
-                              {"description", Q(R->Description)},
-                              {"thumbnail", Q(R->ThumbnailUrl)},
-                              {"playlistId", Q(R->AudioPlaylistId)},
-                              {"explicit", R->bExplicit},
-                              {"owned", false},
-                              {"moreShelves", ShelvesOf(R->MoreShelves)}};
-                Done(Loaded{std::move(H), std::move(R->Tracks)});
-            });
-            return;
-        }
-        const std::string PlaylistId = InKind == QStringLiteral("liked") ? std::string("LM") : S(Id);
-        E->GetPlaylist(PlaylistId, [Done, bLiked = InKind == QStringLiteral("liked")](Result<Playlist> R) {
-            if (!R) {
-                Done(std::unexpected(R.error()));
-                return;
-            }
-            QVariantMap H{{"kind", QStringLiteral("playlist")},
-                          {"title", bLiked ? QStringLiteral("Liked music") : Q(R->Title)},
-                          {"typeLabel", QStringLiteral("Playlist")},
-                          {"owner", Q(R->Author)},
-                          {"ownerId", Q(R->AuthorId)},
-                          {"year", Q(R->Year)},
-                          {"trackCount", R->TrackCount > 0 ? R->TrackCount : static_cast<int>(R->Tracks.size())},
-                          {"durationLabel", R->DurationLabel.empty() ? TotalDuration(R->Tracks) : Q(R->DurationLabel)},
-                          {"description", Q(R->Description)},
-                          {"thumbnail", Q(R->ThumbnailUrl)},
-                          {"playlistId", Q(R->Id)},
-                          {"privacy", Q(R->Privacy)},
-                          {"explicit", false},
-                          {"owned", R->bOwned && !bLiked}, // liked songs aren't renamed or reordered
-                          {"moreShelves", QVariantList{}}};
-            Done(Loaded{std::move(H), std::move(R->Tracks)});
-        });
-    };
+    Attach();
 }
 
 void CollectionPageModel::reload() {
-    if (Kind.isEmpty() || (SourceId.isEmpty() && Kind != QStringLiteral("liked")) || !Loader) {
-        return;
+    if (Store && !Key.isEmpty()) {
+        Store->Reload(Key);
+    } else {
+        Attach();
     }
-    const int ThisLoad = ++Generation;
-    bLoading = true;
-    Error.clear();
-    emit loadingChanged();
-    Loader(Kind, SourceId, [this, Self = QPointer<QObject>(this), ThisLoad](Result<Loaded> R) {
-        PostToGui(Self, [this, ThisLoad, R = std::move(R)]() mutable {
-            if (ThisLoad != Generation) {
-                return; // a newer load superseded this one
-            }
-            bLoading = false;
-            if (R) {
-                Show(std::move(R->Header), std::move(R->Tracks));
-            } else {
-                YTM_LOG(LogUI, Warning, "Collection '{}' failed: {}", S(SourceId), R.error().ToString());
-                Error = Q(R.error().Message);
-            }
-            emit loadingChanged();
-        });
-    });
+}
+
+void CollectionPageModel::retryLoadAll() {
+    if (Store && !Key.isEmpty()) {
+        Store->Resume(Key);
+    }
 }
 
 void CollectionPageModel::Show(QVariantMap InHeader, std::vector<Track> InTracks) {
-    Header = std::move(InHeader);
-    Tracks = std::move(InTracks);
+    CollectionStore& Own = OwnStore();
+    Detach();
+    Store = &Own;
+    ConnectStore(Store);
+    const QString ShownKind = Kind.isEmpty() ? InHeader.value("kind", QStringLiteral("playlist")).toString() : Kind;
+    Key = Own.Put(ShownKind, SourceId.isEmpty() ? QStringLiteral("shown") : SourceId, std::move(InHeader), std::move(InTracks));
+    Own.Retain(Key);
     Rebuild();
     RefreshDownloads();
     emit headerChanged();
+    emit loadingChanged();
+}
+
+void CollectionPageModel::OnReset(const QString& InKey) {
+    if (InKey != Key) {
+        return;
+    }
+    Rebuild();
+    RefreshDownloads();
+}
+
+void CollectionPageModel::OnAppended(const QString& InKey, const int From, const int Count) {
+    const CollectionStore::Entry* E = Current();
+    if (InKey != Key || !E || Count <= 0) {
+        return;
+    }
+    const std::vector<Track>& All = E->Tracks;
+    const int End = std::min<int>(From + Count, static_cast<int>(All.size()));
+    // New rows: all of them, or the ones the active filter matches. One insert per batch.
+    std::vector<int> Added;
+    if (Filter.trimmed().isEmpty()) {
+        for (int I = From; I < End; ++I) {
+            Added.push_back(I);
+        }
+    } else if (FilterSource == QStringLiteral("library")) {
+        Rebuild(); // the library index already covers the whole synced copy
+        return;
+    } else {
+        const QStringList Tokens = FilterTokens();
+        for (int I = From; I < End; ++I) {
+            const QString Text = static_cast<std::size_t>(I) < E->Folded.size() ? E->Folded[static_cast<std::size_t>(I)] : CollectionStore::Haystack(All[static_cast<std::size_t>(I)]);
+            if (Matches(Text, Tokens)) {
+                Added.push_back(I);
+            }
+        }
+    }
+    if (!Added.empty()) {
+        const int First = static_cast<int>(Visible.size());
+        beginInsertRows({}, First, First + static_cast<int>(Added.size()) - 1);
+        Visible.insert(Visible.end(), Added.begin(), Added.end());
+        endInsertRows();
+        emit countChanged();
+    }
+    // Downloads: count the new tracks only, and queue them if a download of this list is running.
+    std::vector<std::string> ToDownload;
+    int NewlyPinned = 0;
+    for (int I = From; I < End; ++I) {
+        const Track& T = All[static_cast<std::size_t>(I)];
+        const bool bPinned = Downloads.IsDownloaded && Downloads.IsDownloaded(T.VideoId);
+        NewlyPinned += bPinned ? 1 : 0;
+        if (bDownloadFollow && !bPinned && T.bIsAvailable && !T.VideoId.empty()) {
+            ToDownload.push_back(T.VideoId);
+        }
+    }
+    if (!ToDownload.empty() && Downloads.Download) {
+        Downloads.Download(ToDownload);
+    }
+    if (NewlyPinned > 0 || !ToDownload.empty()) {
+        DownloadedCount += NewlyPinned;
+        bDownloading = bDownloading || !ToDownload.empty();
+        emit downloadsChanged();
+    }
+}
+
+void CollectionPageModel::OnState(const QString& InKey) {
+    if (InKey != Key) {
+        return;
+    }
+    const CollectionStore::Entry* E = Current();
+    if (E && E->bComplete) {
+        bDownloadFollow = false;
+    }
+    emit headerChanged();
+    emit loadingChanged();
+}
+
+// --- State ---
+
+bool CollectionPageModel::IsLoading() const {
+    const CollectionStore::Entry* E = Current();
+    return E && E->bLoadingFirst;
+}
+
+QString CollectionPageModel::GetError() const {
+    const CollectionStore::Entry* E = Current();
+    return E ? E->Error : QString();
+}
+
+bool CollectionPageModel::IsLoadingAll() const {
+    const CollectionStore::Entry* E = Current();
+    return E && E->bFetching;
+}
+
+bool CollectionPageModel::IsComplete() const {
+    const CollectionStore::Entry* E = Current();
+    return E && E->bComplete;
+}
+
+QString CollectionPageModel::GetLoadAllError() const {
+    const CollectionStore::Entry* E = Current();
+    return E ? E->FetchError : QString();
+}
+
+int CollectionPageModel::GetExpectedCount() const {
+    const CollectionStore::Entry* E = Current();
+    return E ? std::max(E->Header.value("trackCount").toInt(), static_cast<int>(E->Tracks.size())) : 0;
+}
+
+QVariantMap CollectionPageModel::GetHeader() const {
+    const CollectionStore::Entry* E = Current();
+    return E ? E->Header : QVariantMap{};
+}
+
+int CollectionPageModel::GetTotalCount() const {
+    return static_cast<int>(AllTracks().size());
 }
 
 bool CollectionPageModel::IsEditable() const {
-    return Header.value("owned").toBool() && (!SignedIn || SignedIn());
+    return GetHeader().value("owned").toBool() && (!SignedIn || SignedIn());
+}
+
+// --- Rows ---
+
+int CollectionPageModel::rowCount(const QModelIndex& Parent) const {
+    return Parent.isValid() ? 0 : static_cast<int>(Visible.size());
+}
+
+QVariant CollectionPageModel::data(const QModelIndex& Index, const int Role) const {
+    const int RoleIndex = Role - Qt::UserRole - 1;
+    const std::vector<Track>& All = AllTracks();
+    if (!Index.isValid() || Index.row() < 0 || Index.row() >= static_cast<int>(Visible.size()) || RoleIndex < 0 || RoleIndex >= RoleKeys.size()) {
+        return {};
+    }
+    const int At = Visible[static_cast<std::size_t>(Index.row())];
+    if (At < 0 || At >= static_cast<int>(All.size())) {
+        return {};
+    }
+    const Track& T = All[static_cast<std::size_t>(At)];
+    switch (RoleIndex) {
+    case VideoId: return Q(T.VideoId);
+    case Title: return Q(T.Title);
+    case Artists: return Convert::ToVariant(T.Artists);
+    case ArtistsTextKey: return Convert::ArtistsText(T.Artists);
+    case AlbumId: return Q(T.Album.Id);
+    case AlbumName: return Q(T.Album.Name);
+    case Duration: return T.DurationSeconds;
+    case DurationLabel: return Q(T.DurationLabel);
+    case Explicit: return T.bExplicit;
+    case Thumbnail: return Q(T.ThumbnailUrl);
+    case SetVideoId: return Q(T.SetVideoId);
+    case Like: return QString::fromLatin1(T.Like == LikeStatus::Like ? "like" : T.Like == LikeStatus::Dislike ? "dislike" : "none");
+    case Available: return T.bIsAvailable;
+    case Playable: {
+        Engine* E = AppContext::GetEngine();
+        return T.bIsAvailable && (!E || E->Playback().IsPlayable(T.VideoId));
+    }
+    case SourceIndex: return At;
+    case Downloaded: return Downloads.IsDownloaded && Downloads.IsDownloaded(T.VideoId);
+    default: return {};
+    }
+}
+
+QVariantMap CollectionPageModel::get(const int Row) const {
+    const std::vector<Track>& All = AllTracks();
+    if (Row < 0 || Row >= static_cast<int>(Visible.size())) {
+        return {};
+    }
+    const int At = Visible[static_cast<std::size_t>(Row)];
+    if (At < 0 || At >= static_cast<int>(All.size())) {
+        return {};
+    }
+    QVariantMap Out = Convert::ToVariant(All[static_cast<std::size_t>(At)]);
+    const QModelIndex Index = index(Row);
+    Out.insert("playable", data(Index, Qt::UserRole + 1 + Playable));
+    Out.insert("sourceIndex", At);
+    Out.insert("downloaded", data(Index, Qt::UserRole + 1 + Downloaded));
+    return Out;
+}
+
+QVariantList CollectionPageModel::rows() const {
+    QVariantList Out;
+    Out.reserve(static_cast<qsizetype>(Visible.size()));
+    for (int I = 0; I < static_cast<int>(Visible.size()); ++I) {
+        Out.push_back(get(I));
+    }
+    return Out;
 }
 
 // --- Filter ---
 
-QString CollectionPageModel::Fold(const QString& Text) {
-    const QString Decomposed = Text.normalized(QString::NormalizationForm_KD).toCaseFolded();
-    QString Out;
-    Out.reserve(Decomposed.size());
-    for (const QChar C : Decomposed) {
-        if (C.category() != QChar::Mark_NonSpacing) {
-            Out.append(C);
-        }
-    }
-    return Out;
+QStringList CollectionPageModel::FilterTokens() const {
+    return Fold(Filter.trimmed()).split(QLatin1Char(' '), Qt::SkipEmptyParts);
 }
 
 std::vector<int> CollectionPageModel::FilterTracks(const std::vector<Track>& InTracks, const QString& Query) {
     const QStringList Tokens = Fold(Query).split(QLatin1Char(' '), Qt::SkipEmptyParts);
     std::vector<int> Out;
     for (int I = 0; I < static_cast<int>(InTracks.size()); ++I) {
-        const Track& T = InTracks[static_cast<std::size_t>(I)];
-        const QString Haystack = Fold(Q(T.Title) + QLatin1Char(' ') + Convert::ArtistsText(T.Artists) + QLatin1Char(' ') + Q(T.Album.Name));
-        if (std::ranges::all_of(Tokens, [&](const QString& Token) { return Haystack.contains(Token); })) {
+        if (Matches(CollectionStore::Haystack(InTracks[static_cast<std::size_t>(I)]), Tokens)) {
             Out.push_back(I);
         }
     }
     return Out;
+}
+
+QString CollectionPageModel::PlaylistIdForSearch() const {
+    return Kind == QStringLiteral("liked") ? QStringLiteral("LM") : GetHeader().value("playlistId").toString();
 }
 
 void CollectionPageModel::SetFilter(const QString& Value) {
@@ -246,16 +432,18 @@ void CollectionPageModel::SetFilter(const QString& Value) {
 }
 
 void CollectionPageModel::Rebuild() {
-    std::vector<int> Visible;
+    const CollectionStore::Entry* E = Current();
+    const std::vector<Track>& All = AllTracks();
+    std::vector<int> NewVisible;
     const QString Query = Filter.trimmed();
     QString Source;
     if (Query.isEmpty()) {
-        Visible.resize(Tracks.size());
-        for (int I = 0; I < static_cast<int>(Tracks.size()); ++I) {
-            Visible[static_cast<std::size_t>(I)] = I;
+        NewVisible.resize(All.size());
+        for (int I = 0; I < static_cast<int>(All.size()); ++I) {
+            NewVisible[static_cast<std::size_t>(I)] = I;
         }
     } else {
-        const QString PlaylistId = Kind == QStringLiteral("liked") ? QStringLiteral("LM") : Header.value("playlistId").toString();
+        const QString PlaylistId = PlaylistIdForSearch();
         std::optional<std::vector<LibraryHit>> Hits;
         if (Kind != QStringLiteral("album") && LocalSearch && !PlaylistId.isEmpty()) {
             Hits = LocalSearch(Query, PlaylistId);
@@ -263,36 +451,37 @@ void CollectionPageModel::Rebuild() {
         if (Hits) {
             // Map hits from the synced copy onto this page's list (positions can drift after edits).
             Source = QStringLiteral("library");
+            std::vector<bool> Seen(All.size(), false);
             for (const LibraryHit& Hit : *Hits) {
                 int At = -1;
-                if (Hit.Position >= 0 && Hit.Position < static_cast<int>(Tracks.size()) && Tracks[static_cast<std::size_t>(Hit.Position)].VideoId == Hit.Song.VideoId) {
+                if (Hit.Position >= 0 && Hit.Position < static_cast<int>(All.size()) && All[static_cast<std::size_t>(Hit.Position)].VideoId == Hit.Song.VideoId) {
                     At = Hit.Position;
                 } else {
-                    const auto It = std::ranges::find_if(Tracks, [&](const Track& T) { return T.VideoId == Hit.Song.VideoId; });
-                    At = It == Tracks.end() ? -1 : static_cast<int>(It - Tracks.begin());
+                    const auto It = std::ranges::find_if(All, [&](const Track& T) { return T.VideoId == Hit.Song.VideoId; });
+                    At = It == All.end() ? -1 : static_cast<int>(It - All.begin());
                 }
-                if (At >= 0 && std::ranges::find(Visible, At) == Visible.end()) {
-                    Visible.push_back(At);
+                if (At >= 0 && !Seen[static_cast<std::size_t>(At)]) {
+                    Seen[static_cast<std::size_t>(At)] = true;
+                    NewVisible.push_back(At);
                 }
             }
-            std::ranges::sort(Visible); // playlist order
+            std::ranges::sort(NewVisible); // playlist order
         } else {
+            // Haystacks were folded on the engine worker when the batch arrived.
             Source = QStringLiteral("page");
-            Visible = FilterTracks(Tracks, Query);
+            const QStringList Tokens = FilterTokens();
+            for (int I = 0; I < static_cast<int>(All.size()); ++I) {
+                const bool bFolded = E && static_cast<std::size_t>(I) < E->Folded.size();
+                if (Matches(bFolded ? E->Folded[static_cast<std::size_t>(I)] : CollectionStore::Haystack(All[static_cast<std::size_t>(I)]), Tokens)) {
+                    NewVisible.push_back(I);
+                }
+            }
         }
     }
-    Engine* E = AppContext::GetEngine();
-    QList<QVariantMap> NewRows;
-    NewRows.reserve(static_cast<qsizetype>(Visible.size()));
-    for (const int I : Visible) {
-        const Track& T = Tracks[static_cast<std::size_t>(I)];
-        QVariantMap Row = Convert::ToVariant(T);
-        Row.insert("playable", T.bIsAvailable && (!E || E->Playback().IsPlayable(T.VideoId)));
-        Row.insert("sourceIndex", I);
-        Row.insert("downloaded", Downloads.IsDownloaded && Downloads.IsDownloaded(T.VideoId));
-        NewRows.push_back(std::move(Row));
-    }
-    SetRows(std::move(NewRows));
+    beginResetModel();
+    Visible = std::move(NewVisible);
+    endResetModel();
+    emit countChanged();
     FilterSource = Source;
     emit filterChanged();
 }
@@ -301,36 +490,45 @@ void CollectionPageModel::Rebuild() {
 
 void CollectionPageModel::PlayFrom(const int Index) {
     Engine* E = AppContext::GetEngine();
-    if (!E || Tracks.empty()) {
+    const std::vector<Track>& All = AllTracks();
+    if (!E || All.empty()) {
         return;
     }
+    const QVariantMap Head = GetHeader();
     QueueContext Context;
     Context.Type = Kind == QStringLiteral("album") ? QueueContext::Kind::Album : QueueContext::Kind::Playlist;
-    Context.Id = S(Header.value("playlistId").toString());
-    Context.Title = S(Header.value("title").toString());
-    E->PlayTracks(Tracks, static_cast<std::size_t>(std::clamp<int>(Index, 0, static_cast<int>(Tracks.size()) - 1)), std::move(Context));
+    Context.Id = S(Head.value("playlistId").toString());
+    Context.Title = S(Head.value("title").toString());
+    const QueueContext::Kind Type = Context.Type;
+    const std::string ContextId = Context.Id;
+    E->PlayTracks(All, static_cast<std::size_t>(std::clamp<int>(Index, 0, static_cast<int>(All.size()) - 1)), std::move(Context));
+    // Still loading: the queue grows with every later batch.
+    if (Store) {
+        Store->FollowQueue(Key, Type, ContextId, All.size());
+    }
 }
 
 void CollectionPageModel::playAt(const int Row) {
-    if (Row < 0 || Row >= Rows.size()) {
+    if (Row < 0 || Row >= static_cast<int>(Visible.size())) {
         return;
     }
-    PlayFrom(Rows[Row].value("sourceIndex").toInt());
+    PlayFrom(Visible[static_cast<std::size_t>(Row)]);
 }
 
 void CollectionPageModel::shuffleAll() {
     Engine* E = AppContext::GetEngine();
-    if (!E || Tracks.empty()) {
+    const std::vector<Track>& All = AllTracks();
+    if (!E || All.empty()) {
         return;
     }
     std::mt19937 Random{std::random_device{}()};
-    PlayFrom(std::uniform_int_distribution<int>(0, static_cast<int>(Tracks.size()) - 1)(Random));
+    PlayFrom(std::uniform_int_distribution<int>(0, static_cast<int>(All.size()) - 1)(Random));
     E->Queue().SetShuffle(true);
 }
 
 void CollectionPageModel::startRadio() {
     Engine* E = AppContext::GetEngine();
-    const QString PlaylistId = Kind == QStringLiteral("liked") ? QStringLiteral("LM") : Header.value("playlistId").toString();
+    const QString PlaylistId = PlaylistIdForSearch();
     if (!E || PlaylistId.isEmpty()) {
         return;
     }
@@ -346,17 +544,13 @@ void CollectionPageModel::startRadio() {
 void CollectionPageModel::RefreshDownloads() {
     int Count = 0;
     bool bAnyPending = false;
-    for (const Track& T : Tracks) {
+    for (const Track& T : AllTracks()) {
         Count += Downloads.IsDownloaded && Downloads.IsDownloaded(T.VideoId) ? 1 : 0;
         bAnyPending = bAnyPending || (Downloads.IsPending && Downloads.IsPending(T.VideoId));
     }
-    for (int I = 0; I < Rows.size(); ++I) {
-        const bool bNow = Downloads.IsDownloaded && Downloads.IsDownloaded(S(Rows[I].value("videoId").toString()));
-        if (Rows[I].value("downloaded").toBool() != bNow) {
-            QVariantMap Row = Rows[I];
-            Row.insert("downloaded", bNow);
-            SetRow(I, std::move(Row));
-        }
+    // Rows read `downloaded` on demand: tell the views to read it again (only visible delegates do).
+    if (!Visible.empty()) {
+        emit dataChanged(index(0), index(static_cast<int>(Visible.size()) - 1), {Qt::UserRole + 1 + Downloaded});
     }
     if (Count != DownloadedCount || bAnyPending != bDownloading) {
         DownloadedCount = Count;
@@ -374,25 +568,29 @@ void CollectionPageModel::download() {
         return;
     }
     std::vector<std::string> Ids;
-    for (const Track& T : Tracks) {
+    for (const Track& T : AllTracks()) {
         if (T.bIsAvailable && !T.VideoId.empty() && !(Downloads.IsDownloaded && Downloads.IsDownloaded(T.VideoId))) {
             Ids.push_back(T.VideoId);
         }
     }
+    const bool bStillLoading = IsLoadingAll();
+    bDownloadFollow = bStillLoading; // later batches are queued as they arrive
     if (Ids.empty()) {
         return;
     }
     Downloads.Download(Ids);
     RefreshDownloads();
-    emit toast(tr("Downloading %n track(s)", nullptr, static_cast<int>(Ids.size())));
+    emit toast(bStillLoading ? tr("Downloading %1 tracks; the rest follow as the playlist loads").arg(Ids.size())
+                             : tr("Downloading %n track(s)", nullptr, static_cast<int>(Ids.size())));
 }
 
 void CollectionPageModel::removeDownload() {
     if (!Downloads.Remove) {
         return;
     }
+    bDownloadFollow = false;
     std::vector<std::string> Ids;
-    for (const Track& T : Tracks) {
+    for (const Track& T : AllTracks()) {
         Ids.push_back(T.VideoId);
     }
     Downloads.Remove(Ids);
@@ -403,7 +601,7 @@ void CollectionPageModel::removeDownload() {
 // --- Owner edits ---
 
 void CollectionPageModel::SendEdits(std::vector<PlaylistEdit> Edits, const QString& What) {
-    const QString PlaylistId = Header.value("playlistId").toString();
+    const QString PlaylistId = GetHeader().value("playlistId").toString();
     if (!Mutator || PlaylistId.isEmpty()) {
         return;
     }
@@ -418,57 +616,68 @@ void CollectionPageModel::SendEdits(std::vector<PlaylistEdit> Edits, const QStri
 }
 
 void CollectionPageModel::rename(const QString& Title) {
+    CollectionStore::Entry* E = Current();
     const QString Clean = Title.trimmed().left(150);
-    if (!IsEditable() || Clean.isEmpty() || Clean == Header.value("title").toString()) {
+    if (!E || !IsEditable() || Clean.isEmpty() || Clean == E->Header.value("title").toString()) {
         return;
     }
-    Header.insert("title", Clean);
-    emit headerChanged();
+    E->Header.insert("title", Clean);
+    Store->NotifyState(Key);
     SendEdits({PlaylistEdit{.Action = PlaylistEdit::Kind::Rename, .Value = S(Clean)}}, tr("rename the playlist"));
 }
 
 void CollectionPageModel::setPrivacy(const QString& Privacy) {
-    if (!IsEditable() || (Privacy != QStringLiteral("PUBLIC") && Privacy != QStringLiteral("UNLISTED") && Privacy != QStringLiteral("PRIVATE")) ||
-        Privacy == Header.value("privacy").toString()) {
+    CollectionStore::Entry* E = Current();
+    if (!E || !IsEditable() || (Privacy != QStringLiteral("PUBLIC") && Privacy != QStringLiteral("UNLISTED") && Privacy != QStringLiteral("PRIVATE")) ||
+        Privacy == E->Header.value("privacy").toString()) {
         return;
     }
-    Header.insert("privacy", Privacy);
-    emit headerChanged();
+    E->Header.insert("privacy", Privacy);
+    Store->NotifyState(Key);
     SendEdits({PlaylistEdit{.Action = PlaylistEdit::Kind::SetPrivacy, .Value = S(Privacy)}}, tr("change who can see the playlist"));
 }
 
 void CollectionPageModel::removeAt(const int Row) {
-    if (!IsEditable() || Row < 0 || Row >= Rows.size()) {
+    CollectionStore::Entry* E = Current();
+    if (!E || !IsEditable() || Row < 0 || Row >= static_cast<int>(Visible.size())) {
         return;
     }
-    const int Index = Rows[Row].value("sourceIndex").toInt();
-    const Track Removed = Tracks[static_cast<std::size_t>(Index)];
+    const int Index = Visible[static_cast<std::size_t>(Row)];
+    const Track Removed = E->Tracks[static_cast<std::size_t>(Index)];
     if (Removed.SetVideoId.empty()) {
         emit toast(tr("This track can't be removed here."));
         return;
     }
-    Tracks.erase(Tracks.begin() + Index);
-    Header.insert("trackCount", std::max(0, Header.value("trackCount").toInt() - 1));
-    Rebuild();
-    RefreshDownloads();
-    emit headerChanged();
+    E->Tracks.erase(E->Tracks.begin() + Index);
+    if (static_cast<std::size_t>(Index) < E->Folded.size()) {
+        E->Folded.erase(E->Folded.begin() + Index);
+    }
+    E->Header.insert("trackCount", std::max(0, E->Header.value("trackCount").toInt() - 1));
+    E->SourceCount = std::max(0, E->SourceCount - 1); // the next refresh then sees no change
+    Store->NotifyReset(Key);
     SendEdits({PlaylistEdit{.Action = PlaylistEdit::Kind::RemoveVideo, .VideoId = Removed.VideoId, .SetVideoId = Removed.SetVideoId}}, tr("remove the track"));
 }
 
 void CollectionPageModel::move(const int From, const int To) {
-    if (!IsEditable() || !Filter.trimmed().isEmpty() || From == To || From < 0 || To < 0 || From >= static_cast<int>(Tracks.size()) ||
-        To >= static_cast<int>(Tracks.size())) {
+    CollectionStore::Entry* E = Current();
+    if (!E || !IsEditable() || !Filter.trimmed().isEmpty() || From == To || From < 0 || To < 0 || From >= static_cast<int>(E->Tracks.size()) ||
+        To >= static_cast<int>(E->Tracks.size())) {
         return;
     }
-    const Track Moved = Tracks[static_cast<std::size_t>(From)];
+    const Track Moved = E->Tracks[static_cast<std::size_t>(From)];
     if (Moved.SetVideoId.empty()) {
         return;
     }
-    Tracks.erase(Tracks.begin() + From);
-    Tracks.insert(Tracks.begin() + To, Moved);
+    E->Tracks.erase(E->Tracks.begin() + From);
+    E->Tracks.insert(E->Tracks.begin() + To, Moved);
+    if (E->Folded.size() == E->Tracks.size()) {
+        QString Text = E->Folded[static_cast<std::size_t>(From)];
+        E->Folded.erase(E->Folded.begin() + From);
+        E->Folded.insert(E->Folded.begin() + To, std::move(Text));
+    }
     // YTM moves "before" an entry: the one now after the moved track (none = to the end).
-    const std::string Before = To + 1 < static_cast<int>(Tracks.size()) ? Tracks[static_cast<std::size_t>(To + 1)].SetVideoId : std::string();
-    Rebuild();
+    const std::string Before = To + 1 < static_cast<int>(E->Tracks.size()) ? E->Tracks[static_cast<std::size_t>(To + 1)].SetVideoId : std::string();
+    Store->NotifyReset(Key);
     SendEdits({PlaylistEdit{.Action = PlaylistEdit::Kind::MoveBefore, .SetVideoId = Moved.SetVideoId, .BeforeSetVideoId = Before}}, tr("move the track"));
 }
 

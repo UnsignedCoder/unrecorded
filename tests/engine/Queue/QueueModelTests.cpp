@@ -35,6 +35,43 @@ TEST(QueueModel, PlayNextKeepsOrderAndAddToQueueAppends) {
     EXPECT_EQ(Q.Next()->Song.VideoId, "y");
 }
 
+TEST(QueueModel, ExtendContextAddsLaterBatchesOfTheSamePlaylistOnly) {
+    QueueModel Q;
+    const QueueContext Context{.Type = QueueContext::Kind::Playlist, .Id = "PL1", .Title = "Long"};
+    Q.SetQueue(Tracks({"a", "b"}), 0, Context);
+    Q.AddToQueue(Tracks({"u"})); // the user's own addition stays after the playlist
+    EXPECT_TRUE(Q.ExtendContext(QueueContext::Kind::Playlist, "PL1", Tracks({"c", "d"})));
+    EXPECT_EQ(Order(Q), (std::vector<std::string>{"a", "b", "c", "d", "u"}));
+    EXPECT_EQ(Q.GetItems()[2].Source, "context");
+    EXPECT_FALSE(Q.GetItems()[2].bUserAdded);
+    // Another playlist (or an album with the same id) is not extended.
+    EXPECT_FALSE(Q.ExtendContext(QueueContext::Kind::Playlist, "PL2", Tracks({"x"})));
+    EXPECT_FALSE(Q.ExtendContext(QueueContext::Kind::Album, "PL1", Tracks({"x"})));
+    EXPECT_EQ(Q.GetItems().size(), 5u);
+}
+
+TEST(QueueModel, ExtendContextWhileShuffledScattersAndUnshufflesInOrder) {
+    QueueModel Q;
+    Q.SeedForTests(7);
+    Q.SetQueue(Tracks({"a", "b", "c"}), 1, {.Type = QueueContext::Kind::Playlist, .Id = "PL1"});
+    Q.SetShuffle(true);
+    const std::string Playing = Q.GetCurrent()->Song.VideoId;
+    std::vector<Track> More;
+    for (int I = 0; I < 20; ++I) {
+        More.push_back(Tracks({"m"}).front());
+        More.back().VideoId = "m" + std::to_string(I);
+    }
+    EXPECT_TRUE(Q.ExtendContext(QueueContext::Kind::Playlist, "PL1", More));
+    EXPECT_EQ(Q.GetItems().size(), 23u);
+    EXPECT_EQ(Q.GetCurrent()->Song.VideoId, Playing); // the playing track never moves
+    EXPECT_EQ(Q.GetCurrentIndex(), 0u);
+    Q.SetShuffle(false);
+    std::vector<std::string> Expected{"a", "b", "c"};
+    for (int I = 0; I < 20; ++I) { Expected.push_back("m" + std::to_string(I)); }
+    EXPECT_EQ(Order(Q), Expected);
+    EXPECT_EQ(Q.GetCurrent()->Song.VideoId, Playing);
+}
+
 TEST(QueueModel, RepeatModesAndEnd) {
     QueueModel Q;
     Q.SetQueue(Tracks({"a", "b"}), 1, {});

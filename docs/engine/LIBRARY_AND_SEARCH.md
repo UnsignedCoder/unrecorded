@@ -55,6 +55,8 @@ flowchart LR
 - **Deviation from the doc:** Unicode case-folding and diacritic stripping replace the doc's ASCII-only rule, because global libraries need it.
 - Two entry points: `SearchInScope` (e.g. in-playlist search) and `SearchLibraryWide`.
 - Sync runs on a background thread through the global RateLimiter, with no parallel bursts.
+- Incremental reuse also needs the old copy to be whole: a copy holding fewer tracks than its listed count (more than 2% or 2 tracks short) is re-fetched. Copies synced before 2026-11-26 stopped at 100 tracks (the continuation token had moved, see INNERTUBE.md) while carrying the right count, so "count unchanged" kept them short forever.
+- The playlist page shows a synced copy instantly and refreshes it with one request (ADR-0037); a short copy is shown and then loaded in full.
 
 ## Tasks (from the plan)
 

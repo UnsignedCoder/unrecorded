@@ -292,7 +292,12 @@ Result<int> SyncService::RunOnce(const std::stop_token& Token, const ProgressCal
             }
             return N;
         }();
-        if (Old && Old->Title == C.Title && ListedCount > 0 && Old->TrackCount == ListedCount) {
+        // The old copy must also be whole: copies synced before 2026-11-26 stopped at 100 tracks
+        // (the continuation token had moved) while carrying the listed count. A few missing
+        // tracks (unavailable ones YTM counts but doesn't list) are tolerated.
+        const auto Missing = Old ? static_cast<long long>(ListedCount) - static_cast<long long>(Old->Tracks.size()) : 0;
+        const bool bOldWhole = Missing <= std::max(2LL, static_cast<long long>(ListedCount) / 50);
+        if (Old && Old->Title == C.Title && ListedCount > 0 && Old->TrackCount == ListedCount && bOldWhole) {
             Next.Playlists.push_back(*Old);
             continue;
         }

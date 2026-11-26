@@ -115,6 +115,29 @@ TEST(LibraryCache, IncrementalSyncSkipsUnchangedPlaylists) {
     EXPECT_EQ(Cache.GetLibrary()->FindPlaylist("PLbbb")->Tracks.size(), 7u);
 }
 
+TEST(LibraryCache, IncrementalSyncRefetchesACopyThatStoppedShort) {
+    // Before the 2026-11-26 continuation fix every synced playlist stopped at 100 tracks while
+    // keeping the listed count, so "count unchanged" kept the short copy forever.
+    const auto File = FreshFile();
+    LibraryCacheManager Cache(File);
+    FakeLibrary Lib;
+    Lib.Put("LM", "Liked", 1);
+    Lib.Put("PLlong", "Long", 427);
+    Lib.Put("PLgaps", "Gaps", 200);
+    SyncService Sync(Lib, Cache);
+    LibrarySnapshot Short;
+    Short.Playlists.push_back(Lib.Lists["PLlong"]);
+    Short.Playlists.back().Tracks.resize(100);
+    Short.Playlists.push_back(Lib.Lists["PLgaps"]);
+    Short.Playlists.back().Tracks.resize(198); // two unavailable tracks YTM counts but doesn't list
+    ASSERT_TRUE(Cache.Publish(std::move(Short)));
+
+    ASSERT_TRUE(Sync.RunOnce({}));
+    EXPECT_EQ(Lib.PlaylistFetches["PLlong"], 1) << "short copy re-fetched";
+    EXPECT_EQ(Cache.GetLibrary()->FindPlaylist("PLlong")->Tracks.size(), 427u);
+    EXPECT_EQ(Lib.PlaylistFetches["PLgaps"], 0) << "a couple of missing tracks is not a short copy";
+}
+
 TEST(LibraryCache, IdenticalPublishIsANoOpAndCallbackFiresOnChange) {
     const auto File = FreshFile();
     LibraryCacheManager Cache(File);

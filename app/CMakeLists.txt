@@ -44,6 +44,7 @@ qt_add_qml_module(ytm_ui
             Private/Models/SearchModels.cpp        Public/Models/SearchModels.h
 
             Private/Models/CollectionPageModel.cpp Public/Models/CollectionPageModel.h
+            Private/Models/CollectionStore.cpp     Public/Models/CollectionStore.h
             Private/Models/ArtistPageModel.cpp     Public/Models/ArtistPageModel.h
             Private/Models/RelatedModel.cpp        Public/Models/RelatedModel.h
             Private/Design/Theme.cpp               Public/Design/Theme.h
