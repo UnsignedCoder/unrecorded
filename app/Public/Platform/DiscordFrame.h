@@ -27,7 +27,7 @@ namespace unsignedhx {
     };
 
     /**
-     * @brief Discord's local RPC framing, written from the protocol description, no SDK (ADR-0048).
+     * @brief Discord's local RPC framing, written from the protocol description, no SDK (ADR-0050).
      *
      * A frame on `\\.\pipe\discord-ipc-N` is `opcode (u32 LE) | length (u32 LE) | JSON (UTF-8)`.
      * Opcodes: 0 handshake (`{"v":1,"client_id":"..."}`), 1 frame (commands such as

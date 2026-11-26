@@ -12,7 +12,7 @@
 
 namespace unsignedhx {
     /**
-     * @brief Discord Rich Presence over Discord's local IPC pipe, our own client (plan 9.6, ADR-0048).
+     * @brief Discord Rich Presence over Discord's local IPC pipe, our own client (plan 9.6, ADR-0050).
      *
      * Off unless the user turns it on **and** fills in a Discord application (client) id: there
      * is no built-in id. A worker thread owns the pipe:

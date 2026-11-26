@@ -46,7 +46,7 @@ namespace unsignedhx {
      *
      * @note GUI thread only. Callbacks from SMTC, the pipe listener and Discord's worker are
      *       posted to the GUI thread.
-     * @see docs/PLATFORM_WINDOWS.md, ADR-0045 … ADR-0049
+     * @see docs/PLATFORM_WINDOWS.md, ADR-0047 … ADR-0051
      */
     class WindowsIntegration : public QObject, public QAbstractNativeEventFilter {
         Q_OBJECT

@@ -14,7 +14,7 @@ namespace unsignedhx {
      *
      * Plain Shell_NotifyIcon (NOTIFYICON_VERSION_4) rather than QSystemTrayIcon, which lives in
      * Qt Widgets and needs a QApplication: that would add Qt6Widgets.dll (and a widget style) to
-     * an app that has no widgets, for about 200 lines of Win32 (ADR-0045). The menu is a native
+     * an app that has no widgets, for about 200 lines of Win32 (ADR-0047). The menu is a native
      * popup menu; balloons (NIF_INFO) are shown by Windows as toast notifications without the
      * AppUserModelID + Start-menu shortcut a WinRT toast needs.
      *

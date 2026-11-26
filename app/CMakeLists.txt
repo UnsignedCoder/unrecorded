@@ -182,7 +182,7 @@ qt_add_qml_module(ytm_ui
 # QML_ELEMENT header: qmltyperegistrar's generated code includes those by bare file name.
 target_include_directories(ytm_ui PUBLIC ${PROJECT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/Public/Bridge ${CMAKE_CURRENT_SOURCE_DIR}/Public/Models
         ${CMAKE_CURRENT_SOURCE_DIR}/Public/Design ${CMAKE_CURRENT_SOURCE_DIR}/Public/Shell ${CMAKE_CURRENT_SOURCE_DIR}/Public/Platform)
-# Phase 9 Windows integration: portable logic (unit-tested) plus the Win32/WinRT pieces (ADR-0045).
+# Phase 9 Windows integration: portable logic (unit-tested) plus the Win32/WinRT pieces (ADR-0047).
 target_sources(ytm_ui PRIVATE
         Private/Platform/LinkRouter.cpp        Public/Platform/LinkRouter.h
         Private/Platform/LaunchArguments.cpp   Public/Platform/LaunchArguments.h

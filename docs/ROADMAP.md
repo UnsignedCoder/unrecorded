@@ -489,12 +489,12 @@ For each page, first check the matching YTM page in the browser for **informatio
 
 ## Phase 9: Windows integration, performance, packaging → M9 "v1.0.0 installer"
 
-- [x] 9.1 **SMTC:** media overlay and lock screen with metadata and artwork, plus buttons and the seek timeline. `SmtcSession` (C++/WinRT, GetForWindow); artwork from the thumbnail cache re-encoded as PNG; verified by reading the session back through the consumer API (`ytm_platform_tests`). ADR-0047.
-- [x] 9.2 **Global hotkeys:** media keys plus configurable shortcuts. Media keys go through SMTC only; `RegisterHotKey` for play/pause, next, previous, like and show/hide, all off by default; Settings captures a chord and shows conflicts. ADR-0049.
-- [x] 9.3 **Tray** (show/hide, controls, quit), close-to-tray option. `Shell_NotifyIcon` rather than QSystemTrayIcon (no Qt Widgets, ADR-0045); close-to-tray off by default.
+- [x] 9.1 **SMTC:** media overlay and lock screen with metadata and artwork, plus buttons and the seek timeline. `SmtcSession` (C++/WinRT, GetForWindow); artwork from the thumbnail cache re-encoded as PNG; verified by reading the session back through the consumer API (`ytm_platform_tests`). ADR-0049.
+- [x] 9.2 **Global hotkeys:** media keys plus configurable shortcuts. Media keys go through SMTC only; `RegisterHotKey` for play/pause, next, previous, like and show/hide, all off by default; Settings captures a chord and shows conflicts. ADR-0051.
+- [x] 9.3 **Tray** (show/hide, controls, quit), close-to-tray option. `Shell_NotifyIcon` rather than QSystemTrayIcon (no Qt Widgets, ADR-0047); close-to-tray off by default.
 - [x] 9.4 **Taskbar:** thumbnail toolbar (prev/play/next) and progress on the taskbar button. Partial verification: not yet seen with real playback (the dev run had no signed-in session).
-- [x] 9.5 **Single instance**, plus a `music.youtube.com` link handler (paste or protocol `ytmdesktop://`) and a jam link handler. The protocol is `unrecorded://` (the app was renamed), HKCU only and opt-in; strict `LinkRouter` allowlist; closed command-line grammar; Jam links show "Jam arrives in Phase 10". ADR-0046.
-- [x] 9.6 Autostart option; prevent sleep while playing; optional Discord Rich Presence; optional track-change toast notifications. Toasts are tray balloons (ADR-0045). Discord needs the user's own application id (ADR-0048) and is tested against a stand-in pipe, not yet against the real Discord client.
+- [x] 9.5 **Single instance**, plus a `music.youtube.com` link handler (paste or protocol `ytmdesktop://`) and a jam link handler. The protocol is `unrecorded://` (the app was renamed), HKCU only and opt-in; strict `LinkRouter` allowlist; closed command-line grammar; Jam links show "Jam arrives in Phase 10". ADR-0048.
+- [x] 9.6 Autostart option; prevent sleep while playing; optional Discord Rich Presence; optional track-change toast notifications. Toasts are tray balloons (ADR-0047). Discord needs the user's own application id (ADR-0050) and is tested against a stand-in pipe, not yet against the real Discord client.
 - [ ] 9.7 **Performance budget**, measured and recorded in `docs/PERFORMANCE.md`:
   - [ ] 9.7.1 Warm start to an interactive library in under 800ms.
   - [ ] 9.7.2 Under 150MB RAM while playing.

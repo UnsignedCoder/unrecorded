@@ -249,7 +249,7 @@ This replaces the regex plan for 3.2.3 and 3.2.4.
 - A visible "still working" signal (a `Spinner` ring around the play button) whenever the guess is waiting on the network.
 **Consequences:** `PlaybackController`'s change callback can now run on the caller's thread (deliveries are serialised, so ordering holds). "Previous restarts after 3 s" uses the last published position, at most one tick old. An optimistic state can be briefly wrong (a like that fails flips back with a toast). The remaining stalls are debug-only page construction inside Qt (one incubation slice per view); release builds don't stall.
 
-### ADR-0045: Windows integration is small Win32 classes behind one coordinator; the tray is Shell_NotifyIcon, toasts are tray balloons (2026-11-26, plan 9.1 to 9.6)
+### ADR-0047: Windows integration is small Win32 classes behind one coordinator; the tray is Shell_NotifyIcon, toasts are tray balloons (2026-11-26, plan 9.1 to 9.6)
 **Context:** Phase 9 adds SMTC, hotkeys, a tray icon, the taskbar toolbar, single instance, autostart, keep-awake, notifications and Discord. The brief suggested QSystemTrayIcon and allowed either Qt's tray `showMessage` or a WinRT toast. QSystemTrayIcon lives in Qt Widgets and needs a QApplication: the app is pure Qt Quick on QGuiApplication, so it would add Qt6Widgets.dll, a widget style plugin and memory against the 9.7.2 budget. A WinRT toast from an unpackaged app needs an AppUserModelID registered through a Start-menu shortcut (or a COM activator), which the per-user installer doesn't create yet.
 **Decision:**
 - One QML singleton, `WindowsIntegration` (`Desktop`), owns everything and reads PlayerBridge and AppSettings signals. Each OS feature is a small class under `app/*/Platform/Win` with a Qt-free interface; the portable logic (link parsing, argument grammar, hotkey chords, Discord framing, state mapping) is pure and unit-tested.
@@ -258,7 +258,7 @@ This replaces the regex plan for 3.2.3 and 3.2.4.
 - Native pieces start in `Attach()`, called by `main()` once Main.qml exists, so QML tests that instantiate the singleton stay passive.
 **Consequences:** no new DLLs and no QApplication. Our tray menu is the plain Win32 menu (light theme only). Rich toasts (artwork, buttons) would need the AUMID work; revisit with the 9.10 installer.
 
-### ADR-0046: Links: `unrecorded://`, a closed command-line grammar, a strict allowlist, and a single instance over an ACL'd, acknowledged pipe (2026-11-26, plan 9.5)
+### ADR-0048: Links: `unrecorded://`, a closed command-line grammar, a strict allowlist, and a single instance over an ACL'd, acknowledged pipe (2026-11-26, plan 9.5)
 **Context:** the roadmap named the protocol `ytmdesktop://`, but the app is now Unrecorded. Custom protocol handlers in desktop apps are a classic remote entry point: CVE-2018-1000006 (Electron: a URL smuggled Chromium flags past the handler's quoting), CVE-2021-43905 (the `ms-officecmd:` handler injected `--gpu-launcher` into Teams), CVE-2019-1636 (Webex). Second launches must reach the first instance without letting another process spoof either side.
 **Decision:**
 - Protocol `unrecorded://`, registered per user under `HKCU\Software\Classes` only when the user turns it on (Settings > Windows), removed when turned off, command `"<exe>" --url "%1"`.
@@ -268,17 +268,17 @@ This replaces the regex plan for 3.2.3 and 3.2.4.
 - Jam links (`unrecorded://jam/<token>`) are parsed now and answered with "Jam arrives in Phase 10".
 **Consequences:** pasting a link into the search box works without any registration. Links the parser doesn't know are refused with one toast; widening it means adding a route and its id check plus a test.
 
-### ADR-0047: SMTC through C++/WinRT from the Windows SDK, artwork as PNG bytes we produced (2026-11-26, plan 9.1)
+### ADR-0049: SMTC through C++/WinRT from the Windows SDK, artwork as PNG bytes we produced (2026-11-26, plan 9.1)
 **Context:** SMTC for a Win32 window comes from `ISystemMediaTransportControlsInterop::GetForWindow`. WRL would work but is verbose; C++/WinRT ships as headers with the Windows SDK we already build with (no new dependency). Windows would also accept a remote artwork URL, fetched by the shell outside our host allowlist and cache.
 **Decision:** `SmtcSession` uses C++/WinRT in one translation unit that includes no Qt header, links `windowsapp.lib`, and catches every `winrt::hresult_error` locally. Artwork is the engine's thumbnail-cache bytes, decoded by `DecodeImage` (jpeg/png/webp only, size caps) and re-encoded as PNG, passed through `SHCreateMemStream` + `CreateRandomAccessStreamOverStream` (synchronous: no `.get()` on the GUI STA). The timeline is pushed at most once a second plus on seeks and status changes. A restored queue (idle with a track) shows as Stopped with its metadata.
 **Consequences:** the shell's image decoders only see PNGs we encoded. A test reads the session back through `GlobalSystemMediaTransportControlsSessionManager`, so regressions show up in `ctest`.
 
-### ADR-0048: Discord Rich Presence is our own IPC client and needs the user's application id (2026-11-26, plan 9.6)
+### ADR-0050: Discord Rich Presence is our own IPC client and needs the user's application id (2026-11-26, plan 9.6)
 **Context:** Discord's Game SDK and discord-rpc are third-party code we'd have to vet and ship; the local IPC is a documented, tiny protocol (`\\.\pipe\discord-ipc-N`, frames of opcode, length, JSON). Rich Presence needs an application (client) id; inventing or embedding one would tie every user to an app we don't control.
 **Decision:** `DiscordFrame` (pure, tested) plus `DiscordPresence` (one worker thread): connect with SECURITY_IDENTIFICATION, skip pipes served from another logon session, log the server's image name, handshake, wait for READY, then SET_ACTIVITY with only title, artist and timestamps (type "Listening"), at most once per 4 s, latest only. Replies are drained (64 KB cap) and never acted on. Off by default; it stays off while `discord.client_id` is empty. Settings explains how to create an application at discord.com/developers.
 **Consequences:** the user must create a Discord application once. Any same-user process can pose as Discord and read the title and artist; that process could already read them from the screen, so this is accepted (SECURITY.md M9 part 1).
 
-### ADR-0049: Global hotkeys are RegisterHotKey, off by default; media keys belong to SMTC (2026-11-26, plan 9.2)
+### ADR-0051: Global hotkeys are RegisterHotKey, off by default; media keys belong to SMTC (2026-11-26, plan 9.2)
 **Context:** media keys reach the active SMTC session already; registering them as hotkeys too would fire twice or steal them from other players. A global shortcut takes a key combination away from every other program.
 **Decision:** five actions (play/pause, next, previous, like, show/hide), all empty by default, stored as canonical text (`hotkeys.*`, validated by `HotkeyChord`). A chord needs Ctrl, Alt or Win (F13 to F24 may stand alone); media keys can't be chosen. Registration uses `MOD_NOREPEAT` on a hidden window; a refusal (1409, already registered) shows as "Another program already uses this shortcut".
 **Consequences:** nothing is grabbed until the user asks. A chord owned by another program at our startup stays a conflict until the user picks another one or changes the setting.

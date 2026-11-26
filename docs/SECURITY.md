@@ -150,7 +150,7 @@ flowchart LR
 
 ### M9 (part 1): Windows integration (2026-11-26)
 
-**Scope:** 9.1 to 9.6 (`app/*/Platform`): SMTC, global hotkeys, tray, taskbar, single instance and link handling, the `unrecorded://` protocol, autostart, keep-awake, notifications, Discord Rich Presence. No new dependency: Win32, C++/WinRT headers from the Windows SDK, Qt. Findings M9-01 to M9-10 in `docs/security/findings.json`; design in ADR-0045 to ADR-0049.
+**Scope:** 9.1 to 9.6 (`app/*/Platform`): SMTC, global hotkeys, tray, taskbar, single instance and link handling, the `unrecorded://` protocol, autostart, keep-awake, notifications, Discord Rich Presence. No new dependency: Win32, C++/WinRT headers from the Windows SDK, Qt. Findings M9-01 to M9-10 in `docs/security/findings.json`; design in ADR-0047 to ADR-0051.
 
 **Real-world precedent researched:**
 - Protocol-handler argument injection: [CVE-2018-1000006](https://nvd.nist.gov/vuln/detail/CVE-2018-1000006) (Electron apps on Windows: a crafted URL added Chromium switches past the handler; Electron's advice is to end options before the URL, [electronjs.org](https://electronjs.org/blog/protocol-handler-fix)); [CVE-2021-43905](https://positive.security/blog/ms-officecmd-rce) (the `ms-officecmd:` handler injected `--gpu-launcher` into Microsoft Teams, drive-by from a web page; the first fix was incomplete); CVE-2019-1636 (Webex, already the reason `main()` hides argv from Qt).

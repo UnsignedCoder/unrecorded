@@ -65,7 +65,7 @@ namespace unsignedhx {
      * - A duplicated query parameter (`v=a&v=b`) is refused rather than guessed.
      *
      * @note The roadmap called the protocol `ytmdesktop://`; the app is now Unrecorded, so it is
-     *       `unrecorded://` (ADR-0046).
+     *       `unrecorded://` (ADR-0048).
      * @see docs/PLATFORM_WINDOWS.md ("Links"), docs/SECURITY.md (M9 part 1)
      */
     class LinkRouter {

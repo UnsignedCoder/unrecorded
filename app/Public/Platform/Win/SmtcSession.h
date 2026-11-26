@@ -13,7 +13,7 @@ namespace unsignedhx {
      *
      * A Win32 app gets its SMTC instance from `ISystemMediaTransportControlsInterop::GetForWindow`
      * for its top-level HWND. This class wraps that with C++/WinRT from the Windows SDK (no new
-     * dependency, ADR-0047) and keeps WinRT types out of every other file (and out of Qt's way).
+     * dependency, ADR-0049) and keeps WinRT types out of every other file (and out of Qt's way).
      *
      * - Metadata: title, artist, album (MediaPlaybackType::Music).
      * - Artwork: only from bytes we already hold (the engine's thumbnail cache, re-encoded as PNG

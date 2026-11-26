@@ -103,4 +103,4 @@ Sources: SUSE CVE tracker (CVE-2026-119373/119374/119376/119377), Ubuntu USN-856
 
 ## Phase 9 (2026-11-26): no new dependency
 
-Windows integration (9.1 to 9.6) uses only Win32, Qt and the C++/WinRT projection headers that ship with the Windows SDK 10.0.26100 (`winrt/Windows.Media.h`, linked through `windowsapp.lib`), confined to `app/Private/Platform/Win/SmtcSession.cpp` and the test probe. Discord Rich Presence is our own IPC client (ADR-0048), not the Discord Game SDK or discord-rpc. Qt Widgets (for QSystemTrayIcon) was deliberately not added (ADR-0045).
+Windows integration (9.1 to 9.6) uses only Win32, Qt and the C++/WinRT projection headers that ship with the Windows SDK 10.0.26100 (`winrt/Windows.Media.h`, linked through `windowsapp.lib`), confined to `app/Private/Platform/Win/SmtcSession.cpp` and the test probe. Discord Rich Presence is our own IPC client (ADR-0050), not the Discord Game SDK or discord-rpc. Qt Widgets (for QSystemTrayIcon) was deliberately not added (ADR-0047).

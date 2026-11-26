@@ -57,7 +57,7 @@ sequenceDiagram
 
 - **Names.** The mutex and pipe are per user (SID), per logon session, and per data folder (a hash of `Paths::GetDataDir()`), so a test run with its own `YTM_DESKTOP_HOME` never forwards to the everyday instance.
 - **Pipe.** `FILE_FLAG_FIRST_PIPE_INSTANCE` (a squatter makes us fail rather than share), `PIPE_REJECT_REMOTE_CLIENTS`, a protected DACL for the current user only, 8 KB messages, one message per connection, then a one-byte ack so the second process exits only after delivery.
-- **Grammar.** Nothing, `--autostart`, or `--url <link>` and nothing after it. Anything else (unknown flags, a flag after the link, `--url=`) makes the whole command line ignored (ADR-0046). Qt never sees any of it (`main()` passes only the program name).
+- **Grammar.** Nothing, `--autostart`, or `--url <link>` and nothing after it. Anything else (unknown flags, a flag after the link, `--url=`) makes the whole command line ignored (ADR-0048). Qt never sees any of it (`main()` passes only the program name).
 - **Links.** `LinkRouter::Parse` accepts ASCII-only text up to 2048 characters with no whitespace, quotes, backslashes or control characters; `https`/`http` on `music.youtube.com`, `youtube.com`, `www.youtube.com`, `m.youtube.com`, `youtu.be` with no user info or port; `unrecorded://` with the same paths. Routes: `/watch?v=` (+ optional `list=`), `/playlist?list=`, `/browse/<MPRE|MPLA|MPAD|VL|UC|FE|MPSP...>`, `/channel/UC...`, `youtu.be/<id>`, `unrecorded://jam/<22 base64url or 32 hex>`. Ids are checked for charset and length; a repeated `v`/`list` is refused. The output is only ever a router page or an engine call: never a shell, web view or file path.
 - **Paste.** Pressing Enter in the title-bar search box with a link opens it instead of searching (`Desktop.openLink`).
 - **Protocol.** `unrecorded://` (the roadmap said `ytmdesktop://`; the app is now Unrecorded). Registered under `HKCU\Software\Classes\unrecorded` only when Settings > Windows > "Open unrecorded:// links" is on: `URL Protocol`, `DefaultIcon`, and `shell\open\command = "<exe>" --url "%1"`. Turning it off deletes the key; "Remove" deletes a registration made by another copy. At startup a wanted registration pointing at another exe path is rewritten; nothing is deleted behind the user's back.
@@ -79,7 +79,7 @@ stateDiagram-v2
 - `SmtcSession` gets the window's controls with `ISystemMediaTransportControlsInterop::GetForWindow`, enables play, pause, next and previous, and subscribes to `ButtonPressed` and `PlaybackPositionChangeRequested` (callbacks arrive on a WinRT thread and are posted to the GUI thread).
 - Metadata: `MusicProperties` title, artist, album. Artwork: the engine's `GetThumbnail` bytes (host allowlist, cache), decoded by `DecodeImage` (jpeg/png/webp only, size caps) and re-encoded as PNG, then handed over through `SHCreateMemStream` + `CreateRandomAccessStreamOverStream` (synchronous, no `.get()` on the STA). Windows never gets a URL.
 - Timeline: start 0, end = duration, position pushed at most once a second and immediately after a seek or a status change.
-- Media keys: Windows routes them to the SMTC session, so nothing registers them as hotkeys (ADR-0049).
+- Media keys: Windows routes them to the SMTC session, so nothing registers them as hotkeys (ADR-0051).
 - Verified in `ytm_platform_tests::SmtcPublishesThePlayersTrack`, which reads the session back through `GlobalSystemMediaTransportControlsSessionManager` (the view the flyout and lock screen use).
 
 ## Hotkeys, tray, taskbar and extras (9.2 to 9.6)
@@ -92,8 +92,8 @@ stateDiagram-v2
 | Taskbar | `ITaskbarList3::ThumbBarAddButtons` after `TaskbarButtonCreated` (re-added after Explorer restarts or the window is shown again), icons rasterised once from `skip-previous`/`play`/`pause`/`skip-next` SVGs as white HICONs; `SetProgressValue` with `TBPF_NORMAL` while playing, `TBPF_PAUSED` when paused | always on |
 | Autostart | `HKCU\...\Run\Unrecorded = "<exe>" --autostart`; starts hidden in the tray with close-to-tray, else minimised | `windows.autostart` (off) |
 | Keep awake | `SetThreadExecutionState(ES_CONTINUOUS \| ES_SYSTEM_REQUIRED)` only in the Playing state (not buffering, not paused); never `ES_DISPLAY_REQUIRED` | `windows.prevent_sleep` (on) |
-| Track-change notification | Tray balloon (`NIF_INFO`, `NIIF_RESPECT_QUIET_TIME`), shown by Windows as a toast; only when a new track plays and the window isn't active (ADR-0045) | `windows.track_toasts` (off) |
-| Discord Rich Presence | Own client over `\\.\pipe\discord-ipc-0..9` (ADR-0048): handshake opcode 0, frames opcode 1, JSON; only title, artist and timestamps; at most one update per 4 s; retries every 15 s | `discord.enabled` (off), `discord.client_id` (empty: the user creates a Discord application and pastes its id) |
+| Track-change notification | Tray balloon (`NIF_INFO`, `NIIF_RESPECT_QUIET_TIME`), shown by Windows as a toast; only when a new track plays and the window isn't active (ADR-0047) | `windows.track_toasts` (off) |
+| Discord Rich Presence | Own client over `\\.\pipe\discord-ipc-0..9` (ADR-0050): handshake opcode 0, frames opcode 1, JSON; only title, artist and timestamps; at most one update per 4 s; retries every 15 s | `discord.enabled` (off), `discord.client_id` (empty: the user creates a Discord application and pastes its id) |
 
 ## Features
 

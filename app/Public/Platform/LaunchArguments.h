@@ -21,7 +21,7 @@ namespace unsignedhx {
      * of it is acted on. The link itself still goes through LinkRouter::Parse.
      *
      * @note Qt never sees these: main() hands QGuiApplication the program name only.
-     * @see docs/SECURITY.md (M9 part 1), ADR-0046
+     * @see docs/SECURITY.md (M9 part 1), ADR-0048
      */
     struct LaunchArguments {
         /** Started by the Run key. */
