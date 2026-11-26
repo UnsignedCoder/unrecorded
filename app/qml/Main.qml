@@ -2,143 +2,132 @@
 import QtQuick.Window
 import YtmDesktop
 
-// Phase 6.2 bridge check: account/backend state, the home page through ShelfPageModel, and
-// playback through PlayerBridge. Replaced by the real shell in 6.5 (docs/ui/QT_UI.md).
+// Phase 6.4 design-system gallery: every component on real data (Explore + Home), themed.
+// Replaced by the real shell in 6.5 (docs/ui/QT_UI.md).
 Window {
     id: root
-    width: 1100
-    height: 720
+    width: 1280
+    height: 820
     visible: true
-    color: "#0f0f0f"
-    title: qsTr("YTM Desktop")
+    color: Theme.background
+    title: qsTr("YTM Desktop: design system")
 
-    ShelfPageModel {
-        id: home
-        browseId: "FEmusic_explore"
-    }
+    ShelfPageModel { id: explore; browseId: "FEmusic_explore" }
+    ShelfPageModel { id: home; browseId: "FEmusic_home" }
 
-    Column {
+    Flickable {
         anchors.fill: parent
-        anchors.margins: 24
-        spacing: 10
+        contentHeight: page.implicitHeight + 48
+        clip: true
 
-        Text {
-            text: qsTr("Engine %1 (API v%2)").arg(EngineBridge.engineVersion).arg(EngineBridge.apiVersion)
-            color: "#ffffff"
-            font.pixelSize: 22
-            font.weight: Font.Bold
-        }
-        Text {
-            text: EngineBridge.signedIn ? qsTr("Signed in as %1%2").arg(EngineBridge.accountName).arg(EngineBridge.premium ? " (Premium)" : "")
-                                        : qsTr("Signed out")
-            color: "#8b949e"
-            font.pixelSize: 14
-        }
-        Text {
-            objectName: "backendLabel"
-            text: qsTr("Backend: %1 (%2)%3").arg(EngineBridge.backend).arg(EngineBridge.backendReason).arg(EngineBridge.online ? "" : " [offline]")
-            color: EngineBridge.showFallbackBanner ? "#f85149" : "#3fb950"
-            font.pixelSize: 14
-        }
-        Text {
-            text: home.loading ? qsTr("Loading homeâ€¦") : home.error !== "" ? qsTr("Home failed: %1").arg(home.error)
-                                                       : qsTr("Home: %1 shelves").arg(home.count)
-            color: "#c9d1d9"
-            font.pixelSize: 14
-        }
-        Text {
-            text: PlayerBridge.hasTrack ? qsTr("%1 - %2  [%3, %4]  %5 / %6 s")
-                                          .arg(PlayerBridge.track.title).arg(PlayerBridge.track.artistsText)
-                                          .arg(PlayerBridge.state).arg(PlayerBridge.source)
-                                          .arg(Math.floor(PlayerBridge.position / 1000)).arg(Math.floor(PlayerBridge.duration / 1000))
-                                        : qsTr("Nothing playing")
-            color: "#c9d1d9"
-            font.pixelSize: 14
-        }
+        Column {
+            id: page
+            x: 32
+            y: 24
+            width: root.width - 64
+            spacing: Theme.spacing.xl
 
-        ListView {
-            width: parent.width
-            height: parent.height - 160
-            clip: true
-            model: home
-            spacing: 6
-            delegate: Column {
-                required property string title
-                required property var cards
-                required property var tracks
-                width: ListView.view.width
-                Text {
-                    text: title
-                    color: "#ffffff"
-                    font.pixelSize: 16
-                    font.weight: Font.DemiBold
+            Label { role: "display"; text: qsTr("Design system") }
+            Label { secondary: true; text: qsTr("Theme: %1 · backend: %2").arg(Theme.name).arg(EngineBridge.backend) }
+
+            Row {
+                spacing: Theme.spacing.m
+                Button { text: qsTr("Play"); iconName: "play" }
+                Button { text: qsTr("Shuffle"); iconName: "shuffle"; variant: "tonal" }
+                Button { text: qsTr("Show all"); variant: "text" }
+                Button { text: qsTr("Disabled"); enabled: false }
+                Item { width: 16; height: 1 }
+                IconButton { iconName: "skip-previous"; toolTip: qsTr("Previous") }
+                IconButton { iconName: "play"; variant: "filled"; toolTip: qsTr("Play") }
+                IconButton { iconName: "skip-next"; toolTip: qsTr("Next") }
+                IconButton { iconName: "shuffle"; active: true; toolTip: qsTr("Shuffle on") }
+                IconButton { iconName: "repeat-one"; toolTip: qsTr("Repeat one") }
+                IconButton { iconName: "thumb-up"; toolTip: qsTr("Like") }
+                IconButton { iconName: "more"; toolTip: qsTr("More"); onClicked: menu.popup() }
+                ContextMenu {
+                    id: menu
+                    MenuItem { text: qsTr("Play next"); iconName: "queue" }
+                    MenuItem { text: qsTr("Add to queue"); iconName: "add" }
+                    MenuSeparator {}
+                    MenuItem { text: qsTr("Start radio"); iconName: "radio" }
+                    MenuItem { text: qsTr("Download"); iconName: "download"; enabled: false }
                 }
+            }
+
+            Row {
+                spacing: Theme.spacing.s
                 Repeater {
-                    model: Math.min(tracks.length, 3)
-                    delegate: Rectangle {
-                        required property int index
-                        width: 520
-                        height: 26
-                        radius: 4
-                        color: hover.hovered ? "#21262d" : "transparent"
-                        HoverHandler { id: hover }
-                        Text {
-                            anchors.verticalCenter: parent.verticalCenter
-                            x: 8
-                            text: "â–¶  " + tracks[index].title + " - " + tracks[index].artistsText
-                            color: "#c9d1d9"
-                            font.pixelSize: 13
-                        }
-                        TapHandler { onTapped: EngineBridge.playTracks(tracks, index, title) }
-                    }
+                    model: explore.chips.length > 0 ? explore.chips : [{ label: qsTr("Relax") }, { label: qsTr("Workout") }, { label: qsTr("Focus") }]
+                    delegate: Chip { required property var modelData; required property int index; text: modelData.label; checked: index === 0 }
                 }
-                Row {
-                    spacing: 10
-                    Repeater {
-                        model: cards.slice(0, 6)
-                        delegate: Column {
-                            required property var modelData
-                            spacing: 4
-                            Rectangle {
-                                width: 120
-                                height: 120
-                                radius: 6
-                                color: palette.ready ? palette.dark : "#1c1c1c"
-                                clip: true
-                                // Artwork through image://thumb (engine cache + host allowlist).
-                                Image {
-                                    anchors.fill: parent
-                                    anchors.margins: 10
-                                    source: EngineBridge.artUrl(modelData.thumbnail, 226)
-                                    sourceSize: Qt.size(100, 100)
-                                    fillMode: Image.PreserveAspectCrop
-                                    asynchronous: true
-                                }
-                                PaletteExtractor {
-                                    id: palette
-                                    source: modelData.thumbnail
-                                }
-                                Rectangle {
-                                    anchors.right: parent.right
-                                    anchors.bottom: parent.bottom
-                                    width: 18
-                                    height: 18
-                                    radius: 9
-                                    color: palette.vibrant
-                                    border.color: "white"
-                                }
-                            }
-                            Text {
-                                width: 120
-                                elide: Text.ElideRight
-                                text: modelData.title
-                                color: "#8b949e"
-                                font.pixelSize: 12
-                            }
-                        }
+            }
+
+            Column {
+                spacing: Theme.spacing.s
+                width: 520
+                Label { role: "caption"; secondary: true; text: qsTr("Seek bar with buffered ranges (hover for time)") }
+                Slider {
+                    width: 520
+                    from: 0; to: 213
+                    value: 64
+                    bufferedRanges: [[0, 120], [150, 180]]
+                    hoverText: (v) => Math.floor(v / 60) + ":" + String(Math.floor(v % 60)).padStart(2, "0")
+                }
+            }
+
+            TabBar { width: 520; model: [qsTr("Up next"), qsTr("Lyrics"), qsTr("Related")] }
+
+            Row {
+                spacing: Theme.spacing.m
+                Skeleton { width: 160; height: 160; radius: Theme.radius.m }
+                Column {
+                    spacing: Theme.spacing.s
+                    Skeleton { width: 220; height: 16 }
+                    Skeleton { width: 160; height: 12 }
+                    Button { text: qsTr("Show a toast"); variant: "tonal"; onClicked: toasts.show(qsTr("Added to queue"), qsTr("Undo"), () => {}) }
+                    Button { text: qsTr("Open a dialog"); variant: "tonal"; onClicked: dialog.open() }
+                }
+            }
+
+            Repeater {
+                model: explore
+                delegate: ShelfCarousel {
+                    required property var model
+                    width: page.width
+                    visible: (model.cards || []).length > 0
+                    shelf: ({ title: model.title, strapline: model.strapline, moreBrowseId: model.moreBrowseId, cards: model.cards })
+                }
+            }
+
+            Label { role: "headline"; text: qsTr("Tracks") }
+            Column {
+                width: page.width
+                Repeater {
+                    model: home.count > 0 ? home.get(0).tracks.slice(0, 5) : []
+                    delegate: TrackRow {
+                        required property var modelData
+                        required property int index
+                        width: page.width
+                        track: modelData
+                        current: index === 1
+                        onPlay: EngineBridge.playTracks(home.get(0).tracks, index, "Home")
                     }
                 }
             }
         }
+    }
+
+    Dialog {
+        id: dialog
+        title: qsTr("Delete playlist?")
+        destructive: true
+        acceptText: qsTr("Delete")
+        Label { width: 400; wrapMode: Text.Wrap; text: qsTr("“Road trip” will be removed from your library. This can't be undone.") }
+    }
+
+    ToastHost {
+        id: toasts
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: 24
     }
 }

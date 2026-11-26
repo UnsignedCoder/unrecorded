@@ -1,10 +1,13 @@
 #include <QBuffer>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QSignalSpy>
 #include <QtTest>
 
 #include "app/Public/Bridge/Artwork.h"
 #include "app/Public/Bridge/BridgeSupport.h"
 #include "app/Public/Bridge/PlayerBridge.h"
+#include "app/Public/Design/Theme.h"
 #include "app/Public/Models/PageModels.h"
 #include "engine/Public/Library/LibraryCache.h"
 #include "engine/Public/Queue/QueueModel.h"
@@ -197,6 +200,28 @@ private slots:
         QCOMPARE(DecodeImage(OkPng, QSize(100, 100)).size(), QSize(100, 100)); // scaled while decoding
         QCOMPARE(ThumbnailImageProvider::SourceFor(QStringLiteral("https://i.ytimg.com/vi/x/a.jpg?b=1&c=2"), 226),
                  QStringLiteral("image://thumb/226/https%3A%2F%2Fi.ytimg.com%2Fvi%2Fx%2Fa.jpg%3Fb%3D1%26c%3D2"));
+    }
+
+    void ThemeAcceptsOnlyAllowlistedWellFormedTokens() {
+        Theme T;
+        const QColor DefaultAccent = T.GetAccent();
+        const QStringList Problems = T.Load(QJsonDocument::fromJson(QByteArray(
+            "{ \"name\": \"Nord\", \"colors\": {\"accent\": \"#88C0D0\", \"background\": \"#2e3440\", \"surface\": \"red\", \"evil\": \"#000\", \"textPrimary\": \"url(https://x)\", \"divider\": \"#2688C0D0\"}, \"fontFamily\": \"../../fonts/x.ttf\", \"spacing\": {\"m\": 14, \"l\": 9999, \"hack\": 1}, \"motion\": {\"normal\": \"fast\"}, \"script\": \"Qt.openUrlExternally('x')\" }")).object());
+        QCOMPARE(T.GetName(), QStringLiteral("Nord"));
+        QCOMPARE(T.GetAccent(), QColor("#88C0D0"));
+        QVERIFY(T.GetAccent() != DefaultAccent);
+        QCOMPARE(T.GetBackground(), QColor("#2e3440"));
+        QCOMPARE(T.GetDivider().alpha(), 0x26); // #AARRGGBB honoured
+        QCOMPARE(T.GetSpacing().value("m").toInt(), 14);
+        QCOMPARE(T.GetSpacing().value("l").toInt(), 16); // out of range: default kept
+        QCOMPARE(T.GetFontFamily(), QStringLiteral("Segoe UI Variable Text")); // paths are not font names
+        QVERIFY(T.GetSurface() != QColor(Qt::red)); // colour names are not accepted
+        // Every rejection is reported (surface, evil, textPrimary, fontFamily, l, hack, motion.normal, script).
+        QCOMPARE(Problems.size(), 8);
+        const QJsonObject Out = T.ToJson();
+        QCOMPARE(Out.value("colors").toObject().value("accent").toString(), QStringLiteral("#88c0d0"));
+        T.Reset();
+        QCOMPARE(T.GetAccent(), DefaultAccent);
     }
 
     void PostToGuiIsDroppedForDeletedObjects() {

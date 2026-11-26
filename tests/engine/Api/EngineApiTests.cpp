@@ -43,7 +43,7 @@ TEST(EngineApi, StartsSignedOutAndPublishesTheStartupEvents) {
     EXPECT_EQ(E.GetBackendDecision().Choice, BackendChoice::Native); // fallback disabled in this test
     EXPECT_NE(E.GetLibrary(), nullptr);
     EXPECT_TRUE(E.SearchLibrary("anything").empty());
-    EXPECT_EQ(EngineApiVersion, 1);
+    EXPECT_EQ(EngineApiVersion, 2);
 }
 
 TEST(EngineApi, QueueSurvivesARestart) {

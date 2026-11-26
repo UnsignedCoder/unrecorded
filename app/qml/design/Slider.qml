@@ -1,0 +1,67 @@
+import QtQuick
+import QtQuick.Templates as T
+import YtmDesktop
+
+// Horizontal slider for seek and volume. `bufferedRanges` ([[from, to], ...] in value units)
+// draws what's already downloaded behind the played part (plan 6.4.2). The handle shows on
+// hover/drag only; `hoverText(value)` labels the hover position (e.g. "1:23").
+T.Slider {
+    id: control
+    property var bufferedRanges: []
+    property var hoverText: null
+    readonly property real hoverValue: from + (to - from) * Math.max(0, Math.min(1, hover.point.position.x / Math.max(1, availableWidth)))
+
+    implicitWidth: 200
+    implicitHeight: 20
+    focusPolicy: Qt.StrongFocus
+    live: false // seek on release, not while dragging (no request storm)
+    Accessible.role: Accessible.Slider
+
+    HoverHandler { id: hover }
+
+    background: Item {
+        x: control.leftPadding
+        y: control.topPadding + control.availableHeight / 2 - height / 2
+        width: control.availableWidth
+        height: control.hovered || control.pressed ? 6 : 4
+        Behavior on height { NumberAnimation { duration: Theme.motion.fast } }
+
+        Rectangle { anchors.fill: parent; radius: height / 2; color: Theme.divider }
+        Repeater {
+            model: control.bufferedRanges
+            delegate: Rectangle {
+                required property var modelData
+                readonly property real span: Math.max(1e-9, control.to - control.from)
+                x: parent.width * Math.max(0, (modelData[0] - control.from) / span)
+                width: parent.width * Math.max(0, Math.min(modelData[1], control.to) - Math.max(modelData[0], control.from)) / span
+                height: parent.height
+                radius: height / 2
+                color: Theme.textDisabled
+            }
+        }
+        Rectangle {
+            width: control.visualPosition * parent.width
+            height: parent.height
+            radius: height / 2
+            color: Theme.accent
+        }
+    }
+
+    handle: Rectangle {
+        x: control.leftPadding + control.visualPosition * (control.availableWidth - width)
+        y: control.topPadding + control.availableHeight / 2 - height / 2
+        width: 14
+        height: 14
+        radius: 7
+        color: Theme.textPrimary
+        visible: control.hovered || control.pressed || control.visualFocus
+        FocusRing { visible: control.visualFocus; radius: 10 }
+    }
+
+    ToolTip {
+        visible: control.hoverText !== null && (hover.hovered || control.pressed)
+        text: control.hoverText ? control.hoverText(control.pressed ? control.valueAt(control.visualPosition) : control.hoverValue) : ""
+        x: Math.max(0, Math.min(control.width - implicitWidth, (control.pressed ? control.visualPosition * control.width : hover.point.position.x) - implicitWidth / 2))
+        delay: 0
+    }
+}

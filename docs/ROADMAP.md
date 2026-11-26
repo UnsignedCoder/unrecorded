@@ -378,10 +378,10 @@ ytm-desktop/
   - [x] 6.2.2 Engine events marshalled to the GUI thread (queued connections).
   - [x] 6.2.3 `QAbstractListModel`s (TrackList, Shelf, Queue, SearchResults, Playlists) with `canFetchMore`/`fetchMore` for continuations.
 - [x] 6.3 **ImageProvider:** async, backed by ThumbnailCache. **PaletteExtractor:** dominant and vibrant colours from artwork, used for backgrounds, the now-playing view, lyrics and share cards. (Done: `image://thumb` async provider with safe decode; `PaletteExtractor` dominant/vibrant/muted/dark (AAA contrast); tested + live-checked)
-- [ ] 6.4 **Design system (QML):**
-  - [ ] 6.4.1 `Theme` singleton loaded from the theme JSON: colours, typography, spacing, radii, motion durations.
-  - [ ] 6.4.2 Components: Button, IconButton, Slider (with buffered range), Chip, Card, TrackRow, ShelfCarousel, Grid, ContextMenu, Dialog, Toast, Tooltip, Skeleton loaders, TabBar.
-  - [ ] 6.4.3 Material Symbols icons and a bundled Inter font.
+- [x] 6.4 **Design system (QML):**
+  - [x] 6.4.1 `Theme` singleton loaded from the theme JSON: colours, typography, spacing, radii, motion durations. (`Theme` C++ singleton, allowlisted + validated tokens)
+  - [x] 6.4.2 Components: Button, IconButton, Slider (with buffered range), Chip, Card, TrackRow, ShelfCarousel, Grid, ContextMenu, Dialog, Toast, Tooltip, Skeleton loaders, TabBar. (20 components in `app/qml/design/`)
+  - [x] 6.4.3 ~~Material Symbols icons and a bundled Inter font~~ → own SVG icon set + system Segoe UI Variable via the `fontFamily` token (ADR-0019).
 - [ ] 6.5 **App shell:**
   - [ ] 6.5.1 Frameless window with a custom title bar that supports Windows Snap Layouts (`WM_NCHITTEST` on the maximize button).
   - [ ] 6.5.2 Sidebar nav, top search bar, StackView router with back/forward history (including mouse buttons 4/5).

@@ -94,7 +94,7 @@ Track TrackFromJson(const nlohmann::json& Json) {
 
 nlohmann::json ToJson(const Card& Value) {
     return {{"kind", ItemKindName(Value.Kind)}, {"title", Value.Title},       {"subtitle", Value.Subtitle},
-            {"browse_id", Value.BrowseId},      {"video_id", Value.VideoId},   {"playlist_id", Value.PlaylistId},
+            {"browse_id", Value.BrowseId},      {"browse_params", Value.BrowseParams}, {"video_id", Value.VideoId},   {"playlist_id", Value.PlaylistId},
             {"thumbnail_url", Value.ThumbnailUrl}, {"artists", ArrayOf(Value.Artists)}, {"year", Value.Year},
             {"explicit", Value.bExplicit}};
 }

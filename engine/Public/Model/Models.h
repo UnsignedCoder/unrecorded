@@ -74,6 +74,7 @@ namespace unsignedhx {
         std::string Title;
         std::string Subtitle;            ///< Joined subtitle runs ("Album • Artist • 2024")
         std::string BrowseId;            ///< Target of a browse navigation
+        std::string BrowseParams;        ///< Opaque params for that browse (mood/genre pages); never shown
         std::string VideoId;             ///< Target of a watch navigation
         std::string PlaylistId;          ///< Watch playlist / shuffle context
         std::string ThumbnailUrl;

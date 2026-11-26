@@ -371,6 +371,10 @@ void Engine::Browse(const std::string& BrowseId, Completion<ShelfPage> Done) {
     Pimpl->Run<ShelfPage>(std::move(Done), [this, BrowseId](const std::stop_token& T) { return Pimpl->Api.GetShelfPage(BrowseId, {}, T); });
 }
 
+void Engine::Browse(const std::string& BrowseId, const std::string& Params, Completion<ShelfPage> Done) {
+    Pimpl->Run<ShelfPage>(std::move(Done), [this, BrowseId, Params](const std::stop_token& T) { return Pimpl->Api.GetShelfPage(BrowseId, Params, T); });
+}
+
 void Engine::BrowseContinuation(const std::string& Token, Completion<ShelfPage> Done) {
     Pimpl->Run<ShelfPage>(std::move(Done), [this, Token](const std::stop_token& T) { return Pimpl->Api.GetContinuation(Token, T); });
 }

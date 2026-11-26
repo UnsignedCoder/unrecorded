@@ -56,6 +56,7 @@ QVariantMap ToVariant(const Card& Value) {
         {"title", Q(Value.Title)},
         {"subtitle", Q(Value.Subtitle)},
         {"browseId", Q(Value.BrowseId)},
+        {"browseParams", Q(Value.BrowseParams)},
         {"videoId", Q(Value.VideoId)},
         {"playlistId", Q(Value.PlaylistId)},
         {"thumbnail", Q(Value.ThumbnailUrl)},

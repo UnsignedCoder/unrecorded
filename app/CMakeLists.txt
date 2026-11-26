@@ -19,33 +19,99 @@ endif ()
 
 qt_standard_project_setup(REQUIRES 6.12)
 
-# Bridges and models: compiled into the app's QML module (that's what registers them with
-# QML) and again into the QtTest target.
-set(YTM_APP_BRIDGE_SOURCES
-        Private/Bridge/BridgeSupport.cpp       Public/Bridge/BridgeSupport.h
-        Private/Bridge/EngineBridge.cpp        Public/Bridge/EngineBridge.h
-        Private/Bridge/PlayerBridge.cpp        Public/Bridge/PlayerBridge.h
-        Private/Bridge/Artwork.cpp             Public/Bridge/Artwork.h
-        Private/Models/VariantListModel.cpp    Public/Models/VariantListModel.h
-        Private/Models/PageModels.cpp          Public/Models/PageModels.h
-)
-
-qt_add_executable(ytm-desktop WIN32
-        Private/Main.cpp
-        ${YTM_APP_BRIDGE_SOURCES}
-)
-
-qt_add_qml_module(ytm-desktop
+# The UI is one static QML module ("YtmDesktop"): C++ bridges/models/theme plus the QML design
+# system and pages. The app links it; the QtTest and Qt Quick Test runners link the same one.
+qt_add_library(ytm_ui STATIC)
+qt_add_qml_module(ytm_ui
         URI YtmDesktop
         VERSION 1.0
+        # Must end in the URI so qmllint and the Quick Test runner find the module.
+        OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/YtmDesktop
+        SOURCES
+            Private/Bridge/BridgeSupport.cpp       Public/Bridge/BridgeSupport.h
+            Private/Bridge/EngineBridge.cpp        Public/Bridge/EngineBridge.h
+            Private/Bridge/PlayerBridge.cpp        Public/Bridge/PlayerBridge.h
+            Private/Bridge/Artwork.cpp             Public/Bridge/Artwork.h
+            Private/Models/VariantListModel.cpp    Public/Models/VariantListModel.h
+            Private/Models/PageModels.cpp          Public/Models/PageModels.h
+            Private/Design/Theme.cpp               Public/Design/Theme.h
         QML_FILES
             qml/Main.qml
+            qml/design/Artwork.qml
+            qml/design/Button.qml
+            qml/design/Card.qml
+            qml/design/CardGrid.qml
+            qml/design/Chip.qml
+            qml/design/ContextMenu.qml
+            qml/design/Dialog.qml
+            qml/design/FocusRing.qml
+            qml/design/Icon.qml
+            qml/design/IconButton.qml
+            qml/design/Label.qml
+            qml/design/MenuItem.qml
+            qml/design/MenuSeparator.qml
+            qml/design/ShelfCarousel.qml
+            qml/design/Skeleton.qml
+            qml/design/Slider.qml
+            qml/design/TabBar.qml
+            qml/design/ToastHost.qml
+            qml/design/ToolTip.qml
+            qml/design/TrackRow.qml
+        RESOURCES
+            qml/design/icons/add.svg
+            qml/design/icons/arrow-back.svg
+            qml/design/icons/arrow-forward.svg
+            qml/design/icons/check.svg
+            qml/design/icons/chevron-down.svg
+            qml/design/icons/chevron-left.svg
+            qml/design/icons/chevron-right.svg
+            qml/design/icons/chevron-up.svg
+            qml/design/icons/close.svg
+            qml/design/icons/download.svg
+            qml/design/icons/downloaded.svg
+            qml/design/icons/explicit.svg
+            qml/design/icons/explore.svg
+            qml/design/icons/history.svg
+            qml/design/icons/home.svg
+            qml/design/icons/library.svg
+            qml/design/icons/lyrics.svg
+            qml/design/icons/mini-player.svg
+            qml/design/icons/more.svg
+            qml/design/icons/offline.svg
+            qml/design/icons/pause.svg
+            qml/design/icons/play.svg
+            qml/design/icons/queue.svg
+            qml/design/icons/radio.svg
+            qml/design/icons/repeat-one.svg
+            qml/design/icons/repeat.svg
+            qml/design/icons/search.svg
+            qml/design/icons/settings.svg
+            qml/design/icons/share.svg
+            qml/design/icons/shuffle.svg
+            qml/design/icons/skip-next.svg
+            qml/design/icons/skip-previous.svg
+            qml/design/icons/thumb-down-filled.svg
+            qml/design/icons/thumb-down.svg
+            qml/design/icons/thumb-up-filled.svg
+            qml/design/icons/thumb-up.svg
+            qml/design/icons/volume-mute.svg
+            qml/design/icons/volume.svg
+            qml/design/icons/window-close.svg
+            qml/design/icons/window-maximize.svg
+            qml/design/icons/window-minimize.svg
+            qml/design/icons/window-restore.svg
 )
-
 # The repo root for our "app/Public/..." includes, plus every Public/ folder that holds a
 # QML_ELEMENT header: qmltyperegistrar's generated code includes those by bare file name.
-target_include_directories(ytm-desktop PRIVATE ${PROJECT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/Public/Bridge ${CMAKE_CURRENT_SOURCE_DIR}/Public/Models)
-target_link_libraries(ytm-desktop PRIVATE ytm_engine Qt6::Quick)
+target_include_directories(ytm_ui PUBLIC ${PROJECT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/Public/Bridge ${CMAKE_CURRENT_SOURCE_DIR}/Public/Models
+        ${CMAKE_CURRENT_SOURCE_DIR}/Public/Design)
+target_link_libraries(ytm_ui PUBLIC ytm_engine Qt6::Quick)
+if (MSVC)
+    target_compile_options(ytm_ui PRIVATE /wd4702)
+endif ()
+
+qt_add_executable(ytm-desktop WIN32 Private/Main.cpp)
+target_link_libraries(ytm-desktop PRIVATE ytm_ui ytm_uiplugin)
 
 # Deploy Qt next to the exe after every build, exactly as the installer will. HardenProcess()
 # removes PATH and the CWD from DLL search, so a dev run must not depend on Qt's bin folder
@@ -71,9 +137,8 @@ add_custom_command(TARGET ytm-desktop POST_BUILD
 # Bridge/model tests (QtTest), no QML engine and no network.
 find_package(Qt6 6.12 QUIET COMPONENTS Test)
 if (Qt6Test_FOUND AND YTM_BUILD_TESTS)
-    qt_add_executable(ytm_app_tests ${PROJECT_SOURCE_DIR}/tests/app/AppBridgeTests.cpp ${YTM_APP_BRIDGE_SOURCES})
-    target_include_directories(ytm_app_tests PRIVATE ${PROJECT_SOURCE_DIR})
-    target_link_libraries(ytm_app_tests PRIVATE ytm_engine Qt6::Quick Qt6::Test)
+    qt_add_executable(ytm_app_tests ${PROJECT_SOURCE_DIR}/tests/app/AppBridgeTests.cpp)
+    target_link_libraries(ytm_app_tests PRIVATE ytm_ui Qt6::Test)
     if (MSVC)
         target_compile_options(ytm_app_tests PRIVATE /wd4702)
     endif ()

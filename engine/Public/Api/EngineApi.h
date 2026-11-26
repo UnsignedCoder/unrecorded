@@ -23,7 +23,7 @@ namespace unsignedhx {
     class ThumbnailCache;
 
     /** @brief Engine API level. Bumped on every change to this header or Events.h (ENGINE_API.md changelog). */
-    inline constexpr int EngineApiVersion = 1;
+    inline constexpr int EngineApiVersion = 2;
 
     /** @brief Completion of an async command. Runs on an engine worker thread, never the caller's. */
     template <typename T>
@@ -102,6 +102,8 @@ namespace unsignedhx {
         // --- Browse ---
         /** @brief Any shelf page by browse id (Pages::BrowseIds: home, explore, charts, moods, library, history). */
         void Browse(const std::string& BrowseId, Completion<ShelfPage> Done);
+        /** @brief A browse that needs params (mood/genre pages: `Card::BrowseParams`). v2. */
+        void Browse(const std::string& BrowseId, const std::string& Params, Completion<ShelfPage> Done);
         /** @brief Next page of a shelf page (opaque token from ShelfPage). */
         void BrowseContinuation(const std::string& ContinuationToken, Completion<ShelfPage> Done);
         void GetPlaylist(const std::string& PlaylistId, Completion<Playlist> Done);

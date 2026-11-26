@@ -152,3 +152,29 @@ flowchart LR
 - **Live check:** on Explore, album cards load artwork through the provider, and each card gets its own dark backdrop and vibrant swatch (`local/reference/app/6.3-artwork-palette.png`).
 - **Screenshot gotcha:** Qt Quick stops rendering while its window isn't exposed, so `PrintWindow` returns the last frame. Two apparent "home never loaded" runs were stale frames; the model log showed home applied 1.5 s after start. Bring the window to the foreground before capturing.
 
+## Design system (6.4)
+
+```mermaid
+flowchart TB
+    T["Theme (C++ singleton)<br/>colours · font · spacing · radius · motion<br/>allowlisted JSON tokens"] --> C
+    I["design/icons/*.svg<br/>own set, white, 42 glyphs"] --> IC["Icon.qml<br/>MultiEffect colorization"]
+    IC --> C
+    subgraph C["Components (QtQuick.Templates)"]
+        B["Button · IconButton · Chip · TabBar"]
+        S["Slider (buffered ranges, hover time)"]
+        K["Card · Artwork (masked) · TrackRow"]
+        L["ShelfCarousel · CardGrid"]
+        M["ContextMenu/MenuItem · Dialog · ToolTip · ToastHost · Skeleton · Label · FocusRing"]
+    end
+```
+
+- **Module:** the UI is a static QML module `YtmDesktop` (`ytm_ui`): bridges, models, Theme, the components and icons. The app links it with `Q_IMPORT_QML_PLUGIN(YtmDesktopPlugin)`, and the test runners link the same library.
+- **Accessibility:** every interactive component is a Templates control, so it gets keyboard activation and an `Accessible` name (icon buttons use their tooltip). `FocusRing` draws only for keyboard focus (`visualFocus`).
+- **Theme tokens** (`Theme.*`): colours `background`, `surface`, `surfaceRaised`, `overlay`, `textPrimary/Secondary/Disabled`, `accent`, `accentText`, `divider`, `hover`, `pressed`, `focus`, `danger`, `success`; `fontFamily`; `font.{caption,body,title,headline,display}`; `spacing.{xs..xxl}`; `radius.{s,m,l,pill}`; `motion.{fast,normal,slow}` (0 = reduced motion). Validation: hex colours only, numbers in range, the font is a plain name, unknown keys are reported (unit test with 8 malicious or invalid entries).
+- **Gotchas found while building it (all fixed):**
+  - The `Qt` global (`Qt.size`, `Qt.resolvedUrl`) fails at runtime in this compiled static module ("Qt was a singleton at compile time..."). Components use relative urls and per-axis `sourceSize` instead.
+  - The icon generator emitted a duplicate `stroke-width` (invalid XML, blank icon). It now validates every SVG.
+  - Qt's own messages were not in our log. `main()` now routes them to LogUI, which is how both issues above were found.
+  - A `Behavior` fade on artwork froze half-way when the window wasn't exposed, leaving it dimmed. It was removed. Rounded corners are verified by pixel sampling (corner = background, inside = full-brightness art).
+  - The mood/genre parser put browse params in `Card::Subtitle`, so the UI showed a base64 token. Moved to `Card::BrowseParams` (engine API v2), with a regression test.
+- **Live check:** a gallery of every component on real Explore and Home data (`local/reference/app/6.4-design-system.png`).

@@ -198,3 +198,18 @@ TEST(Pages, MissingStructureIsParseErrorNotCrash) {
     EXPECT_FALSE(Pages::ParseWatchNext(json::array()));
     EXPECT_FALSE(Pages::ParseSearch(json(42)));
 }
+
+// Mood/genre buttons: the browse params are an opaque token for opening the page, never
+// display text (regression: they used to land in Card::Subtitle and showed up in the UI).
+TEST(Renderers, MoodButtonKeepsParamsOutOfTheSubtitle) {
+    const json Shelf = json::parse(R"({"gridRenderer": {"items": [{"musicNavigationButtonRenderer": {
+        "buttonText": {"runs": [{"text": "Chill"}]},
+        "clickCommand": {"browseEndpoint": {"browseId": "FEmusic_moods_and_genres_category", "params": "ggMPOg1uX1JPeUtwVk9vUmVvVlFl"}}}}]}})");
+    const auto Parsed = Renderers::ParseShelf(Shelf);
+    ASSERT_TRUE(Parsed);
+    ASSERT_EQ(Parsed->Cards.size(), 1u);
+    EXPECT_EQ(Parsed->Cards[0].Kind, ItemKind::Mood);
+    EXPECT_EQ(Parsed->Cards[0].Title, "Chill");
+    EXPECT_EQ(Parsed->Cards[0].BrowseParams, "ggMPOg1uX1JPeUtwVk9vUmVvVlFl");
+    EXPECT_TRUE(Parsed->Cards[0].Subtitle.empty());
+}

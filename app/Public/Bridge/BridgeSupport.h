@@ -71,7 +71,7 @@ namespace unsignedhx {
         /** Keys: videoId, title, artists[{id,name}], artistsText, albumId, albumName, duration (s), durationLabel, explicit, thumbnail, setVideoId, like, available. */
         QVariantMap ToVariant(const Track& Value);
         QVariantList ToVariant(const std::vector<Track>& Values);
-        /** Keys: kind, title, subtitle, browseId, videoId, playlistId, thumbnail, artists, year, explicit. */
+        /** Keys: kind, title, subtitle, browseId, browseParams, videoId, playlistId, thumbnail, artists, year, explicit. */
         QVariantMap ToVariant(const Card& Value);
         /** Keys: title, strapline, moreBrowseId, cards[], tracks[]. */
         QVariantMap ToVariant(const Shelf& Value);

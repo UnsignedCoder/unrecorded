@@ -300,7 +300,7 @@ std::optional<Shelf> ParseShelf(const json& Wrapper) {
                 Mood.Kind = ItemKind::Mood;
                 Mood.Title = Nav::Text(Nav::Find(*Nav2, {"buttonText"}));
                 Mood.BrowseId = Nav::String(*Nav2, {"clickCommand", "browseEndpoint", "browseId"});
-                Mood.Subtitle = Nav::String(*Nav2, {"clickCommand", "browseEndpoint", "params"}); // params needed to open the mood
+                Mood.BrowseParams = Nav::String(*Nav2, {"clickCommand", "browseEndpoint", "params"}); // needed to open the mood
                 if (!Mood.Title.empty()) {
                     Out.Cards.push_back(std::move(Mood));
                 }

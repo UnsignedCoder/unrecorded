@@ -26,6 +26,7 @@ namespace {
         C.Title = J.value("title", "");
         C.Subtitle = J.value("subtitle", "");
         C.BrowseId = J.value("browse_id", "");
+        C.BrowseParams = J.value("browse_params", "");
         C.VideoId = J.value("video_id", "");
         C.PlaylistId = J.value("playlist_id", "");
         C.ThumbnailUrl = J.value("thumbnail_url", "");

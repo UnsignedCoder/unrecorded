@@ -1,5 +1,6 @@
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
+#include <QtQml/QQmlExtensionPlugin>
 
 #include "app/Public/Bridge/Artwork.h"
 #include "app/Public/Bridge/BridgeSupport.h"
@@ -8,7 +9,25 @@
 #include "engine/Public/Core/ProcessHardening.h"
 #include "engine/Public/Core/Version.h"
 
+// The UI lives in the static QML module "YtmDesktop" (ytm_ui); static plugins are imported explicitly.
+Q_IMPORT_QML_PLUGIN(YtmDesktopPlugin)
+
 using namespace unsignedhx;
+
+namespace {
+    /** Qt's own messages (QML errors, binding loops, plugin failures) into our log, under LogUI. */
+    void RouteQtMessages(QtMsgType Type, const QMessageLogContext& Context, const QString& Message) {
+        const std::string Text = Message.toStdString();
+        const char* Where = Context.file ? Context.file : "";
+        switch (Type) {
+            case QtDebugMsg: YTM_LOG(LogUI, Debug, "{} {}", Text, Where); break;
+            case QtInfoMsg: YTM_LOG(LogUI, Info, "{}", Text); break;
+            case QtWarningMsg: YTM_LOG(LogUI, Warning, "{}", Text); break;
+            case QtCriticalMsg: YTM_LOG(LogUI, Error, "{}", Text); break;
+            case QtFatalMsg: YTM_LOG(LogUI, Critical, "{}", Text); break;
+        }
+    }
+} // namespace
 
 /**
  * Application entry point.
@@ -34,6 +53,7 @@ int main(int ArgCount, char* Args[]) {
     (void)ArgCount;
     int QtArgCount = 1;
     char* QtArgs[] = {Args[0], nullptr};
+    qInstallMessageHandler(&RouteQtMessages);
     QGuiApplication App(QtArgCount, QtArgs);
     QGuiApplication::setApplicationName("YTM Desktop");
     QGuiApplication::setOrganizationName("unsignedhx");
