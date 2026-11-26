@@ -1,5 +1,7 @@
 #include "engine/Public/InnerTube/Parsers/Pages.h"
 
+#include <map>
+
 #include <nlohmann/json.hpp>
 
 #include "engine/Public/InnerTube/Parsers/Nav.h"
@@ -86,6 +88,83 @@ namespace {
         }
         return {};
     }
+
+    /** Text after the first " • " separator ("19 songs • 1 hour" -> "1 hour"). */
+    std::string AfterFirstDot(const std::string& Text) {
+        const std::string Dot = " \xE2\x80\xA2 ";
+        const std::size_t At = Text.find(Dot);
+        return At == std::string::npos ? std::string() : Text.substr(At + Dot.size());
+    }
+
+    /** A four-digit year run anywhere in a runs array. */
+    std::string YearIn(const json* Runs) {
+        if (!Runs || !Runs->is_array()) {
+            return {};
+        }
+        for (const auto& Run : *Runs) {
+            const std::string Text = Run.value("text", "");
+            if (Text.size() == 4 && Text.find_first_not_of("0123456789") == std::string::npos) {
+                return Text;
+            }
+        }
+        return {};
+    }
+
+    /** True for a 2-letter upper-case ISO country code (or "ZZ", global). */
+    bool IsCountryCode(const std::string& Code) {
+        return Code.size() == 2 && Code[0] >= 'A' && Code[0] <= 'Z' && Code[1] >= 'A' && Code[1] <= 'Z';
+    }
+
+    /**
+     * Charts country picker: the options live in a musicSortFilterButtonRenderer menu, and each
+     * option's ISO code is the `opaqueToken` of the frameworkUpdates mutation with its entity key.
+     */
+    void ParseCountryPicker(const json& Response, const json& SectionList, ShelfPage& Page) {
+        const json* Contents = Nav::Find(SectionList, {"contents"});
+        if (!Contents || !Contents->is_array()) {
+            return;
+        }
+        const json* Button = nullptr;
+        for (const auto& Wrapper : *Contents) {
+            Button = Nav::Find(Wrapper, {"musicShelfRenderer", "subheaders", 0, "musicSideAlignedItemRenderer", "startItems", 0, "musicSortFilterButtonRenderer"});
+            if (Button) {
+                break;
+            }
+        }
+        if (!Button) {
+            return;
+        }
+        std::map<std::string, std::string> CodeByKey;
+        if (const json* Mutations = Nav::Find(Response, {"frameworkUpdates", "entityBatchUpdate", "mutations"}); Mutations && Mutations->is_array()) {
+            for (const auto& M : *Mutations) {
+                const std::string Code = Nav::String(M, {"payload", "musicFormBooleanChoice", "opaqueToken"});
+                if (M.is_object() && IsCountryCode(Code)) {
+                    CodeByKey[Nav::String(M, {"entityKey"})] = Code;
+                }
+            }
+        }
+        const std::string Selected = Nav::Text(Nav::Find(*Button, {"title"}));
+        if (const json* Options = Nav::Find(*Button, {"menu", "musicMultiSelectMenuRenderer", "options"}); Options && Options->is_array()) {
+            for (const auto& Option : *Options) {
+                const json* Item = Nav::Find(Option, {"musicMultiSelectMenuItemRenderer"});
+                if (!Item) {
+                    continue;
+                }
+                const std::string Name = Nav::Text(Nav::Find(*Item, {"title"}));
+                const auto Code = CodeByKey.find(Nav::String(*Item, {"formItemEntityKey"}));
+                if (Name.empty() || Code == CodeByKey.end()) {
+                    continue;
+                }
+                if (Name == Selected) {
+                    Page.Country = Code->second;
+                }
+                Page.Countries.emplace_back(Name, Code->second);
+            }
+        }
+        if (Page.Countries.empty()) {
+            Nav::ReportDrift("Charts.countryPicker");
+        }
+    }
 } // namespace
 
 Result<ShelfPage> ParseShelfPage(const json& Response) {
@@ -96,6 +175,7 @@ Result<ShelfPage> ParseShelfPage(const json& Response) {
     }
     ShelfPage Page = Renderers::ParseSectionList(*SectionList);
     Page.Title = Nav::Text(Nav::Find(Response, {"header", "musicHeaderRenderer", "title"}));
+    ParseCountryPicker(Response, *SectionList, Page);
     // Library tabs put a single grid/shelf inside an itemSectionRenderer.
     if (const json* Contents = Nav::Find(*SectionList, {"contents"}); Contents && Contents->is_array()) {
         for (const auto& Wrapper : *Contents) {
@@ -161,6 +241,13 @@ Result<Playlist> ParsePlaylist(const json& Response, const std::string& Playlist
     if (Header) {
         Out.Title = Nav::Text(Nav::Find(*Header, {"title"}));
         Out.Author = Nav::Text(Nav::Find(*Header, {"straplineTextOne"}));
+        Out.AuthorId = Nav::String(*Header, {"straplineTextOne", "runs", 0, "navigationEndpoint", "browseEndpoint", "browseId"});
+        if (Out.Author.empty()) {
+            // Editorial playlists name their curator in a facepile instead ("YouTube Music").
+            Out.Author = Nav::String(*Header, {"facepile", "avatarStackViewModel", "text", "content"});
+        }
+        Out.Year = YearIn(Nav::Find(*Header, {"subtitle", "runs"}));
+        Out.DurationLabel = AfterFirstDot(Nav::Text(Nav::Find(*Header, {"secondSubtitle"})));
         Out.Description = Nav::Text(Nav::Find(*Header, {"description", "musicDescriptionShelfRenderer", "description"}));
         Out.ThumbnailUrl = Nav::BestThumbnail(Nav::Find(*Header, {"thumbnail"}));
         Out.TrackCount = LeadingNumber(Nav::Text(Nav::Find(*Header, {"secondSubtitle"})));
@@ -211,6 +298,15 @@ Result<Album> ParseAlbum(const json& Response, const std::string& BrowseId) {
     Out.AudioPlaylistId = FindWatchPlaylistId(*Header);
     Out.bExplicit = Nav::Find(*Header, {"subtitleBadge"}) != nullptr;
 
+    // Carousels after the track list ("Releases for you", other versions).
+    if (const json* Secondary = Nav::Find(Response, {"contents", "twoColumnBrowseResultsRenderer", "secondaryContents", "sectionListRenderer"})) {
+        ShelfPage Below = Renderers::ParseSectionList(*Secondary);
+        for (auto& More : Below.Shelves) {
+            if (!More.Cards.empty()) {
+                Out.MoreShelves.push_back(std::move(More));
+            }
+        }
+    }
     Out.Tracks = TracksFrom(Nav::Find(*Shelf, {"contents"}));
     for (Track& T : Out.Tracks) {
         // Album rows omit album, art and often artists: inherit from the header.
@@ -243,6 +339,7 @@ Result<Artist> ParseArtist(const json& Response, const std::string& ChannelId) {
         Out.SubscriberCountText = Nav::Text(Nav::Find(*Sub, {"subscriberCountText"}));
         if (const std::string Id = Sub->value("channelId", ""); !Id.empty()) { Out.ChannelId = Id; }
     }
+    Out.MonthlyListenersText = Nav::Text(Nav::Find(*Header, {"monthlyListenerCount"}));
     Out.ShuffleId = Nav::String(*Header, {"playButton", "buttonRenderer", "navigationEndpoint", "watchEndpoint", "playlistId"});
     Out.RadioId = Nav::String(*Header, {"startRadioButton", "buttonRenderer", "navigationEndpoint", "watchEndpoint", "playlistId"});
     if (const json* SectionList = Renderers::FindSectionList(Response)) {

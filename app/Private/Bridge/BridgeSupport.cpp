@@ -75,6 +75,7 @@ QVariantMap ToVariant(const Shelf& Value) {
         {"title", Q(Value.Title)},
         {"strapline", Q(Value.Strapline)},
         {"moreBrowseId", Q(Value.MoreBrowseId)},
+        {"moreBrowseParams", Q(Value.MoreBrowseParams)},
         {"cards", Cards},
         {"tracks", ToVariant(Value.Tracks)},
     };

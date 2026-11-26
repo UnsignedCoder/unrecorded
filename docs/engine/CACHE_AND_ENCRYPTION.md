@@ -57,6 +57,7 @@ flowchart TD
 - **Orphan sweep:** at every start, every `*.tmp` (crash mid-write) and every `*.ytmc` the inventory doesn't reference is deleted. Other files in the folder are left alone.
 - **Decrypt-on-read:** cached audio streams into the decoder and is never written to disk as plaintext.
 - **Eviction:** LRU to a size limit, after every Store and at startup (the limit may have been lowered while the app was closed). Pinned offline downloads are exempt.
+- **Offline downloads** (`OfflineDownloader`, API v3, plan 7.7.1): "Download" on a playlist or album queues its tracks on one worker thread. Each track that is already cached is just pinned; others are fetched whole through `DownloadStream` (sequential, so a long playlist never becomes a burst), stored and pinned. Signed out it refuses (ADR-0017: signed-out streams stop after about a minute), and each failure is counted in `Events::DownloadProgressChanged`. Unpinning leaves the file as ordinary cache for LRU to evict later.
 - **ThumbnailCache:** disk + memory LRU, size variants through URL params (`=w544-h544`), host allowlist. Disk files are written atomically. At construction, `.tmp` leftovers are deleted and the disk is trimmed to its cap. After that, every insert adds to a running total and trims again once the total passes the cap. A file trimmed between lookup and read is re-fetched rather than served empty.
 - **LyricsCache:** stores provider results with source attribution (see `LYRICS.md`).
 

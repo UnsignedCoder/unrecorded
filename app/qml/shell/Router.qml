@@ -33,6 +33,25 @@ QtObject {
         current = forwardStack[forwardStack.length - 1]
         forwardStack = forwardStack.slice(0, -1)
     }
+    /**
+     * Opens a shelf's "More"/"See all" target (7.8): VL... is a playlist, MPRE... an album,
+     * a bare UC... an artist; anything else (discography MPAD..., artist sections with params,
+     * new releases) is a browse page with its params.
+     */
+    function openMore(browseId, browseParams, title) {
+        const id = String(browseId || "")
+        if (id === "")
+            return false
+        if (id.startsWith("VL"))
+            go("playlist", { playlistId: id.substring(2), title: title || "" })
+        else if (id.startsWith("MPRE"))
+            go("album", { browseId: id, title: title || "" })
+        else if (id.startsWith("UC") && !browseParams)
+            go("artist", { channelId: id, title: title || "" })
+        else
+            go("browse", { browseId: id, browseParams: browseParams || "", title: title || "" })
+        return true
+    }
     /** Opens whatever a card points to. Returns false if there's no page for it yet. */
     function openCard(card) {
         switch (card.kind) {
@@ -47,6 +66,10 @@ QtObject {
             go("artist", { channelId: card.browseId, title: card.title })
             return true
         case "mood":
+            if (card.browseId === "FEmusic_charts") {
+                go("charts", {})
+                return true
+            }
             go("browse", { browseId: card.browseId, browseParams: card.browseParams || "", title: card.title })
             return true
         default:

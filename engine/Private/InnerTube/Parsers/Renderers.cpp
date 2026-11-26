@@ -263,14 +263,17 @@ std::optional<Shelf> ParseShelf(const json& Wrapper) {
             Out.Title = Nav::Text(Nav::Find(*Header, {"title"}));
             Out.Strapline = Nav::Text(Nav::Find(*Header, {"strapline"}));
             Out.MoreBrowseId = Nav::String(*Header, {"moreContentButton", "buttonRenderer", "navigationEndpoint", "browseEndpoint", "browseId"});
+            Out.MoreBrowseParams = Nav::String(*Header, {"moreContentButton", "buttonRenderer", "navigationEndpoint", "browseEndpoint", "params"});
             if (Out.MoreBrowseId.empty()) {
                 Out.MoreBrowseId = Nav::String(*Header, {"title", "runs", 0, "navigationEndpoint", "browseEndpoint", "browseId"});
+                Out.MoreBrowseParams = Nav::String(*Header, {"title", "runs", 0, "navigationEndpoint", "browseEndpoint", "params"});
             }
         }
         Items = Nav::Find(R, {"contents"});
     } else if (Name == "musicShelfRenderer" || Name == "musicPlaylistShelfRenderer") {
         Out.Title = Nav::Text(Nav::Find(R, {"title"}));
         Out.MoreBrowseId = Nav::String(R, {"bottomEndpoint", "browseEndpoint", "browseId"});
+        Out.MoreBrowseParams = Nav::String(R, {"bottomEndpoint", "browseEndpoint", "params"});
         Items = Nav::Find(R, {"contents"});
     } else if (Name == "gridRenderer") {
         Out.Title = Nav::Text(Nav::Find(R, {"header", "gridHeaderRenderer", "title"}));

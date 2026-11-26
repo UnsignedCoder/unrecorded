@@ -40,6 +40,9 @@ qt_add_qml_module(ytm_ui
             Private/Models/VariantListModel.cpp    Public/Models/VariantListModel.h
             Private/Models/PageModels.cpp          Public/Models/PageModels.h
             Private/Models/SearchModels.cpp        Public/Models/SearchModels.h
+
+            Private/Models/CollectionPageModel.cpp Public/Models/CollectionPageModel.h
+            Private/Models/ArtistPageModel.cpp     Public/Models/ArtistPageModel.h
             Private/Design/Theme.cpp               Public/Design/Theme.h
             Private/Design/ThemeManager.cpp        Public/Design/ThemeManager.h
             Private/Design/SkinManager.cpp         Public/Design/SkinManager.h
@@ -64,6 +67,7 @@ qt_add_qml_module(ytm_ui
             qml/design/ItemMenus.qml
             qml/design/Label.qml
             qml/design/MenuHost.qml
+            qml/design/MoodTile.qml
             qml/design/MenuItem.qml
             qml/design/MenuSeparator.qml
             qml/design/PlaylistPicker.qml
@@ -81,6 +85,11 @@ qt_add_qml_module(ytm_ui
             qml/design/TrackMenu.qml
             qml/design/TrackRow.qml
             qml/pages/HistoryPage.qml
+
+            qml/design/TrackShelf.qml
+            qml/pages/ArtistPage.qml
+            qml/pages/ChartsPage.qml
+            qml/pages/ExplorePage.qml
             qml/pages/LibraryPage.qml
             qml/pages/PlaceholderPage.qml
             qml/pages/SettingsPage.qml
@@ -218,6 +227,20 @@ if (Qt6Test_FOUND AND YTM_BUILD_TESTS)
     ytm_remove_banned_plugins(ytm_app_tests)
     add_test(NAME ytm_app_tests COMMAND ytm_app_tests)
     set_tests_properties(ytm_app_tests PROPERTIES ENVIRONMENT "YTM_DESKTOP_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-home")
+
+    # Phase 7 page models (playlist/album, artist, charts): their own runner, same deployment.
+    qt_add_executable(ytm_page_tests ${PROJECT_SOURCE_DIR}/tests/app/PageModelTests.cpp)
+    target_link_libraries(ytm_page_tests PRIVATE ytm_ui Qt6::Test)
+    if (MSVC)
+        target_compile_options(ytm_page_tests PRIVATE /wd4702)
+    endif ()
+    add_custom_command(TARGET ytm_page_tests POST_BUILD
+            COMMAND "${YTM_WINDEPLOYQT}" --no-translations --no-system-d3d-compiler --no-opengl-sw --no-compiler-runtime --no-quick-import ${YTM_DEPLOY_EXCLUDES}
+                    $<IF:$<CONFIG:Debug>,--debug,--release> "$<TARGET_FILE:ytm_page_tests>"
+            VERBATIM)
+    ytm_remove_banned_plugins(ytm_page_tests)
+    add_test(NAME ytm_page_tests COMMAND ytm_page_tests)
+    set_tests_properties(ytm_page_tests PROPERTIES ENVIRONMENT "YTM_DESKTOP_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-home")
 endif ()
 
 # QML tests (Qt Quick Test): components, router, window chrome against the real module.

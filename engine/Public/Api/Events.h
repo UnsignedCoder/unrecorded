@@ -3,6 +3,7 @@
 #include <memory>
 #include <string>
 
+#include "engine/Public/Cache/OfflineDownloader.h"
 #include "engine/Public/InnerTube/AccountManager.h"
 #include "engine/Public/Library/LibraryCache.h"
 #include "engine/Public/Playback/BackendPolicy.h"
@@ -65,5 +66,10 @@ namespace unsignedhx::Events {
         bool bFinished = false;
         /** Error text if the sync failed. */
         std::string Error;
+    };
+
+    /** Offline download progress (Engine::DownloadTracks). v3. */
+    struct DownloadProgressChanged {
+        DownloadProgress Progress;
     };
 } // namespace unsignedhx::Events

@@ -1,0 +1,311 @@
+#include <set>
+#include <thread>
+
+#include <QSignalSpy>
+#include <QtTest>
+
+#include "app/Public/Bridge/BridgeSupport.h"
+#include "app/Public/Models/ArtistPageModel.h"
+#include "app/Public/Models/CollectionPageModel.h"
+
+using namespace unsignedhx;
+
+namespace {
+    Track Song(const char* Id, const char* Title, const char* Artist, const char* SetId = "", const char* Album = "Album") {
+        return Track{.VideoId = Id, .Title = Title, .Artists = {{"UC1", Artist}}, .Album = {"MPREb_1", Album}, .DurationSeconds = 180,
+                     .DurationLabel = "3:00", .SetVideoId = SetId};
+    }
+
+    std::vector<Track> Playlist4() {
+        return {Song("aaaaaaaaaaa", "Crazy in Love", "Beyoncé", "S1"), Song("bbbbbbbbbbb", "Halo", "Beyoncé", "S2"),
+                Song("ccccccccccc", "Umbrella", "Rihanna", "S3", "Good Girl Gone Bad"), Song("ddddddddddd", "Énergie", "Aya Nakamura", "S4")};
+    }
+
+    QVariantMap OwnedHeader() {
+        return {{"kind", "playlist"}, {"title", "Road Trip"}, {"playlistId", "PL123"}, {"owned", true}, {"privacy", "PRIVATE"}, {"trackCount", 4}};
+    }
+
+    QStringList Titles(const CollectionPageModel& Model) {
+        QStringList Out;
+        for (int I = 0; I < Model.rowCount(); ++I) {
+            Out << Model.get(I).value("title").toString();
+        }
+        return Out;
+    }
+} // namespace
+
+/** Phase 7 page models (7.4, 7.5, 7.7, 7.8): no engine, no network, no account; every engine call is injected. */
+class PageModelTests : public QObject {
+    Q_OBJECT
+
+private slots:
+    void LocalFilterFoldsCaseAndDiacriticsAndNeedsEveryWord() {
+        const std::vector<Track> Tracks = Playlist4();
+        QCOMPARE(CollectionPageModel::Fold(QStringLiteral("Beyoncé ÉNERGIE")), QStringLiteral("beyonce energie"));
+        QCOMPARE(CollectionPageModel::FilterTracks(Tracks, QStringLiteral("beyonce")), (std::vector<int>{0, 1}));
+        QCOMPARE(CollectionPageModel::FilterTracks(Tracks, QStringLiteral("  BEYONCE   halo ")), (std::vector<int>{1}));
+        QCOMPARE(CollectionPageModel::FilterTracks(Tracks, QStringLiteral("energie")), (std::vector<int>{3}));
+        QCOMPARE(CollectionPageModel::FilterTracks(Tracks, QStringLiteral("good girl")), (std::vector<int>{2})); // album name
+        QVERIFY(CollectionPageModel::FilterTracks(Tracks, QStringLiteral("zzz")).empty());
+    }
+
+    void FilterUsesTheLibrarySearchForSyncedPlaylists() {
+        CollectionPageModel Model;
+        QString AskedQuery, AskedPlaylist;
+        Model.SetLocalSearch([&](const QString& Query, const QString& PlaylistId) -> std::optional<std::vector<LibraryHit>> {
+            AskedQuery = Query;
+            AskedPlaylist = PlaylistId;
+            // Relevance order from the SearchEngine; the synced copy's position 0 drifted (an edit since the sync).
+            const std::vector<Track> Tracks = Playlist4();
+            return std::vector<LibraryHit>{{Tracks[3], "PL123", 3, 2.0}, {Tracks[0], "PL123", 2, 1.5}, {Tracks[3], "PL123", 3, 1.0}};
+        });
+        Model.Show(OwnedHeader(), Playlist4());
+        QCOMPARE(Model.rowCount(), 4);
+        Model.SetFilter(QStringLiteral("typo-tolerant query"));
+        QCOMPARE(AskedQuery, QStringLiteral("typo-tolerant query"));
+        QCOMPARE(AskedPlaylist, QStringLiteral("PL123"));
+        QCOMPARE(Model.GetFilterSource(), QStringLiteral("library"));
+        // Mapped by video id, de-duplicated, shown in playlist order.
+        QCOMPARE(Titles(Model), (QStringList{"Crazy in Love", "Énergie"}));
+        QCOMPARE(Model.get(1).value("sourceIndex").toInt(), 3);
+        QCOMPARE(Model.GetTotalCount(), 4);
+        Model.SetFilter({});
+        QCOMPARE(Model.rowCount(), 4);
+        QCOMPARE(Model.GetFilterSource(), QString());
+    }
+
+    void FilterFallsBackToThePageForPlaylistsOutsideTheLibraryAndAlbums() {
+        CollectionPageModel Model;
+        int LibraryCalls = 0;
+        Model.SetLocalSearch([&](const QString&, const QString&) -> std::optional<std::vector<LibraryHit>> {
+            ++LibraryCalls;
+            return std::nullopt; // not in the synced library
+        });
+        Model.Show({{"kind", "playlist"}, {"playlistId", "RDCLAK5uy_x"}}, Playlist4());
+        Model.SetFilter(QStringLiteral("rihanna"));
+        QCOMPARE(LibraryCalls, 1);
+        QCOMPARE(Model.GetFilterSource(), QStringLiteral("page"));
+        QCOMPARE(Titles(Model), QStringList{"Umbrella"});
+
+        CollectionPageModel Album;
+        Album.SetLocalSearch([&](const QString&, const QString&) -> std::optional<std::vector<LibraryHit>> {
+            ++LibraryCalls;
+            return std::vector<LibraryHit>{};
+        });
+        Album.SetKind(QStringLiteral("album")); // no loader result needed: Show below
+        Album.Show({{"kind", "album"}, {"playlistId", "OLAK5uy_x"}}, Playlist4());
+        Album.SetFilter(QStringLiteral("halo"));
+        QCOMPARE(LibraryCalls, 1); // albums never ask the library
+        QCOMPARE(Titles(Album), QStringList{"Halo"});
+    }
+
+    void OwnerEditsApplyAtOnceAndSendTheRightMutations() {
+        CollectionPageModel Model;
+        Model.SetSignedInCheck([] { return true; });
+        std::vector<std::vector<PlaylistEdit>> Sent;
+        Model.SetMutator([&](const QString& PlaylistId, std::vector<PlaylistEdit> Edits, std::function<void(Result<void>)> Done) {
+            QCOMPARE(PlaylistId, QStringLiteral("PL123"));
+            Sent.push_back(std::move(Edits));
+            Done({});
+        });
+        Model.Show(OwnedHeader(), Playlist4());
+        QVERIFY(Model.IsEditable());
+
+        Model.removeAt(1); // Halo
+        QCOMPARE(Titles(Model), (QStringList{"Crazy in Love", "Umbrella", "Énergie"}));
+        QCOMPARE(Model.GetHeader().value("trackCount").toInt(), 3);
+        QCOMPARE(Sent.back().at(0).Action, PlaylistEdit::Kind::RemoveVideo);
+        QCOMPARE(Sent.back().at(0).VideoId, std::string("bbbbbbbbbbb"));
+        QCOMPARE(Sent.back().at(0).SetVideoId, std::string("S2"));
+
+        Model.move(0, 1); // Crazy in Love after Umbrella, i.e. before Énergie
+        QCOMPARE(Titles(Model), (QStringList{"Umbrella", "Crazy in Love", "Énergie"}));
+        QCOMPARE(Sent.back().at(0).Action, PlaylistEdit::Kind::MoveBefore);
+        QCOMPARE(Sent.back().at(0).SetVideoId, std::string("S1"));
+        QCOMPARE(Sent.back().at(0).BeforeSetVideoId, std::string("S4"));
+
+        Model.move(0, 2); // to the end: "before" nothing
+        QCOMPARE(Sent.back().at(0).BeforeSetVideoId, std::string());
+
+        Model.rename(QStringLiteral("  Summer  "));
+        QCOMPARE(Model.GetHeader().value("title").toString(), QStringLiteral("Summer"));
+        QCOMPARE(Sent.back().at(0).Action, PlaylistEdit::Kind::Rename);
+        QCOMPARE(Sent.back().at(0).Value, std::string("Summer"));
+
+        Model.setPrivacy(QStringLiteral("PUBLIC"));
+        QCOMPARE(Sent.back().at(0).Value, std::string("PUBLIC"));
+        const std::size_t Before = Sent.size();
+        Model.setPrivacy(QStringLiteral("EVERYONE")); // not a privacy value
+        Model.rename(QStringLiteral("   "));
+        QCOMPARE(Sent.size(), Before);
+    }
+
+    void AFailedEditReloadsAndSaysWhy() {
+        CollectionPageModel Model;
+        Model.SetSignedInCheck([] { return true; });
+        int Loads = 0;
+        Model.SetLoader([&](const QString&, const QString&, std::function<void(Result<CollectionPageModel::Loaded>)> Done) {
+            ++Loads;
+            Done(CollectionPageModel::Loaded{OwnedHeader(), Playlist4()});
+        });
+        Model.SetMutator([](const QString&, std::vector<PlaylistEdit>, std::function<void(Result<void>)> Done) {
+            std::thread([Done] { Done(MakeError(ErrorCode::HttpError, "403")); }).detach(); // a worker thread, like the engine
+        });
+        Model.SetKind(QStringLiteral("playlist"));
+        Model.SetSourceId(QStringLiteral("PL123"));
+        QTRY_COMPARE(Model.rowCount(), 4);
+        const int LoadsBefore = Loads;
+        QSignalSpy Toasts(&Model, &CollectionPageModel::toast);
+        Model.removeAt(0);
+        QCOMPARE(Model.rowCount(), 3); // optimistic
+        QTRY_COMPARE(Toasts.count(), 1);
+        QVERIFY(Toasts.at(0).at(0).toString().contains(QStringLiteral("403")));
+        QTRY_COMPARE(Model.rowCount(), 4); // reloaded from the server's truth
+        QCOMPARE(Loads, LoadsBefore + 1);
+    }
+
+    void EditsNeedOwnershipSignInAndNoFilterForMoves() {
+        int Calls = 0;
+        const auto Count = [&](const QString&, std::vector<PlaylistEdit>, std::function<void(Result<void>)> Done) {
+            ++Calls;
+            Done({});
+        };
+        CollectionPageModel NotOwned;
+        NotOwned.SetMutator(Count);
+        NotOwned.SetSignedInCheck([] { return true; });
+        NotOwned.Show({{"kind", "playlist"}, {"playlistId", "PL9"}, {"owned", false}}, Playlist4());
+        NotOwned.removeAt(0);
+        NotOwned.rename(QStringLiteral("x"));
+        QCOMPARE(NotOwned.rowCount(), 4);
+
+        CollectionPageModel SignedOut;
+        SignedOut.SetMutator(Count);
+        SignedOut.SetSignedInCheck([] { return false; });
+        SignedOut.Show(OwnedHeader(), Playlist4());
+        QVERIFY(!SignedOut.IsEditable());
+        SignedOut.removeAt(0);
+
+        CollectionPageModel Filtered;
+        Filtered.SetMutator(Count);
+        Filtered.SetSignedInCheck([] { return true; });
+        Filtered.Show(OwnedHeader(), Playlist4());
+        Filtered.SetFilter(QStringLiteral("beyonce"));
+        Filtered.move(0, 1);
+        QCOMPARE(Calls, 0);
+        Filtered.removeAt(1); // removing a filtered row targets the right track
+        QCOMPARE(Calls, 1);
+        Filtered.SetFilter({});
+        QCOMPARE(Titles(Filtered), (QStringList{"Crazy in Love", "Umbrella", "Énergie"}));
+    }
+
+    void DownloadQueuesOnlyMissingTracksAndCountsPins() {
+        CollectionPageModel Model;
+        std::set<std::string> Pinned{"bbbbbbbbbbb"};
+        std::vector<std::string> Queued;
+        Model.SetSignedInCheck([] { return true; });
+        Model.SetDownloader({.Download = [&](const std::vector<std::string>& Ids) { Queued = Ids; },
+                             .Remove = [&](const std::vector<std::string>& Ids) { for (const auto& Id : Ids) { Pinned.erase(Id); } },
+                             .IsDownloaded = [&](const std::string& Id) { return Pinned.contains(Id); },
+                             .IsPending = [&](const std::string& Id) { return std::ranges::find(Queued, Id) != Queued.end() && !Pinned.contains(Id); }});
+        std::vector<Track> Tracks = Playlist4();
+        Tracks[3].bIsAvailable = false; // greyed out: never queued
+        Model.Show(OwnedHeader(), Tracks);
+        QCOMPARE(Model.GetDownloadedCount(), 1);
+        QVERIFY(Model.get(1).value("downloaded").toBool());
+
+        Model.download();
+        QCOMPARE(Queued, (std::vector<std::string>{"aaaaaaaaaaa", "ccccccccccc"}));
+        QVERIFY(Model.IsDownloading());
+
+        Model.removeDownload();
+        QTRY_COMPARE(Model.GetDownloadedCount(), 0);
+    }
+
+    void DownloadSignedOutOnlyExplains() {
+        CollectionPageModel Model;
+        bool bCalled = false;
+        Model.SetSignedInCheck([] { return false; });
+        Model.SetDownloader({.Download = [&](const std::vector<std::string>&) { bCalled = true; }});
+        Model.Show(OwnedHeader(), Playlist4());
+        QSignalSpy Toasts(&Model, &CollectionPageModel::toast);
+        Model.download();
+        QVERIFY(!bCalled);
+        QCOMPARE(Toasts.count(), 1);
+    }
+
+    void ArtistShelvesAreTaggedAndSubscribeRevertsOnFailure() {
+        ArtistPageModel Model;
+        Artist A;
+        A.ChannelId = "UC1";
+        A.Name = "Artist";
+        A.MonthlyListenersText = "1M monthly audience";
+        A.Shelves.push_back(Shelf{.Title = "Top songs", .MoreBrowseId = "VLOLAK5uy_x", .Tracks = {Song("aaaaaaaaaaa", "One", "Artist")}});
+        A.Shelves.push_back(Shelf{.Title = "Singles", .MoreBrowseId = "MPADUC1", .MoreBrowseParams = "P", .Cards = {Card{.Kind = ItemKind::Single, .Title = "S"}}});
+        A.Shelves.push_back(Shelf{.Title = "Fans might also like", .Cards = {Card{.Kind = ItemKind::Artist, .Title = "B"}}});
+        A.Shelves.push_back(Shelf{.Title = "Empty"});
+        Model.SetLoader([&](const QString&, std::function<void(Result<Artist>)> Done) { Done(A); });
+        Model.SetChannelId(QStringLiteral("UC1"));
+        QTRY_COMPARE(Model.rowCount(), 3); // the empty shelf is dropped
+        QCOMPARE(Model.get(0).value("kind").toString(), QStringLiteral("songs"));
+        QCOMPARE(Model.get(1).value("kind").toString(), QStringLiteral("cards"));
+        QCOMPARE(Model.get(1).value("moreBrowseParams").toString(), QStringLiteral("P"));
+        QCOMPARE(Model.get(2).value("kind").toString(), QStringLiteral("artists"));
+        QCOMPARE(Model.GetHeader().value("monthlyListeners").toString(), QStringLiteral("1M monthly audience"));
+
+        // Signed out: nothing is sent, the user is told why.
+        bool bSent = false;
+        Model.SetSignedInCheck([] { return false; });
+        Model.SetSubscriber([&](const QString&, bool, std::function<void(Result<void>)>) { bSent = true; });
+        QSignalSpy Toasts(&Model, &ArtistPageModel::toast);
+        Model.setSubscribed(true);
+        QVERIFY(!bSent);
+        QCOMPARE(Toasts.count(), 1);
+
+        // Signed in: optimistic, reverted on failure.
+        Model.SetSignedInCheck([] { return true; });
+        Model.SetSubscriber([&](const QString& Id, bool bOn, std::function<void(Result<void>)> Done) {
+            QCOMPARE(Id, QStringLiteral("UC1"));
+            QVERIFY(bOn);
+            Done(MakeError(ErrorCode::HttpError, "nope"));
+        });
+        Model.setSubscribed(true);
+        QVERIFY(Model.GetHeader().value("subscribed").toBool());
+        QTRY_VERIFY(!Model.GetHeader().value("subscribed").toBool());
+        QCOMPARE(Toasts.count(), 2);
+    }
+
+    void ChartsLoadOnceWithTheCountryAndValidateCodes() {
+        ChartsPageModel Model;
+        QStringList Asked;
+        Model.SetChartsFetcher([&](const QString& Country, std::function<void(Result<ShelfPage>)> Done) {
+            Asked << Country;
+            ShelfPage Page;
+            Page.Shelves.push_back(Shelf{.Title = "Top songs " + S(Country), .Tracks = {Song("aaaaaaaaaaa", "One", "A")}});
+            Page.Countries = {{"Global", "ZZ"}, {"United States", "US"}};
+            Page.Country = Country.isEmpty() ? "ZZ" : S(Country);
+            Done(std::move(Page));
+        });
+        Model.SetCountry(QStringLiteral("us")); // before componentComplete: no fetch yet
+        QVERIFY(Asked.isEmpty());
+        Model.componentComplete();
+        QTRY_COMPARE(Model.rowCount(), 1);
+        QCOMPARE(Asked, QStringList{"US"});
+        QTRY_COMPARE(Model.GetCountries().size(), 2);
+        QCOMPARE(Model.GetCountryName(), QStringLiteral("United States"));
+
+        Model.SetCountry(QStringLiteral("x1"));   // refused
+        Model.SetCountry(QStringLiteral("ÜS"));   // refused (ASCII only)
+        Model.SetCountry(QStringLiteral("ZZ"));
+        QTRY_COMPARE(Model.get(0).value("title").toString(), QStringLiteral("Top songs ZZ"));
+        QCOMPARE(Asked, (QStringList{"US", "ZZ"}));
+        QCOMPARE(Model.GetCountryName(), QStringLiteral("Global"));
+    }
+
+    void ShelfMapsCarryTheirSeeAllParams() {
+        const QVariantMap V = Convert::ToVariant(Shelf{.Title = "Albums", .MoreBrowseId = "MPADUC1", .MoreBrowseParams = "ggMI"});
+        QCOMPARE(V.value("moreBrowseParams").toString(), QStringLiteral("ggMI"));
+    }
+};
+
+QTEST_MAIN(PageModelTests)
+#include "PageModelTests.moc"

@@ -326,6 +326,12 @@ bool AudioCacheManager::IsCached(const std::string& VideoId) const {
     return Entries.contains(VideoId);
 }
 
+bool AudioCacheManager::IsPinned(const std::string& VideoId) const {
+    std::scoped_lock Lock(Mutex);
+    const auto It = Entries.find(VideoId);
+    return It != Entries.end() && It->second.bPinned;
+}
+
 Result<std::shared_ptr<IByteSource>> AudioCacheManager::Open(const std::string& VideoId) {
     std::scoped_lock Lock(Mutex);
     const auto It = Entries.find(VideoId);

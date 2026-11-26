@@ -13,6 +13,8 @@ T.Dialog {
     modal: true
     focus: true
     width: Math.min(480, T.Overlay.overlay ? T.Overlay.overlay.width - 48 : 480)
+    // Templates leave the height to the style: without this a tall content (a list) overflows a 0-high dialog.
+    implicitHeight: implicitContentHeight + topPadding + bottomPadding + implicitHeaderHeight + implicitFooterHeight
     padding: Theme.spacing.xl
     topPadding: Theme.spacing.l
     font.family: Theme.fontFamily

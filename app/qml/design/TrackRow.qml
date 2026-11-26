@@ -134,6 +134,12 @@ T.ItemDelegate {
             TapHandler { onTapped: if (control.track.albumId) control.albumClicked(control.track.albumId) }
         }
         Icon {
+            visible: control.track.downloaded === true // offline pin (7.7.1)
+            name: "downloaded"
+            size: 16
+            color: Theme.accent
+        }
+        Icon {
             visible: control.track.like === "like"
             name: "thumb-up-filled"
             size: 16

@@ -1,8 +1,12 @@
 import QtQuick
 import YtmDesktop
 
-// Shelves page: Home, Explore, mood/"More" pages (browseId + browseParams) and search
-// results (query). More shelves load as you scroll (ShelfPageModel continuations).
+// Shelves page: Home, Explore, Charts, mood/"More" pages (browseId + browseParams) and search
+// results (query). More shelves load as you scroll (ShelfPageModel continuations, 7.4).
+// Shelf layouts: song shelves → TrackShelf columns (Quick picks), mood buttons → MoodTile
+// grid, a lone big shelf ("See all" pages, new releases) → a wrapped card grid, anything else
+// → ShelfCarousel. `lead` puts page-specific content (Explore tiles, the charts country
+// picker) above the shelves; `source` swaps in another model (ChartsPageModel).
 ListView {
     id: page
     required property var router
@@ -10,9 +14,22 @@ ListView {
     property string browseParams: ""
     property string query: ""
     property string heading: ""
+    /** Home: chips filter this page in place (moods like "Relax") instead of opening a page. */
+    property bool chipsFilterInPlace: false
+    /** Optional content between the heading and the shelves. */
+    property Component lead: null
+    /** The shelves model; a ChartsPageModel on the charts page. */
+    property ShelfPageModel source: defaultModel
+    property string selectedChip: ""
     signal cardMenu(var card, real x, real y)
     signal trackMenu(var track, real x, real y)
     signal toast(string text)
+
+    readonly property ShelfPageModel defaultModel: ShelfPageModel {
+        browseParams: page.browseParams
+        browseId: page.query === "" ? page.browseId : ""
+        Component.onCompleted: if (page.query !== "") search(page.query)
+    }
 
     clip: true
     spacing: Theme.spacing.xxl
@@ -22,11 +39,29 @@ ListView {
     topMargin: Theme.spacing.l
     bottomMargin: Theme.spacing.xxl
     reuseItems: true
-    model: ShelfPageModel {
-        id: shelves
-        browseParams: page.browseParams
-        browseId: page.query === "" ? page.browseId : ""
-        Component.onCompleted: if (page.query !== "") search(page.query)
+    model: source
+
+    // Continuations (7.4): ListView never calls fetchMore itself, so ask for the next page
+    // when the end is within a screen. A page that added nothing stops the automatic fetch
+    // (no request loops); scrolling again retries.
+    property int countAtLastFetch: -1
+    function loadMoreIfNearEnd() {
+        if (page.source.loading || page.count === 0)
+            return
+        if (page.contentHeight - page.contentY - page.height > page.height)
+            return
+        if (page.count === page.countAtLastFetch && !page.moving)
+            return
+        page.countAtLastFetch = page.count
+        page.source.fetchMore(page.source.index(-1, -1))
+    }
+    onContentYChanged: loadMoreIfNearEnd()
+    onContentHeightChanged: moreCheck.restart()
+    // Deferred check (the `Qt` global isn't usable in this compiled module, so no callLater).
+    Timer { id: moreCheck; interval: 50; onTriggered: page.loadMoreIfNearEnd() }
+    Connections {
+        target: page.source
+        function onLoadingChanged() { if (!page.source.loading) moreCheck.restart() }
     }
 
     function openCard(card) {
@@ -37,6 +72,19 @@ ListView {
         if (!page.router.openCard(card))
             page.toast(qsTr("Nothing to open here yet"))
     }
+    function selectChip(chip) {
+        if (page.query !== "") {
+            page.selectedChip = chip.label
+            page.source.search(page.query, chip.params)
+        } else if (page.chipsFilterInPlace) {
+            // A second click on the selected chip clears the filter.
+            const off = page.selectedChip === chip.label
+            page.selectedChip = off ? "" : chip.label
+            page.source.browseParams = off ? "" : chip.params
+        } else {
+            page.router.go("browse", { browseId: "FEmusic_moods_and_genres_category", browseParams: chip.params, title: chip.label })
+        }
+    }
 
     header: Column {
         width: page.width - page.leftMargin - page.rightMargin
@@ -45,32 +93,36 @@ ListView {
         Label {
             visible: text !== ""
             role: "display"
-            text: page.heading !== "" ? page.heading : shelves.title
+            text: page.heading !== "" ? page.heading : page.source.title
         }
         Flow {
             width: parent.width
             spacing: Theme.spacing.s
-            visible: shelves.chips.length > 0
+            visible: page.source.chips.length > 0
             Repeater {
-                model: shelves.chips
+                model: page.source.chips
                 delegate: Chip {
                     required property var modelData
                     text: modelData.label
-                    checked: false
-                    onClicked: page.query !== "" ? shelves.search(page.query, modelData.params)
-                                                 : page.router.go("browse", { browseId: "FEmusic_moods_and_genres_category", browseParams: modelData.params, title: modelData.label })
+                    checked: page.selectedChip === modelData.label
+                    onClicked: page.selectChip(modelData)
                 }
             }
         }
+        Loader {
+            width: parent.width
+            active: page.lead !== null
+            sourceComponent: page.lead
+        }
         // Top result for searches.
         Card {
-            visible: page.query !== "" && shelves.topResult.title !== undefined
-            card: shelves.topResult
+            visible: page.query !== "" && page.source.topResult.title !== undefined
+            card: page.source.topResult
             artSize: 160
             onOpened: (c) => page.openCard(c)
         }
         Column {
-            visible: shelves.loading && shelves.count === 0
+            visible: page.source.loading && page.source.count === 0
             spacing: Theme.spacing.m
             Skeleton { width: 260; height: 28 }
             Row {
@@ -80,58 +132,84 @@ ListView {
         }
         // 7.14: a failed load offers a retry (search mode re-runs the same query).
         ErrorState {
-            visible: shelves.error !== "" && !shelves.loading
-            detail: shelves.error
-            onRetry: shelves.reload()
+            visible: page.source.error !== "" && !page.source.loading
+            detail: page.source.error
+            onRetry: page.source.reload()
         }
     }
 
     delegate: Column {
-        id: shelf
+        id: row
         required property var model
         required property int index
+        readonly property var cards: row.model.cards || []
+        readonly property var tracks: row.model.tracks || []
+        readonly property bool moods: cards.length > 0 && cards.every((c) => c.kind === "mood")
+        readonly property bool grid: !moods && page.query === "" && page.count === 1 && cards.length > 8
         width: page.width - page.leftMargin - page.rightMargin
         spacing: Theme.spacing.m
 
         ShelfCarousel {
-            visible: (shelf.model.cards || []).length > 0
-            width: shelf.width
-            shelf: ({ title: shelf.model.title, strapline: shelf.model.strapline, moreBrowseId: shelf.model.moreBrowseId, cards: shelf.model.cards })
+            visible: row.cards.length > 0 && !row.moods && !row.grid
+            width: row.width
+            shelf: ({ title: row.model.title, strapline: row.model.strapline, moreBrowseId: row.model.moreBrowseId, cards: row.cards })
             onCardOpened: (c) => page.openCard(c)
             onCardMenu: (c, x, y) => page.cardMenu(c, x, y)
-            onMoreClicked: (id) => page.router.go("browse", { browseId: id, title: shelf.model.title })
+            onMoreClicked: (id) => page.router.openMore(id, row.model.moreBrowseParams, row.model.title)
         }
+        // Mood/genre buttons and "See all" grids wrap instead of scrolling sideways.
         Label {
-            visible: (shelf.model.cards || []).length === 0 && (shelf.model.tracks || []).length > 0
+            visible: (row.moods || row.grid) && text !== ""
             role: "headline"
-            text: shelf.model.title
+            text: row.model.title || ""
         }
-        // Track shelves (Quick picks, Trending...): two columns of rows on wide windows.
-        Grid {
-            visible: (shelf.model.tracks || []).length > 0
-            columns: shelf.width > 1100 ? 2 : 1
-            columnSpacing: Theme.spacing.xl
+        Flow {
+            visible: row.moods
+            width: row.width
+            spacing: Theme.spacing.m
             Repeater {
-                model: (shelf.model.tracks || []).slice(0, 8)
-                delegate: TrackRow {
+                model: row.moods ? row.cards : []
+                delegate: MoodTile {
                     required property var modelData
-                    required property int index
-                    width: (shelf.width - (shelf.width > 1100 ? Theme.spacing.xl : 0)) / (shelf.width > 1100 ? 2 : 1)
-                    track: modelData
-                    showAlbum: false
-                    current: PlayerBridge.hasTrack && PlayerBridge.track.videoId === modelData.videoId
-                    onPlay: EngineBridge.playTracks(shelf.model.tracks, index, shelf.model.title)
-                    onMenuRequested: (x, y) => page.trackMenu(modelData, x, y)
-                    onArtistClicked: (id) => page.router.go("artist", { channelId: id })
-                    onAlbumClicked: (id) => page.router.go("album", { browseId: id })
+                    width: Math.floor((row.width - Theme.spacing.m * 4) / 5)
+                    card: modelData
+                    onOpened: (c) => page.openCard(c)
                 }
             }
+        }
+        Flow {
+            visible: row.grid
+            width: row.width
+            spacing: Theme.spacing.l
+            Repeater {
+                model: row.grid ? row.cards : []
+                delegate: Card {
+                    required property var modelData
+                    card: modelData
+                    artSize: Math.floor((row.width - Theme.spacing.l * 5) / 6)
+                    onOpened: (c) => page.openCard(c)
+                    onMenuRequested: (c, x, y) => page.cardMenu(c, x, y)
+                }
+            }
+        }
+        // Song shelves (Quick picks, trending, charts): columns of rows that scroll sideways.
+        TrackShelf {
+            visible: row.cards.length === 0 && row.tracks.length > 0
+            width: row.width
+            shelf: row.model
+            rowsPerColumn: 4
+            columnWidth: Math.max(340, Math.min(440, (row.width - Theme.spacing.l * 2) / 3))
+            onPlay: (tracks, i) => EngineBridge.playTracks(tracks, i, row.model.title)
+            onTrackMenu: (t, x, y) => page.trackMenu(t, x, y)
+            onArtistClicked: (id) => page.router.go("artist", { channelId: id })
+            onAlbumClicked: (id) => page.router.go("album", { browseId: id })
+            onMoreClicked: (id, params) => page.router.openMore(id, params, row.model.title)
         }
     }
 
     footer: Item {
         width: page.width
-        height: shelves.loading && shelves.count > 0 ? 80 : 0
+        height: page.source.loading && page.source.count > 0 ? 80 : 0
         Skeleton { anchors.centerIn: parent; width: 220; height: 20; visible: parent.height > 0 }
     }
 }

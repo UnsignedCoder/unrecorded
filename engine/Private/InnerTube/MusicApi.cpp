@@ -43,6 +43,17 @@ Result<ShelfPage> MusicApi::GetShelfPage(const std::string& BrowseId, const std:
     return Pages::ParseShelfPage(*Response);
 }
 
+Result<ShelfPage> MusicApi::GetCharts(const std::string& CountryCode, const std::stop_token& Token) {
+    if (CountryCode.size() != 2 || CountryCode.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ") != std::string::npos) {
+        return MakeError(ErrorCode::InvalidArgument, "country code must be two upper-case letters");
+    }
+    Result<json> Response = Client.Post("browse", {{"browseId", "FEmusic_charts"}, {"formData", {{"selectedValues", json::array({CountryCode})}}}}, Token);
+    if (!Response) {
+        return std::unexpected(Response.error());
+    }
+    return Pages::ParseShelfPage(*Response);
+}
+
 Result<ShelfPage> MusicApi::GetContinuation(const std::string& ContinuationToken, const std::stop_token& Token) {
     Result<json> Response = Client.Post("browse", {{"continuation", ContinuationToken}}, Token);
     if (!Response) {
@@ -115,7 +126,10 @@ Result<std::vector<std::string>> MusicApi::GetSearchSuggestions(const std::strin
 }
 
 Result<Pages::WatchNext> MusicApi::GetWatchNext(const std::string& VideoId, const std::string& PlaylistId, const std::stop_token& Token) {
-    json Body = {{"videoId", VideoId}, {"isAudioOnly", true}, {"enablePersistentPlaylistPanel", true}, {"tunerSettingValue", "AUTOMIX_SETTING_NORMAL"}};
+    json Body = {{"isAudioOnly", true}, {"enablePersistentPlaylistPanel", true}, {"tunerSettingValue", "AUTOMIX_SETTING_NORMAL"}};
+    if (!VideoId.empty()) {
+        Body["videoId"] = VideoId; // a playlist radio ("RDAMPL...") starts without one
+    }
     if (!PlaylistId.empty()) {
         Body["playlistId"] = PlaylistId;
     }

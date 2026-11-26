@@ -416,14 +416,14 @@ For each page, first check the matching YTM page in the browser for **informatio
   - [ ] 7.1.4 Volume, output device picker, expand to Now Playing.
 - [ ] 7.2 **Now Playing:** large artwork with a palette background, plus tabs **Up next / Lyrics / Related**.
 - [ ] 7.3 **Queue panel:** drag reorder, remove, "playing from" context, save queue as playlist.
-- [ ] 7.4 **Home:** shelves with continuations, mood chips, quick picks.
-- [ ] 7.5 **Explore:** new releases, charts (with country picker), moods and genres.
+- [x] 7.4 **Home:** shelves with continuations, mood chips, quick picks. (ShelfPage asks for the next page when the end is within a screen; chips filter Home in place; song shelves render as TrackShelf columns. Signed out YTM sends "Song mixes" where Quick picks would be, same renderer)
+- [x] 7.5 **Explore:** new releases, charts (with country picker), moods and genres. (`Engine::GetCharts(country)`, ChartsPageModel; 70 countries parsed from YTM's own picker; mood/genre grid; "See all" grids)
 - [x] 7.6 **Library:** Playlists, Songs, Albums, Artists and Subscriptions tabs; sort; instant local filter through SearchEngine.
-- [ ] 7.7 **Playlist page:**
-  - [ ] 7.7.1 Header, play/shuffle/radio, download (pin).
-  - [ ] 7.7.2 **In-playlist search** (doc's headline feature).
-  - [ ] 7.7.3 For owned playlists: edit, reorder, remove, rename, privacy.
-- [ ] 7.8 **Album page** and **Artist page** (subscribe, top songs, discography sections, similar artists).
+- [x] 7.7 **Playlist page:** (CollectionPageModel + TrackListPage, ADR-0028/0029)
+  - [x] 7.7.1 Header, play/shuffle/radio, download (pin). (radio = `RDAMPL` watch playlist; download through `OfflineDownloader`, signed-in only)
+  - [x] 7.7.2 **In-playlist search** (doc's headline feature). (engine SearchEngine for synced library playlists, folded local filter otherwise; Ctrl+F)
+  - [x] 7.7.3 For owned playlists: edit, reorder, remove, rename, privacy. (optimistic, reload on failure; tested with test doubles: no signed-in account on the dev machine)
+- [x] 7.8 **Album page** and **Artist page** (subscribe, top songs, discography sections, similar artists). (ArtistPageModel; "See all" opens the shelf's own browse with its params; album "Releases for you" carousels)
 - [x] 7.9 **Search:**
   - [x] 7.9.1 Suggestions dropdown and recent searches.
   - [x] 7.9.2 Filter chips (Songs, Videos, Albums, Artists, Playlists, Community playlists).

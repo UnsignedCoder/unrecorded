@@ -37,6 +37,11 @@ namespace unsignedhx {
         // --- Read (2.3) ---
         /** @brief Any shelf page by browse id (Pages::BrowseIds), optionally with chip/mood params. */
         Result<ShelfPage> GetShelfPage(const std::string& BrowseId, const std::string& Params = {}, const std::stop_token& Token = {});
+        /**
+         * @brief The charts page for a country (the picker's options come back in ShelfPage::Countries).
+         * @param CountryCode Two upper-case letters ("ZZ" = global); anything else is InvalidArgument.
+         */
+        Result<ShelfPage> GetCharts(const std::string& CountryCode, const std::stop_token& Token = {});
         /** @brief Next batch of a shelf page or shelf. */
         Result<ShelfPage> GetContinuation(const std::string& ContinuationToken, const std::stop_token& Token = {});
         /**
@@ -52,7 +57,7 @@ namespace unsignedhx {
          */
         Result<Pages::SearchResults> Search(const std::string& Query, const std::string& ChipParams = {}, const std::stop_token& Token = {});
         Result<std::vector<std::string>> GetSearchSuggestions(const std::string& Partial, const std::stop_token& Token = {});
-        /** @brief Up-next for a track, optionally in a playlist/radio context. */
+        /** @brief Up-next for a track, optionally in a playlist/radio context. An empty VideoId starts at the playlist's first item. */
         Result<Pages::WatchNext> GetWatchNext(const std::string& VideoId, const std::string& PlaylistId = {}, const std::stop_token& Token = {});
         /** @brief Plain lyrics by lyrics browse id (from GetWatchNext). Empty optional = no lyrics. */
         Result<std::optional<Pages::PlainLyrics>> GetLyrics(const std::string& LyricsBrowseId, const std::stop_token& Token = {});

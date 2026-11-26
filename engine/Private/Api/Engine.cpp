@@ -9,6 +9,7 @@
 #include "engine/Public/Auth/CredentialStore.h"
 #include "engine/Public/Auth/LoginWindow.h"
 #include "engine/Public/Cache/AudioCacheManager.h"
+#include "engine/Public/Cache/OfflineDownloader.h"
 #include "engine/Public/Cache/ThumbnailCache.h"
 #include "engine/Public/Core/AtomicFile.h"
 #include "engine/Public/Core/Json.h"
@@ -107,6 +108,8 @@ struct Engine::Impl {
     std::jthread LoginThread;
 
     std::unique_ptr<PlaybackController> Controller;
+    /** Offline downloads (null without an audio cache). Joined before the cache goes away. */
+    std::unique_ptr<OfflineDownloader> Downloads;
     /** Last: destroyed first, so queued work never outlives what it touches. */
     TaskPool Pool{4};
 
@@ -262,6 +265,7 @@ Engine::~Engine() {
         Pimpl->Controller->Stop();
         Pimpl->Controller->WaitIdle();
     }
+    Pimpl->Downloads.reset(); // joins the download worker
     Pimpl->SaveQueue();
     Pimpl->Reporter.Flush();
 }
@@ -316,6 +320,17 @@ Result<std::unique_ptr<Engine>> Engine::Create(const EngineOptions& Options) {
                      },
                      .OnInstance = [&I](const PlaybackInstanceEvent& E) { I.OnInstance(E); },
                  });
+    if (I.AudioCache) {
+        I.Downloads = std::make_unique<OfflineDownloader>(
+            *I.AudioCache,
+            [&I](const std::string& Id, const std::stop_token& Token) -> Result<DownloadedTrack> {
+                if (!I.InnerTube.HasSession()) {
+                    return MakeError(ErrorCode::NotSignedIn, "downloads need a signed-in session"); // ADR-0017: signed-out streams stop after a minute
+                }
+                return DownloadStream(I.Resolver, I.Http, Id, Token);
+            },
+            [&I](const DownloadProgress& P) { I.Bus.Publish(Events::DownloadProgressChanged{P}); });
+    }
     I.Controller->SetChangeCallback([&I](const PlaybackSnapshot& S) {
         I.Bus.Publish(Events::PlaybackChanged{S});
         if (const std::uint64_t Revision = I.Queue.GetRevision(); I.LastQueueRevision.exchange(Revision) != Revision) {
@@ -460,6 +475,10 @@ void Engine::GetArtist(const std::string& ChannelId, Completion<Artist> Done) {
     Pimpl->Run<Artist>(std::move(Done), [this, ChannelId](const std::stop_token& T) { return Pimpl->Api.GetArtist(ChannelId, T); });
 }
 
+void Engine::GetCharts(const std::string& CountryCode, Completion<ShelfPage> Done) {
+    Pimpl->Run<ShelfPage>(std::move(Done), [this, CountryCode](const std::stop_token& T) { return Pimpl->Api.GetCharts(CountryCode, T); });
+}
+
 void Engine::Search(const std::string& Query, const std::string& ChipParams, Completion<Pages::SearchResults> Done) {
     Pimpl->Run<Pages::SearchResults>(std::move(Done), [this, Query, ChipParams](const std::stop_token& T) { return Pimpl->Api.Search(Query, ChipParams, T); });
 }
@@ -523,6 +542,28 @@ void Engine::PlayRadio(const std::string& VideoId, Completion<void> Done) {
         QueueContext Context;
         Context.Type = QueueContext::Kind::Radio;
         Context.RadioPlaylistId = Next->PlaylistId;
+        I.Queue.SetQueue(Next->Queue, 0, std::move(Context));
+        I.Controller->PlayCurrent();
+        return {};
+    });
+}
+
+void Engine::PlayWatchPlaylist(const std::string& PlaylistId, const std::string& VideoId, Completion<void> Done) {
+    Impl& I = *Pimpl;
+    I.Run<void>(std::move(Done), [&I, PlaylistId, VideoId](const std::stop_token& T) -> Result<void> {
+        if (PlaylistId.empty()) {
+            return MakeError(ErrorCode::InvalidArgument, "no playlist to play");
+        }
+        Result<Pages::WatchNext> Next = I.Api.GetWatchNext(VideoId, PlaylistId, T);
+        if (!Next) {
+            return std::unexpected(Next.error());
+        }
+        if (Next->Queue.empty()) {
+            return MakeError(ErrorCode::NotFound, "nothing to play in this mix");
+        }
+        QueueContext Context;
+        Context.Type = QueueContext::Kind::Radio;
+        Context.RadioPlaylistId = Next->PlaylistId.empty() ? PlaylistId : Next->PlaylistId;
         I.Queue.SetQueue(Next->Queue, 0, std::move(Context));
         I.Controller->PlayCurrent();
         return {};
@@ -663,12 +704,7 @@ bool Engine::IsDownloaded(const std::string& VideoId) const {
     if (!Pimpl->AudioCache) {
         return false;
     }
-    for (const CacheEntry& Row : Pimpl->AudioCache->GetInventory()) {
-        if (Row.VideoId == VideoId) {
-            return Row.bPinned;
-        }
-    }
-    return false;
+    return Pimpl->AudioCache->IsPinned(VideoId); // no inventory copy: playlist rows ask once per track
 }
 
 void Engine::SetLoudnessNormalization(const bool bEnabled) {
@@ -677,6 +713,28 @@ void Engine::SetLoudnessNormalization(const bool bEnabled) {
 
 void Engine::SetCrossfadeSeconds(const int Seconds) {
     Pimpl->Native->GetPlayer().SetCrossfade(std::chrono::seconds{std::clamp(Seconds, 0, 12)});
+}
+
+// --- Offline downloads ---
+
+void Engine::DownloadTracks(const std::vector<std::string>& VideoIds) {
+    if (Pimpl->Downloads) {
+        Pimpl->Downloads->Enqueue(VideoIds);
+    }
+}
+
+void Engine::RemoveDownloads(const std::vector<std::string>& VideoIds, Completion<void> Done) {
+    Impl& I = *Pimpl;
+    I.Run<void>(std::move(Done), [&I, VideoIds](const std::stop_token&) -> Result<void> {
+        if (!I.Downloads) {
+            return MakeError(ErrorCode::InvalidState, "audio cache unavailable");
+        }
+        return I.Downloads->Unpin(VideoIds); // rewrites the sealed inventory: pool, not the caller's thread
+    });
+}
+
+bool Engine::IsDownloadPending(const std::string& VideoId) const {
+    return Pimpl->Downloads && Pimpl->Downloads->IsPending(VideoId);
 }
 
 // --- Lyrics / images ---

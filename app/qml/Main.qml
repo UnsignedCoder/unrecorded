@@ -72,6 +72,7 @@ Window {
             case "search": return searchPage
             case "history": return historyPage
             case "browse": return browsePage
+            case "charts": return chartsPage
             case "playlist": return trackListPage
             case "album": return trackListPage
             case "artist": return artistPage
@@ -82,8 +83,9 @@ Window {
         }
     }
 
-    Component { id: homePage; ShelfPage { router: appRouter; browseId: "FEmusic_home"; onToast: (t) => toasts.show(t) } }
-    Component { id: explorePage; ShelfPage { router: appRouter; browseId: "FEmusic_explore"; heading: qsTr("Explore"); onToast: (t) => toasts.show(t) } }
+    Component { id: homePage; ShelfPage { router: appRouter; browseId: "FEmusic_home"; chipsFilterInPlace: true; onToast: (t) => toasts.show(t) } }
+    Component { id: explorePage; ExplorePage { router: appRouter; onToast: (t) => toasts.show(t) } }
+    Component { id: chartsPage; ChartsPage { router: appRouter; country: appRouter.current.props.country || ""; onToast: (t) => toasts.show(t) } }
     Component {
         id: searchPage
         SearchPage { router: appRouter; query: appRouter.current.props.query || ""; scope: appRouter.current.props.scope || "ytm"; onToast: (t) => toasts.show(t) }
@@ -105,6 +107,7 @@ Window {
             router: appRouter
             kind: appRouter.current.page
             sourceId: appRouter.current.page === "album" ? (appRouter.current.props.browseId || "") : (appRouter.current.props.playlistId || "")
+            onToast: (t) => toasts.show(t)
         }
     }
     Component { id: libraryPage; LibraryPage { router: appRouter } }
@@ -112,7 +115,7 @@ Window {
     Component { id: settingsPage; SettingsPage { router: appRouter } }
     Component {
         id: artistPage
-        PlaceholderPage { title: appRouter.current.props.title || qsTr("Artist"); note: qsTr("Artist pages arrive with Phase 7.8.") }
+        ArtistPage { router: appRouter; channelId: appRouter.current.props.channelId || ""; onToast: (t) => toasts.show(t) }
     }
 
     Column {
@@ -232,7 +235,12 @@ Window {
     }
     Shortcut { sequences: ["Alt+Left", StandardKey.Back]; onActivated: appRouter.back() }
     Shortcut { sequences: ["Alt+Right", StandardKey.Forward]; onActivated: appRouter.forward() }
-    Shortcut { sequences: ["Ctrl+L", "Ctrl+F", "/"]; onActivated: appTitleBar.searchField.forceActiveFocus() }
+    Shortcut { sequences: ["Ctrl+L", "/"]; onActivated: appTitleBar.searchField.forceActiveFocus() }
+    // Ctrl+F searches inside the open page when it has a filter (playlist/album, 7.7.2).
+    Shortcut {
+        sequence: "Ctrl+F"
+        onActivated: if (!(content.item && content.item.focusFilter && content.item.focusFilter())) appTitleBar.searchField.forceActiveFocus()
+    }
     Shortcut { sequence: "F5"; onActivated: EngineBridge.syncLibrary() }
     Shortcut {
         sequence: "Space"

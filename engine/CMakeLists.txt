@@ -20,6 +20,7 @@ add_library(ytm_engine STATIC
         # --- Cache ---
         Private/Cache/EncryptedFile.cpp
         Private/Cache/AudioCacheManager.cpp
+        Private/Cache/OfflineDownloader.cpp
         Private/Cache/ThumbnailCache.cpp
         Private/Stream/CipherSolver.cpp
         Private/Stream/StreamResolver.cpp
