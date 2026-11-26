@@ -82,6 +82,7 @@ sequenceDiagram
 | Mutations | `RateTrack`, `CreatePlaylist`, `DeletePlaylist`, `EditPlaylist(PlaylistEdit[])`, `SetSubscribed` |
 | Lyrics | `GetLyrics(videoId)`: plain YTM lyrics in v1; synced providers arrive with Phase 8 as v2 |
 | Images | `GetThumbnail(url, sizePx)` (allowlisted image hosts, disk + memory cache) |
+| History (v3) | `GetListeningHistory`, `DeleteHistoryPlay`, `ClearListeningHistory` (local, work signed out) |
 | Settings | The app owns `settings.json` (SettingsBridge). v3 adds `EngineOptions::OutputDeviceId / bNormalizeLoudness / CrossfadeSeconds` (read at startup) and live `SetLoudnessNormalization`, `SetCrossfadeSeconds`, `SetAudioCacheLimit` |
 | Offline (v3) | `GetAudioCacheInfo()` (size, folder, downloads; no file names), `ClearAudioCache(done)` (downloads kept), `SetDownloaded(videoId, bool, done)` (fetches first if needed; NotSignedIn signed out), `IsDownloaded(videoId)` |
 | Jam | Not in v1 (Phase 10 adds it as v2) |
@@ -120,6 +121,7 @@ Additions only (no signature changes), for the settings page and error UX (plan 
 - `AudioCacheInfo` + `Engine::GetAudioCacheInfo`, `SetAudioCacheLimit`, `ClearAudioCache`, `SetDownloaded`, `IsDownloaded`, `SetLoudnessNormalization`, `SetCrossfadeSeconds`.
 - `PlaybackSnapshot`: `LastErrorCode`, `LastErrorVideoId`, `UnavailableVideoIds` (tracks refused as Unplayable/RegionRestricted this session, capped at 256; skipped tracks never surface as `LastError`, so this is how the UI learns of them).
 - `Logger::GetCategoryLevel` (the per-category log level picker).
+- History page (plan 7.10): `Engine::GetListeningHistory(limit, done)` (local `listening.db`, newest first, empty when history is unavailable), `DeleteHistoryPlay(instanceId, done)` and `ClearListeningHistory(done)` (the residue-free HistoryRecorder deletes, run on the pool). `PlayRecord` gains `Artists`, `AlbumId`, `AlbumName`, `DurationMs`, `bExplicit`.
 
 | Version | Date | Change |
 |---|---|---|

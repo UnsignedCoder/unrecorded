@@ -4,7 +4,8 @@ import YtmDesktop
 
 // History (7.10): what you listened to, newest first, grouped by day. Read from the local
 // listening history (HistoryRecorder, listening.db), so it works signed out and offline.
-// Per-entry remove and clear-all use the engine's residue-free deletes; rows play or queue.
+// Per-entry remove and clear-all use the engine's residue-free deletes. A row plays the history
+// from there; its menu is the shared TrackMenu (7.11: play next, add to queue, radio, ...).
 Item {
     id: page
     required property var router
@@ -14,7 +15,6 @@ Item {
         id: history
         onDeleted: (ok, message) => page.toast(message)
     }
-    QueueListModel { id: queue }
 
     Column {
         id: top
@@ -92,11 +92,6 @@ Item {
                 showAlbum: true
                 current: PlayerBridge.hasTrack && PlayerBridge.track.videoId === entry.model.videoId
                 onPlay: history.playAt(entry.index)
-                onMenuRequested: (x, y) => {
-                    entryMenu.index = entry.index
-                    entryMenu.track = history.get(entry.index)
-                    entryMenu.popup(row, x, y)
-                }
                 onArtistClicked: (id) => page.router.go("artist", { channelId: id })
                 onAlbumClicked: (id) => page.router.go("album", { browseId: id })
             }
@@ -124,18 +119,6 @@ Item {
             actionText: history.error !== "" ? qsTr("Try again") : qsTr("Find something to play")
             onActionClicked: history.error !== "" ? history.reload() : page.router.go("home", {})
         }
-    }
-
-    ContextMenu {
-        id: entryMenu
-        property int index: -1
-        property var track: ({})
-        MenuItem { text: qsTr("Play from here"); iconName: "play"; onTriggered: history.playAt(entryMenu.index) }
-        MenuItem { text: qsTr("Play next"); iconName: "queue"; onTriggered: { queue.playNext([entryMenu.track]); page.toast(qsTr("Playing next")) } }
-        MenuItem { text: qsTr("Add to queue"); iconName: "add"; onTriggered: { queue.addToQueue([entryMenu.track]); page.toast(qsTr("Added to queue")) } }
-        MenuItem { text: qsTr("Start radio"); iconName: "radio"; onTriggered: EngineBridge.playRadio(entryMenu.track.videoId) }
-        MenuSeparator {}
-        MenuItem { text: qsTr("Remove from history"); iconName: "close"; onTriggered: history.remove(entryMenu.index) }
     }
 
     Dialog {
