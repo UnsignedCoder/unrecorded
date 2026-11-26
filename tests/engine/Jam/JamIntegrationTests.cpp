@@ -272,7 +272,7 @@ TEST_F(JamIntegration, KickRotateAndTransferHost) {
     // Transfer the seat to the remaining guest.
     Host.Client->TransferHost(P[2]->Snap().SelfId);
     ASSERT_TRUE(WaitFor([&] { return P[2]->Snap().bIsHost && !Host.Snap().bIsHost; }));
-    EXPECT_TRUE(P[2]->HasNotice(JamNotice::Kind::HostGranted));
+    EXPECT_TRUE(WaitFor([&] { return P[2]->HasNotice(JamNotice::Kind::HostGranted); }));
 }
 
 TEST_F(JamIntegration, ChaosHostCrashFailsOverAndPlaybackContinues) {
@@ -293,7 +293,7 @@ TEST_F(JamIntegration, ChaosHostCrashFailsOverAndPlaybackContinues) {
     Participant& NewHost = P[1]->Snap().bIsHost ? *P[1] : *P[2];
     Participant& Other = P[1]->Snap().bIsHost ? *P[2] : *P[1];
     EXPECT_EQ(&NewHost, P[1].get()) << "the earliest joiner takes over";
-    EXPECT_TRUE(NewHost.HasNotice(JamNotice::Kind::HostGranted));
+    EXPECT_TRUE(WaitFor([&] { return NewHost.HasNotice(JamNotice::Kind::HostGranted); })); // private host_granted follows host_changed
     // Failover = the 1.5 s grace plus detection; the M10 target is under 2 s past the grace.
     EXPECT_LT(FailoverMs - 1500.0, 2000.0);
     std::printf("[jam] host crash: new host after %.0f ms (grace 1500)\n", FailoverMs);
@@ -365,4 +365,19 @@ TEST_F(JamIntegration, RegionBlockedTrackIsMutedLocallyOnly) {
     ASSERT_TRUE(WaitFor([&] { return P[1]->Player.GetLocalState().VideoId == "aaaaaaaaaaa" && P[1]->Player.GetLocalState().State == PlayerState::Playing; }, 10s));
     std::this_thread::sleep_for(2s);
     EXPECT_LT(Spread(*P[0], *P[1]), 80.0);
+}
+
+TEST_F(JamIntegration, HostStaysConnectedWhileOnlySendingPulses) {
+    // Regression (found with ytm-cli jam-client): the server never echoes a host's own pulses,
+    // so a host that only sends must still keep the socket alive with pings.
+    StartServer();
+    if (IsSkipped()) {
+        return;
+    }
+    auto P = Room(1);
+    P[0]->Client->AddToQueue(MakeTrack("aaaaaaaaaaa", 120'000));
+    ASSERT_TRUE(WaitFor([&] { return P[0]->Player.GetLocalState().State == PlayerState::Playing; }));
+    std::this_thread::sleep_for(15s);
+    EXPECT_TRUE(P[0]->Connected());
+    EXPECT_FALSE(P[0]->HasNotice(JamNotice::Kind::Info)) << "the host reconnected: its socket was declared dead";
 }

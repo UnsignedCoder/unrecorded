@@ -49,6 +49,11 @@ using nlohmann::json;
 
 #include <conio.h>
 
+namespace unsignedhx {
+    /** @brief `ytm-cli jam-client` (cli/JamClientCommand.cpp). */
+    int RunJamClientCommand(const std::vector<std::string_view>& Argv);
+} // namespace unsignedhx
+
 using namespace unsignedhx;
 
 namespace {
@@ -184,6 +189,9 @@ int main(int ArgCount, char** Args) {
     }
     Logger::GetLogger().EnableFileOutput(Paths::GetLogsDir());
 
+    if (Command == "jam-client") {
+        return RunJamClientCommand(Argv);
+    }
     if (Command == "paths") {
         std::printf("data:     %s\nlocal:    %s\nlogs:     %s\ncache:    %s\nsettings: %s\n", Paths::GetDataDir().string().c_str(),
                     Paths::GetLocalDir().string().c_str(), Paths::GetLogsDir().string().c_str(), Paths::GetCacheDir().string().c_str(),

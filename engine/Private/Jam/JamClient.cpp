@@ -113,6 +113,8 @@ struct JamClient::State {
     double HandshakeDeadlineMs = 0.0;
     double LastReceiveMs = 0.0;
     double LastSendMs = 0.0;
+    /** Last keep-alive ping. */
+    double LastKeepAliveMs = 0.0;
     double DisconnectedAtMs = 0.0;
     bool bEverConnected = false;
     int ReconnectAttempt = 0;
@@ -630,8 +632,11 @@ void JamClient::Run(std::stop_token Token) {
                     St.NextPingMs = Now;
                     St.NextRefreshMs = Now + 30'000.0;
                 }
-                if (St.PingBurstLeft == 0 && Now - std::max(St.LastReceiveMs, St.LastSendMs) > 4000.0) {
-                    SendPing(); // keep-alive (also a clock sample)
+                // Keep-alive (also a clock sample). Keyed on what we *received*: a host hears nothing
+                // back for its own pulses, so its sends must not count as liveness.
+                if (St.PingBurstLeft == 0 && Now - St.LastReceiveMs > 4000.0 && Now - St.LastKeepAliveMs > 2000.0) {
+                    St.LastKeepAliveMs = Now;
+                    SendPing();
                 }
             }
         }
