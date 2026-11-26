@@ -1,4 +1,4 @@
-﻿# Queue and radio
+# Queue and radio
 
 > **When to read this:** touching queue semantics, shuffle/repeat, radio/autoplay continuation, or queue persistence.
 

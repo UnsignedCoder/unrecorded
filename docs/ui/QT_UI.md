@@ -178,3 +178,40 @@ flowchart TB
   - A `Behavior` fade on artwork froze half-way when the window wasn't exposed, leaving it dimmed. It was removed. Rounded corners are verified by pixel sampling (corner = background, inside = full-brightness art).
   - The mood/genre parser put browse params in `Card::Subtitle`, so the UI showed a base64 token. Moved to `Card::BrowseParams` (engine API v2), with a regression test.
 - **Live check:** a gallery of every component on real Explore and Home data (`local/reference/app/6.4-design-system.png`).
+
+## App shell (6.5)
+
+```mermaid
+flowchart TB
+    subgraph Window["Window (frameless to Qt, native caption/resize styles to Windows)"]
+        TB["TitleBar: back · forward · SearchField · account · min / max / close"]
+        SB["Sidebar: Home · Explore · Library · playlists (LibraryModel)"]
+        PG["Loader ← Router.current: ShelfPage · TrackListPage · LibraryPage · ..."]
+        BN["Banners: offline · fallback player"]
+        PB["PlayerBar: transport · seek (buffered) · now playing · volume"]
+    end
+    WC["WindowChrome (C++ native event filter)"] -- "WM_NCHITTEST: caption / HTMAXBUTTON / edges / client" --> Window
+```
+
+**WindowChrome (6.5.1).** The window stays frameless to Qt but keeps `WS_CAPTION | WS_THICKFRAME | WS_MAXIMIZEBOX`, so Windows provides resize, Aero Snap, the shadow, rounded corners and animations. `WM_NCCALCSIZE` removes the system title bar (maximised windows are inset by the frame size). `WM_NCHITTEST` answers per point:
+
+| Where | Answer | Effect |
+|---|---|---|
+| window edges and corners (not maximised) | `HTLEFT` ... `HTBOTTOMRIGHT` | native resize |
+| the QML maximise button | `HTMAXBUTTON` | **Windows 11 Snap Layouts flyout on hover**; the click and hover state are handled in C++ (`WM_NC*BUTTON*`) and exposed as `maximizeHovered` / `maximizePressed` |
+| title bar, outside `interactiveItems` | `HTCAPTION` | drag, double-click to maximise, system menu |
+| everything else | `HTCLIENT` | normal QML input |
+
+Verified live by sending `WM_NCHITTEST` to the running window at 9 probe points (all as expected), and by `tst_windowchrome.qml`.
+
+Bugs found while building the shell (all fixed):
+- `nativeEventFilter` called `winId()` per message. After Qt destroyed the native window during close, that re-created it mid-teardown and crashed (0xC0000409). The HWND is now cached once and dropped on `WM_NCDESTROY`.
+- `windows.h` defines `IsMaximized`, which renamed our method. It's now `IsWindowMaximized`.
+- Stale QML build output from the old module layout shadowed the compiled module ("Component is not a type"). See BUILD.md.
+- `id: router` plus `router: router` bound each page's property to itself (qmllint `id-shadows-member`). The window-level ids are now `appRouter`, `windowChrome` and `appTitleBar`.
+
+**Routing (6.5.2).** `Router.qml` holds `current`, `backStack` and `forwardStack` (bounded to 50). `go()` clears forward history, and a repeat of the current destination is ignored. `openCard()` maps card kinds to routes: album/single → album, playlist → playlist (VL prefix stripped), artist → artist, mood → browse with params. Pages are rebuilt on navigation, so their models reload. Back and forward work from mouse buttons 4/5, Alt+Left/Right and the title-bar arrows. Ctrl+L, Ctrl+F or `/` focus search; F5 syncs the library; Space plays or pauses.
+
+**Slots (6.5.3).** Below the content sit the offline banner (`EngineBridge.online`) and the "playing through YouTube's own player" banner (`showFallbackBanner`, plan 3.7), then the PlayerBar, which Phase 7.1 completes.
+
+**Pages wired so far:** `ShelfPage` (Home, Explore, mood/More pages, search results with chips and top result; continuations on scroll), `TrackListPage` (playlist/album/liked: header with play and shuffle), `LibraryPage` (tabs + grid), and a placeholder for artists (7.8).

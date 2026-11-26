@@ -1,4 +1,4 @@
-﻿# Dependencies
+# Dependencies
 
 > **When to read this:** before adding, upgrading or installing ANY dependency or tool, and at every milestone security pass (re-check every row).
 

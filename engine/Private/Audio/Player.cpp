@@ -1,4 +1,4 @@
-﻿#include "engine/Public/Audio/Player.h"
+#include "engine/Public/Audio/Player.h"
 
 #include <algorithm>
 #include <cmath>

@@ -1,4 +1,4 @@
-﻿# ytm_engine â€” the YouTube Music engine. Pure C++23, no Qt: shared by the Qt app (main)
+# ytm_engine â€” the YouTube Music engine. Pure C++23, no Qt: shared by the Qt app (main)
 # and the WebView2 web-shell (ui/web branch).
 
 add_library(ytm_engine STATIC

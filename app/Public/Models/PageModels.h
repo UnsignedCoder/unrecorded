@@ -97,6 +97,8 @@ namespace unsignedhx {
         Q_OBJECT
         QML_ELEMENT
         Q_PROPERTY(QString browseId READ GetBrowseId WRITE SetBrowseId NOTIFY sourceChanged)
+        /** Opaque params for the browse (mood/genre pages: a card's browseParams). */
+        Q_PROPERTY(QString browseParams READ GetBrowseParams WRITE SetBrowseParams NOTIFY sourceChanged)
         Q_PROPERTY(bool loading READ IsLoading NOTIFY loadingChanged)
         Q_PROPERTY(QString error READ GetError NOTIFY loadingChanged)
         Q_PROPERTY(QString title READ GetTitle NOTIFY pageChanged)
@@ -119,6 +121,8 @@ namespace unsignedhx {
 
         QString GetBrowseId() const { return BrowseId; }
         void SetBrowseId(const QString& Value);
+        QString GetBrowseParams() const { return ChipParams; }
+        void SetBrowseParams(const QString& Value);
         bool IsLoading() const { return bLoading; }
         QString GetError() const { return Error; }
         QString GetTitle() const { return Title; }

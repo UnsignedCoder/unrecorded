@@ -1,4 +1,4 @@
-﻿# Performance
+# Performance
 
 > **When to read this:** doing performance work, adding something to the startup or playback path, or recording a measurement before a release.
 

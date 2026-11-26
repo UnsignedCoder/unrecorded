@@ -1,4 +1,4 @@
-﻿# Library and search
+# Library and search
 
 > **When to read this:** touching library sync, `metadata.json`, the LibraryCacheManager, or the local search engine.
 

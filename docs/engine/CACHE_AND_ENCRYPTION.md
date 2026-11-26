@@ -1,4 +1,4 @@
-﻿# Cache and encryption
+# Cache and encryption
 
 > **When to read this:** touching the audio, thumbnail or lyrics caches, the `.ytmc` file format, eviction, offline pins or offline mode.
 

@@ -1,4 +1,4 @@
-﻿find_package(GTest CONFIG REQUIRED)
+find_package(GTest CONFIG REQUIRED)
 find_package(unofficial-sqlite3 CONFIG REQUIRED)
 include(GoogleTest)
 

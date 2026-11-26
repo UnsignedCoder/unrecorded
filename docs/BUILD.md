@@ -58,6 +58,11 @@ ctest --preset win-debug
 
 ## Gotchas
 
+- **No UTF-8 BOMs** (`.editorconfig`). A BOM at the start of a `.qml` file silently breaks its first `import`: qmlcachegen then can't resolve QtQml types, and loading fails with the misleading "Component is not a type". Windows PowerShell 5's `Set-Content -Encoding utf8` writes a BOM; use `[IO.File]::WriteAllText(path, text, (New-Object Text.UTF8Encoding $false))`.
+- **Run `cmake --build --preset win-debug --target ytm_ui_qmllint`** after QML changes: it catches id/property shadowing (`router: router` binds a property to itself) before runtime.
+- **Stale QML build output shadows the module.** The app folder is on the QML import path, so a leftover `qmldir`/`qml/*.qml` there (from an older module layout) overrides the compiled module and fails with odd errors ("Component is not a type", "Qt was a singleton at compile time"). The module now builds into `app/YtmDesktop/`; after layout changes, delete stale `qmldir`/`*.qmltypes`/`qml/*.qml` next to the exe (windeployqt's `qml/QtQml`, `qml/QtQuick` stay).
+- **Win32 macros** (`IsMaximized`, `CreateWindow`, `GetObject`, ...) rename methods with the same name once `windows.h` is included. Pick names that don't collide.
+
 - **The app runs self-contained, never from PATH.** A post-build `windeployqt` step copies the needed Qt DLLs, plugins and QML modules next to `ytm-desktop.exe`, exactly like the installer will. `HardenProcess()` removes PATH and the CWD from DLL search, so a dev run that relied on Qt's `bin` being on PATH fails with "Cannot load library …qtquick2plugind.dll". That's the hardening working as intended.
 - Screenshot or measure the running app with `tools\snap-window.ps1 -Exe <exe> -Out <png>`.
 

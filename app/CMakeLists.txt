@@ -35,6 +35,7 @@ qt_add_qml_module(ytm_ui
             Private/Models/VariantListModel.cpp    Public/Models/VariantListModel.h
             Private/Models/PageModels.cpp          Public/Models/PageModels.h
             Private/Design/Theme.cpp               Public/Design/Theme.h
+            Private/Shell/WindowChrome.cpp         Public/Shell/WindowChrome.h
         QML_FILES
             qml/Main.qml
             qml/design/Artwork.qml
@@ -50,6 +51,7 @@ qt_add_qml_module(ytm_ui
             qml/design/Label.qml
             qml/design/MenuItem.qml
             qml/design/MenuSeparator.qml
+            qml/design/SearchField.qml
             qml/design/ShelfCarousel.qml
             qml/design/Skeleton.qml
             qml/design/Slider.qml
@@ -57,6 +59,17 @@ qt_add_qml_module(ytm_ui
             qml/design/ToastHost.qml
             qml/design/ToolTip.qml
             qml/design/TrackRow.qml
+            qml/pages/LibraryPage.qml
+            qml/pages/PlaceholderPage.qml
+            qml/pages/ShelfPage.qml
+            qml/pages/TrackListPage.qml
+            qml/shell/Banner.qml
+            qml/shell/NavItem.qml
+            qml/shell/PlayerBar.qml
+            qml/shell/Router.qml
+            qml/shell/Sidebar.qml
+            qml/shell/TitleBar.qml
+            qml/shell/WindowButton.qml
         RESOURCES
             qml/design/icons/add.svg
             qml/design/icons/arrow-back.svg
@@ -104,7 +117,7 @@ qt_add_qml_module(ytm_ui
 # The repo root for our "app/Public/..." includes, plus every Public/ folder that holds a
 # QML_ELEMENT header: qmltyperegistrar's generated code includes those by bare file name.
 target_include_directories(ytm_ui PUBLIC ${PROJECT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/Public/Bridge ${CMAKE_CURRENT_SOURCE_DIR}/Public/Models
-        ${CMAKE_CURRENT_SOURCE_DIR}/Public/Design)
+        ${CMAKE_CURRENT_SOURCE_DIR}/Public/Design ${CMAKE_CURRENT_SOURCE_DIR}/Public/Shell)
 target_link_libraries(ytm_ui PUBLIC ytm_engine Qt6::Quick)
 if (MSVC)
     target_compile_options(ytm_ui PRIVATE /wd4702)
@@ -148,7 +161,24 @@ if (Qt6Test_FOUND AND YTM_BUILD_TESTS)
                     $<IF:$<CONFIG:Debug>,--debug,--release> "$<TARGET_FILE:ytm_app_tests>"
             VERBATIM)
     add_test(NAME ytm_app_tests COMMAND ytm_app_tests)
-    set_tests_properties(ytm_app_tests PROPERTIES ENVIRONMENT "YTM_DESKTOP_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-home;QT_QPA_PLATFORM=offscreen")
+    set_tests_properties(ytm_app_tests PROPERTIES ENVIRONMENT "YTM_DESKTOP_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-home")
+endif ()
+
+# QML tests (Qt Quick Test): components, router, window chrome against the real module.
+find_package(Qt6 6.12 QUIET COMPONENTS QuickTest)
+if (Qt6QuickTest_FOUND AND YTM_BUILD_TESTS)
+    qt_add_executable(ytm_qml_tests ${PROJECT_SOURCE_DIR}/tests/qml/QuickTestMain.cpp)
+    target_link_libraries(ytm_qml_tests PRIVATE ytm_ui ytm_uiplugin Qt6::QuickTest)
+    target_compile_definitions(ytm_qml_tests PRIVATE QUICK_TEST_SOURCE_DIR="${PROJECT_SOURCE_DIR}/tests/qml")
+    if (MSVC)
+        target_compile_options(ytm_qml_tests PRIVATE /wd4702)
+    endif ()
+    add_custom_command(TARGET ytm_qml_tests POST_BUILD
+            COMMAND "${YTM_WINDEPLOYQT}" --qmldir "${CMAKE_CURRENT_SOURCE_DIR}/qml" --no-translations --no-system-d3d-compiler
+                    --no-opengl-sw --no-compiler-runtime $<IF:$<CONFIG:Debug>,--debug,--release> "$<TARGET_FILE:ytm_qml_tests>"
+            VERBATIM)
+    add_test(NAME ytm_qml_tests COMMAND ytm_qml_tests) # real windows platform (windeployqt ships only that one)
+    set_tests_properties(ytm_qml_tests PROPERTIES ENVIRONMENT "YTM_DESKTOP_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-home" TIMEOUT 120)
 endif ()
 
 if (MSVC)

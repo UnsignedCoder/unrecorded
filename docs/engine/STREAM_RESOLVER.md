@@ -1,4 +1,4 @@
-﻿# Stream resolver
+# Stream resolver
 
 > **When to read this:** touching `/player`, the cipher or n-param transform, PoToken, format selection, URL expiry, or when playback breaks after a YouTube change (start in `TROUBLESHOOTING.md`).
 

@@ -1,4 +1,4 @@
-﻿#include "app/Public/Models/PageModels.h"
+#include "app/Public/Models/PageModels.h"
 
 #include <algorithm>
 #include <random>
@@ -168,6 +168,17 @@ void ShelfPageModel::SetBrowseId(const QString& Value) {
     reload();
 }
 
+void ShelfPageModel::SetBrowseParams(const QString& Value) {
+    if (ChipParams == Value && !bSearch) {
+        return;
+    }
+    ChipParams = Value; // browse mode reuses the chip/params slot
+    emit sourceChanged();
+    if (!BrowseId.isEmpty()) {
+        reload();
+    }
+}
+
 void ShelfPageModel::search(const QString& InQuery, const QString& InChipParams) {
     Query = InQuery.trimmed();
     ChipParams = InChipParams;
@@ -207,6 +218,8 @@ ShelfPageModel::LoaderFn ShelfPageModel::DefaultLoader() {
         };
         if (!Continuation.isEmpty()) {
             E->BrowseContinuation(S(Continuation), Wrap);
+        } else if (!Chip.isEmpty()) {
+            E->Browse(S(Key), S(Chip), Wrap);
         } else {
             E->Browse(S(Key), Wrap);
         }

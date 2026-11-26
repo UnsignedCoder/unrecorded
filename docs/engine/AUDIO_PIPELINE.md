@@ -1,4 +1,4 @@
-﻿# Audio pipeline
+# Audio pipeline
 
 > **When to read this:** touching fetching, decoding, output devices, the player state machine, gapless/crossfade, loudness, rate control or playback reporting.
 

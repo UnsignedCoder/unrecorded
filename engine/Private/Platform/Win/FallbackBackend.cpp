@@ -1,4 +1,4 @@
-﻿#include "engine/Public/Playback/FallbackBackend.h"
+#include "engine/Public/Playback/FallbackBackend.h"
 
 #include <windows.h>
 

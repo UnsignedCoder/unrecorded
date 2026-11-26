@@ -38,6 +38,12 @@ flowchart TB
 
 `ytm-cli record-player` saves the current `base.js` and the solver's outputs for fixed synthetic challenges as `local/fixtures/base_<id>.js` + `.pairs.json`. `base.js` is Google's code, so it stays in the gitignored `local/` and is never committed. `CipherSolver.FIXTURE_RecordedPlayersSolveToRecordedOutputs` re-prepares every recorded player (no disk cache, about 7 s each) and checks every pair. It skips when nothing is recorded (CI). Record each new player you meet, and run it after re-vendoring yt-dlp-ejs.
 
+### QML tests (Qt Quick Test)
+
+`ytm_qml_tests` runs `tests/qml/tst_*.qml` against the real `YtmDesktop` module: Router history and card routing, component behaviour (mouse and keyboard activation, accessible names, the slider seeking on release, the search field trimming input and clearing on Esc, toast expiry), and WindowChrome hit testing. It needs an **interactive desktop session**: the test window must be exposed. A minimised or locked session never exposes it, and Quick Test then waits for `windowShown`. CI's `windows-latest` runners have a desktop. The runner turns off CRT assert/abort dialogs, so a crash fails fast instead of hanging on a message box.
+
+Assert behaviour, not positioner geometry: Column/Row lay out only when the window renders a frame.
+
 ## Live tests
 
 - Run with `ctest --preset win-debug-live` and only when needed. All traffic goes through the engine `RateLimiter`.

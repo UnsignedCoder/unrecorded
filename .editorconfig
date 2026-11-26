@@ -1,0 +1,12 @@
+# UTF-8 *without* BOM everywhere: a BOM at the start of a .qml file breaks its first import
+# (qmlcachegen then misses QtQml types: "Component is not a type"). PowerShell 5's
+# Set-Content -Encoding utf8 writes a BOM; use [IO.File]::WriteAllText with UTF8Encoding($false).
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+
+[*.{ps1,bat}]
+end_of_line = crlf

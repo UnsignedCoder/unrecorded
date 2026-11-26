@@ -1,0 +1,37 @@
+#include <QtQml/QQmlEngine>
+#include <QtQml/QQmlExtensionPlugin>
+#include <QtQuickTest/quicktest.h>
+
+#ifdef _WIN32
+#include <crtdbg.h>
+#include <cstdlib>
+#include <windows.h>
+#endif
+
+// The UI is a static QML module; Quick Test must import its plugin explicitly.
+Q_IMPORT_QML_PLUGIN(YtmDesktopPlugin)
+
+namespace {
+    /** Unattended runs (ctest, CI) must fail fast: no CRT assert/abort dialogs waiting for a click. */
+    [[maybe_unused]] const bool NoErrorDialogs = [] {
+#ifdef _WIN32
+        SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+        _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+        _CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE);
+        _CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR);
+        _CrtSetReportMode(_CRT_ERROR, _CRTDBG_MODE_FILE);
+        _CrtSetReportFile(_CRT_ERROR, _CRTDBG_FILE_STDERR);
+#endif
+        return true;
+    }();
+} // namespace
+
+/** Runs tests/qml/tst_*.qml against the real YtmDesktop module (no engine: bridges run in no-engine mode). */
+class Setup : public QObject {
+    Q_OBJECT
+public slots:
+    void qmlEngineAvailable(QQmlEngine* Engine) { Engine->addImportPath(QStringLiteral("qrc:/qt/qml")); }
+};
+
+QUICK_TEST_MAIN_WITH_SETUP(ytm_qml, Setup)
+#include "QuickTestMain.moc"

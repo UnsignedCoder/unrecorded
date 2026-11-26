@@ -1,4 +1,4 @@
-﻿# Overlay port: quickjs-ng v0.18.0 (vcpkg baseline ships 0.16.2, which predates CVE fixes; ADR-0010, DEPENDENCIES.md).
+# Overlay port: quickjs-ng v0.18.0 (vcpkg baseline ships 0.16.2, which predates CVE fixes; ADR-0010, DEPENDENCIES.md).
 if(VCPKG_TARGET_IS_WINDOWS)
     vcpkg_check_linkage(ONLY_STATIC_LIBRARY)
 endif()

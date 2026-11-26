@@ -14,6 +14,8 @@ Item {
             actions[toasts.get(toasts.count - 1).key] = onAction
     }
     property var actions: ({})
+    /** Toasts currently shown. */
+    readonly property alias count: toasts.count
 
     ListModel { id: toasts }
 

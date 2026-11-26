@@ -1,133 +1,152 @@
-﻿import QtQuick
+import QtQml
+import QtQuick
 import QtQuick.Window
 import YtmDesktop
 
-// Phase 6.4 design-system gallery: every component on real data (Explore + Home), themed.
-// Replaced by the real shell in 6.5 (docs/ui/QT_UI.md).
+// The app shell (plan 6.5): custom title bar with Snap Layouts, sidebar, routed pages with
+// back/forward history, offline + fallback banners and the player bar.
 Window {
     id: root
     width: 1280
     height: 820
+    minimumWidth: 900
+    minimumHeight: 600
     visible: true
     color: Theme.background
-    title: qsTr("YTM Desktop: design system")
+    title: qsTr("YTM Desktop")
 
-    ShelfPageModel { id: explore; browseId: "FEmusic_explore" }
-    ShelfPageModel { id: home; browseId: "FEmusic_home" }
+    Router { id: appRouter }
 
-    Flickable {
-        anchors.fill: parent
-        contentHeight: page.implicitHeight + 48
+    WindowChrome {
+        id: windowChrome
+        window: root
+        titleBar: appTitleBar
+        maximizeButton: appTitleBar.maximizeButton
+        interactiveItems: appTitleBar.interactive
+    }
+
+    TitleBar {
+        id: appTitleBar
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        router: appRouter
+        chrome: windowChrome
+        onSearchSubmitted: (query) => appRouter.go("search", { query: query })
+    }
+
+    Sidebar {
+        id: sidebar
+        anchors.left: parent.left
+        anchors.top: appTitleBar.bottom
+        anchors.bottom: banners.top
+        router: appRouter
+    }
+
+    // Routed content. Pages are re-created on navigation (their models reload; history is cheap).
+    Loader {
+        id: content
+        anchors.left: sidebar.right
+        anchors.right: parent.right
+        anchors.top: appTitleBar.bottom
+        anchors.bottom: banners.top
         clip: true
-
-        Column {
-            id: page
-            x: 32
-            y: 24
-            width: root.width - 64
-            spacing: Theme.spacing.xl
-
-            Label { role: "display"; text: qsTr("Design system") }
-            Label { secondary: true; text: qsTr("Theme: %1 · backend: %2").arg(Theme.name).arg(EngineBridge.backend) }
-
-            Row {
-                spacing: Theme.spacing.m
-                Button { text: qsTr("Play"); iconName: "play" }
-                Button { text: qsTr("Shuffle"); iconName: "shuffle"; variant: "tonal" }
-                Button { text: qsTr("Show all"); variant: "text" }
-                Button { text: qsTr("Disabled"); enabled: false }
-                Item { width: 16; height: 1 }
-                IconButton { iconName: "skip-previous"; toolTip: qsTr("Previous") }
-                IconButton { iconName: "play"; variant: "filled"; toolTip: qsTr("Play") }
-                IconButton { iconName: "skip-next"; toolTip: qsTr("Next") }
-                IconButton { iconName: "shuffle"; active: true; toolTip: qsTr("Shuffle on") }
-                IconButton { iconName: "repeat-one"; toolTip: qsTr("Repeat one") }
-                IconButton { iconName: "thumb-up"; toolTip: qsTr("Like") }
-                IconButton { iconName: "more"; toolTip: qsTr("More"); onClicked: menu.popup() }
-                ContextMenu {
-                    id: menu
-                    MenuItem { text: qsTr("Play next"); iconName: "queue" }
-                    MenuItem { text: qsTr("Add to queue"); iconName: "add" }
-                    MenuSeparator {}
-                    MenuItem { text: qsTr("Start radio"); iconName: "radio" }
-                    MenuItem { text: qsTr("Download"); iconName: "download"; enabled: false }
-                }
+        focus: true
+        sourceComponent: {
+            switch (appRouter.current.page) {
+            case "home": return homePage
+            case "explore": return explorePage
+            case "library": return libraryPage
+            case "search": return searchPage
+            case "browse": return browsePage
+            case "playlist": return trackListPage
+            case "album": return trackListPage
+            case "artist": return artistPage
             }
-
-            Row {
-                spacing: Theme.spacing.s
-                Repeater {
-                    model: explore.chips.length > 0 ? explore.chips : [{ label: qsTr("Relax") }, { label: qsTr("Workout") }, { label: qsTr("Focus") }]
-                    delegate: Chip { required property var modelData; required property int index; text: modelData.label; checked: index === 0 }
-                }
-            }
-
-            Column {
-                spacing: Theme.spacing.s
-                width: 520
-                Label { role: "caption"; secondary: true; text: qsTr("Seek bar with buffered ranges (hover for time)") }
-                Slider {
-                    width: 520
-                    from: 0; to: 213
-                    value: 64
-                    bufferedRanges: [[0, 120], [150, 180]]
-                    hoverText: (v) => Math.floor(v / 60) + ":" + String(Math.floor(v % 60)).padStart(2, "0")
-                }
-            }
-
-            TabBar { width: 520; model: [qsTr("Up next"), qsTr("Lyrics"), qsTr("Related")] }
-
-            Row {
-                spacing: Theme.spacing.m
-                Skeleton { width: 160; height: 160; radius: Theme.radius.m }
-                Column {
-                    spacing: Theme.spacing.s
-                    Skeleton { width: 220; height: 16 }
-                    Skeleton { width: 160; height: 12 }
-                    Button { text: qsTr("Show a toast"); variant: "tonal"; onClicked: toasts.show(qsTr("Added to queue"), qsTr("Undo"), () => {}) }
-                    Button { text: qsTr("Open a dialog"); variant: "tonal"; onClicked: dialog.open() }
-                }
-            }
-
-            Repeater {
-                model: explore
-                delegate: ShelfCarousel {
-                    required property var model
-                    width: page.width
-                    visible: (model.cards || []).length > 0
-                    shelf: ({ title: model.title, strapline: model.strapline, moreBrowseId: model.moreBrowseId, cards: model.cards })
-                }
-            }
-
-            Label { role: "headline"; text: qsTr("Tracks") }
-            Column {
-                width: page.width
-                Repeater {
-                    model: home.count > 0 ? home.get(0).tracks.slice(0, 5) : []
-                    delegate: TrackRow {
-                        required property var modelData
-                        required property int index
-                        width: page.width
-                        track: modelData
-                        current: index === 1
-                        onPlay: EngineBridge.playTracks(home.get(0).tracks, index, "Home")
-                    }
-                }
-            }
+            return homePage
         }
     }
 
-    Dialog {
-        id: dialog
-        title: qsTr("Delete playlist?")
-        destructive: true
-        acceptText: qsTr("Delete")
-        Label { width: 400; wrapMode: Text.Wrap; text: qsTr("“Road trip” will be removed from your library. This can't be undone.") }
+    Component { id: homePage; ShelfPage { router: appRouter; browseId: "FEmusic_home"; onToast: (t) => toasts.show(t) } }
+    Component { id: explorePage; ShelfPage { router: appRouter; browseId: "FEmusic_explore"; heading: qsTr("Explore"); onToast: (t) => toasts.show(t) } }
+    Component {
+        id: searchPage
+        ShelfPage { router: appRouter; query: appRouter.current.props.query || ""; heading: qsTr("Results for “%1”").arg(appRouter.current.props.query || ""); onToast: (t) => toasts.show(t) }
+    }
+    Component {
+        id: browsePage
+        ShelfPage {
+            router: appRouter
+            browseId: appRouter.current.props.browseId || ""
+            browseParams: appRouter.current.props.browseParams || ""
+            heading: appRouter.current.props.title || ""
+            onToast: (t) => toasts.show(t)
+        }
+    }
+    Component {
+        id: trackListPage
+        TrackListPage {
+            router: appRouter
+            kind: appRouter.current.page
+            sourceId: appRouter.current.page === "album" ? (appRouter.current.props.browseId || "") : (appRouter.current.props.playlistId || "")
+        }
+    }
+    Component { id: libraryPage; LibraryPage { router: appRouter } }
+    Component {
+        id: artistPage
+        PlaceholderPage { title: appRouter.current.props.title || qsTr("Artist"); note: qsTr("Artist pages arrive with Phase 7.8.") }
+    }
+
+    Column {
+        id: banners
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: playerBar.visible ? playerBar.top : parent.bottom
+        Banner {
+            width: parent.width
+            visible: !EngineBridge.online
+            iconName: "offline"
+            text: qsTr("You're offline. Downloaded music still plays.")
+        }
+        Banner {
+            width: parent.width
+            visible: EngineBridge.showFallbackBanner
+            iconName: "radio"
+            text: qsTr("Playing through YouTube's own player: native streaming is unavailable right now.")
+        }
+    }
+
+    PlayerBar {
+        id: playerBar
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
     }
 
     ToastHost {
         id: toasts
-        anchors.bottom: parent.bottom
-        anchors.bottomMargin: 24
+        anchors.bottom: banners.top
+        anchors.bottomMargin: Theme.spacing.l
+        z: 10
+    }
+    Connections {
+        target: EngineBridge
+        function onToast(message) { toasts.show(message) }
+        function onSignInFinished(ok, message) { toasts.show(ok ? qsTr("Signed in as %1").arg(message) : qsTr("Sign-in failed: %1").arg(message)) }
+    }
+
+    // Mouse back/forward buttons (4/5) anywhere in the window.
+    TapHandler {
+        acceptedButtons: Qt.BackButton | Qt.ForwardButton
+        onTapped: (point, button) => button === Qt.BackButton ? appRouter.back() : appRouter.forward()
+    }
+    Shortcut { sequences: ["Alt+Left", StandardKey.Back]; onActivated: appRouter.back() }
+    Shortcut { sequences: ["Alt+Right", StandardKey.Forward]; onActivated: appRouter.forward() }
+    Shortcut { sequences: ["Ctrl+L", "Ctrl+F", "/"]; onActivated: appTitleBar.searchField.forceActiveFocus() }
+    Shortcut { sequence: "F5"; onActivated: EngineBridge.syncLibrary() }
+    Shortcut {
+        sequence: "Space"
+        enabled: !appTitleBar.searchField.activeFocus
+        onActivated: PlayerBridge.togglePause()
     }
 }

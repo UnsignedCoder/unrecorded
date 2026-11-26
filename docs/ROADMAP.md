@@ -1,4 +1,4 @@
-﻿# Roadmap
+# Roadmap
 
 > **When to read this:** at the start of every session (where are we?) and when finishing a task (tick it). This is the approved master plan; tasks are checkboxes. Strategy changes go in `DECISIONS.md` and are reflected here.
 
@@ -382,10 +382,10 @@ ytm-desktop/
   - [x] 6.4.1 `Theme` singleton loaded from the theme JSON: colours, typography, spacing, radii, motion durations. (`Theme` C++ singleton, allowlisted + validated tokens)
   - [x] 6.4.2 Components: Button, IconButton, Slider (with buffered range), Chip, Card, TrackRow, ShelfCarousel, Grid, ContextMenu, Dialog, Toast, Tooltip, Skeleton loaders, TabBar. (20 components in `app/qml/design/`)
   - [x] 6.4.3 ~~Material Symbols icons and a bundled Inter font~~ → own SVG icon set + system Segoe UI Variable via the `fontFamily` token (ADR-0019).
-- [ ] 6.5 **App shell:**
-  - [ ] 6.5.1 Frameless window with a custom title bar that supports Windows Snap Layouts (`WM_NCHITTEST` on the maximize button).
-  - [ ] 6.5.2 Sidebar nav, top search bar, StackView router with back/forward history (including mouse buttons 4/5).
-  - [ ] 6.5.3 Player bar slot and offline banner.
+- [x] 6.5 **App shell:**
+  - [x] 6.5.1 Frameless window with a custom title bar that supports Windows Snap Layouts (`WM_NCHITTEST` on the maximize button). (`WindowChrome`: HTMAXBUTTON for Snap Layouts, live-probed)
+  - [x] 6.5.2 Sidebar nav, top search bar, StackView router with back/forward history (including mouse buttons 4/5). (`Router.qml` + Loader; `tst_router.qml`)
+  - [x] 6.5.3 Player bar slot and offline banner. (offline + fallback banners; PlayerBar slot, completed in 7.1)
 - [ ] 6.6 **ThemeManager:**
   - [ ] 6.6.1 Built-ins: Default Dark, AMOLED, Nord, Catppuccin Mocha.
   - [ ] 6.6.2 Import `.ytmtheme` with **allowlisted tokens only** (doc Â§5.3 security rule).
