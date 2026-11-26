@@ -120,3 +120,15 @@ sequenceDiagram
 - **Segments:** a jump of more than 3 s, or backwards, is a seek. It closes the segment where audio was last heard and starts a new one at the target, so skipped audio is never reported as watched.
 - **Safety:** the URLs come from `/player`, which is untrusted, and the ping carries the session. `IsAllowedStatsUrl` admits only `https://{s,music,www}.youtube.com/api/stats/...` with no `\`, `@`, whitespace, CR/LF or `#`. Pings are rate-limited like every InnerTube call, never retried (a duplicate would double-count) and never sent when signed out.
 - **Native only:** on the fallback, YouTube's own player reports for itself.
+
+## Exclusive mode (4.3.4)
+
+```mermaid
+flowchart LR
+    O[PlayerOptions.bExclusive] --> X{"ma_device_init<br/>shareMode = exclusive"}
+    X -- OK --> E["exclusive: bypasses the Windows mixer,<br/>other apps silent"]
+    X -- refused --> S["shared mode + warning log"]
+```
+
+`Player::IsExclusive()` reports what was actually opened. Exclusive streams don't follow default-device changes, which is the trade-off for bit-exact output. It is ignored on the null backend. Verified on the dev machine: the device opened exclusive (`Player.LIVE_ExclusiveModeOpensOrFallsBackToShared`).
+

@@ -44,6 +44,12 @@ namespace unsignedhx {
         bool bNullOutput = false;
         /** Device Id from ListOutputDevices(); empty = system default (follows default-device changes). */
         std::string DeviceId;
+        /**
+         * WASAPI exclusive mode (plan 4.3.4): bit-exact output that bypasses the Windows
+         * mixer; other apps go silent while it plays. Falls back to shared mode (and logs it)
+         * if the device refuses. Exclusive streams don't follow default-device changes.
+         */
+        bool bExclusive = false;
         /** Ring buffer size (the jitter buffer). 2s matches the Jam doc §10.3. */
         std::chrono::milliseconds BufferLength{2000};
     };
@@ -126,6 +132,8 @@ namespace unsignedhx {
         std::chrono::milliseconds GetDuration() const { return std::chrono::milliseconds{DurationMs.load()}; }
         /** @brief Callback-thread underruns since Load (diagnostics; should stay 0). */
         std::uint64_t GetUnderrunCount() const { return Underruns.load(); }
+        /** @brief True if the open device runs in WASAPI exclusive mode. */
+        bool IsExclusive() const { return bExclusiveActive.load(); }
 
         /** @brief Called on every state change, from whichever thread caused it. Keep it fast. */
         void SetStateCallback(StateCallback Callback);
@@ -180,6 +188,8 @@ namespace unsignedhx {
         /** Track whose audio is still audible after the decode thread moved on (kept for seeks before the boundary). */
         std::unique_ptr<IAudioDecoder> PreviousDecoder;
         long long PendingSeekMs = -1;
+        /** Whether the current device actually opened exclusive (it can fall back to shared). */
+        std::atomic<bool> bExclusiveActive{false};
         std::unique_ptr<SpscRing> Ring;
         std::jthread DecodeThread;
 

@@ -228,7 +228,21 @@ void Player::StartDevice(const PcmFormat& Format) {
             }
             // No explicit device = default device with WASAPI automatic stream routing, so
             // output follows Windows default-device changes (e.g. plugging in headphones).
-            Result = ma_device_init(&Bundle->Context, &Config, &Bundle->Device);
+            bExclusiveActive = false;
+            if (Options.bExclusive) {
+                Config.playback.shareMode = ma_share_mode_exclusive;
+                Result = ma_device_init(&Bundle->Context, &Config, &Bundle->Device);
+                if (Result == MA_SUCCESS) {
+                    bExclusiveActive = true;
+                    YTM_LOG(LogAudio, Info, "Audio output in WASAPI exclusive mode");
+                } else {
+                    YTM_LOG(LogAudio, Warning, "Exclusive mode refused by the device ({}); using shared mode", static_cast<int>(Result));
+                    Config.playback.shareMode = ma_share_mode_shared;
+                }
+            }
+            if (!bExclusiveActive) {
+                Result = ma_device_init(&Bundle->Context, &Config, &Bundle->Device);
+            }
         }
     }
     if (Result != MA_SUCCESS || ma_device_start(&Bundle->Device) != MA_SUCCESS) {

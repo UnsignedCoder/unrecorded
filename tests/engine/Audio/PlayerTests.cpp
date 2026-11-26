@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <cstdio>
 #include <mutex>
 #include <thread>
 #include <vector>
@@ -159,4 +160,23 @@ TEST(Player, SeekAfterEndRestartsAndVolumeIsClamped) {
     EXPECT_FLOAT_EQ(P.GetVolume(), 0.0f);
     P.Stop();
     EXPECT_EQ(P.GetState(), PlayerState::Idle);
+}
+
+TEST(Player, ExclusiveIsIgnoredOnTheNullBackend) {
+    Player P(PlayerOptions{.bNullOutput = true, .bExclusive = true});
+    ASSERT_TRUE(P.Load(Decoder(0.5)));
+    P.Play();
+    ASSERT_TRUE(WaitFor(P, PlayerState::Ended, 5s));
+    EXPECT_FALSE(P.IsExclusive());
+}
+
+// Needs real audio hardware (hence LIVE_). Plays half a second of silence: exclusive if the
+// device allows it, otherwise the shared fallback. Either way playback must work.
+TEST(Player, LIVE_ExclusiveModeOpensOrFallsBackToShared) {
+    Player P(PlayerOptions{.bExclusive = true});
+    P.SetVolume(0.0f);
+    ASSERT_TRUE(P.Load(Decoder(0.5)));
+    P.Play();
+    ASSERT_TRUE(WaitFor(P, PlayerState::Ended, 5s)) << PlayerStateName(P.GetState());
+    std::printf("exclusive: %s\n", P.IsExclusive() ? "yes" : "no (device refused; shared fallback)");
 }

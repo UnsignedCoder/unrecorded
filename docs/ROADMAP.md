@@ -9,7 +9,7 @@
 | P0 Foundation & recon | **Done (M0, 2026-11-26)**: core, build, tests, docs, recon, Hello-Qt (Debug + Release, self-contained), M0 security pass | merged to `main` |
 | P1 Auth + InnerTube | **Code complete**; live sign-in check pending (user must sign in in the login window) | `phase/01-auth-innertube` |
 | P2 Parsers | **Code complete** (models, nav, renderers, pages, MusicApi, browse CLI; synthetic-fixture tests); real-fixture validation + 2.1.2 schema + live mutation tests pending sign-in | `phase/02-parsers` |
-| P4 Audio | **Core complete**: MF AAC decode (ADR-0014), RangeFetcher, Player, gapless/crossfade, rate control, loudness, devices. Pending: 4.3.4 exclusive mode, 4.9 PlaybackReporter, 4.10 live play (need streams) | `phase/04-audio` |
+| P4 Audio | **Code complete**: MF AAC decode (ADR-0014), RangeFetcher, Player, gapless/crossfade, rate control, loudness, devices, exclusive mode, PlaybackReporter, `ytm-cli play`. Pending: M4 exit check with the Premium session (full tracks, plays in YTM history) | `phase/04-audio` |
 | P5 Library/Queue/Cache | **Core complete**: QueueModel, SyncService+LibraryCacheManager (schema), SearchEngine (0.29 ms/50k), AES-GCM cache (ADR-0015), ThumbnailCache, NetworkMonitor, HistoryRecorder (SQLite). Pending: 5.6 AoT prefetch wiring + 5.7.2/5.7.3 offline UX (need playback controller/UI), 5.9.4 ATV/OMV canonicalisation, 5.9.6 backfill (need sign-in) | `phase/05-library` |
 | P3 Stream | **Native path works end to end**: sandboxed sig/n solver (ADR-0016), StreamResolver with client chain, URL lifecycle (proactive + 403 refresh), canary + backend policy, WebView2 FallbackBackend (live-verified), `ytm-cli resolve/canary/play`. Signed out, native streams are cut off after ~1 min (ADR-0017). Pending: Premium spike (3.0.2), 3.3 PoToken (if needed) | `phase/05-library` |
 | P6–P13 | Not started | |
@@ -292,11 +292,11 @@ ytm-desktop/
   - [x] 4.2.1 FFmpeg with a custom `AVIOContext` reading from the ring buffer.
   - [x] 4.2.2 WebM/Opus and MP4/AAC, output as float32 PCM.
   - [x] 4.2.3 swresample to the device rate.
-- [ ] 4.3 **Output:**
+- [x] 4.3 **Output:**
   - [x] 4.3.1 miniaudio on WASAPI shared mode.
   - [x] 4.3.2 Device enumeration and selection.
   - [x] 4.3.3 Follows default-device changes.
-  - [ ] 4.3.4 Optional exclusive mode.
+  - [x] 4.3.4 Optional exclusive mode. (`PlayerOptions.bExclusive`, falls back to shared if refused; opened exclusive on the dev machine; `ytm-cli play --exclusive`)
 - [x] 4.4 **Player state machine:**
   - [x] 4.4.1 States Idle, Loading, Buffering, Playing, Paused, Ended and Error.
   - [x] 4.4.2 Sample-accurate position clock.

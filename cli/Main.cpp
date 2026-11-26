@@ -139,7 +139,7 @@ namespace {
                     "  resolve <videoId> [auto|normal|low]  resolve a playable stream (no audio)\n"
                     "  record-player                   save the current player + solver outputs to local/fixtures (3.2.5)\n"
                     "  canary [videoId]                stream health check: resolve, fetch the head + a deep range\n"
-                    "  play [--volume v] [--native|--fallback] <videoId...>\n"
+                    "  play [--volume v] [--exclusive] [--native|--fallback] <videoId...>\n"
                     "                                  play tracks (backend chosen like the app); keys: space pause,\n"
                     "                                  left/right seek 10 s, n next, q quit\n");
     }
@@ -374,11 +374,15 @@ int main(int ArgCount, char** Args) {
         // Flags: --volume <0..1>, --native / --fallback (force a backend). Then video ids.
         float Volume = 1.0f;
         std::optional<BackendChoice> Forced;
+        bool bExclusive = false;
         std::size_t FirstId = 2;
         while (FirstId < Argv.size() && Argv[FirstId].starts_with("--")) {
             if (Argv[FirstId] == "--volume" && FirstId + 1 < Argv.size()) {
                 Volume = std::clamp(std::stof(std::string(Argv[FirstId + 1])), 0.0f, 1.0f);
                 FirstId += 2;
+            } else if (Argv[FirstId] == "--exclusive") {
+                bExclusive = true;
+                ++FirstId;
             } else if (Argv[FirstId] == "--native") {
                 Forced = BackendChoice::Native;
                 ++FirstId;
@@ -420,7 +424,7 @@ int main(int ArgCount, char** Args) {
                         "      PoToken; sign in with Premium for full playback (ADR-0017).\n");
         }
 
-        NativeBackend Native(Stack.Resolver, Session.Http);
+        NativeBackend Native(Stack.Resolver, Session.Http, PlayerOptions{.bExclusive = bExclusive});
         // 4.9: native plays are reported to YouTube (signed in only; SendStatsPing sends
         // nothing otherwise). The fallback's own YouTube player reports for itself.
         PlaybackReporter Reporter([&Session](const std::string& Url) { return Session.InnerTube.SendStatsPing(Url); });
