@@ -1,4 +1,4 @@
-# Overlay port: quickjs-ng v0.18.0 (vcpkg baseline ships 0.16.2, which predates CVE fixes; ADR-0010, DEPENDENCIES.md).
+# Overlay port: quickjs-ng master after v0.18.0 (vcpkg ships 0.16.2; 0.18.0 lacks the 2026-11-15 UAF fixes; ADR-0010, DEPENDENCIES.md).
 if(VCPKG_TARGET_IS_WINDOWS)
     vcpkg_check_linkage(ONLY_STATIC_LIBRARY)
 endif()
@@ -6,8 +6,8 @@ endif()
 vcpkg_from_github(
     OUT_SOURCE_PATH SOURCE_PATH
     REPO quickjs-ng/quickjs
-    REF d7215b0ad3fc2c562e8317fd9bca058fd4863804 # tag v0.18.0 (pinned to the immutable commit)
-    SHA512 0163688b5974c43d1193ec5766552d72cf24a2432d6070cb04ec638a4c94dfbc2adb389b9e98804ffae4a9a0cd7eecd900adaaae57ffa9a1b07a152ee5198923
+    REF e74f897174b5326485a8365bba3a842797cbef5b # master 2026-11-25 = v0.18.0 + 49 commits (UAF fixes), audited diff
+    SHA512 8ece65aabff817b878438d1806bca9710d130fb2a2e60eb912fdd50f15228cb387adbd565bec73f423bb165e5c147ac2cfd58b99daf88e43ee06ed4ba7c57a09
     HEAD_REF master
 )
 
