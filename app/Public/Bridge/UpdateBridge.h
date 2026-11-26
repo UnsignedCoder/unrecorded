@@ -17,7 +17,7 @@ namespace unsignedhx {
      * Runs Engine::CheckForUpdate and exposes what it found. It only notifies: the one action
      * is openReleasePage(), which opens the validated GitHub release page in the user's
      * browser (through ExternalUrlGuard). Nothing is downloaded, verified or run here, so there
-     * is no update channel to hijack (ADR-0061).
+     * is no update channel to hijack (ADR-0081).
      *
      * The daily check is driven from Main.qml while the `updates.check` setting is on (default
      * on); the engine itself enforces "at most once per 24 h" across restarts.

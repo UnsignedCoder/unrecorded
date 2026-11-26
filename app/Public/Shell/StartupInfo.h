@@ -18,7 +18,7 @@ namespace unsignedhx {
      * @note `reduceMotion` is read once (SPI_GETCLIENTAREAANIMATION): the animation is over long
      *       before anyone could change it. A warm start means the library snapshot
      *       (`<Data>/metadata.json`) exists, so the warm-start load has real work in parallel.
-     * @see app/qml/shell/StartupSplash.qml, ADR-0065
+     * @see app/qml/shell/StartupSplash.qml, ADR-0085
      */
     class StartupInfo : public QObject { // not final: QML's element wrapper derives from it
         Q_OBJECT

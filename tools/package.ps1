@@ -1,4 +1,4 @@
-# Packages Unrecorded for release (9.10.1, 9.10.2; ADR-0060, ADR-0066). See docs/BUILD.md "Packaging".
+# Packages Unrecorded for release (9.10.1, 9.10.2; ADR-0080, ADR-0086). See docs/BUILD.md "Packaging".
 #
 #   powershell -ExecutionPolicy Bypass -File tools\package.ps1 [-SkipBuild] [-NoInstaller]
 #                [-WebView2RuntimeDir <extracted Fixed Version runtime>] [-Iscc <path to ISCC.exe>]
@@ -16,7 +16,7 @@
 #
 # WebView2: the default is the system's Evergreen runtime (preinstalled on Windows 11, kept up
 # to date by Microsoft). -WebView2RuntimeDir bundles a Fixed Version runtime instead (~200 MB,
-# then every Edge security release needs a new app release; ADR-0034, ADR-0060). It must be
+# then every Edge security release needs a new app release; ADR-0034, ADR-0080). It must be
 # Microsoft-signed; it lands in dist\WebView2Runtime, the only folder the engine accepts.
 param(
     [switch]$SkipBuild,

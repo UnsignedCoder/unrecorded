@@ -230,7 +230,7 @@ namespace unsignedhx {
         // --- Updates (v5, plan 9.10.3) ---
         /**
          * @brief Asks GitHub Releases whether a newer version exists, on a worker. Notify only:
-         *        nothing is downloaded or run (UpdateChecker, ADR-0061).
+         *        nothing is downloaded or run (UpdateChecker, ADR-0081).
          * @param bForce False for the daily check (skipped if the last one was under 24 h ago),
          *        true for "Check now".
          * @param Done The result; Update is set when a newer release exists.

@@ -69,7 +69,7 @@ flowchart LR
 powershell -ExecutionPolicy Bypass -File tools\package.ps1            # build + package everything
 powershell -ExecutionPolicy Bypass -File tools\package.ps1 -SkipBuild # repackage an existing build
 #   -NoInstaller                portable zip + symbols only (no Inno Setup needed)
-#   -WebView2RuntimeDir <dir>   bundle a Microsoft-signed Fixed Version WebView2 runtime (~200 MB, ADR-0060)
+#   -WebView2RuntimeDir <dir>   bundle a Microsoft-signed Fixed Version WebView2 runtime (~200 MB, ADR-0080)
 ```
 
 - Output in `out/`: `Unrecorded-<v>-setup.exe` (about 26 MB), `Unrecorded-<v>-portable.zip`, `Unrecorded-<v>-symbols.zip` (PDBs, never in the dist folder) and `SHA256SUMS`. The staged folder is `out/dist/Unrecorded/` (about 110 MB unpacked).
@@ -78,7 +78,7 @@ powershell -ExecutionPolicy Bypass -File tools\package.ps1 -SkipBuild # repackag
 - The installer is **not code-signed** yet (no certificate). Add `SignTool=` to the `.iss` once there is one.
 - Brand assets come from `python -I tools/brand/make_brand.py` (standard library only); re-run it after changing the mark and commit the output.
 
-**Version (ADR-0063).** The one source is `project(ytm_desktop VERSION x.y.z)`. It flows into `Version.h`, the exe's VERSIONINFO, About, the update check, the installer and the release tag check. Dev builds show `x.y.z-dev+<short sha>` (the SHA is refreshed at build time by `cmake/GitRevision.cmake`); `YTM_RELEASE_BUILD=ON` shows `x.y.z`.
+**Version (ADR-0083).** The one source is `project(ytm_desktop VERSION x.y.z)`. It flows into `Version.h`, the exe's VERSIONINFO, About, the update check, the installer and the release tag check. Dev builds show `x.y.z-dev+<short sha>` (the SHA is refreshed at build time by `cmake/GitRevision.cmake`); `YTM_RELEASE_BUILD=ON` shows `x.y.z`.
 
 **Releasing.** Bump `project(VERSION)`, update `docs/ROADMAP.md`, commit, then push a tag `v<x.y.z>`. `.github/workflows/release.yml` checks that the tag matches, runs the engine tests, builds (Qt 6.12.1 from the verified source build, cached between runs), packages, attests build provenance and creates a **draft** release. Test the installer on a clean VM, then publish the draft by hand. The first run may spend hours building Qt; if it hits the runner limit, run `tools\package.ps1` locally and upload the four files to the draft with `gh release upload v<x.y.z> out\...`.
 

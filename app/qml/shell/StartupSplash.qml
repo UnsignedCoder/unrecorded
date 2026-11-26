@@ -1,7 +1,7 @@
 import QtQuick
 import YtmDesktop
 
-// Animated startup (9.11.3, ADR-0065): the mark forms (one fragment shader, brandmark.frag), then
+// Animated startup (9.11.3, ADR-0085): the mark forms (one fragment shader, brandmark.frag), then
 // the name is revealed, then the overlay fades. It plays while the window and the warm-start
 // library load come up underneath, so it adds nothing to startup:
 //  - no focus, no mouse handling: clicks go straight through to the window under it;

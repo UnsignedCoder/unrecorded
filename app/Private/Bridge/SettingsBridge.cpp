@@ -99,7 +99,7 @@ const std::vector<SettingsBridge::Spec>& SettingsBridge::Specs() {
         {"hotkeys.like", K::String, QString()},
         {"hotkeys.show_hide", K::String, QString()},
         {"lyrics.lrclib", K::Bool, true}, // 8.1.2: LRCLIB lookups (title and artist go to lrclib.net)
-        // 9.10.3: daily check against GitHub Releases (notify only, nothing is downloaded; ADR-0061).
+        // 9.10.3: daily check against GitHub Releases (notify only, nothing is downloaded; ADR-0081).
         {"updates.check", K::Bool, true},
         // 8.4.5: lyrics text size (the lyrics view's text-size button).
         {"lyrics.font_size", K::String, QStringLiteral("medium"), 0, 0, {QStringLiteral("small"), QStringLiteral("medium"), QStringLiteral("large")}},

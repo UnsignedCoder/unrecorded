@@ -72,7 +72,7 @@ namespace unsignedhx {
 
     /**
      * @brief Asks GitHub Releases whether a newer Unrecorded exists. It only ever reports:
-     *        nothing is downloaded or run (9.10.3, ADR-0061).
+     *        nothing is downloaded or run (9.10.3, ADR-0081).
      *
      * One GET to the pinned URL `https://api.github.com/repos/blackingg/ytm-desktop/releases/latest`:
      * HTTPS only (HttpClient refuses http), no redirects followed (a 3xx is an error), 10 s

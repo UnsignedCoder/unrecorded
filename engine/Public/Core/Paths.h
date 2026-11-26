@@ -15,7 +15,7 @@ namespace unsignedhx {
      * it never syncs across machines and roaming profiles stay small.
      *
      * Builds before the rename used `ytm-desktop` for both folders. Initialise() moves such a
-     * folder to the new name once (MigrateLegacyFolder, ADR-0062) and keeps the outcome for
+     * folder to the new name once (MigrateLegacyFolder, ADR-0082) and keeps the outcome for
      * main() to log once the log file is open (GetMigrationReport).
      *
      * @note Setting the environment variable YTM_DESKTOP_HOME redirects both roots to

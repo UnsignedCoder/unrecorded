@@ -688,7 +688,7 @@
       "kind": "research",
       "title": "Update-channel hijack delivering code",
       "technique": "Notepad++ WinGUp CVE-2025-15556 (hosting compromise, unverified installers, 2025); eScan updates over HTTP (GuptiMiner)",
-      "fix": "The app never downloads or runs an update: notify only, the user installs from the browser (ADR-0061)"
+      "fix": "The app never downloads or runs an update: notify only, the user installs from the browser (ADR-0081)"
     },
     {
       "id": "M9-41",

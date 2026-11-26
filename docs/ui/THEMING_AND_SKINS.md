@@ -4,7 +4,7 @@
 
 **Status:** Planned (Phase 6)
 
-> **Brand colours are not theme tokens.** The Unrecorded mark (`app/resources/brand/`, ADR-0064) keeps its teal-to-violet gradient in every theme, like share cards do, because it identifies the app; the startup overlay's background does follow `Theme.background`.
+> **Brand colours are not theme tokens.** The Unrecorded mark (`app/resources/brand/`, ADR-0084) keeps its teal-to-violet gradient in every theme, like share cards do, because it identifies the app; the startup overlay's background does follow `Theme.background`.
 
 ## Two tiers of customisation
 

@@ -122,21 +122,21 @@ flowchart LR
 
 Qt is LGPL and dynamically linked; FFmpeg is an LGPL build. Notices go in About. How to build the package: `docs/BUILD.md` "Packaging and release".
 
-### Installer (9.10.2, ADR-0066)
+### Installer (9.10.2, ADR-0086)
 
 | What | How |
 |---|---|
 | Where | `%LOCALAPPDATA%\Programs\Unrecorded` (`PrivilegesRequired=lowest`: no UAC prompt, nothing machine-wide). Upgrades reuse the folder (fixed `AppId`) and close a running copy through the Restart Manager |
 | Start menu | One shortcut, `Unrecorded`, with AppUserModelID `Unsignedhx.Unrecorded`. The app sets the same id at startup (`SetCurrentProcessExplicitAppUserModelID`), so the taskbar button, pinning and future WinRT toasts belong to it. No desktop icon, no Start-menu folder |
 | Registered | Nothing else: no protocol, no autostart, no file types, no services. `unrecorded://` and autostart stay opt-in settings in the app |
-| WebView2 | The system Evergreen runtime (ADR-0060). Setup only *warns* if none is registered; it never downloads one. A bundled Fixed Version runtime is a build option (`-WebView2RuntimeDir`) |
+| WebView2 | The system Evergreen runtime (ADR-0080). Setup only *warns* if none is registered; it never downloads one. A bundled Fixed Version runtime is a build option (`-WebView2RuntimeDir`) |
 | Uninstall | Removes the app files and shortcut; removes `HKCU\Software\Classes\unrecorded` and the `Run\Unrecorded` value **only if they point at this copy**; then asks "Also delete your Unrecorded data on this PC?" (default **No**; silent uninstalls keep it) and deletes `%APPDATA%\Unrecorded` and `%LOCALAPPDATA%\Unrecorded` only on Yes |
 | Art | Wizard images and icon from `tools/brand/make_brand.py` (100/150/200 % sizes) |
 | Signing | Not code-signed yet (no certificate): SmartScreen warns on first run. Users verify with `SHA256SUMS` or `gh attestation verify` (the release workflow attests build provenance) |
 
 Tested on the dev box: silent install into a scratch folder, `Get-StartApps` shows `Unrecorded` with AppID `Unsignedhx.Unrecorded`, imageformats only `qjpeg`/`qsvg`/`qwebp`, no PDBs; silent uninstall removed a planted `Run` value and protocol key pointing at that copy, the shortcut, the files and the uninstall entry. **The clean-VM test (install, sign in, play, uninstall) is pending, for the user (Exit M9).**
 
-### Update check (9.10.3, ADR-0061)
+### Update check (9.10.3, ADR-0081)
 
 ```mermaid
 sequenceDiagram
@@ -176,7 +176,7 @@ sequenceDiagram
 - [ ] 9.8 Accessibility
 - [ ] 9.9 Crash handling and diagnostic bundle
 - [x] 9.10 Packaging: windeployqt, Inno Setup, update check, release CI, version stamping (clean-VM test pending)
-- [x] 9.11 Brand, animated startup, rename to Unrecorded (with the data-folder migration, ADR-0062)
+- [x] 9.11 Brand, animated startup, rename to Unrecorded (with the data-folder migration, ADR-0082)
 
 **Exit M9:** clean-VM install, sign in, play, uninstall. `v1.0.0` drafted.
 
@@ -185,5 +185,5 @@ sequenceDiagram
 - ~~SMTC from a Win32 app~~: answered above (GetForWindow, PNG bytes through an in-memory stream).
 - ~~Hotkey conflicts~~: shown per action in Settings; media keys go through SMTC only.
 - Not yet seen with real playback on the dev machine (needs the signed-in account): the taskbar thumbnail toolbar and progress, track-change toasts and keep-awake. SMTC is covered end to end by a test; the rest by code review and unit tests of the mapping.
-- ~~Update check: how releases are verified before prompting~~: answered by not installing anything (ADR-0061). If an in-app installer is ever added, it needs a code-signing certificate, signer pinning, signed metadata and downgrade protection first.
+- ~~Update check: how releases are verified before prompting~~: answered by not installing anything (ADR-0081). If an in-app installer is ever added, it needs a code-signing certificate, signer pinning, signed metadata and downgrade protection first.
 - DLL search-order hardening for the installed app.

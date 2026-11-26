@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 300" width="520" height="300" font-family="Segoe UI, sans-serif">
-  <!-- The startup animation (9.11.3, ADR-0065): grooves grow from the bottom, the dot lands, the name is revealed.
+  <!-- The startup animation (9.11.3, ADR-0085): grooves grow from the bottom, the dot lands, the name is revealed.
        SMIL only, no script. Loops every 3 s here; the app plays it once (1.2 s cold, 0.6 s warm). -->
   <defs>
     <linearGradient id="g" x1="40" y1="40" x2="216" y2="216" gradientUnits="userSpaceOnUse">

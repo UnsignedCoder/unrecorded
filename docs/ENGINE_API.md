@@ -116,13 +116,13 @@ sequenceDiagram
 
 ### v5 (Phase 9, update check)
 
-Additions only. `engine/Public/Update/UpdateChecker.h` (`SemVer`, `UpdateInfo`, `UpdateCheckResult`, `UpdateChecker`); see `docs/PLATFORM_WINDOWS.md` "Update check" and ADR-0061.
+Additions only. `engine/Public/Update/UpdateChecker.h` (`SemVer`, `UpdateInfo`, `UpdateCheckResult`, `UpdateChecker`); see `docs/PLATFORM_WINDOWS.md` "Update check" and ADR-0081.
 
 | Addition | What for |
 |---|---|
 | `Engine::CheckForUpdate(bForce, Completion<UpdateCheckResult>)` | Asks GitHub Releases (pinned URL, notify only). `bForce = false` is skipped (`bSkippedRecentlyChecked`) if the last check was under 24 h ago; `Update` is set when a newer release exists. Nothing is downloaded |
-| `BuildVersion`, `GitRevision`, `VersionMajor/Minor/Patch`, `ProductName` in `Version.h` | Version stamping (ADR-0063): `BuildVersion` is `x.y.z-dev+<sha>` outside release builds |
-| `Paths::MigrateLegacyFolder`, `Paths::GetMigrationReport`, `Paths::Migration` | The `ytm-desktop` to `Unrecorded` data-folder move (ADR-0062); `Initialise` runs it |
+| `BuildVersion`, `GitRevision`, `VersionMajor/Minor/Patch`, `ProductName` in `Version.h` | Version stamping (ADR-0083): `BuildVersion` is `x.y.z-dev+<sha>` outside release builds |
+| `Paths::MigrateLegacyFolder`, `Paths::GetMigrationReport`, `Paths::Migration` | The `ytm-desktop` to `Unrecorded` data-folder move (ADR-0082); `Initialise` runs it |
 
 ### v4 (Phase 8, synced lyrics)
 

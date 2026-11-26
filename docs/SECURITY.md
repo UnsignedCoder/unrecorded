@@ -32,8 +32,8 @@
 | Engine process | Malicious media files / player JS / BotGuard JS | Up-to-date FFmpeg with a minimal component set; QuickJS with memory/time limits and no host I/O bindings |
 | Fallback WebView2 | Navigation to attacker pages, script bridge abuse, a compromised page driving the engine | **Implemented (3.8):** top-level navigation limited to 3 hosts; every request filtered (`WebResourceRequested`, all contexts) to a Google/YouTube allowlist with userinfo/backslash/suffix tricks rejected; inbound messages only from the `https://music.youtube.com/` source, validated against an exact six-key shape (`ParsePageMessage`, 4 KB, depth 2); a fixed outbound command set; popups, downloads, permissions, dialogs, DevTools and host objects off; hosts-only logging. Worst case for a hostile page: false state or position reports, never code or file access in the engine |
 | User skins/themes | Code execution, data exfiltration | **Implemented (6.6/6.7):** themes are data: allowlisted tokens, re-serialised before storage, slug file names, 64 KB cap. Skins are code: per-skin explicit trust before anything runs, only allowlisted slots from the skin's own folder, QML has no network at all (`OfflineQmlNetworkFactory`, tested and live-verified) and no file APIs. Residual: a trusted skin can use bridge commands and `Qt.openUrlExternally` (documented in the consent text) |
-| Updates | Hijacked update channel, malicious payloads, downgrades | **Implemented (9.10.3):** notify only. The app never downloads or runs an update; one pinned HTTPS GET to GitHub's API, no redirects, strict semver tag, page URL rebuilt from the tag and opened in the browser (ADR-0061). Releases carry `SHA256SUMS` and a build provenance attestation |
-| Installer | Elevation abuse, planted DLLs, leftover registrations | **Implemented (9.10.2):** per-user, no admin, registers only a Start-menu shortcut; uninstall removes our opt-in HKCU entries only if they point at this copy (ADR-0066) |
+| Updates | Hijacked update channel, malicious payloads, downgrades | **Implemented (9.10.3):** notify only. The app never downloads or runs an update; one pinned HTTPS GET to GitHub's API, no redirects, strict semver tag, page URL rebuilt from the tag and opened in the browser (ADR-0081). Releases carry `SHA256SUMS` and a build provenance attestation |
+| Installer | Elevation abuse, planted DLLs, leftover registrations | **Implemented (9.10.2):** per-user, no admin, registers only a Start-menu shortcut; uninstall removes our opt-in HKCU entries only if they point at this copy (ADR-0086) |
 | Jam server | Spoofed host actions, spam, DoS, room enumeration | Server-side authority checks, 128-bit join tokens, token-bucket limits, schema validation |
 
 ## Milestone log
@@ -217,7 +217,7 @@ flowchart LR
 
 ### M9 (part 2): packaging and updates (2026-11-26)
 
-**Scope:** 9.10 and 9.11: `tools/package.ps1`, the Inno Setup installer (`tools/installer/Unrecorded.iss`), the release workflow (`.github/workflows/release.yml`), the update check (`engine/*/Update`, `UpdateBridge`), version stamping, the brand assets and their generator, the startup animation, and the `ytm-desktop` to `Unrecorded` data-folder migration (`Paths`). New tool: Inno Setup 7.1.1 (gate in `docs/DEPENDENCIES.md`). Findings M9-40 to M9-49 in `docs/security/findings.json`; design in ADR-0060 to ADR-0067.
+**Scope:** 9.10 and 9.11: `tools/package.ps1`, the Inno Setup installer (`tools/installer/Unrecorded.iss`), the release workflow (`.github/workflows/release.yml`), the update check (`engine/*/Update`, `UpdateBridge`), version stamping, the brand assets and their generator, the startup animation, and the `ytm-desktop` to `Unrecorded` data-folder migration (`Paths`). New tool: Inno Setup 7.1.1 (gate in `docs/DEPENDENCIES.md`). Findings M9-40 to M9-49 in `docs/security/findings.json`; design in ADR-0080 to ADR-0087.
 
 ```mermaid
 flowchart LR
@@ -242,7 +242,7 @@ flowchart LR
 
 | Threat | Exposure | Fix / status | Test |
 |---|---|---|---|
-| A hijacked or spoofed update answer delivers code | None by design | The app never downloads or runs an update (ADR-0061). It shows a banner, and the user installs from the browser (SmartScreen, download protections) | review; `UpdateChecker.*` |
+| A hijacked or spoofed update answer delivers code | None by design | The app never downloads or runs an update (ADR-0081). It shows a banner, and the user installs from the browser (SmartScreen, download protections) | review; `UpdateChecker.*` |
 | A tampered answer steers the browser elsewhere | Low | Only `tag_name` is read; it must be `v` + strict semver from URL-safe characters; the page URL is rebuilt from it under the fixed `github.com/blackingg/ytm-desktop/releases/tag/` prefix, re-checked by `UpdateBridge` and by `ExternalUrlGuard`. `html_url`, asset URLs, names and notes are ignored (the fixture points them at `evil.example`) | `ParsesARealShapedReleaseAndIgnoresItsUrls`, `RefusesDraftsPrereleasesAndOddTags` |
 | Redirect, plain HTTP, oversized or deep JSON | Low | Pinned URL, HttpClient refuses http, no redirects (a 3xx is an error), 256 KB cap, depth 16, no retries | `SendsOnePinnedNoRedirectRequestWithACap`, `NoUpdateWhenCurrentOrNoReleaseOrError` |
 | Downgrade or "fake older latest" | Low | Offered only if strictly newer by semver precedence; drafts and pre-releases refused | `OrdersBySemverPrecedence` |

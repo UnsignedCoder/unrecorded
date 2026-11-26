@@ -1,4 +1,4 @@
-"""Generates every Unrecorded brand asset from one geometry (9.11.2, ADR-0064).
+"""Generates every Unrecorded brand asset from one geometry (9.11.2, ADR-0084).
 
 The mark: three concentric record grooves, each open at the top so together they read as a
 "U" (a record not yet closed: un-recorded), around a centre dot. Original geometry, no

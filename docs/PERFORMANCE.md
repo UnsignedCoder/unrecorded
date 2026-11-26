@@ -129,7 +129,7 @@ flowchart LR
 
 **Before/after found while measuring.** The first delegate had a `FontMetrics`, a `Behavior` on each word's opacity and a wrapper item per word: an 11-line document took 92 ms in the model reset and 181 ms to the first frame. One `FontMetrics` per view, one opacity `Behavior` per row (words bind to it) and a single lazily filled clipped `Text` for the wipe brought a 66-line document to 81 / 154 ms. Debug QML is several times slower than release; the release number is to be recorded at the Phase 9 profiling pass (9.7.5). The background is one ALU-only fragment shader stepped by a `NumberAnimation` (no JS per frame); turning it off changed nothing measurable.
 
-## Startup animation (2026-11-26, plan 9.11.3, ADR-0065)
+## Startup animation (2026-11-26, plan 9.11.3, ADR-0085)
 
 ![The startup animation](diagrams/startup-mark.svg)
 
