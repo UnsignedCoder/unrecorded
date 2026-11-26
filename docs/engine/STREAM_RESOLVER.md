@@ -100,3 +100,32 @@ Live `/player` with `WEB_REMIX` 1.20261124.13.00, player `b485e332`, signatureTi
 | PoToken | Not yet determined | Next step: decipher one URL and test whether a ranged GET succeeds without a PoToken |
 
 **Bug found by the spike:** signed-out requests intermittently looped through a consent redirect, because our hardened curl has no cookie engine. Fixed by sending `SOCS=CAI` (reject-all consent) on signed-out requests.
+
+## Cipher / n-param solving (3.2, implemented 2026-11-26)
+
+```mermaid
+sequenceDiagram
+    participant R as Resolver (engine)
+    participant C as CipherSolver
+    participant B as ytm-jsbox (low integrity, job)
+    R->>C: PreparePlayer(playerId, base.js)
+    C->>C: verify SHA-256 of lib.min.js + core.min.js
+    C->>B: reset, load lib, alias meriyah/astring, load core, glue
+    alt preprocessed player on disk
+        C->>B: ytmAdopt(cached)
+    else first time for this player
+        C->>B: ytmPrepare(base.js) ~5.6 s, peak 176 MB
+        B-->>C: preprocessed player (3.8 MB) -> disk cache
+    end
+    R->>C: Solve(sig[], n[])
+    C->>B: ytmSolve(requests) ~0.3 s
+    B-->>C: JSON (parsed as untrusted)
+    C-->>R: Solutions{Sig, N}
+```
+
+- **Measured on player `b485e332`:** preprocessing takes 5.6 s, a solve takes 0.29 s, a warm restart from the disk cache takes 1.2 s, and the box peaks at 176 MB.
+- **Limits:** see ADR-0015a.
+- **Breakage:** if `Solve` returns "could not solve" after a player change, re-vendor a newer yt-dlp-ejs and update the hashes in `CipherSolver.h` (TROUBLESHOOTING).
+- **Still to do in 3.2:**
+  - 3.2.1: base.js download and cache wired into the resolver.
+  - 3.2.5: an offline test against a stored base.js plus known pairs. A stored fixture has to stay out of git (2.7 MB, YouTube's code), so the offline test reads `local/fixtures/base_<id>.js` when it exists.

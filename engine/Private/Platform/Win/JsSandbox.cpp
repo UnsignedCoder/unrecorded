@@ -61,7 +61,7 @@ Result<void> JsSandbox::EnsureStarted() {
     Limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_PROCESS_MEMORY | JOB_OBJECT_LIMIT_ACTIVE_PROCESS |
                                              JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION;
     Limits.BasicLimitInformation.ActiveProcessLimit = 1;
-    Limits.ProcessMemoryLimit = 256ull * 1024 * 1024;
+    Limits.ProcessMemoryLimit = 512ull * 1024 * 1024; // above the box's own 384 MB JS heap cap
     SetInformationJobObject(State->Job, JobObjectExtendedLimitInformation, &Limits, sizeof(Limits));
     JOBOBJECT_BASIC_UI_RESTRICTIONS Ui{};
     Ui.UIRestrictionsClass = JOB_OBJECT_UILIMIT_DESKTOP | JOB_OBJECT_UILIMIT_DISPLAYSETTINGS | JOB_OBJECT_UILIMIT_EXITWINDOWS |

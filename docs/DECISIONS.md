@@ -67,3 +67,22 @@
 
 ### ADR-0009: Dependency security gate and milestone security pass (2026-11-25)
 **Decision:** every dependency is CVE-checked and provenance-verified before install (we write our own when in doubt), and every milestone gets a security review plus research into real-world exploits of comparable software. See `docs/DEPENDENCIES.md` and `docs/SECURITY.md`.
+
+### ADR-0015a: QuickJS sandbox limits are measured, not guessed (2026-11-26)
+**Context:** the first limits (128 MB JS heap, 1 MB JS stack, default 1 MB native stack) were picked before running the real workload. Preprocessing a real 2.7 MB `base.js` crashed the box (native stack overflow) and then ran out of heap (QuickJS reports OOM as a thrown `null`).
+**Decision:** a 32 MB native stack (`/STACK`) with the QuickJS stack check at 16 MB, a 384 MB JS heap and a 512 MB job cap. The measured peak is 176 MB. The box always links the **release** `qjs.lib`, even in Debug builds: debug QuickJS took more than 30 s where release takes 5.6 s.
+**Consequences:** the job cap still bounds a malicious script to 512 MB per box, and the box is killed and respawned on any breach.
+
+### ADR-0016: Solve sig / n challenges with the vendored yt-dlp-ejs solver, inside the sandbox (2026-11-26)
+**Context:** the 3.0 spike showed every audio URL arrives as `signatureCipher`, and YouTube's n-parameter throttling applies too. Regex extraction of the transform functions (plan 3.2.3) breaks on every player refactor. yt-dlp moved to an AST-based solver (`yt-dlp/ejs`) for exactly this reason.
+**Decision:** vendor **yt-dlp-ejs 0.8.0** (Unlicense; bundles meriyah 6.1.4 ISC and astring MIT) in `third_party/yt-dlp-ejs/0.8.0/`:
+- Provenance: the PyPI wheel SHA-256 matches, and PyPI attests it was built by GitHub Actions `yt-dlp/ejs` `release.yml`.
+- Review: `core.min.js` read in full; `lib.min.js` scanned for host or network APIs.
+- Runtime: `CipherSolver` checks both files' SHA-256 before loading, and runs them **only inside ytm-jsbox** (ADR-0010). It never runs in the engine process.
+- Caching: a preprocessed player is cached per player id (in the sandbox and on disk), so each track costs one small solve call (about 0.3 s).
+
+This replaces the regex plan for 3.2.3 and 3.2.4.
+**Consequences:**
+- A player change that breaks the solver is fixed by re-vendoring a newer ejs release (new folder, new hashes, new review), not by editing our own regexes.
+- Third-party solver code runs, but only behind the low-integrity, job-confined, host-API-free boundary.
+- The solver's output is parsed as untrusted JSON.

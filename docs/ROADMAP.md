@@ -242,19 +242,19 @@ ytm-desktop/
 
 ## Phase 3: Stream resolver and fallback â†’ M3 "Engine gets the audio" *(highest risk, so it starts with a spike)*
 
-- [ ] 3.0 **Spike (time-boxed):**
-  - [ ] 3.0.1 Find which client contexts (WEB_REMIX with cookies, plus alternates) return `adaptiveFormats` for this account today.
+- [x] 3.0 **Spike (time-boxed):** (signed-out run done; Premium itag/PoToken run waits for sign-in)
+  - [x] 3.0.1 Find which client contexts (WEB_REMIX with cookies, plus alternates) return `adaptiveFormats` for this account today.
   - [ ] 3.0.2 Check whether a PoToken is required, whether SABR is enforced, and whether the Premium itags (774 Opus ~256k, 141 AAC 256k) are reachable.
-  - [ ] 3.0.3 Record the results in `docs/engine/STREAM_RESOLVER.md` and `DECISIONS.md`, and adjust 3.1 to 3.6 if needed.
+  - [x] 3.0.3 Record the results in `docs/engine/STREAM_RESOLVER.md` and `DECISIONS.md`, and adjust 3.1 to 3.6 if needed.
 - [ ] 3.1 **`/player` request:**
   - [ ] 3.1.1 Send `playbackContext.contentPlaybackContext.signatureTimestamp` and use a client-strategy chain with ordered fallbacks.
   - [ ] 3.1.2 Parse `playabilityStatus`: OK, UNPLAYABLE (region), LOGIN_REQUIRED, AGE_CHECK.
   - [ ] 3.1.3 Parse `streamingData.adaptiveFormats`, `playerConfig.audioConfig.loudnessDb` and `playbackTracking`.
 - [ ] 3.2 **Player JS + QuickJS:**
   - [ ] 3.2.1 Download `base.js` and cache it per player id.
-  - [ ] 3.2.2 Run QuickJS-ng v0.18.0 (vendored) **out of process** in `ytm-jsbox.exe`: low-integrity/AppContainer, job object with memory, CPU and time limits, JSON IPC over stdio, no bytecode loading, no std/os modules (ADR-0010).
-  - [ ] 3.2.3 Extract the signature-decipher function and the **n-param** transform using a multi-pattern regex list (yt-dlp style).
-  - [ ] 3.2.4 Cache the extracted function source per player version.
+  - [x] 3.2.2 Run QuickJS-ng v0.18.0 (vendored) **out of process** in `ytm-jsbox.exe`: low-integrity/AppContainer, job object with memory, CPU and time limits, JSON IPC over stdio, no bytecode loading, no std/os modules (ADR-0010).
+  - [x] 3.2.3 Extract the signature-decipher function and the **n-param** transform. Done with the AST-based yt-dlp-ejs 0.8.0 solver, hash-pinned and run inside the sandbox (ADR-0016), instead of regexes.
+  - [x] 3.2.4 Cache the preprocessed player per player version (in the sandbox and on disk).
   - [ ] 3.2.5 Tests against stored base.js fixtures with known input/output pairs.
 - [ ] 3.3 **PoToken:**
   - [ ] 3.3.1 Fetch the BotGuard challenge and run it in QuickJS with a minimal DOM shim (bgutils approach).

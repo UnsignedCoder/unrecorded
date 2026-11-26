@@ -23,7 +23,8 @@
 
 namespace {
     constexpr std::size_t MaxLineBytes = 8 * 1024 * 1024;
-    constexpr std::size_t MemoryLimitBytes = 128 * 1024 * 1024;
+    // Measured 2026-11-26: preprocessing a 2.7 MB base.js peaks at 176 MB (meriyah AST).
+    constexpr std::size_t MemoryLimitBytes = 384ull * 1024 * 1024;
 
     std::chrono::steady_clock::time_point Deadline;
 
@@ -50,7 +51,7 @@ int main() {
     std::ios::sync_with_stdio(false);
     JSRuntime* Runtime = JS_NewRuntime();
     JS_SetMemoryLimit(Runtime, MemoryLimitBytes);
-    JS_SetMaxStackSize(Runtime, 1024 * 1024);
+    JS_SetMaxStackSize(Runtime, 16 * 1024 * 1024); // must stay well under the 32 MB native stack (/STACK in CMake)
     JS_SetInterruptHandler(Runtime, &OnInterrupt, nullptr);
     JSContext* Ctx = JS_NewContext(Runtime);
 

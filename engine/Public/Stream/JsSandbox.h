@@ -15,11 +15,11 @@ namespace unsignedhx {
      *
      * The child (`ytm-jsbox.exe`) is launched with:
      * - a **low-integrity token**: it can't write to the user's files or registry
-     * - a **job object**: 256 MB memory cap, one process (no children), killed with the job
+     * - a **job object**: 512 MB memory cap, one process (no children), killed with the job
      *   handle, UI restrictions (no clipboard/desktop/global atoms), die on unhandled exception
      * - **only its two pipe handles inherited** (explicit handle list)
      *
-     * Inside, QuickJS has no std/os/network APIs, a 128 MB heap cap and per-call deadlines.
+     * Inside, QuickJS has no std/os/network APIs, a 384 MB heap cap and per-call deadlines.
      * If a reply doesn't arrive within the host timeout, the job is killed and the next call
      * respawns a fresh child.
      *
