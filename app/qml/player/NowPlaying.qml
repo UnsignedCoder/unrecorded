@@ -186,7 +186,7 @@ Rectangle {
                     boundsBehavior: Flickable.StopAtBounds
                     model: RelatedModel {
                         id: related
-                        videoId: PlayerBridge.track.videoId || ""
+                        videoId: PlayerBridge.videoId
                         active: root.visible && tabs.currentIndex === 2
                     }
                     delegate: Column {

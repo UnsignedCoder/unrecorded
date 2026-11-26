@@ -150,6 +150,31 @@ private slots:
         QVERIFY(Model.get(3).value("userAdded").toBool());
     }
 
+    // "Why does problem 1 freeze the app?": every track change reset the whole queue model.
+    void QueueModelTrackChangesTouchOnlyTwoRows() {
+        QueueModel Queue;
+        EventBus Bus;
+        std::vector<Track> Many;
+        for (int I = 0; I < 500; ++I) {
+            Many.push_back(MakeTrack(QStringLiteral("v%1").arg(I, 10, 10, QLatin1Char('0')).toUtf8().constData(), "T"));
+        }
+        Queue.SetQueue(Many, 0, {});
+        QueueListModel Model(&Queue, &Bus);
+        QCOMPARE(Model.rowCount(), 500);
+        QSignalSpy Reset(&Model, &QAbstractItemModel::modelReset);
+        QSignalSpy Changed(&Model, &QAbstractItemModel::dataChanged);
+        (void)Queue.Next();
+        Bus.Publish(Events::QueueChanged{Queue.GetRevision()});
+        QTRY_COMPARE(Model.GetCurrentIndex(), 1);
+        QCOMPARE(Reset.count(), 0);
+        QCOMPARE(Changed.count(), 2); // old current off, new current on
+        QVERIFY(!Model.data(Model.index(0), Role(Model, "current")).toBool());
+        QVERIFY(Model.data(Model.index(1), Role(Model, "current")).toBool());
+        Model.remove(10); // a real edit still rebuilds
+        QCOMPARE(Reset.count(), 1);
+        QCOMPARE(Model.rowCount(), 499);
+    }
+
     void LibraryPutsLikedMusicFirst() {
         LibraryModel Model;
         LibrarySnapshot Library;
@@ -505,6 +530,43 @@ private slots:
         QCOMPARE(Bridge.GetPosition(), qint64{121000});
         Bridge.seek(999999999);
         QCOMPARE(Bridge.GetPosition(), qint64{200000}); // clamped to the track
+    }
+
+    // ADR-0039: play/pause answers in the same frame, even while the engine is busy resolving.
+    void PlayerBridgeTogglesPlayPauseOptimistically() {
+        PlayerBridge Bridge(nullptr);
+        PlaybackSnapshot S;
+        S.Current = QueueItem{.Song = MakeTrack("aaaaaaaaaaa", "A"), .ItemId = 1};
+        S.State = PlayerState::Playing;
+        S.Duration = std::chrono::milliseconds{200000};
+        Bridge.Apply(S);
+        QCOMPARE(Bridge.GetVideoId(), QStringLiteral("aaaaaaaaaaa"));
+        QSignalSpy Changed(&Bridge, &PlayerBridge::changed);
+        Bridge.togglePause();
+        QVERIFY(!Bridge.IsPlaying()); // the icon flips now
+        QCOMPARE(Changed.count(), 1);
+        Bridge.Apply(S); // a stale "playing" snapshot doesn't flip it back
+        QVERIFY(!Bridge.IsPlaying());
+        S.State = PlayerState::Paused;
+        Bridge.Apply(S); // the engine agrees: follow it again
+        QVERIFY(!Bridge.IsPlaying());
+        S.State = PlayerState::Playing;
+        Bridge.Apply(S); // e.g. a media key resumed it: no override left
+        QVERIFY(Bridge.IsPlaying());
+
+        // A new track (the engine's pending "Loading" snapshot) shows at once and counts as playing.
+        S.Current = QueueItem{.Song = MakeTrack("bbbbbbbbbbb", "B"), .ItemId = 2};
+        S.State = PlayerState::Loading;
+        Bridge.Apply(S);
+        QCOMPARE(Bridge.GetVideoId(), QStringLiteral("bbbbbbbbbbb"));
+        QCOMPARE(Bridge.GetState(), QStringLiteral("loading"));
+        QVERIFY(Bridge.IsPlaying());
+        S.Current.reset();
+        S.State = PlayerState::Idle;
+        Bridge.Apply(S);
+        QCOMPARE(Bridge.GetVideoId(), QString());
+        Bridge.togglePause(); // nothing loaded: no optimistic state to show
+        QVERIFY(!Bridge.IsPlaying());
     }
 
     void PlayerBridgeRatesOptimisticallyAndRevertsOnFailure() {

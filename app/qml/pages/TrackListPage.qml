@@ -12,6 +12,8 @@ ListView {
     property string kind: "playlist"   // "playlist", "album", "liked"
     property string sourceId: ""
     property bool editing: false
+    /** What the clicked card already told us (title, thumbnail): shown until the header loads (ADR-0039). */
+    property var seed: ({})
     signal trackMenu(var track, real x, real y)
     signal toast(string text)
 
@@ -53,7 +55,7 @@ ListView {
             Artwork {
                 width: 224
                 height: 224
-                url: page.head.thumbnail || ""
+                url: page.head.thumbnail || page.seed.thumbnail || ""
                 sizePx: 544
                 radius: Theme.radius.l
             }
@@ -71,7 +73,7 @@ ListView {
                 Label {
                     width: parent.width
                     role: "display"
-                    text: page.head.title || (tracks.loading ? "" : qsTr("Untitled"))
+                    text: page.head.title || page.seed.title || (tracks.loading ? "" : qsTr("Untitled"))
                 }
                 // Owner / album artists: links to the artist page when YTM links them.
                 Label {

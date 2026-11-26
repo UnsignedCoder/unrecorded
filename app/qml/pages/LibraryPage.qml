@@ -147,7 +147,7 @@ Item {
                 required property int index
                 width: songs.width
                 track: model
-                current: PlayerBridge.hasTrack && PlayerBridge.track.videoId === model.videoId
+                current: PlayerBridge.videoId !== "" && PlayerBridge.videoId === model.videoId
                 onPlay: library.playAt(index)
                 onMenuRequested: (x, y) => page.trackMenu(library.get(index), x, y)
                 onArtistClicked: (id) => page.router.go("artist", { channelId: id })

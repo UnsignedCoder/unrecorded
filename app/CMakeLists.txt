@@ -81,6 +81,7 @@ qt_add_qml_module(ytm_ui
             qml/design/ShelfCarousel.qml
             qml/design/Skeleton.qml
             qml/design/Slider.qml
+            qml/design/Spinner.qml
             qml/design/TabBar.qml
             qml/design/TextField.qml
             qml/design/ToastHost.qml
@@ -112,6 +113,7 @@ qt_add_qml_module(ytm_ui
             qml/pages/TrackListPage.qml
             qml/shell/Banner.qml
             qml/shell/NavItem.qml
+            qml/shell/PagePlaceholder.qml
             qml/shell/PlayerBar.qml
             qml/shell/Router.qml
             qml/shell/SearchSuggestions.qml

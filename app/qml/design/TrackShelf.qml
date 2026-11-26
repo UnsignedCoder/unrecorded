@@ -97,7 +97,7 @@ Column {
                     track: modelData
                     number: root.numbered ? position + 1 : -1
                     showAlbum: root.columnCount === 1
-                    current: PlayerBridge.hasTrack && PlayerBridge.track.videoId === modelData.videoId
+                    current: PlayerBridge.videoId !== "" && PlayerBridge.videoId === modelData.videoId
                     onPlay: root.play(root.tracks, position)
                     onMenuRequested: (x, y) => root.trackMenu(modelData, x, y)
                     onArtistClicked: (id) => root.artistClicked(id)

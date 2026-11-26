@@ -418,3 +418,50 @@ flowchart LR
 **Tests:** `ytm_app_tests` (optimistic seek and buffered ranges, rating with revert and signed-out explanation, shuffle/repeat/context and save-queue with dedupe and the signed-out refusal, volume/mute/mini position persistence that keeps other keys, `RelatedModel` laziness and stale-reply handling), `tst_player.qml` (time format, context labels, links and toggles, dialog layout, every surface builds idle), engine `Player.SwitchingTheOutputDeviceMidTrackKeepsPlayingWithoutLosingTime` and `PlaybackController.PublishesBufferedRangesAndForwardsTheOutputDevice`.
 
 **Live check** (screenshots in `local/reference/p7-player/`): the signed-out dev profile could not play (the WebView2 runtime was below the required version), so a local-only build seeded the encrypted cache with a generated tone under the queue's real video ids and the UI was driven by an in-app script with `grabToImage`. Player bar, shuffle/repeat/seek with the signed-out like toast, the device menu (real WASAPI devices), the queue drawer muted, the signed-out save dialog, Now Playing on all three tabs (Related loaded live from YouTube Music) and the mini player on the desktop were all checked. Drag reorder is covered by `QueueListModel` tests, not a live drag.
+
+## Optimistic UI and responsiveness (ADR-0039)
+
+```mermaid
+sequenceDiagram
+    participant U as User
+    participant Q as QML
+    participant B as Bridge / model
+    participant E as Engine (worker, network)
+    U->>Q: click (play, next, like, card, ...)
+    Q->>B: invoke
+    B-->>Q: new state now (Loading, filled thumb, seed header)
+    Note over Q: next frame shows it
+    B->>E: request (async)
+    alt success
+        E-->>B: confirmed state (PostToGui)
+        B-->>Q: real values replace the guess
+    else failure
+        E-->>B: error
+        B-->>Q: revert + toast
+    end
+```
+
+**The rule:** every action shows its result in the next frame; the network catches up. Where the outcome is known (like, subscribe, seek, play/pause, queue edits, add to playlist) the bridge applies it at once and reverts with a toast if the engine refuses. Where it isn't (a stream still resolving, a page still loading) the UI shows what it already knows plus a loading state, never a frozen screen.
+
+| Action | Shown at once | Confirmed / reverted by |
+|---|---|---|
+| Click a track, Play, next, previous | Player bar title, art, duration; the row highlights; a `Spinner` rings the play button (state `loading`) | The engine's own `Loading` snapshot, published on the caller's thread before `Next()` returns (`PlaybackController`, `docs/engine/QUEUE_AND_RADIO.md`) |
+| Play / pause | Icon flips (`PlayerBridge.PendingPlaying`, held up to 10 s while the command waits behind a resolve) | The next snapshot that agrees |
+| Seek | Thumb jumps (ADR-0026) | Snapshot within 1.5 s of the target |
+| Like / dislike (bar, Now Playing, the current track's menu) | Thumb fills (`PlayerBridge.rate`) | Revert + toast on failure |
+| Like from another row's menu | Toast | Error toast on failure |
+| Subscribe | Button state (`ArtistPageModel`) | Revert + toast |
+| Add to playlist | "Added to …" toast | Error toast on failure (`ActionBridge`) |
+| Queue edits | Rows move or vanish (`QueueListModel` on the thread-safe `QueueModel`) | Synchronous |
+| Open a card | `PagePlaceholder`: the card's art (same 226 px decode, already cached), title, subtitle and skeleton rows while the page is built asynchronously; `TrackListPage` keeps showing the seed until its header arrives | The page's own models |
+
+**Measuring it.** `UiStallWatchdog` logs every GUI-thread stall over 250 ms with up to 8 stack samples 250 ms apart (Info lines "UI stall sample n"), and logs a stall that lasts over 5 s while it is still going (a hang never "recovers"). Stacks are walked with `RtlVirtualUnwind` while the GUI thread is suspended and symbolized after it resumes (dbghelp could deadlock on a lock the suspended thread held). Numbers and method: `docs/PERFORMANCE.md`.
+
+**What was slow, and what changed:**
+- *Playback actions waited for the stream.* The bar changed only after the worker had resolved the stream (1.3 s release, 4.1 s debug when the first track was unplayable), and five quick "next" presses resolved five streams in a row. Now the controller publishes the requested item at once and loads only the newest request.
+- *Every track change rebuilt the queue lists.* `QueueListModel` reset itself on every track change, and both queue views (the drawer and Now Playing's Up next) existed hidden from startup, so each change rebuilt their delegates; Now Playing also fetched a palette per track. During the "every album track skipped after 2 s" bug that was most of the GUI thread's time, which is why the whole app froze. Now a track change flips the two `current` rows (`dataChanged`, no reset), and Now Playing and the drawer are built on first open (`Loader`, kept afterwards; their surface colour slides in at once).
+- *Rows compared `PlayerBridge.track.videoId`*, which converts the whole track map to a JS object in every delegate on each change. They now read `PlayerBridge.videoId`.
+- *Pages are built asynchronously* (`Loader.asynchronous` on the routed content) with `PagePlaceholder` on top until ready.
+- *A crash:* hovering the maximise button crashed the app (`WindowChrome` wrote through the null result pointer Qt passes for queued messages). `ytm_shell_tests` covers it.
+
+**Tests:** `PlaybackController.NextShowsTheNewTrackAsLoadingBeforeItsStreamResolves`, `RapidNextsResolveOnlyTheNewestTrack`, `StopCancelsAQueuedLoad`; `ytm_app_tests` `PlayerBridgeTogglesPlayPauseOptimistically`, `QueueModelTrackChangesTouchOnlyTwoRows`; `ytm_shell_tests` `WindowChromeHandlesQueuedMessagesWithoutAResult`; `tst_router.qml` (cards carry their header into the route, placeholder states).

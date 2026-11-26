@@ -202,7 +202,7 @@ Item {
                     required property int index
                     width: shelf.width
                     track: modelData
-                    current: PlayerBridge.hasTrack && PlayerBridge.track.videoId === modelData.videoId
+                    current: PlayerBridge.videoId !== "" && PlayerBridge.videoId === modelData.videoId
                     onPlay: EngineBridge.playTracks(shelf.tracks, index, qsTr("Search: %1").arg(page.query))
                     onMenuRequested: (x, y) => page.trackMenu(modelData, x, y)
                     onArtistClicked: (id) => page.router.go("artist", { channelId: id })
@@ -280,7 +280,7 @@ Item {
             required property int index
             width: local.width - local.leftMargin - local.rightMargin
             track: model
-            current: PlayerBridge.hasTrack && PlayerBridge.track.videoId === model.videoId
+            current: PlayerBridge.videoId !== "" && PlayerBridge.videoId === model.videoId
             onPlay: librarySongs.playAt(index)
             onMenuRequested: (x, y) => page.trackMenu(librarySongs.get(index), x, y)
             onArtistClicked: (id) => page.router.go("artist", { channelId: id })

@@ -163,14 +163,13 @@ void ActionBridge::addToPlaylist(const QString& PlaylistId, const QString& Playl
     if (!IsValidPlaylistId(PlaylistId) || Ids.isEmpty() || !EngineRef) {
         return;
     }
-    EngineRef->EditPlaylist(S(PlaylistId), AddEdits(Ids), [this, Self = QPointer<QObject>(this), PlaylistTitle](Result<void> R) {
-        PostToGui(Self, [this, PlaylistTitle, bOk = R.has_value(), Code = R ? 0 : static_cast<int>(R.error().Code), M = R ? QString() : Q(R.error().Message)] {
-            if (bOk) {
-                emit toast(tr("Added to %1").arg(PlaylistTitle));
-            } else {
-                ToastError(tr("add to the playlist"), Code, M);
-            }
-        });
+    // Optimistic (ADR-0039): confirm at once; only a failure speaks up later.
+    emit toast(tr("Added to %1").arg(PlaylistTitle));
+    EngineRef->EditPlaylist(S(PlaylistId), AddEdits(Ids), [this, Self = QPointer<QObject>(this)](Result<void> R) {
+        if (R) {
+            return;
+        }
+        PostToGui(Self, [this, Code = static_cast<int>(R.error().Code), M = Q(R.error().Message)] { ToastError(tr("add to the playlist"), Code, M); });
     });
 }
 
