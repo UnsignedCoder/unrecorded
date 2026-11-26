@@ -408,6 +408,101 @@
       "technique": "The .gitignore rule cache/ also matched engine/*/Cache on a case-insensitive filesystem, so that code escaped review and clean checkouts didn't build",
       "fix": "Rule anchored to /cache/; sources committed",
       "commit": "d08ca95"
+    },
+    {
+      "id": "M8-01",
+      "milestone": "M8",
+      "area": "Lyrics",
+      "severity": "medium",
+      "status": "mitigated",
+      "kind": "review",
+      "title": "Track titles sent to a third party (LRCLIB)",
+      "technique": "Every lookup that reaches LRCLIB discloses title, artist, album and duration to lrclib.net (a listening-habit leak to a party the user didn't pick)",
+      "fix": "Setting lyrics.lrclib (default on) with Engine::SetLrclibEnabled: off sends nothing. Only the four fields go out, generic Unrecorded/<version> User-Agent, no cookies or machine data; the provider is skipped entirely on a cache hit",
+      "commit": "9118404"
+    },
+    {
+      "id": "M8-02",
+      "milestone": "M8",
+      "area": "Lyrics",
+      "severity": "medium",
+      "status": "fixed",
+      "kind": "research",
+      "title": "Redirect or host confusion on a third-party API",
+      "technique": "An open redirect or compromised upstream answering 3xx moves a request to another host (SSRF-style pivots seen in updaters and link previewers)",
+      "fix": "URLs are built only for https://lrclib.net/api/ and checked before sending; HttpRequest::bFollowRedirects = false for LRCLIB, so a 3xx is an error. Test ServerErrorsAndRedirectsAreErrorsNotMisses",
+      "commit": "9118404"
+    },
+    {
+      "id": "M8-03",
+      "milestone": "M8",
+      "area": "Lyrics",
+      "severity": "medium",
+      "status": "fixed",
+      "kind": "review",
+      "title": "Integer overflow in LRC time math",
+      "technique": "Hostile stamps such as [99999999:99] or [9223372036854775807:00] overflow minutes*60000 (signed overflow is UB)",
+      "fix": "Minutes at most 5 digits, seconds < 60, fractions 1-3 digits, every time clamped to 0..24 h, [offset:] clamped to 10 min; Locate bounds every time it reads and uses saturating adds. Tests HugeMinutesAreNotTimesAndCannotOverflow, ExtremePositionsAndCorruptDocumentsAreSafe",
+      "commit": "e13692b"
+    },
+    {
+      "id": "M8-04",
+      "milestone": "M8",
+      "area": "Lyrics",
+      "severity": "medium",
+      "status": "fixed",
+      "kind": "research",
+      "title": "Resource exhaustion through lyrics payloads",
+      "technique": "Decompression-bomb style oversized bodies, millions of lines or stamps, deep JSON (stack exhaustion on copy, see M0-02)",
+      "fix": "Response caps 512 KB (get) / 2 MB (search), JSON depth 16, parser caps: 1 MiB input, 20,000 source lines, 5,000 lines, 64 stamps per line, 256 words, 2 KB text per line; no exceptions anywhere in the parsers. Fuzz-style test RandomGarbageNeverBreaksInvariants",
+      "commit": "e13692b"
+    },
+    {
+      "id": "M8-05",
+      "milestone": "M8",
+      "area": "Lyrics",
+      "severity": "medium",
+      "status": "fixed",
+      "kind": "review",
+      "title": "Path traversal through the lyrics cache key",
+      "technique": "A crafted video id (../, drive letters, ADS colons) used as a file name writes outside cache/lyrics",
+      "fix": "Ids must be 11 of [A-Za-z0-9_-] before any disk access; file names are SHA-256 of a label plus the id; the offsets store hashes its keys too. Tests FileNamesAreHashesAndBadIdsAreRefused, SyncedLyricsComeFromTheCacheWithTheStoredNudge",
+      "commit": "95e3a27"
+    },
+    {
+      "id": "M8-06",
+      "milestone": "M8",
+      "area": "Lyrics",
+      "severity": "low",
+      "status": "fixed",
+      "kind": "research",
+      "title": "Poisoned on-disk lyrics cache",
+      "technique": "A tampered cache file (malware, sync tool) crash-loops the parser or injects data on every play",
+      "fix": "Cache entries are re-validated like network data (types, sorted times, words inside lines, caps, id match) and deleted when bad; offsets file entries are type- and range-checked. Test TamperedOrForeignFilesAreMissesAndDeleted",
+      "commit": "95e3a27"
+    },
+    {
+      "id": "M8-07",
+      "milestone": "M8",
+      "area": "Lyrics",
+      "severity": "medium",
+      "status": "open",
+      "kind": "research",
+      "title": "Markup in lyrics text reaching QML",
+      "technique": "Lyrics are third-party text; rendered as StyledText/RichText, <img src=\\\\host\\share> or links would fetch remote content (NTLM leak class from the M1-M6 pass)",
+      "fix": "Engine side done: invalid UTF-8 replaced, C0/C1 controls, line separators and BOMs dropped, attribution capped. Open for the lyrics view and share cards: render lyrics and attribution with textFormat: Text.PlainText only"
+    },
+    {
+      "id": "M8-08",
+      "milestone": "M8",
+      "area": "InnerTube",
+      "severity": "low",
+      "status": "fixed",
+      "kind": "review",
+      "title": "Account presented through a mobile client",
+      "technique": "Sending the Premium session as ANDROID_MUSIC (a client the account never uses) is an anomaly signal for Google's abuse systems",
+      "fix": "The timed-lyrics request goes out without cookies (ClientProfile bSupportsCookies = false) through the InnerTube RateLimiter; the lyrics page is public. ADR-0041",
+      "commit": "9118404"
     }
   ]
 }

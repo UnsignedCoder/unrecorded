@@ -48,6 +48,7 @@ Assert behaviour, not positioner geometry: Column/Row lay out only when the wind
 
 - Run with `ctest --preset win-debug-live` and only when needed. All traffic goes through the engine `RateLimiter`.
 - Mutating tests (like, playlist edits) must revert their change, even on failure (use a scope guard).
+- `LrclibProvider.LIVE_FindsAWellKnownSong` talks to lrclib.net (public, no account, at most two requests). Lyrics fixtures (`tests/fixtures/synthetic/lyrics_timed_android.json`, `lrclib_get.json`, `lrclib_search.json`) keep the real response shapes and timings with synthetic text: no copyrighted lyrics in the repo. Raw captures from `ytm-cli record-as` stay in `local/`.
 
 ## Concurrency tests
 

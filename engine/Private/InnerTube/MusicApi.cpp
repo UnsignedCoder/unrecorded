@@ -5,6 +5,7 @@
 #include "engine/Public/Core/LogCategories.h"
 #include "engine/Public/InnerTube/InnerTubeClient.h"
 #include "engine/Public/InnerTube/Parsers/Nav.h"
+#include "engine/Public/Lyrics/YtmTimedProvider.h"
 
 namespace unsignedhx {
 
@@ -167,6 +168,15 @@ Result<std::optional<Pages::PlainLyrics>> MusicApi::GetLyrics(const std::string&
         return std::unexpected(Response.error());
     }
     return Pages::ParseLyrics(*Response);
+}
+
+Result<std::optional<Lyrics::Document>> MusicApi::GetTimedLyrics(const std::string& LyricsBrowseId, const std::int64_t TrackDurationMs,
+                                                              const std::stop_token& Token) {
+    Result<json> Response = Client.PostAs(ClientProfiles::AndroidMusic(), "browse", {{"browseId", LyricsBrowseId}}, Token);
+    if (!Response) {
+        return std::unexpected(Response.error());
+    }
+    return Lyrics::ParseYtmTimedLyrics(*Response, TrackDurationMs);
 }
 
 Result<std::vector<Track>> MusicApi::GetQueueTracks(const std::vector<std::string>& VideoIds, const std::stop_token& Token) {

@@ -239,7 +239,7 @@ Result<HttpResponse> HttpClient::PerformOnce(const HttpRequest& Request, const s
     curl_easy_setopt(Curl, CURLOPT_URL, Request.Url.c_str());
     curl_easy_setopt(Curl, CURLOPT_PROTOCOLS_STR, "https");
     curl_easy_setopt(Curl, CURLOPT_REDIR_PROTOCOLS_STR, "https");
-    curl_easy_setopt(Curl, CURLOPT_FOLLOWLOCATION, 1L);
+    curl_easy_setopt(Curl, CURLOPT_FOLLOWLOCATION, Request.bFollowRedirects ? 1L : 0L);
     curl_easy_setopt(Curl, CURLOPT_MAXREDIRS, 5L);
     curl_easy_setopt(Curl, CURLOPT_SSL_VERIFYPEER, 1L);
     curl_easy_setopt(Curl, CURLOPT_SSL_VERIFYHOST, 2L);
