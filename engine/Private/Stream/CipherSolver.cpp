@@ -1,7 +1,7 @@
 #include "engine/Public/Stream/CipherSolver.h"
 
+#include <algorithm>
 #include <fstream>
-#include <regex>
 #include <sstream>
 
 #include <nlohmann/json.hpp>
@@ -41,12 +41,16 @@ function ytmSolve(requests) {
         Out << In.rdbuf();
         return Out.str();
     }
-
-    bool IsValidPlayerId(const std::string& Id) {
-        static const std::regex Pattern("^[0-9A-Za-z_-]{1,32}$");
-        return std::regex_match(Id, Pattern);
-    }
 } // namespace
+
+bool CipherSolver::IsValidPlayerId(const std::string_view Id) {
+    if (Id.empty() || Id.size() > 32) {
+        return false;
+    }
+    return std::ranges::all_of(Id, [](const char C) {
+        return (C >= '0' && C <= '9') || (C >= 'A' && C <= 'Z') || (C >= 'a' && C <= 'z') || C == '_' || C == '-';
+    });
+}
 
 CipherSolver::CipherSolver(JsSandbox& InSandbox, std::filesystem::path InSolverDir, std::filesystem::path InCacheDir)
     : Sandbox(InSandbox), SolverDir(std::move(InSolverDir)), CacheDir(std::move(InCacheDir)) {}

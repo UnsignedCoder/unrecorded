@@ -261,6 +261,12 @@ StreamResolver::StreamResolver(HttpClient& InHttp, InnerTubeClient& InClient, Ci
     : Http(InHttp), Client(InClient), Solver(InSolver), CacheDir(std::move(InCacheDir)) {}
 
 Result<int> StreamResolver::EnsurePlayer(const std::string& PlayerId, const std::string& PlayerJsUrl) {
+    // The id comes from ytcfg (or the on-disk context cache) and is about to become a file
+    // name: validate it before any path is built, or "..\\x" reads and writes outside CacheDir.
+    if (!CipherSolver::IsValidPlayerId(PlayerId)) {
+        YTM_LOG(LogStream, Error, "Refusing a malformed player id ({} bytes)", PlayerId.size());
+        return MakeError(ErrorCode::InvalidArgument, "bad player id");
+    }
     std::scoped_lock Lock(Mutex);
     const std::filesystem::path StsFile = CacheDir / (PlayerId + ".sts");
     int Sts = 0;

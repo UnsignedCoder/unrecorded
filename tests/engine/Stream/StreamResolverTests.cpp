@@ -1,6 +1,9 @@
 #include <gtest/gtest.h>
 
+#include <chrono>
+#include <filesystem>
 #include <format>
+#include <fstream>
 
 #include <nlohmann/json.hpp>
 
@@ -85,6 +88,54 @@ TEST(StreamParsing, MapsPlayabilityFailures) {
     EXPECT_EQ(Map("LIVE_STREAM_OFFLINE", ""), ErrorCode::Unplayable);
     EXPECT_EQ(ParsePlayerResponse(nlohmann::json::array()).Status, "ERROR");
     EXPECT_EQ(ParsePlayerResponse(nlohmann::json::object()).Status, "ERROR");
+}
+
+TEST(CipherSolver, PlayerIdValidation) {
+    EXPECT_TRUE(CipherSolver::IsValidPlayerId("b485e332"));
+    EXPECT_TRUE(CipherSolver::IsValidPlayerId("a_B-9"));
+    EXPECT_TRUE(CipherSolver::IsValidPlayerId(std::string(32, 'a')));
+    for (const char* Bad : {"", "..", "../x", "..\\x", "a/b", "a\\b", "C:x", "x.sts", "x:stream", "a b", "\xC3\xA9"}) {
+        EXPECT_FALSE(CipherSolver::IsValidPlayerId(Bad)) << Bad;
+    }
+    EXPECT_FALSE(CipherSolver::IsValidPlayerId(std::string(33, 'a')));
+    EXPECT_FALSE(CipherSolver::IsValidPlayerId(std::string_view("ab\0cd", 5)));
+}
+
+// M6: a poisoned context cache must not steer the .sts read (or the base.js download) outside
+// the cache folder. The id is refused before any path is built, and the chain stops there, so
+// this test makes no network request.
+TEST(StreamResolver, RefusesTraversalPlayerIdBeforeTouchingDisk) {
+    const auto Root = std::filesystem::temp_directory_path() / std::format("ytm-sts-traversal-{}", std::chrono::steady_clock::now().time_since_epoch().count());
+    const auto Cache = Root / "cache" / "player";
+    std::filesystem::create_directories(Cache);
+    {
+        // A file the traversal id would have read: <cache>/../planted.sts.
+        std::ofstream Planted(Root / "cache" / "planted.sts");
+        Planted << 12345;
+    }
+    const auto ContextFile = Root / "context.json";
+    {
+        const nlohmann::json Context = {{"client_version", "1.20261126.01.00"},
+                                        {"player_id", "..\\planted"},
+                                        {"player_js_url", "/s/player/x/base.js"},
+                                        {"logged_in", false},
+                                        {"fetched_at", std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count()}};
+        std::ofstream Out(ContextFile, std::ios::binary);
+        Out << Context.dump();
+    }
+    HttpClient Http(DefaultUserAgent);
+    ContextBootstrap Bootstrap(Http, ContextFile, std::chrono::hours(1));
+    InnerTubeClient Client(Http, Bootstrap);
+    JsSandbox Box(JsSandbox::DefaultExePath());
+    CipherSolver Solver(Box, CipherSolver::DefaultSolverDir(), Cache);
+    StreamResolver Resolver(Http, Client, Solver, Cache);
+
+    const auto Stream = Resolver.Resolve("dQw4w9WgXcQ");
+    ASSERT_FALSE(Stream);
+    EXPECT_EQ(Stream.error().Code, ErrorCode::InvalidArgument);
+    EXPECT_EQ(Stream.error().Message, "bad player id");
+    std::error_code Ec;
+    std::filesystem::remove_all(Root, Ec);
 }
 
 // End to end against YouTube: resolve, then fetch the first 64 KB of the stream. This is

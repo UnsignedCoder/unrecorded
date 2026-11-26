@@ -3,6 +3,7 @@
 #include <map>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "engine/Public/Core/Result.h"
@@ -65,6 +66,16 @@ namespace unsignedhx {
 
         /** @brief Default solver folder: `ejs/` next to the running executable. */
         static std::filesystem::path DefaultSolverDir();
+
+        /**
+         * @brief True if Id is a plausible player id: 1 to 32 of `[0-9A-Za-z_-]`.
+         *
+         * The id comes from YouTube's ytcfg and becomes part of cache file names
+         * (`<id>.pp.js`, `<id>.sts`), so it is checked before any path is built from it:
+         * `..`, separators, drive letters and NTFS stream names (`:`) all fail.
+         * @param Id Candidate player id.
+         */
+        static bool IsValidPlayerId(std::string_view Id);
 
     private:
         /** Forgets the prepared player, in memory and its on-disk cache (caller holds Mutex). */

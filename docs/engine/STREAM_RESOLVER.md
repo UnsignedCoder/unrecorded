@@ -126,6 +126,7 @@ sequenceDiagram
 - **Measured on player `b485e332`:** preprocessing takes 5.6 s, a solve takes 0.29 s, a warm restart from the disk cache takes 1.2 s, and the box peaks at 176 MB.
 - **Limits:** see ADR-0015a.
 - **Breakage:** if `Solve` returns "could not solve" after a player change, re-vendor a newer yt-dlp-ejs and update the hashes in `CipherSolver.h` (TROUBLESHOOTING).
+- **Player id is a file name:** `CipherSolver::IsValidPlayerId` (1 to 32 of `[0-9A-Za-z_-]`) runs before *any* path is built from the id, in `PreparePlayer` (`<id>.pp.js`) and in `StreamResolver::EnsurePlayer` (`<id>.sts`, then the base.js download). A malformed id is `InvalidArgument`, which stops the client chain. Before the M6 pass, `EnsurePlayer` read `<id>.sts` first, so a poisoned context cache could point the read outside the cache folder (test `StreamResolver.RefusesTraversalPlayerIdBeforeTouchingDisk`).
 - **Still to do in 3.2:**
   - 3.2.1: base.js download and cache wired into the resolver.
   - 3.2.5: an offline test against a stored base.js plus known pairs. A stored fixture has to stay out of git (2.7 MB, YouTube's code), so the offline test reads `local/fixtures/base_<id>.js` when it exists.
