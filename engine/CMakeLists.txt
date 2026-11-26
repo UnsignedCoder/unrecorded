@@ -14,6 +14,7 @@ add_library(ytm_engine STATIC
         Private/Core/Json.cpp
         Private/Core/ProcessHardening.cpp
         Private/Core/AtomicFile.cpp
+        Private/Core/Version.cpp
         # --- Crypto ---
         Private/Crypto/Hash.cpp
         Private/Crypto/AesGcm.cpp
@@ -70,6 +71,8 @@ add_library(ytm_engine STATIC
         Private/Lyrics/LyricsCache.cpp
         Private/Lyrics/LyricsOffsetStore.cpp
         Private/Lyrics/LyricsService.cpp
+        # --- Update ---
+        Private/Update/UpdateChecker.cpp
         # --- Model ---
         Private/Model/Models.cpp
         # --- DevTools ---
@@ -98,6 +101,20 @@ find_path(MINIAUDIO_INCLUDE_DIR miniaudio.h REQUIRED)
 target_include_directories(ytm_engine SYSTEM PRIVATE ${MINIAUDIO_INCLUDE_DIR})
 
 target_include_directories(ytm_engine PUBLIC ${PROJECT_BINARY_DIR}/generated)
+
+# Version stamping (9.10.5): the git short SHA, refreshed on every build; only Version.cpp
+# includes it. BYPRODUCTS lets Ninja see that an unchanged header means nothing to rebuild.
+find_package(Git QUIET)
+set(_ytmGitRevisionHeader ${PROJECT_BINARY_DIR}/generated/engine/Private/Core/GitRevision.h)
+add_custom_target(ytm_git_revision
+        COMMAND ${CMAKE_COMMAND} -DSOURCE_DIR=${PROJECT_SOURCE_DIR} -DOUTPUT=${_ytmGitRevisionHeader}
+                "-DGIT_EXECUTABLE=${GIT_EXECUTABLE}" -P ${PROJECT_SOURCE_DIR}/cmake/GitRevision.cmake
+        BYPRODUCTS ${_ytmGitRevisionHeader}
+        COMMENT "Stamping the git revision"
+        VERBATIM)
+add_dependencies(ytm_engine ytm_git_revision)
+set_source_files_properties(Private/Core/Version.cpp PROPERTIES
+        COMPILE_DEFINITIONS "YTM_PROJECT_VERSION=\"${PROJECT_VERSION}\";YTM_RELEASE_BUILD=$<BOOL:${YTM_RELEASE_BUILD}>")
 target_link_libraries(ytm_engine
         PUBLIC ytm_compile_options nlohmann_json::nlohmann_json
         PRIVATE valijson CURL::libcurl)

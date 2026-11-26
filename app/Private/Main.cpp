@@ -18,11 +18,13 @@
 #include "engine/Public/Core/Settings.h"
 #include "engine/Public/Core/Version.h"
 
+#include <QIcon>
 #include <QQuickWindow>
 
 #ifdef Q_OS_WIN
 #include <windows.h>
 #include <shellapi.h>
+#include <shobjidl_core.h>
 
 #include "app/Public/Platform/Win/SingleInstance.h"
 #endif
@@ -70,6 +72,11 @@ namespace {
  */
 int main(int ArgCount, char* Args[]) {
     HardenProcess();
+#ifdef Q_OS_WIN
+    // The same id as the installer's Start-menu shortcut (tools/installer/Unrecorded.iss), so the
+    // taskbar button, pinning and notifications belong to that shortcut (9.10.2).
+    SetCurrentProcessExplicitAppUserModelID(L"Unsignedhx.Unrecorded");
+#endif
 
     const Result<void> PathsReady = Paths::Initialise();
 
@@ -105,7 +112,10 @@ int main(int ArgCount, char* Args[]) {
     } else {
         YTM_LOG(LogCore, Error, "{}", PathsReady.error().ToString());
     }
-    YTM_LOG(LogCore, Info, "ytm-desktop {} starting", EngineVersion);
+    YTM_LOG(LogCore, Info, "Unrecorded {} starting", BuildVersion);
+    for (const std::string& Line : Paths::GetMigrationReport()) {
+        YTM_LOG(LogCore, Info, "Data folder: {}", Line); // the ytm-desktop -> Unrecorded rename (9.11.4)
+    }
     if (!LaunchProblem.empty()) {
         YTM_LOG(LogPlatform, Warning, "Ignoring the command line: {}", LaunchProblem);
     }
@@ -125,7 +135,17 @@ int main(int ArgCount, char* Args[]) {
     QGuiApplication App(QtArgCount, QtArgs);
     // Logs the GUI thread's stack whenever it stops processing events for > 250 ms.
     const UiStallWatchdog StallWatchdog;
-    QGuiApplication::setApplicationName("YTM Desktop");
+    QGuiApplication::setApplicationName("Unrecorded");
+    QGuiApplication::setApplicationVersion(QString::fromUtf8(BuildVersion));
+    {
+        // The window icon from PNGs (Qt's built-in decoder; the .ico decoder plugin isn't shipped).
+        QIcon WindowIcon;
+        for (const int Size : {16, 20, 24, 32, 40, 48, 64}) {
+            WindowIcon.addFile(QStringLiteral(":/qt/qml/YtmDesktop/resources/brand/tray-%1.png").arg(Size), QSize(Size, Size));
+        }
+        WindowIcon.addFile(QStringLiteral(":/qt/qml/YtmDesktop/resources/brand/icon-256.png"), QSize(256, 256));
+        QGuiApplication::setWindowIcon(WindowIcon);
+    }
     QGuiApplication::setOrganizationName("unsignedhx");
 
     // The engine first: QML's singletons and models read it through AppContext. It starts its
@@ -202,6 +222,6 @@ int main(int ArgCount, char* Args[]) {
     }
     AppContext::SetEngine(nullptr);
     Core->reset();
-    YTM_LOG(LogCore, Info, "ytm-desktop exiting with code {}", ExitCode);
+    YTM_LOG(LogCore, Info, "Unrecorded exiting with code {}", ExitCode);
     return ExitCode;
 }

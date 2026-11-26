@@ -14,7 +14,7 @@ Window {
     // Autostart with close-to-tray starts in the tray (9.6).
     visible: !Desktop.startHidden
     color: Theme.background
-    title: qsTr("YTM Desktop")
+    title: "Unrecorded" // the product name is not translated
 
     Router { id: appRouter }
     // Settings > "Start on" (7.12.4): the first page, without a history entry.
@@ -160,6 +160,28 @@ Window {
             iconName: "radio"
             text: qsTr("Playing through YouTube's own player: native streaming is unavailable right now.")
         }
+        // 9.10.3: notify only. The button opens the GitHub release page in the browser.
+        Banner {
+            width: parent.width
+            visible: Updates.available
+            iconName: "download"
+            text: qsTr("Unrecorded %1 is available.").arg(Updates.latestVersion)
+            Row {
+                anchors.right: parent.right
+                anchors.rightMargin: Theme.spacing.s
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: Theme.spacing.xs
+                Button { text: qsTr("View release"); onClicked: Updates.openReleasePage() }
+                IconButton { iconName: "close"; Accessible.name: qsTr("Dismiss"); onClicked: Updates.dismiss() }
+            }
+        }
+    }
+    // The daily update check (the engine skips it if the last one was under 24 h ago).
+    Timer {
+        interval: 30000 // after startup has settled
+        repeat: true
+        running: AppSettings.revision >= 0 && AppSettings.value("updates.check") === true
+        onTriggered: { interval = 6 * 3600 * 1000; Updates.check(false) }
     }
 
     Loader {
@@ -351,5 +373,17 @@ Window {
         sequence: "Space"
         enabled: !appTitleBar.searchField.activeFocus
         onActivated: PlayerBridge.togglePause()
+    }
+
+    // Animated startup (9.11.3): above everything, takes no input, gone after <= 1.2 s.
+    // Not created at all with Windows "Animation effects" off, or when starting hidden in the tray.
+    Loader {
+        id: startupSplash
+        anchors.fill: parent
+        z: 10000
+        active: !Startup.reduceMotion && !Desktop.startHidden
+        sourceComponent: StartupSplash {}
+        // Freed once finished (later, not inside the item's own signal).
+        onLoaded: item.doneChanged.connect(() => Qt.callLater(() => { startupSplash.active = false }))
     }
 }

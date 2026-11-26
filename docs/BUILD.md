@@ -51,6 +51,37 @@ ctest --preset win-debug
 - The app target is skipped with a message if Qt 6.12+ isn't found, so engine, CLI and test work never needs Qt.
 - Build output goes to `build/<preset>/` (gitignored).
 
+## Packaging and release
+
+```mermaid
+flowchart LR
+    V["project(VERSION)<br/>CMakeLists.txt"] --> B["win-release<br/>YTM_RELEASE_BUILD=ON"]
+    B --> S["out/dist/Unrecorded<br/>exe + jsbox + vcpkg DLLs + MSVC CRT"]
+    S --> W["windeployqt + qmlimportscanner<br/>M6 allowlist"]
+    W --> C{"checks: no PDB, imageformats<br/>qjpeg/qwebp/qsvg, no qmltooling,<br/>no debug Qt, no absolute qt.conf"}
+    C --> Z["portable.zip"]
+    C --> I["Inno Setup 7.1.1<br/>setup.exe (per user)"]
+    B --> P["symbols.zip (PDBs)"]
+    Z & I & P --> H["SHA256SUMS"]
+```
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\package.ps1            # build + package everything
+powershell -ExecutionPolicy Bypass -File tools\package.ps1 -SkipBuild # repackage an existing build
+#   -NoInstaller                portable zip + symbols only (no Inno Setup needed)
+#   -WebView2RuntimeDir <dir>   bundle a Microsoft-signed Fixed Version WebView2 runtime (~200 MB, ADR-0080)
+```
+
+- Output in `out/`: `Unrecorded-<v>-setup.exe` (about 26 MB), `Unrecorded-<v>-portable.zip`, `Unrecorded-<v>-symbols.zip` (PDBs, never in the dist folder) and `SHA256SUMS`. The staged folder is `out/dist/Unrecorded/` (about 110 MB unpacked).
+- It reconfigures `build/win-release` with `YTM_RELEASE_BUILD=ON` and `YTM_BUILD_TESTS=OFF`; run `cmake --preset win-release -DYTM_RELEASE_BUILD=OFF -DYTM_BUILD_TESTS=ON` to go back to a dev release build.
+- The installer script is `tools/installer/Unrecorded.iss` (per user, see `docs/PLATFORM_WINDOWS.md`). Inno Setup 7.1.1 is installed per user under `%LOCALAPPDATA%\Programs\Inno Setup 7` (gate in `docs/DEPENDENCIES.md`); `package.ps1` checks ISCC's Authenticode signer (Pyrsys B.V.) before running it.
+- The installer is **not code-signed** yet (no certificate). Add `SignTool=` to the `.iss` once there is one.
+- Brand assets come from `python -I tools/brand/make_brand.py` (standard library only); re-run it after changing the mark and commit the output.
+
+**Version (ADR-0083).** The one source is `project(ytm_desktop VERSION x.y.z)`. It flows into `Version.h`, the exe's VERSIONINFO, About, the update check, the installer and the release tag check. Dev builds show `x.y.z-dev+<short sha>` (the SHA is refreshed at build time by `cmake/GitRevision.cmake`); `YTM_RELEASE_BUILD=ON` shows `x.y.z`.
+
+**Releasing.** Bump `project(VERSION)`, update `docs/ROADMAP.md`, commit, then push a tag `v<x.y.z>`. `.github/workflows/release.yml` checks that the tag matches, runs the engine tests, builds (Qt 6.12.1 from the verified source build, cached between runs), packages, attests build provenance and creates a **draft** release. Test the installer on a clean VM, then publish the draft by hand. The first run may spend hours building Qt; if it hits the runner limit, run `tools\package.ps1` locally and upload the four files to the draft with `gh release upload v<x.y.z> out\...`.
+
 ## Adding a dependency
 
 1. Go through the **security gate** first ([`CONTRIBUTING.md`](../CONTRIBUTING.md) rule 2): check CVEs and provenance, and record the result in `docs/DEPENDENCIES.md`.
@@ -66,7 +97,7 @@ ctest --preset win-debug
 - **Win32 macros** (`IsMaximized`, `CreateWindow`, `GetObject`, ...) rename methods with the same name once `windows.h` is included. Pick names that don't collide.
 
 - **The app runs self-contained, never from PATH.** A post-build `windeployqt` step copies the needed Qt DLLs, plugins and QML modules next to `ytm-desktop.exe`, exactly like the installer will. `HardenProcess()` removes PATH and the CWD from DLL search, so a dev run that relied on Qt's `bin` being on PATH fails with "Cannot load library …qtquick2plugind.dll". That's the hardening working as intended.
-- **Deployed Qt plugins are an allowlist (M6).** windeployqt runs with `--exclude-plugins qgif,qico,qtga,qtiff,qwbmp,qicns,qpdf --skip-plugin-types qmltooling` (`YTM_DEPLOY_EXCLUDES` in `app/CMakeLists.txt`): image decoders ship only as `qjpeg`, `qwebp` and `qsvg` (our icons), png is built into QtGui, and no QML debugger/profiler plugins. windeployqt never deletes, so a post-build step removes those files if an older build left them. `DeployedRuntimeHasNoRiskyPluginsOrAbsoluteQtConf` fails if one comes back. The installer (9.10) must use the same flags.
+- **Deployed Qt plugins are an allowlist (M6).** windeployqt runs with `--exclude-plugins qgif,qico,qtga,qtiff,qwbmp,qicns,qpdf --skip-plugin-types qmltooling` (`YTM_DEPLOY_EXCLUDES` in `app/CMakeLists.txt`): image decoders ship only as `qjpeg`, `qwebp` and `qsvg` (our icons), png is built into QtGui, and no QML debugger/profiler plugins. windeployqt never deletes, so a post-build step removes those files if an older build left them. `DeployedRuntimeHasNoRiskyPluginsOrAbsoluteQtConf` fails if one comes back. `tools/package.ps1` uses the same flags and checks the staged release folder the same way.
 - **Never ship an absolute-path `qt.conf`.** Nothing generates one today: our Qt is relocatable, so it finds its prefix from the app folder. A `qt.conf` with `Prefix=C:/Qt/...` or any absolute `Plugins=`/`QmlImports=` would make the app load plugins from a folder an attacker may be able to create. If one is ever needed, it uses relative paths only (`Prefix = .`); the deploy test checks it.
 - Screenshot or measure the running app with `tools\snap-window.ps1 -Exe <exe> -Out <png>`.
 
@@ -75,4 +106,4 @@ ctest --preset win-debug
 
 - `/Zc:preprocessor` is required for `__VA_OPT__` in `YTM_LOG`.
 - Includes are written from the repo root (`#include "engine/Public/Core/Logger.h"`); the root is on the include path through `ytm_compile_options`.
-- The generated `Version.h` lives in `build/<preset>/generated/`.
+- The generated `Version.h` and `GitRevision.h` live in `build/<preset>/generated/`.

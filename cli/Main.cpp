@@ -171,7 +171,7 @@ int main(int ArgCount, char** Args) {
     const std::string_view Command = Argv.size() > 1 ? Argv[1] : std::string_view("help");
 
     if (Command == "version") {
-        std::printf("ytm-cli %s\n", EngineVersion);
+        std::printf("ytm-cli %s\n", BuildVersion);
         return 0;
     }
     if (Command == "help" || Command == "--help") {

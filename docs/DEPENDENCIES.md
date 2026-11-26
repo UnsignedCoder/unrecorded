@@ -16,6 +16,16 @@ flowchart LR
     G --> H[Re-check every milestone]
 ```
 
+## Phase 9 packaging and brand (2026-11-26)
+
+| Tool | Pin | Source | CVE check | Provenance | Verdict |
+|---|---|---|---|---|---|
+| **Inno Setup** (build tool, not shipped) | **7.1.1** (tag `is-7_1_1`, commit `57f93bac`, released 2026-10-28) | `https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe` (linked from jrsoftware.org/isdl.php) | NVD keyword search: only **CVE-2025-15595** (DLL hijacking, Inno Setup **≤ 6.2.1**, fixed long before 7.x). OSV: same single record (`last_affected` 6.2.1). GHSA: no advisories on `jrsoftware/issrc`. 7.1.1 is not affected. | SHA-256 `8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0` matches GitHub's asset digest. `gh release verify-asset` checks the GitHub release attestation: **OK**. Authenticode **Valid**, signer `CN=Pyrsys B.V., O=Pyrsys B.V., Noord-Holland, NL` (the vendor's documented publisher since 6.4.2), issuer Sectigo Public Code Signing CA R36, thumbprint `E0AB19C8D38CBF9C44709925122A7A02F8C70CB7`, RFC 3161 timestamp. Downloaded into its own empty folder and run from another working directory. | **USE.** Installed **per user** without admin: `/VERYSILENT /CURRENTUSER /DIR="%LOCALAPPDATA%\Programs\Inno Setup 7" /NOICONS` (exit 0); `ISCC.exe` is signed by the same publisher. `tools/package.ps1` and the release workflow re-check the signer (and the workflow the hash) before every use. |
+
+Nothing else was installed. Brand assets are made by `tools/brand/make_brand.py` with the Python standard library only (no Pillow or ImageMagick). The release workflow adds three GitHub actions, pinned to full SHAs resolved through the GitHub API: `actions/upload-artifact` v7.0.2 (`cf430e03…`), `actions/download-artifact` v8.0.2 (`9000827c…`) and `actions/attest-build-provenance` v4.2.2 (`4d101475…`, released 2026-08-06). `actions/cache/restore` and `/save` use the same commit as the already pinned `actions/cache` v6.1.0.
+
+**What ships, and its licence notices:** the installer adds no runtime code of its own beyond Inno Setup's uninstaller stub (`unins000.exe`, Inno Setup licence: free for any use, including commercial). The app-local **Microsoft Visual C++ runtime** (`msvcp140*.dll`, `vcruntime140*.dll`, `concrt140.dll`, `vccorlib140.dll` from the VS 2026 `VCToolsRedistDir`) is redistributable under the Visual Studio licence terms.
+
 ## Phase 8 UI (2026-11-26): nothing new installed
 
 - **Qt ShaderTools 6.12.1** (`qsb`, `qt_add_shaders`): part of the already pinned and audited Qt 6.12.1 build, used at **build time only** to compile `app/shaders/meshgradient.frag` to `.qsb`. Nothing new ships.

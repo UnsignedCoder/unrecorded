@@ -128,3 +128,37 @@ flowchart LR
 | New 66-line document to first frame | model 81 ms, first frame 154 ms | same; once per track |
 
 **Before/after found while measuring.** The first delegate had a `FontMetrics`, a `Behavior` on each word's opacity and a wrapper item per word: an 11-line document took 92 ms in the model reset and 181 ms to the first frame. One `FontMetrics` per view, one opacity `Behavior` per row (words bind to it) and a single lazily filled clipped `Text` for the wipe brought a 66-line document to 81 / 154 ms. Debug QML is several times slower than release; the release number is to be recorded at the Phase 9 profiling pass (9.7.5). The background is one ALU-only fragment shader stepped by a `NumberAnimation` (no JS per frame); turning it off changed nothing measurable.
+
+## Startup animation (2026-11-26, plan 9.11.3, ADR-0085)
+
+![The startup animation](diagrams/startup-mark.svg)
+
+```mermaid
+sequenceDiagram
+    participant M as main()
+    participant Q as QML (Main.qml)
+    participant S as StartupSplash overlay
+    participant E as Engine worker
+    M->>E: Engine::Create (session + warm-start library load on a worker)
+    M->>Q: loadFromModule(Main)
+    Q->>S: Loader creates the overlay (unless reduced motion / start hidden)
+    par overlay plays (<= 1.2 s, 0.6 s warm)
+        S->>S: FrameAnimation: shader progress, name clip
+    and window works underneath
+        E-->>Q: library snapshot, account, pages
+        Q->>Q: clicks and keys reach the window (overlay takes no input)
+    end
+    S->>S: done (time up, any key/click, or wall-clock safety timer)
+    S-->>M: Startup.report: frames, elapsed, worst frame
+```
+
+**Cost model.** One full-window `Rectangle` and one quad (22 % of the shorter side) with an ALU-only fragment shader: three signed-distance arcs and a circle, `fwidth` antialiasing, no textures. The name reveal is a clipped `Text` (a scissor rect): no glyph re-layout per frame. Nothing in it runs JavaScript per frame except the `FrameAnimation` handler (a few arithmetic operations). It adds nothing to the 800 ms budget: the window, the engine and the warm-start load don't wait for it, and with reduced motion it is never created.
+
+**Measured (Debug build, dev box, 60 Hz display, cold start with an empty `YTM_DESKTOP_HOME`, from the log line `Startup animation: …`):**
+
+| Run | Result | Notes |
+|---|---|---|
+| Debug, cold start (1.2 s) | 72 frames in 1729 ms (41.7 fps average), worst frame 562.8 ms | The long frames are the GUI thread building the first pages (debug QML) at the same time; the animation's clock caps a step at 100 ms, so it slows instead of skipping. Before that cap, the first interval (window creation) ended the animation in one frame (found while measuring, fixed). |
+| Release | **pending** | The dev box stopped exposing windows during this session (locked session: Qt reported "window was never exposed", frames stop). Re-measure on an unlocked desktop at the 9.7.5 profiling pass: run `out\dist\Unrecorded\ytm-desktop.exe` with an empty `YTM_DESKTOP_HOME` and read the log line. |
+
+**Found while measuring:** with no frames rendering (locked session, display off) the overlay stayed on its last frame forever. A wall-clock `Timer` (duration + 1 s) now ends it regardless of rendering.

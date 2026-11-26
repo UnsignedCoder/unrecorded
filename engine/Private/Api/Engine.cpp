@@ -106,6 +106,10 @@ struct Engine::Impl {
     /** Cache + chain + nudge. */
     Lyrics::LyricsService LyricsPipeline{LyricsDiskCache, LyricsOffsets, {&LyricsYtmTimed, &LyricsLrclib, &LyricsYtmPlain}};
 
+    // --- Updates (9.10.3): GitHub Releases, notify only ---
+    UpdateChecker Updates{[this](const HttpRequest& Request, const std::stop_token& Token) { return Http.Send(Request, Token); },
+                          Paths::GetDataDir() / "update_check.json", EngineVersion};
+
     // --- Playback ---
     QueueModel Queue;
     std::unique_ptr<NativeBackend> Native;
@@ -881,6 +885,14 @@ void Engine::SetLyricsOffset(const std::string& VideoId, const std::int64_t Offs
 
 void Engine::SetLrclibEnabled(const bool bEnabled) {
     Pimpl->LyricsLrclib.SetEnabled(bEnabled);
+}
+
+// --- Updates ---
+
+void Engine::CheckForUpdate(const bool bForce, Completion<UpdateCheckResult> Done) {
+    Pimpl->Run<UpdateCheckResult>(std::move(Done), [this, bForce](const std::stop_token& T) {
+        return Pimpl->Updates.Check(bForce, std::chrono::system_clock::now(), T);
+    });
 }
 
 std::chrono::milliseconds Engine::GetPlaybackPosition() const {

@@ -1,0 +1,174 @@
+name: Release
+
+# Drafts a GitHub release when a version tag is pushed (9.10.4, ADR-0086). Nothing is published
+# automatically: a maintainer reviews the draft, tests the installer on a clean VM (Exit M9) and
+# publishes it by hand. See docs/BUILD.md "Release".
+on:
+  push:
+    tags: ["v*"]
+
+# Least privilege by default; only the final job may write releases and attestations.
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # Must match builtin-baseline in vcpkg.json (docs/DEPENDENCIES.md).
+  VCPKG_COMMIT: 2ab92b4e3e752f1f9d4bf4385f840c52d211e1ef
+  YTM_VCPKG_ROOT: ${{ github.workspace }}\..\vcpkg
+  VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}\..\vcpkg-bincache
+  # Inno Setup 7.1.1 (docs/DEPENDENCIES.md): pinned URL, SHA-256 from the GitHub release asset
+  # digest and the release attestation, Authenticode signer Pyrsys B.V.
+  INNO_URL: https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe
+  INNO_SHA256: 8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0
+  QT_ROOT_DIR: C:\qt-ci
+
+jobs:
+  package:
+    name: Build, test and package (Windows, MSVC)
+    runs-on: windows-latest
+    # The first run builds Qt 6.12.1 from verified sources (tools/build-qt.ps1), which can take
+    # most of this budget; later runs restore it from the cache. If it doesn't fit, build the
+    # installer locally with tools\package.ps1 and attach it to the draft (docs/BUILD.md).
+    timeout-minutes: 350
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      # Actions are pinned to full commit SHAs (supply-chain hardening, see docs/SECURITY.md).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Tag must match project(VERSION)
+        id: version
+        shell: pwsh
+        run: |
+          $text = Get-Content CMakeLists.txt -Raw
+          if ($text -notmatch 'project\(ytm_desktop\s+VERSION\s+(\d+\.\d+\.\d+)') { throw 'project(VERSION) not found' }
+          $version = $Matches[1]
+          if ("$env:GITHUB_REF_NAME" -ne "v$version") { throw "tag $env:GITHUB_REF_NAME does not match project(VERSION) $version" }
+          "version=$version" >> $env:GITHUB_OUTPUT
+
+      - name: Fetch pinned vcpkg
+        shell: pwsh
+        run: |
+          git clone --filter=blob:none https://github.com/microsoft/vcpkg "$env:YTM_VCPKG_ROOT"
+          git -C "$env:YTM_VCPKG_ROOT" checkout $env:VCPKG_COMMIT
+          & "$env:YTM_VCPKG_ROOT\bootstrap-vcpkg.bat" -disableMetrics
+          $sig = Get-AuthenticodeSignature "$env:YTM_VCPKG_ROOT\vcpkg.exe"
+          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') {
+            throw "vcpkg.exe signature check failed: $($sig.Status) $($sig.SignerCertificate.Subject)"
+          }
+          New-Item -ItemType Directory -Force "$env:VCPKG_DEFAULT_BINARY_CACHE" | Out-Null
+
+      - name: Cache vcpkg binaries
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
+          key: vcpkg-release-${{ env.VCPKG_COMMIT }}-${{ hashFiles('vcpkg.json', 'triplets/**', 'ports/**') }}
+
+      - name: Restore Qt 6.12.1
+        id: qt-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.QT_ROOT_DIR }}\Qt
+          key: qt-6.12.1-msvc-${{ hashFiles('tools/qt-6.12.1.sha256', 'tools/build-qt.ps1') }}
+
+      - name: Build Qt 6.12.1 from verified sources (cache miss only)
+        if: steps.qt-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: powershell -ExecutionPolicy Bypass -File tools\build-qt.ps1 -Root "$env:QT_ROOT_DIR" -Jobs 4
+
+      - name: Save Qt
+        if: steps.qt-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.QT_ROOT_DIR }}\Qt
+          key: ${{ steps.qt-cache.outputs.cache-primary-key }}
+
+      - name: Engine unit tests (Debug, no app)
+        shell: pwsh
+        run: |
+          . .\tools\dev-shell.ps1
+          cmake --preset win-debug -DYTM_BUILD_APP=OFF
+          cmake --build --preset win-debug
+          ctest --preset win-debug
+
+      - name: Install Inno Setup 7.1.1 (verified, per user)
+        shell: pwsh
+        run: |
+          $dir = New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\inno-download"
+          $exe = Join-Path $dir 'innosetup-7.1.1-x64.exe'
+          Invoke-WebRequest -UseBasicParsing $env:INNO_URL -OutFile $exe
+          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne $env:INNO_SHA256) { throw "Inno Setup hash mismatch: $hash" }
+          $sig = Get-AuthenticodeSignature $exe
+          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'O=Pyrsys B\.V\.') { throw "Inno Setup signature check failed: $($sig.Status)" }
+          # Run from another folder: never from the download folder as the working directory.
+          Set-Location $env:RUNNER_TEMP
+          $p = Start-Process $exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/CURRENTUSER',"/DIR=$env:LOCALAPPDATA\Programs\Inno Setup 7",'/NOICONS' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Inno Setup install failed: $($p.ExitCode)" }
+
+      - name: Package (Release build, windeployqt, checks, installer, SHA256SUMS)
+        shell: pwsh
+        env:
+          QT_ROOT: ${{ env.QT_ROOT_DIR }}\Qt\6.12.1\msvc2022_64
+        run: powershell -ExecutionPolicy Bypass -File tools\package.ps1
+
+      - name: Upload packages
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unrecorded-${{ steps.version.outputs.version }}
+          path: |
+            out/Unrecorded-*-setup.exe
+            out/Unrecorded-*-portable.zip
+            out/Unrecorded-*-symbols.zip
+            out/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 14
+
+  draft:
+    name: Draft the GitHub release
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write      # create the draft release
+      id-token: write      # build provenance attestation (Sigstore)
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unrecorded-${{ needs.package.outputs.version }}
+          path: out
+
+      - name: Verify checksums
+        working-directory: out
+        run: sha256sum --check --strict SHA256SUMS
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            out/Unrecorded-*-setup.exe
+            out/Unrecorded-*-portable.zip
+
+      - name: Create the draft (never published here)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.package.outputs.version }}
+        run: |
+          cat > notes.md <<EOF
+          Unrecorded ${VERSION}
+
+          - Installer: per-user, no admin rights (installs to %LOCALAPPDATA%\Programs\Unrecorded).
+          - Verify the download: compare it with SHA256SUMS, or run
+            gh attestation verify Unrecorded-${VERSION}-setup.exe --repo ${GITHUB_REPOSITORY}
+          - The installer is not code-signed yet, so Windows SmartScreen may warn.
+          EOF
+          gh release create "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" --draft --verify-tag \
+            --title "Unrecorded ${VERSION}" --notes-file notes.md \
+            out/Unrecorded-*-setup.exe out/Unrecorded-*-portable.zip out/Unrecorded-*-symbols.zip out/SHA256SUMS

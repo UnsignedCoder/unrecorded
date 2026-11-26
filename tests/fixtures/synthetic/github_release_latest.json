@@ -1,0 +1,22 @@
+{
+  "url": "https://api.github.com/repos/blackingg/ytm-desktop/releases/1",
+  "html_url": "https://evil.example/not-the-release-page",
+  "id": 1,
+  "author": { "login": "blackingg", "id": 2, "type": "User" },
+  "tag_name": "v1.2.0",
+  "target_commitish": "main",
+  "name": "Unrecorded 1.2.0 <script>alert(1)</script>",
+  "draft": false,
+  "prerelease": false,
+  "created_at": "2026-12-01T10:00:00Z",
+  "published_at": "2026-12-01T10:05:00Z",
+  "assets": [
+    {
+      "name": "Unrecorded-1.2.0-setup.exe",
+      "size": 31457280,
+      "browser_download_url": "https://evil.example/payload.exe"
+    },
+    { "name": "SHA256SUMS", "size": 160, "browser_download_url": "https://github.com/blackingg/ytm-desktop/releases/download/v1.2.0/SHA256SUMS" }
+  ],
+  "body": "Release notes are untrusted text and are never shown or acted on."
+}

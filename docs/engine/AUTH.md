@@ -55,7 +55,7 @@ flowchart LR
 | Login in WebView2 | A `LoginWindow` with a navigation filter locked to `accounts.google.com`, `*.google.com` and `music.youtube.com`. It shares its WebView2 environment with the fallback player. |
 | Minimum WebView2 runtime | `RunInteractiveLogin` checks `WebView2Runtime::CheckInstalled()` before opening any window. Below `157.0.4341.46` (CVE-2026-125350 fix) it returns `WebViewOutdated` and the UI asks the user to update Edge WebView2; the password is never typed into a runtime with a known exploited bug (ADR-0022) |
 | Cookie import fallback | Netscape `cookies.txt`, for when Google blocks embedded sign-in. |
-| Storage | `cookies.bin` in `%APPDATA%\ytm-desktop`, DPAPI-encrypted and user-bound. |
+| Storage | `cookies.bin` in `%APPDATA%\Unrecorded`, DPAPI-encrypted and user-bound. |
 | Secrets never leave the engine | Cookies are never logged, never committed and never handed to the UI layer. `Logger::Redact` is a safety net only. |
 | Premium gate | Non-Premium accounts get the fallback player so ads still play (doc §8.1). |
 | Re-auth | InnerTube 401 triggers re-auth (see `INNERTUBE.md`). |

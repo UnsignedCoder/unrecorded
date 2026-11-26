@@ -2,7 +2,7 @@
 
 > **When to read this:** adding or changing a command or event that a UI uses, or syncing the `ui/web` branch after an API change.
 
-**Status:** **v1 frozen 2026-11-26, now v4** (`EngineApiVersion = 4`, tag `engine-api-v1`). Headers: `engine/Public/Api/EngineApi.h` and `engine/Public/Api/Events.h`, plus the model, queue and playback types they use. Implementation: `engine/Private/Api/Engine.cpp`.
+**Status:** **v1 frozen 2026-11-26, now v5** (`EngineApiVersion = 5`, tag `engine-api-v1`). Headers: `engine/Public/Api/EngineApi.h` and `engine/Public/Api/Events.h`, plus the model, queue and playback types they use. Implementation: `engine/Private/Api/Engine.cpp`.
 
 ## Contract shape
 
@@ -114,6 +114,16 @@ sequenceDiagram
 
 ## Changelog
 
+### v5 (Phase 9, update check)
+
+Additions only. `engine/Public/Update/UpdateChecker.h` (`SemVer`, `UpdateInfo`, `UpdateCheckResult`, `UpdateChecker`); see `docs/PLATFORM_WINDOWS.md` "Update check" and ADR-0081.
+
+| Addition | What for |
+|---|---|
+| `Engine::CheckForUpdate(bForce, Completion<UpdateCheckResult>)` | Asks GitHub Releases (pinned URL, notify only). `bForce = false` is skipped (`bSkippedRecentlyChecked`) if the last check was under 24 h ago; `Update` is set when a newer release exists. Nothing is downloaded |
+| `BuildVersion`, `GitRevision`, `VersionMajor/Minor/Patch`, `ProductName` in `Version.h` | Version stamping (ADR-0083): `BuildVersion` is `x.y.z-dev+<sha>` outside release builds |
+| `Paths::MigrateLegacyFolder`, `Paths::GetMigrationReport`, `Paths::Migration` | The `ytm-desktop` to `Unrecorded` data-folder move (ADR-0082); `Initialise` runs it |
+
 ### v4 (Phase 8, synced lyrics)
 
 Additions only. The lyrics types live in `engine/Public/Lyrics/Lyrics.h` (`Document`, `Line`, `Word`, `Cursor`, `Locate`); see `docs/engine/LYRICS.md`.
@@ -138,6 +148,7 @@ Additions only (no signature changes), for the settings page and error UX (plan 
 
 | Version | Date | Change |
 |---|---|---|
+| v5 | 2026-11-26 | Update check (`CheckForUpdate`), version stamping, data-folder migration |
 | v4 | 2026-11-26 | Synced lyrics: `GetSyncedLyrics`, `SetLyricsOffset`, `SetLrclibEnabled`, `GetPlaybackPosition`, `EngineOptions::bLyricsLrclib`; `SetSubscribed` takes the optional subscribe-button `Params` (source compatible) |
 | v3 | 2026-11-26 | Settings/error UX and the Phase 7 pages, see above |
 | v2 | 2026-11-26 | `Browse(browseId, params, done)` overload; `Card::BrowseParams` (mood/genre pages). Fixes the parser leaking params into `Card::Subtitle` |

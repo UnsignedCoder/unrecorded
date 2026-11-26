@@ -2,7 +2,7 @@
 
 > **When to read this:** touching SMTC, hotkeys, the tray, taskbar, single instance and link handling, the share sheet, crash handling or the installer.
 
-**Status:** 9.1 to 9.6 done (2026-11-26): SMTC, global hotkeys, tray and close-to-tray, taskbar toolbar and progress, single instance with link and `unrecorded://` handling, autostart, keep-awake, track-change notifications, Discord Rich Presence. 9.7 to 9.11 (performance, accessibility, crash bundle, packaging, brand) are still planned. DPAPI and WebView2 arrived in Phases 1, 3 and 5.
+**Status:** 9.1 to 9.6 done (2026-11-26): SMTC, global hotkeys, tray and close-to-tray, taskbar toolbar and progress, single instance with link and `unrecorded://` handling, autostart, keep-awake, track-change notifications, Discord Rich Presence. 9.10 and 9.11 done (2026-11-26): packaging, the per-user installer, the update check, the release workflow, version stamping, the Unrecorded brand and the data-folder rename (clean-VM install test pending, Exit M9). 9.7 to 9.9 (performance, accessibility, crash bundle) are in progress elsewhere. DPAPI and WebView2 arrived in Phases 1, 3 and 5.
 
 ## Integration map
 
@@ -113,14 +113,52 @@ stateDiagram-v2
 
 ```mermaid
 flowchart LR
-    B["release build"] --> D["windeployqt<br/>+ qmlimportscanner"]
-    D --> I["Inno Setup<br/>per-user install"]
-    I --> V["version stamping"]
-    V --> GH["GitHub Release<br/>CI workflow"]
-    GH -.-> U["in-app update check"]
+    B["release build<br/>YTM_RELEASE_BUILD=ON"] --> D["windeployqt<br/>+ qmlimportscanner"]
+    D --> I["Inno Setup 7.1.1<br/>per-user install"]
+    V["project(VERSION)"] --> B & I & GH
+    I --> GH["release.yml<br/>draft GitHub Release"]
+    GH -.->|"daily, notify only"| U["in-app update check"]
 ```
 
-Qt is LGPL and dynamically linked; FFmpeg is an LGPL build. Notices go in About.
+Qt is LGPL and dynamically linked; FFmpeg is an LGPL build. Notices go in About. How to build the package: `docs/BUILD.md` "Packaging and release".
+
+### Installer (9.10.2, ADR-0086)
+
+| What | How |
+|---|---|
+| Where | `%LOCALAPPDATA%\Programs\Unrecorded` (`PrivilegesRequired=lowest`: no UAC prompt, nothing machine-wide). Upgrades reuse the folder (fixed `AppId`) and close a running copy through the Restart Manager |
+| Start menu | One shortcut, `Unrecorded`, with AppUserModelID `Unsignedhx.Unrecorded`. The app sets the same id at startup (`SetCurrentProcessExplicitAppUserModelID`), so the taskbar button, pinning and future WinRT toasts belong to it. No desktop icon, no Start-menu folder |
+| Registered | Nothing else: no protocol, no autostart, no file types, no services. `unrecorded://` and autostart stay opt-in settings in the app |
+| WebView2 | The system Evergreen runtime (ADR-0080). Setup only *warns* if none is registered; it never downloads one. A bundled Fixed Version runtime is a build option (`-WebView2RuntimeDir`) |
+| Uninstall | Removes the app files and shortcut; removes `HKCU\Software\Classes\unrecorded` and the `Run\Unrecorded` value **only if they point at this copy**; then asks "Also delete your Unrecorded data on this PC?" (default **No**; silent uninstalls keep it) and deletes `%APPDATA%\Unrecorded` and `%LOCALAPPDATA%\Unrecorded` only on Yes |
+| Art | Wizard images and icon from `tools/brand/make_brand.py` (100/150/200 % sizes) |
+| Signing | Not code-signed yet (no certificate): SmartScreen warns on first run. Users verify with `SHA256SUMS` or `gh attestation verify` (the release workflow attests build provenance) |
+
+Tested on the dev box: silent install into a scratch folder, `Get-StartApps` shows `Unrecorded` with AppID `Unsignedhx.Unrecorded`, imageformats only `qjpeg`/`qsvg`/`qwebp`, no PDBs; silent uninstall removed a planted `Run` value and protocol key pointing at that copy, the shortcut, the files and the uninstall entry. **The clean-VM test (install, sign in, play, uninstall) is pending, for the user (Exit M9).**
+
+### Update check (9.10.3, ADR-0081)
+
+```mermaid
+sequenceDiagram
+    participant UI as Main.qml timer / Settings "Check now"
+    participant B as Updates (UpdateBridge)
+    participant E as Engine worker: UpdateChecker
+    participant G as api.github.com (pinned)
+    UI->>B: check(force)
+    B->>E: Engine::CheckForUpdate
+    E->>E: scheduled and last check < 24 h? skip
+    E->>G: GET /repos/blackingg/ytm-desktop/releases/latest (HTTPS, no redirects, 256 KB)
+    G-->>E: JSON
+    E->>E: tag_name = v<strict semver>, not draft/prerelease, newer than this build?
+    E-->>B: version + page URL rebuilt from the tag
+    B-->>UI: banner "Unrecorded x.y.z is available" + View release
+    UI->>UI: browser opens github.com/.../releases/tag/vx.y.z (ExternalUrlGuard)
+```
+
+- **Notify only.** Nothing is downloaded, verified or run by the app; the user installs from the browser. This rules out the updater-hijack class by construction (`docs/SECURITY.md`, M9 part 2).
+- **Schedule.** `updates.check` (default **on**): 30 s after start, then every 6 h the app asks the engine, which contacts GitHub at most once per 24 h across restarts (`<Data>/update_check.json`). "Check now" in Settings > About ignores the limit. A scheduled failure is silent (logged under `LogUpdate`); "Check now" shows it.
+- **What is sent.** One anonymous GET with `User-Agent: Unrecorded/<version>`, `Accept: application/vnd.github+json`: no token, no cookies, no machine data. GitHub sees the IP address.
+- **What is trusted.** Only `tag_name` (must be `v` + semver, URL-safe characters), `draft`, `prerelease`. Release names, notes, `html_url` and asset URLs are ignored; the page URL is built from the tag, checked again before opening, and passes `ExternalUrlGuard`'s GitHub-repository allowlist.
 
 **Packaging security requirements (M6, for 9.10):**
 - windeployqt with the same flags as the dev build (`YTM_DEPLOY_EXCLUDES`, `docs/BUILD.md`): imageformats only `qjpeg`, `qwebp`, `qsvg`; no `qmltooling`; run the deploy test against the staged folder.
@@ -137,7 +175,8 @@ Qt is LGPL and dynamically linked; FFmpeg is an LGPL build. Notices go in About.
 - [x] 9.6 Autostart, prevent sleep, Discord Rich Presence, toasts
 - [ ] 9.8 Accessibility
 - [ ] 9.9 Crash handling and diagnostic bundle
-- [ ] 9.10 Packaging: windeployqt, Inno Setup, update check, release CI, version stamping
+- [x] 9.10 Packaging: windeployqt, Inno Setup, update check, release CI, version stamping (clean-VM test pending)
+- [x] 9.11 Brand, animated startup, rename to Unrecorded (with the data-folder migration, ADR-0082)
 
 **Exit M9:** clean-VM install, sign in, play, uninstall. `v1.0.0` drafted.
 
@@ -146,5 +185,5 @@ Qt is LGPL and dynamically linked; FFmpeg is an LGPL build. Notices go in About.
 - ~~SMTC from a Win32 app~~: answered above (GetForWindow, PNG bytes through an in-memory stream).
 - ~~Hotkey conflicts~~: shown per action in Settings; media keys go through SMTC only.
 - Not yet seen with real playback on the dev machine (needs the signed-in account): the taskbar thumbnail toolbar and progress, track-change toasts and keep-awake. SMTC is covered end to end by a test; the rest by code review and unit tests of the mapping.
-- Update check: how releases are verified before prompting (signature, HTTPS pinning) to avoid update-channel hijacking.
+- ~~Update check: how releases are verified before prompting~~: answered by not installing anything (ADR-0081). If an in-app installer is ever added, it needs a code-signing certificate, signer pinning, signed metadata and downgrade protection first.
 - DLL search-order hardening for the installed app.

@@ -678,6 +678,116 @@
       "technique": "Apps registering common chords take them from every program; hotkey APIs mistaken for keylogging",
       "fix": "All shortcuts empty by default; a chord needs Ctrl/Alt/Win; media keys not offered; RegisterHotKey only reports its own chord (no keyboard hook)",
       "commit": "ed5a5d2"
+    },
+    {
+      "id": "M9-40",
+      "milestone": "M9",
+      "area": "Updates",
+      "severity": "high",
+      "status": "fixed",
+      "kind": "research",
+      "title": "Update-channel hijack delivering code",
+      "technique": "Notepad++ WinGUp CVE-2025-15556 (hosting compromise, unverified installers, 2025); eScan updates over HTTP (GuptiMiner)",
+      "fix": "The app never downloads or runs an update: notify only, the user installs from the browser (ADR-0081)"
+    },
+    {
+      "id": "M9-41",
+      "milestone": "M9",
+      "area": "Updates",
+      "severity": "medium",
+      "status": "fixed",
+      "kind": "research",
+      "title": "Tampered release metadata steering the user",
+      "technique": "Spoofed or modified API answers with attacker URLs in html_url/assets",
+      "fix": "Only tag_name is read (strict v+semver, URL-safe); the page URL is rebuilt under the fixed repo prefix and re-checked before opening; ExternalUrlGuard allowlist"
+    },
+    {
+      "id": "M9-42",
+      "milestone": "M9",
+      "area": "Updates",
+      "severity": "low",
+      "status": "fixed",
+      "kind": "research",
+      "title": "Redirects, plain HTTP and oversized answers",
+      "technique": "Update checks following redirects to other hosts; parser DoS through huge or deep JSON",
+      "fix": "Pinned https URL, no redirects, no retries, 10 s timeout, 256 KB cap, JSON depth 16"
+    },
+    {
+      "id": "M9-43",
+      "milestone": "M9",
+      "area": "Updates",
+      "severity": "low",
+      "status": "fixed",
+      "kind": "research",
+      "title": "Downgrade / rollback offers",
+      "technique": "Replaying an older vulnerable release as the latest (the TUF rollback class)",
+      "fix": "Offered only when strictly newer by semver precedence; drafts and pre-releases refused"
+    },
+    {
+      "id": "M9-44",
+      "milestone": "M9",
+      "area": "Installer",
+      "severity": "medium",
+      "status": "fixed",
+      "kind": "research",
+      "title": "Elevated installer or updater as an escalation path",
+      "technique": "Installer DLL planting (CVE-2025-15595 in Inno Setup <= 6.2.1); elevated updaters abused for privilege escalation",
+      "fix": "Per-user install with PrivilegesRequired=lowest, Inno Setup 7.1.1 (not affected), no service or elevated helper"
+    },
+    {
+      "id": "M9-45",
+      "milestone": "M9",
+      "area": "Installer",
+      "severity": "low",
+      "status": "fixed",
+      "kind": "review",
+      "title": "Uninstall leaving or removing the wrong registrations",
+      "technique": "Leftover protocol/autostart entry points after uninstall; deleting another copy's registration",
+      "fix": "Uninstall removes HKCU unrecorded:// and Run entries only when they point at this copy; asks (default No) before deleting user data"
+    },
+    {
+      "id": "M9-46",
+      "milestone": "M9",
+      "area": "Packaging",
+      "severity": "low",
+      "status": "fixed",
+      "kind": "review",
+      "title": "Debug and attack-surface files in the release",
+      "technique": "PDBs, debug Qt, extra image decoders, QML debugger plugins, absolute qt.conf in shipped folders",
+      "fix": "tools/package.ps1 fails the build on any of them; PDBs go to a separate symbols zip"
+    },
+    {
+      "id": "M9-47",
+      "milestone": "M9",
+      "area": "Installer",
+      "severity": "medium",
+      "status": "open",
+      "kind": "review",
+      "title": "Installer is not code-signed",
+      "technique": "Unsigned downloads get no SmartScreen reputation; look-alike sites can serve modified installers",
+      "fix": "SHA256SUMS plus Sigstore build-provenance attestation for now; obtain a code-signing certificate and add SignTool to the .iss"
+    },
+    {
+      "id": "M9-48",
+      "milestone": "M9",
+      "area": "CI",
+      "severity": "low",
+      "status": "fixed",
+      "kind": "research",
+      "title": "Release pipeline supply chain",
+      "technique": "Moved action tags (tj-actions 2025), over-privileged release tokens, tampered build tools",
+      "fix": "Actions pinned to SHAs, read-only except the draft job, tag must equal project(VERSION), Inno Setup hash+signature checked, draft only"
+    },
+    {
+      "id": "M9-49",
+      "milestone": "M9",
+      "area": "Core",
+      "severity": "low",
+      "status": "fixed",
+      "kind": "research",
+      "title": "Junction planted at the legacy data folder before the rename",
+      "technique": "Link-following file operations moving or deleting data through a planted junction",
+      "fix": "MigrateLegacyFolder refuses reparse points, renames once (never copies or merges), keeps the old folder on failure; DPAPI files verified after the move"
     }
   ]
 }

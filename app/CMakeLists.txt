@@ -39,6 +39,7 @@ qt_add_qml_module(ytm_ui
             Private/Bridge/Artwork.cpp             Public/Bridge/Artwork.h
             Private/Bridge/ActionBridge.cpp        Public/Bridge/ActionBridge.h
             Private/Bridge/SettingsBridge.cpp      Public/Bridge/SettingsBridge.h
+            Private/Bridge/UpdateBridge.cpp        Public/Bridge/UpdateBridge.h
             Private/Models/VariantListModel.cpp    Public/Models/VariantListModel.h
             Private/Models/PageModels.cpp          Public/Models/PageModels.h
             Private/Models/SearchModels.cpp        Public/Models/SearchModels.h
@@ -52,6 +53,7 @@ qt_add_qml_module(ytm_ui
             Private/Design/SkinManager.cpp         Public/Design/SkinManager.h
             Private/Shell/WindowChrome.cpp         Public/Shell/WindowChrome.h
             Private/Shell/UiStallWatchdog.cpp      Public/Shell/UiStallWatchdog.h
+            Private/Shell/StartupInfo.cpp          Public/Shell/StartupInfo.h
             Private/Shell/ExternalUrlGuard.cpp     Public/Shell/ExternalUrlGuard.h
             Private/Platform/WindowsIntegration.cpp Public/Platform/WindowsIntegration.h
             Private/Lyrics/LyricsBackend.cpp       Public/Lyrics/LyricsBackend.h
@@ -123,6 +125,7 @@ qt_add_qml_module(ytm_ui
             qml/shell/PlayerBar.qml
             qml/shell/Router.qml
             qml/shell/SearchSuggestions.qml
+            qml/shell/StartupSplash.qml
             qml/shell/Sidebar.qml
             qml/shell/TitleBar.qml
             qml/shell/WindowButton.qml
@@ -199,7 +202,7 @@ qt_add_qml_module(ytm_ui
 # to .qsb at build time by Qt's own qsb (Qt ShaderTools, build-time only; ADR-0044).
 qt_add_shaders(ytm_ui "ytm_ui_shaders"
         PREFIX "/qt/qml/YtmDesktop"
-        FILES shaders/meshgradient.frag)
+        FILES shaders/meshgradient.frag shaders/brandmark.frag)
 # The Windows share sheet (8.6.2) is platform code; other systems get a stub.
 if (WIN32)
     target_sources(ytm_ui PRIVATE Private/Lyrics/Platform/Win/ShareSheetWin.cpp)
@@ -239,6 +242,36 @@ endif ()
 
 qt_add_executable(ytm-desktop WIN32 Private/Main.cpp)
 target_link_libraries(ytm-desktop PRIVATE ytm_ui ytm_uiplugin)
+
+# --- Brand and version stamping (9.10.5, 9.11.2) ---
+# The icon and VERSIONINFO resource, numbers from project(VERSION). Assets come from
+# tools/brand/make_brand.py (one geometry for the SVGs, PNGs, .ico and installer art).
+if (WIN32)
+    set(YTM_BRAND_ICO "${CMAKE_CURRENT_SOURCE_DIR}/resources/brand/unrecorded.ico")
+    if (YTM_RELEASE_BUILD)
+        set(YTM_RC_PRODUCT_VERSION "${PROJECT_VERSION}")
+        set(YTM_RC_FILEFLAGS "0x0L")
+    else ()
+        set(YTM_RC_PRODUCT_VERSION "${PROJECT_VERSION}-dev")
+        set(YTM_RC_FILEFLAGS "VS_FF_PRERELEASE")
+    endif ()
+    configure_file(resources/Unrecorded.rc.in ${CMAKE_CURRENT_BINARY_DIR}/Unrecorded.rc @ONLY)
+    target_sources(ytm-desktop PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/Unrecorded.rc)
+    set_property(SOURCE ${CMAKE_CURRENT_BINARY_DIR}/Unrecorded.rc APPEND PROPERTY OBJECT_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/resources/brand/unrecorded.ico)
+endif ()
+# Brand images for the tray, the window icon and the startup animation (png is built into QtGui).
+qt_add_resources(ytm_ui "ytm_brand"
+        PREFIX "/qt/qml/YtmDesktop"
+        FILES
+            resources/brand/unrecorded.svg
+            resources/brand/icon-256.png
+            resources/brand/tray-16.png
+            resources/brand/tray-20.png
+            resources/brand/tray-24.png
+            resources/brand/tray-32.png
+            resources/brand/tray-40.png
+            resources/brand/tray-48.png
+            resources/brand/tray-64.png)
 
 # Deploy Qt next to the exe after every build, exactly as the installer will. HardenProcess()
 # removes PATH and the CWD from DLL search, so a dev run must not depend on Qt's bin folder
