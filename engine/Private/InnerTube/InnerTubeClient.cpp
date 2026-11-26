@@ -34,6 +34,16 @@ void InnerTubeClient::SetCookies(CookieJar Jar) {
     Bootstrap.Invalidate();
 }
 
+bool InnerTubeClient::AcquireSlot(const std::stop_token& Token) {
+    if (!Limiter.Acquire(Token)) {
+        return false;
+    }
+    RequestCount.fetch_add(1, std::memory_order_relaxed);
+    return true;
+}
+
+std::uint64_t InnerTubeClient::GetRequestCount() const { return RequestCount.load(std::memory_order_relaxed); }
+
 bool InnerTubeClient::HasSession() const {
     std::scoped_lock Lock(CookieMutex);
     return Cookies.HasSignedInSession();
@@ -93,7 +103,7 @@ ErrorCode InnerTubeClient::MapStatus(const long Status, const std::string_view B
 }
 
 Result<nlohmann::json> InnerTubeClient::Post(const std::string_view Endpoint, nlohmann::json Body, const std::stop_token& Token) {
-    if (!Limiter.Acquire(Token)) {
+    if (!AcquireSlot(Token)) {
         return MakeError(ErrorCode::Cancelled, "cancelled while rate-limited");
     }
     Result<InnerTubeConfig> Config = GetConfig();
@@ -106,7 +116,7 @@ Result<nlohmann::json> InnerTubeClient::Post(const std::string_view Endpoint, nl
         // A rotated clientVersion/visitorData can surface as 401: refresh once, then retry.
         YTM_LOG(LogInnerTube, Info, "{} returned 401; refreshing context and retrying once", Endpoint);
         Config = GetConfig(/*bForceRefresh*/ true);
-        if (Config && Limiter.Acquire(Token)) {
+        if (Config && AcquireSlot(Token)) {
             Outcome = PostOnce(Endpoint, Body, *Config, Token);
         }
     }
@@ -142,7 +152,7 @@ Result<void> InnerTubeClient::SendStatsPing(const std::string& Url, const std::s
         }
         Request.Headers["Cookie"] = Cookies.ToHeader();
     }
-    if (!Limiter.Acquire(Token)) {
+    if (!AcquireSlot(Token)) {
         return MakeError(ErrorCode::Cancelled, "cancelled while rate-limited");
     }
     Result<HttpResponse> Response = Http.Send(Request, Token);
@@ -157,7 +167,7 @@ Result<void> InnerTubeClient::SendStatsPing(const std::string& Url, const std::s
 
 Result<nlohmann::json> InnerTubeClient::PostAs(const ClientProfile& Profile, const std::string_view Endpoint, nlohmann::json Body,
                                                const std::stop_token& Token) {
-    if (!Limiter.Acquire(Token)) {
+    if (!AcquireSlot(Token)) {
         return MakeError(ErrorCode::Cancelled, "cancelled while rate-limited");
     }
     Result<InnerTubeConfig> Config = GetConfig();

@@ -72,6 +72,8 @@ namespace unsignedhx::Pages {
         std::string ContinuationToken;
         /** ATV↔OMV counterpart pairs (song id, video id) for canonicalisation (AI_AND_MCP M10). */
         std::vector<std::pair<std::string, std::string>> Counterparts;
+        /** The requested track's rating for this account (player overlay); empty if the response has none (2.4.1). */
+        std::optional<LikeStatus> CurrentLike;
     };
     Result<WatchNext> ParseWatchNext(const nlohmann::json& Response);
 

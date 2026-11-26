@@ -29,10 +29,16 @@ flowchart TB
 
 ## Fixtures
 
-1. `tools/fixture-recorder` saves raw responses to `local/fixtures/` (gitignored).
-2. `tools/fixture-scrubber` replaces names, channel IDs, emails, avatars, tokens, cookies and visitorData with stable fakes, and writes the result to `tests/fixtures/`.
+1. The fixture recorder is `ytm-cli record <endpoint> <json> <name>`: it saves the raw response to `local/fixtures/<name>.json` (gitignored).
+2. The fixture scrubber is `ytm-cli scrub <in> <out>` (`FixtureScrubber`): it replaces names, channel IDs, emails, avatars, tokens, cookies and visitorData with stable fakes.
 3. Review the scrubbed diff before committing. **Never commit an unscrubbed capture.**
 4. The `YTM_TEST_FIXTURES_DIR` compile definition points tests at `tests/fixtures`.
+
+### Recorded parser fixtures (2.3)
+
+`tests/fixtures/recorded/` holds one real signed-in WEB_REMIX response per read parser (2.3.1 to 2.3.12, recorded 2026-11-26), checked by `RecordedFixtures.*`. After `ytm-cli scrub` each capture was shrunk: at most 6 rows per list (plus a trailing continuation), tracking blobs and `responseContext` dropped, menus cut to the library and "Remove from history" items, every long opaque token (feedback, continuation, params) replaced by a `<KEY>_SYNTHETIC_<n>` stand-in because those protobufs can be bound to the account, library playlist titles renamed `Playlist N`, and the lyric text replaced by synthetic lines. Before committing, grep the files for the account's display name, handle, channel id, emails, `SAPISID`, cookies and `visitorData`.
+
+The shrink pass was a one-off script, not yet part of the repo. TODO: move it into `FixtureScrubber` (a `--shrink` option on `ytm-cli scrub`) before the next re-recording.
 
 ### Player fixtures (3.2.5)
 
@@ -69,6 +75,37 @@ $env:YTM_UPDATE_GOLDEN = "1"; .\build\win-debug\app\ytm_lyrics_tests.exe GoldenC
 
 - Run with `ctest --preset win-debug-live` and only when needed. All traffic goes through the engine `RateLimiter`.
 - Mutating tests (like, playlist edits) must revert their change, even on failure (use a scope guard).
+- **Where the session comes from:** the live tests run without `YTM_DESKTOP_HOME`, so `Paths` resolves to the real profile and `LiveTest::Open` (`tests/engine/InnerTube/LiveSession.h`) loads the DPAPI-protected `cookies.bin` that `ytm-cli login` saved. Without it the InnerTube live tests skip. The cookies stay inside `InnerTubeClient` and are never printed.
+- Every InnerTube live test prints `[live] <test>: N request(s)` (from `InnerTubeClient::GetRequestCount`) and fails above its budget.
+
+```mermaid
+flowchart LR
+    R["read the original state"] --> S{"restorable exactly?"}
+    S -- "no (already liked, saved,<br/>subscribed, or the track is<br/>already in history)" --> SK["GTEST_SKIP: leave it alone"]
+    S -- yes --> G["arm RevertGuard"] --> M["mutate, read back, assert"]
+    M --> B["restore, read back"] --> D["dismiss the guard"]
+    M -. "assertion fails" .-> GR["guard restores on scope exit"]
+```
+
+| Test | Requests (run of 2026-11-26) | What it touches |
+|---|---|---|
+| `LiveParsers.LIVE_HomeAndOneContinuation` (2.3.1) | 2 | read only |
+| `LiveParsers.LIVE_ExploreNewReleasesChartsAndMoods` (2.3.2) | 3 | read only |
+| `LiveParsers.LIVE_LibraryTabs` (2.3.3) | 5 | read only |
+| `LiveParsers.LIVE_LikedSongsFirstPage` (2.3.4) | 1 | read only |
+| `LiveParsers.LIVE_HistoryRowsHaveRemoveTokens` (2.3.5) | 1 | read only |
+| `LiveParsers.LIVE_LargePlaylistFollowsThreeContinuations` (2.3.6) | 4 | read only; a public 4,805-track playlist, 3 continuation batches (the full walk is CollectionStore's and LibrarySync's) |
+| `LiveParsers.LIVE_Album` / `LIVE_Artist` (2.3.7, 2.3.8) | 1 + 1 | read only |
+| `LiveParsers.LIVE_SearchFilterAndSuggestions` (2.3.9) | 3 | read only |
+| `LiveParsers.LIVE_WatchNextThenLyrics` (2.3.10, 2.3.11) | 2 | read only (lyric text is never printed) |
+| `LiveParsers.LIVE_GetQueue` (2.3.12) | 1 | read only |
+| `LiveMutations.LIVE_RateTrackLikeDislikeRemoveLike` (2.4.1) | 7 | `kJQP7kiw5Fk`: like, dislike, back to the original rating; skips if it was liked (re-liking would move it in Liked music) |
+| `LiveMutations.LIVE_PrivatePlaylistCreateEditDelete` (2.4.2, 2.4.3) | 9 | a PRIVATE "Unrecorded test (safe to delete)" playlist: add 3, move, remove by `setVideoId`, delete |
+| `LiveMutations.LIVE_AlbumLibraryAddRemove` (2.4.4) | 5 | album `MPREb_dcYZhAh5urI` saved and removed; skips if already saved |
+| `LiveMutations.LIVE_SubscribeUnsubscribeArtist` (2.4.5) | 5 | artist `UCwZEU0wAwIyZb4x5G_KJp2w` subscribed and unsubscribed; skips if already subscribed |
+| `LiveMutations.LIVE_RemoveOwnHistoryEntry` (2.4.6) | 6 | one reported play of `0125n60K-z8`, then that entry removed. Skips unless the whole history fits one page and the track is not in it, so it never removes a real entry |
+
+Run the mutation tests one at a time (`ctest --preset win-debug-live -R LiveMutations.<name> -V`), and read the `[live]` lines: a `revert … FAILED` line means the account needs a manual fix. YTM applies a subscription and a history removal with a lag of seconds, which the tests wait for (3 s, and 5 s then 15 s).
 - `LrclibProvider.LIVE_FindsAWellKnownSong` talks to lrclib.net (public, no account, at most two requests). Lyrics fixtures (`tests/fixtures/synthetic/lyrics_timed_android.json`, `lrclib_get.json`, `lrclib_search.json`) keep the real response shapes and timings with synthetic text: no copyrighted lyrics in the repo. Raw captures from `ytm-cli record-as` stay in `local/`.
 
 ## Concurrency tests

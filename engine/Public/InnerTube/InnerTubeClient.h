@@ -1,4 +1,6 @@
 #pragma once
+#include <atomic>
+#include <cstdint>
 #include <memory>
 #include <mutex>
 #include <stop_token>
@@ -96,7 +98,15 @@ namespace unsignedhx {
          */
         static ErrorCode MapStatus(long Status, std::string_view Body);
 
+        /**
+         * @brief Requests sent so far through the rate limiter (Post, PostAs, stats pings, 401 retries).
+         * @note Lets live tests report and bound their traffic against the account.
+         */
+        std::uint64_t GetRequestCount() const;
+
     private:
+        /** Waits for a RateLimiter slot and counts the request; false if cancelled. */
+        bool AcquireSlot(const std::stop_token& Token);
         /** One attempt, no 401 retry. */
         Result<nlohmann::json> PostOnce(std::string_view Endpoint, const nlohmann::json& Body, const InnerTubeConfig& Config, const std::stop_token& Token);
 
@@ -110,5 +120,7 @@ namespace unsignedhx {
         CookieJar Cookies;
         /** Account-safety throttle for every InnerTube call (CONTRIBUTING.md rule 6). */
         RateLimiter Limiter{5, 1.0, std::chrono::milliseconds{400}};
+        /** Requests that got a limiter slot (GetRequestCount). */
+        std::atomic<std::uint64_t> RequestCount{0};
     };
 } // namespace unsignedhx
