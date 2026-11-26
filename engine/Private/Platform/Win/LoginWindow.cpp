@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <chrono>
 #include <format>
+#include <regex>
 #include <string>
 #include <thread>
 
@@ -306,7 +307,17 @@ bool IsAllowedLoginNavigation(const std::wstring_view Url) {
         return true;
     }
     const std::wstring Host = HttpsHost(Url);
-    return !Host.empty() && (HostIsOrEndsWith(Host, L"google.com") || HostIsOrEndsWith(Host, L"youtube.com"));
+    if (Host.empty()) {
+        return false;
+    }
+    if (HostIsOrEndsWith(Host, L"google.com") || HostIsOrEndsWith(Host, L"youtube.com")) {
+        return true;
+    }
+    // After sign-in Google sets the session on the user's country domain too
+    // (accounts.google.com.ng, accounts.google.de, www.google.co.uk). Exactly `accounts.` or
+    // `www.` + `google.` + one country label, optionally after `com.`/`co.`; nothing else.
+    static const std::wregex CountryGoogle(LR"(^(accounts|www)\.google\.(com?\.)?[a-z]{2}$)");
+    return std::regex_match(Host, CountryGoogle);
 }
 
 Result<void> RemoveProfileDirectory(const std::filesystem::path& Directory, const int Attempts, const std::chrono::milliseconds Delay) {

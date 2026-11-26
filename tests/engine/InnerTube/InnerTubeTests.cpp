@@ -119,6 +119,14 @@ TEST(LoginWindow, NavigationAllowlist) {
     EXPECT_FALSE(IsAllowedLoginNavigation(L"https://google.com.evil.example/"));
     EXPECT_FALSE(IsAllowedLoginNavigation(L"https://notyoutube.com/"));
     EXPECT_FALSE(IsAllowedLoginNavigation(L"https://accounts.google.com@evil.example/")) << "userinfo trick";
+    // Google sets the session on the user's country domain after sign-in (seen live: .com.ng).
+    EXPECT_TRUE(IsAllowedLoginNavigation(L"https://accounts.google.com.ng/accounts/SetSID?x=1"));
+    EXPECT_TRUE(IsAllowedLoginNavigation(L"https://accounts.google.de/"));
+    EXPECT_TRUE(IsAllowedLoginNavigation(L"https://www.google.co.uk/"));
+    EXPECT_FALSE(IsAllowedLoginNavigation(L"https://accounts.google.com.ng.evil.example/"));
+    EXPECT_FALSE(IsAllowedLoginNavigation(L"https://evil.google.com.ng/")) << "only accounts. and www.";
+    EXPECT_FALSE(IsAllowedLoginNavigation(L"https://accounts.google.evil/")) << "country label is two letters";
+    EXPECT_FALSE(IsAllowedLoginNavigation(L"https://accounts.google.co.uk.example/"));
     EXPECT_FALSE(IsAllowedLoginNavigation(L"javascript:alert(1)"));
     EXPECT_FALSE(IsAllowedLoginNavigation(L"file:///C:/Windows"));
 }
