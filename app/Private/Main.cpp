@@ -82,6 +82,9 @@ int main(int ArgCount, char* Args[]) {
         // QML gets no network at all (skins are code; our UI needs none): plan 6.7.4.
         static OfflineQmlNetworkFactory NoNetwork; // must outlive Qml
         Qml.setNetworkAccessManagerFactory(&NoNetwork);
+        // ...and no file: loads outside the app and skins folders, never UNC (NTLM leak).
+        static SafeUrlInterceptor SafeUrls({QCoreApplication::applicationDirPath(), QString::fromStdWString(Paths::GetSkinsDir().wstring())});
+        Qml.addUrlInterceptor(&SafeUrls);
         ThemeManager::create(&Qml, nullptr); // restores the saved theme before the first frame
         SkinManager::create(&Qml, nullptr)->RestoreSaved(); // only skins the user trusted
         Qml.addImageProvider(QStringLiteral("thumb"), new ThumbnailImageProvider()); // owned by Qml

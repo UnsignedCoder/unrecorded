@@ -40,6 +40,7 @@ T.TextField {
     }
     // Templates' TextField leaves the placeholder to the style.
     Text {
+        textFormat: Text.PlainText // untrusted strings: never rich text (an <img> could fetch a UNC path)
         x: control.leftPadding
         width: control.width - control.leftPadding - control.rightPadding
         height: control.height

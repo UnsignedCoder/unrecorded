@@ -77,7 +77,8 @@ TEST(CookieJar, ParsesNetscapeFileAndFiltersDomainsAndExpiry) {
 TEST(CookieJar, DomainAllowlist) {
     EXPECT_TRUE(CookieJar::IsAllowedDomain(".youtube.com"));
     EXPECT_TRUE(CookieJar::IsAllowedDomain("music.youtube.com"));
-    EXPECT_TRUE(CookieJar::IsAllowedDomain("accounts.google.com"));
+    EXPECT_FALSE(CookieJar::IsAllowedDomain("accounts.google.com")); // account cookies never go to YouTube
+    EXPECT_FALSE(CookieJar::IsAllowedDomain(".google.com"));
     EXPECT_FALSE(CookieJar::IsAllowedDomain("notyoutube.com"));
     EXPECT_FALSE(CookieJar::IsAllowedDomain("youtube.com.evil.net"));
 }

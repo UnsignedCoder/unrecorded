@@ -40,6 +40,7 @@ T.ItemDelegate {
             Layout.preferredWidth: 40
             Layout.preferredHeight: 40
             Text {
+                textFormat: Text.PlainText // untrusted strings: never rich text (an <img> could fetch a UNC path)
                 anchors.centerIn: parent
                 visible: control.number > 0 && !control.hovered
                 text: control.number
@@ -72,6 +73,7 @@ T.ItemDelegate {
                 spacing: Theme.spacing.xs
                 Layout.fillWidth: true
                 Text {
+                    textFormat: Text.PlainText // untrusted strings: never rich text (an <img> could fetch a UNC path)
                     Layout.fillWidth: true
                     text: control.track.title || ""
                     elide: Text.ElideRight
@@ -90,6 +92,7 @@ T.ItemDelegate {
                     color: Theme.textSecondary
                 }
                 Text {
+                    textFormat: Text.PlainText // untrusted strings: never rich text (an <img> could fetch a UNC path)
                     Layout.fillWidth: true
                     text: control.track.artistsText || ""
                     elide: Text.ElideRight
@@ -107,6 +110,7 @@ T.ItemDelegate {
             }
         }
         Text {
+            textFormat: Text.PlainText // untrusted strings: never rich text (an <img> could fetch a UNC path)
             visible: control.showAlbum && control.width > 640
             Layout.preferredWidth: control.width * 0.25
             text: control.track.albumName || ""
@@ -123,6 +127,7 @@ T.ItemDelegate {
             color: Theme.textSecondary
         }
         Text {
+            textFormat: Text.PlainText // untrusted strings: never rich text (an <img> could fetch a UNC path)
             Layout.preferredWidth: 44
             horizontalAlignment: Text.AlignRight
             text: control.track.durationLabel || ""

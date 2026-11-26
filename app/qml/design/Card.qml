@@ -32,6 +32,7 @@ T.ItemDelegate {
         }
         Item { width: 1; height: Theme.spacing.s - 2 }
         Text {
+            textFormat: Text.PlainText // untrusted strings: never rich text (an <img> could fetch a UNC path)
             id: titleText
             width: control.artSize
             text: control.card.title || ""
@@ -43,6 +44,7 @@ T.ItemDelegate {
             font.weight: Font.DemiBold
         }
         Text {
+            textFormat: Text.PlainText // untrusted strings: never rich text (an <img> could fetch a UNC path)
             id: subtitleText
             width: control.artSize
             text: control.card.subtitle || ""

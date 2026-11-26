@@ -20,6 +20,7 @@ Column {
         Column {
             id: header
             Text {
+                textFormat: Text.PlainText // untrusted strings: never rich text (an <img> could fetch a UNC path)
                 visible: (root.shelf.strapline || "") !== ""
                 text: (root.shelf.strapline || "").toUpperCase()
                 color: Theme.textSecondary
@@ -28,6 +29,7 @@ Column {
                 font.letterSpacing: 1
             }
             Text {
+                textFormat: Text.PlainText // untrusted strings: never rich text (an <img> could fetch a UNC path)
                 text: root.shelf.title || ""
                 color: Theme.textPrimary
                 font.family: Theme.fontFamily

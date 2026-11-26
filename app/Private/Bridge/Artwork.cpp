@@ -2,6 +2,8 @@
 
 #include <array>
 #include <cmath>
+#include <memory>
+#include <mutex>
 
 #include <QBuffer>
 #include <QImageReader>
@@ -129,9 +131,25 @@ QImage DecodeImage(const QByteArray& Bytes, const QSize& RequestedSize) {
 
 namespace {
     /** One in-flight artwork request. finished() may be emitted from any thread. */
+    /**
+     * One in-flight artwork request.
+     *
+     * Lifetime: Qt creates and deletes responses on its pixmap-reader thread (and deletes them
+     * early when a request is cancelled, e.g. a delegate scrolled away). So the response is only
+     * ever touched on its own thread: the worker posts the result as a queued call *targeted at
+     * the response*, which Qt discards if the response is deleted first. The post itself happens
+     * under State->Mutex with State->Owner still set; the destructor clears Owner under the same
+     * mutex, so `this` can't be destroyed while it is being posted to.
+     */
     class ThumbnailResponse final : public QQuickImageResponse {
     public:
-        ThumbnailResponse(const QString& Id, const QSize& RequestedSize) {
+        struct State {
+            std::mutex Mutex;
+            ThumbnailResponse* Owner = nullptr;
+        };
+
+        ThumbnailResponse(const QString& Id, const QSize& RequestedSize) : Shared(std::make_shared<State>()) {
+            Shared->Owner = this;
             // Id = "<sizePx>/<url-encoded URL>"
             const qsizetype Slash = Id.indexOf('/');
             const int SizePx = Slash > 0 ? Id.left(Slash).toInt() : 0;
@@ -142,23 +160,36 @@ namespace {
                 QMetaObject::invokeMethod(this, [this] { emit finished(); }, Qt::QueuedConnection);
                 return;
             }
-            E->GetThumbnail(S(Url), SizePx, [this, Self = QPointer<QObject>(this), RequestedSize](Result<std::string> Bytes) {
-                // Worker thread: decode here, never on the GUI thread.
+            E->GetThumbnail(S(Url), SizePx, [Shared = Shared, RequestedSize](Result<std::string> Bytes) {
+                // Worker thread: decode here, never on the GUI or reader thread.
                 QImage Decoded = Bytes ? DecodeImage(QByteArray(Bytes->data(), static_cast<qsizetype>(Bytes->size())), RequestedSize) : QImage{};
-                PostToGui(Self, [this, Decoded = std::move(Decoded), Error = Bytes ? std::string() : Bytes.error().Message]() mutable {
-                    Loaded = std::move(Decoded);
-                    if (Loaded.isNull()) {
-                        ErrorText = Error.empty() ? QStringLiteral("artwork could not be decoded") : Q(Error);
-                    }
-                    emit finished();
-                });
+                QString Error = Bytes ? QString() : Q(Bytes.error().Message);
+                std::scoped_lock Lock(Shared->Mutex);
+                if (ThumbnailResponse* Owner = Shared->Owner) {
+                    QMetaObject::invokeMethod(
+                        Owner,
+                        [Owner, Decoded = std::move(Decoded), Error = std::move(Error)]() mutable {
+                            Owner->Loaded = std::move(Decoded);
+                            if (Owner->Loaded.isNull()) {
+                                Owner->ErrorText = Error.isEmpty() ? QStringLiteral("artwork could not be decoded") : Error;
+                            }
+                            emit Owner->finished();
+                        },
+                        Qt::QueuedConnection);
+                }
             });
+        }
+
+        ~ThumbnailResponse() override {
+            std::scoped_lock Lock(Shared->Mutex);
+            Shared->Owner = nullptr;
         }
 
         QQuickTextureFactory* textureFactory() const override { return QQuickTextureFactory::textureFactoryForImage(Loaded); }
         QString errorString() const override { return ErrorText; }
 
     private:
+        std::shared_ptr<State> Shared;
         QImage Loaded;
         QString ErrorText;
     };

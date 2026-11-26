@@ -1,4 +1,6 @@
 #include <QBuffer>
+#include <QDirIterator>
+#include <QRegularExpression>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QDir>
@@ -407,6 +409,43 @@ private slots:
             QVERIFY(Reply->readAll().isEmpty());
             Reply->deleteLater();
         }
+    }
+
+    // --- M6 security pass ---
+    void EveryQmlTextIsPlainText() {
+        // A QML Text defaults to AutoText: a title like <img src="file://host/x"> would render as
+        // styled text and make Windows fetch a UNC path (NTLM hash leak). Every Text must say
+        // what it is; this fails the build's tests if a new one forgets.
+        QDirIterator It(QStringLiteral(YTM_APP_QML_DIR), {QStringLiteral("*.qml")}, QDir::Files, QDirIterator::Subdirectories);
+        const QRegularExpression TextElement(QStringLiteral("(^|[^A-Za-z.])Text \\{"));
+        int Files = 0;
+        while (It.hasNext()) {
+            const QString Path = It.next();
+            QFile F(Path);
+            QVERIFY(F.open(QIODevice::ReadOnly));
+            const QString Source = QString::fromUtf8(F.readAll());
+            const qsizetype Texts = Source.count(TextElement);
+            const qsizetype Formats = Source.count(QStringLiteral("textFormat:"));
+            QVERIFY2(Formats >= Texts, qPrintable(Path + QStringLiteral(": a Text without textFormat")));
+            ++Files;
+        }
+        QVERIFY(Files > 20);
+    }
+
+    void UrlInterceptorBlocksUncRemoteAndOutsideFiles() {
+        const SafeUrlInterceptor Guard({QStringLiteral("C:/Program Files/App"), QStringLiteral("C:/Users/u/AppData/Roaming/app/skins")});
+        QVERIFY(Guard.IsAllowed(QUrl(QStringLiteral("qrc:/qt/qml/YtmDesktop/qml/Main.qml"))));
+        QVERIFY(Guard.IsAllowed(QUrl(QStringLiteral("image://thumb/226/https%3A%2F%2Fi.ytimg.com%2Fx.jpg"))));
+        QVERIFY(Guard.IsAllowed(QUrl::fromLocalFile(QStringLiteral("C:/Users/u/AppData/Roaming/app/skins/compact/Sidebar.qml"))));
+        QVERIFY(Guard.IsAllowed(QUrl::fromLocalFile(QStringLiteral("C:/Program Files/App/qml/QtQuick/qmldir"))));
+        QVERIFY(!Guard.IsAllowed(QUrl(QStringLiteral("file://1.2.3.4/share/x.png"))));        // UNC: NTLM leak
+        QVERIFY(!Guard.IsAllowed(QUrl(QStringLiteral("file://attacker.example@SSL/DavWWWRoot/x")))); // WebDAV
+        QVERIFY(!Guard.IsAllowed(QUrl::fromLocalFile(QStringLiteral("//server/share/x.png"))));
+        QVERIFY(!Guard.IsAllowed(QUrl(QStringLiteral("https://example.com/x.png"))));
+        QVERIFY(!Guard.IsAllowed(QUrl(QStringLiteral("http://127.0.0.1/x"))));
+        QVERIFY(!Guard.IsAllowed(QUrl::fromLocalFile(QStringLiteral("C:/Windows/win.ini"))));
+        QVERIFY(!Guard.IsAllowed(QUrl::fromLocalFile(QStringLiteral("C:/Users/u/AppData/Roaming/app/skins/../cookies.bin")))); // .. cleaned first
+        QVERIFY(!Guard.IsAllowed(QUrl::fromLocalFile(QStringLiteral("C:/Program Files/AppEvil/x.qml"))));                     // prefix trick
     }
 
     void PostToGuiIsDroppedForDeletedObjects() {

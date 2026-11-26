@@ -4,6 +4,7 @@ import YtmDesktop
 // Themed text. `role`: "display", "headline", "title", "body" (default), "caption";
 // `secondary` for the dimmer text colour.
 Text {
+    textFormat: Text.PlainText // untrusted strings: never rich text (an <img> could fetch a UNC path)
     property string role: "body"
     property bool secondary: false
     color: secondary ? Theme.textSecondary : Theme.textPrimary

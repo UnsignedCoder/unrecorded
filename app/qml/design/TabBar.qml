@@ -21,6 +21,7 @@ T.TabBar {
             focusPolicy: Qt.StrongFocus
             Accessible.name: text
             contentItem: Text {
+                textFormat: Text.PlainText // untrusted strings: never rich text (an <img> could fetch a UNC path)
                 id: label
                 text: tab.text
                 horizontalAlignment: Text.AlignHCenter

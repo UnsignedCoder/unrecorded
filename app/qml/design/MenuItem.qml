@@ -24,6 +24,7 @@ T.MenuItem {
             anchors.verticalCenter: parent.verticalCenter
         }
         Text {
+            textFormat: Text.PlainText // untrusted strings: never rich text (an <img> could fetch a UNC path)
             text: control.text
             font: control.font
             color: control.enabled ? Theme.textPrimary : Theme.textDisabled

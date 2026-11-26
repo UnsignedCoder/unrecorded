@@ -77,8 +77,9 @@ Flickable {
                             Rectangle { anchors.right: parent.right; anchors.rightMargin: 10; anchors.verticalCenter: parent.verticalCenter
                                         width: 24; height: 24; radius: 12; color: tile.modelData.colors.accent }
                         }
-                        Text { text: tile.modelData.name; color: tile.modelData.colors.textPrimary; font.family: Theme.fontFamily; font.pixelSize: Theme.font.body; font.weight: Font.DemiBold }
+                        Text { textFormat: Text.PlainText; text: tile.modelData.name; color: tile.modelData.colors.textPrimary; font.family: Theme.fontFamily; font.pixelSize: Theme.font.body; font.weight: Font.DemiBold }
                         Text {
+                            textFormat: Text.PlainText // untrusted strings: never rich text (an <img> could fetch a UNC path)
                             text: tile.current ? qsTr("In use") : tile.modelData.builtin ? qsTr("Built-in") : qsTr("Custom")
                             color: tile.modelData.colors.textPrimary; opacity: 0.6
                             font.family: Theme.fontFamily; font.pixelSize: Theme.font.caption

@@ -41,6 +41,7 @@ Item {
                 Accessible.name: text
 
                 Text {
+                    textFormat: Text.PlainText // untrusted strings: never rich text (an <img> could fetch a UNC path)
                     id: label
                     anchors.left: parent.left
                     anchors.leftMargin: Theme.spacing.l

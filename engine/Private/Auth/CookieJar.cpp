@@ -65,7 +65,10 @@ bool CookieJar::IsAllowedDomain(std::string_view Domain) {
     const auto IsOrEndsWith = [Domain](const std::string_view Root) {
         return Domain == Root || (Domain.size() > Root.size() && Domain.ends_with(Root) && Domain[Domain.size() - Root.size() - 1] == '.');
     };
-    return IsOrEndsWith("youtube.com") || IsOrEndsWith("google.com");
+    // youtube.com only: Google-account cookies (accounts.google.com, .google.com: LSID,
+    // __Host-GAPS, OSID, ...) are never sent to YouTube by a browser, and same-name cookies
+    // there (SID, SAPISID) would overwrite YouTube's. YouTube's session lives on .youtube.com.
+    return IsOrEndsWith("youtube.com");
 }
 
 Result<CookieJar> CookieJar::ParseNetscapeFile(const std::string_view Content, const std::int64_t NowUnixSeconds) {

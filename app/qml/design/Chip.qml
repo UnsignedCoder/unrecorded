@@ -18,6 +18,7 @@ T.Button {
     Accessible.checked: checked
 
     contentItem: Text {
+        textFormat: Text.PlainText // untrusted strings: never rich text (an <img> could fetch a UNC path)
         text: control.text
         font: control.font
         color: control.checked ? Theme.background : Theme.textPrimary

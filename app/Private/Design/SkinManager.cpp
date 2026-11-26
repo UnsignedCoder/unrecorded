@@ -40,6 +40,37 @@ namespace {
     constexpr qint64 MaxManifestBytes = 16 * 1024;
 } // namespace
 
+bool SafeUrlInterceptor::IsAllowed(const QUrl& Url) const {
+    const QString Scheme = Url.scheme().toLower();
+    if (Scheme == QStringLiteral("qrc") || Scheme == QStringLiteral("image") || Scheme == QStringLiteral("data")) {
+        return true;
+    }
+    if (Scheme != QStringLiteral("file") || !Url.host().isEmpty()) {
+        return false; // remote schemes, and file://host/... (a UNC path on Windows)
+    }
+    const QString Local = Url.toLocalFile();
+    if (Local.startsWith(QStringLiteral("//")) || Local.startsWith(QStringLiteral("\\\\"))) {
+        return false;
+    }
+    const QString Clean = QDir::cleanPath(QDir::fromNativeSeparators(Local));
+    for (const QString& Root : AllowedRoots) {
+        const QString R = QDir::cleanPath(QDir::fromNativeSeparators(Root)) + QLatin1Char('/');
+        if (Clean.startsWith(R, Qt::CaseInsensitive)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+QUrl SafeUrlInterceptor::intercept(const QUrl& Url, const DataType Type) {
+    (void)Type;
+    if (IsAllowed(Url)) {
+        return Url;
+    }
+    YTM_LOG(LogUI, Warning, "Blocked a QML load ({} URL)", Url.scheme().toStdString());
+    return QUrl(QStringLiteral("qrc:/blocked-by-url-interceptor"));
+}
+
 QNetworkAccessManager* OfflineQmlNetworkFactory::create(QObject* Parent) {
     return new OfflineNetworkAccessManager(Parent);
 }

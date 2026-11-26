@@ -4,6 +4,7 @@
 #include <QFileSystemWatcher>
 #include <QObject>
 #include <QPointer>
+#include <QQmlAbstractUrlInterceptor>
 #include <QQmlNetworkAccessManagerFactory>
 #include <QStringList>
 #include <QTimer>
@@ -26,6 +27,29 @@ namespace unsignedhx {
     class OfflineQmlNetworkFactory final : public QQmlNetworkAccessManagerFactory {
     public:
         QNetworkAccessManager* create(QObject* Parent) override;
+    };
+
+    /**
+     * @brief Vets every URL the QML engine loads (Image/Loader sources, imports, rich-text images).
+     *
+     * The network factory doesn't see `file:` loads, and on Windows `file://host/share/x` is a
+     * UNC path: opening it makes Windows connect over SMB/WebDAV and send the user's NTLM hash
+     * (CWE-1236-style leak, the reason every QML Text is PlainText). This interceptor:
+     * - allows `qrc:`, `image:` (our providers) and `data:`;
+     * - allows `file:` only for local paths (no host, no `//`/`\\` UNC form) under the allowed
+     *   roots (the app folder, the skins folder);
+     * - refuses everything else (http, https, ftp, UNC, files elsewhere).
+     */
+    class SafeUrlInterceptor final : public QQmlAbstractUrlInterceptor {
+    public:
+        explicit SafeUrlInterceptor(QStringList InAllowedRoots) : AllowedRoots(std::move(InAllowedRoots)) {}
+        QUrl intercept(const QUrl& Url, DataType Type) override;
+        /** @brief The decision alone (tests). */
+        bool IsAllowed(const QUrl& Url) const;
+
+    private:
+        /** Absolute, cleaned folder paths with a trailing '/'. */
+        QStringList AllowedRoots;
     };
 
     /**

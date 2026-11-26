@@ -14,6 +14,7 @@ T.ToolTip {
     font.pixelSize: Theme.font.caption
 
     contentItem: Text {
+        textFormat: Text.PlainText // untrusted strings: never rich text (an <img> could fetch a UNC path)
         text: control.text
         font: control.font
         color: Theme.textPrimary

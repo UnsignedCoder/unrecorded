@@ -19,6 +19,7 @@ T.Dialog {
     closePolicy: T.Popup.CloseOnEscape | T.Popup.CloseOnPressOutside
 
     header: Text {
+        textFormat: Text.PlainText // untrusted strings: never rich text (an <img> could fetch a UNC path)
         text: control.title
         visible: control.title !== ""
         leftPadding: Theme.spacing.xl
