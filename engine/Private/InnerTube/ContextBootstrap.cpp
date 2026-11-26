@@ -178,6 +178,11 @@ Result<InnerTubeConfig> ContextBootstrap::Get(const CookieJar* Cookies, const bo
     Request.Headers["Accept-Language"] = "en-US,en;q=0.9";
     if (bWantLoggedIn) {
         Request.Headers["Cookie"] = Cookies->ToHeader();
+    } else {
+        // Signed-out visitors get bounced through a consent page that relies on a cookie; our
+        // curl has no cookie engine, so that became a redirect loop (found by the Phase 3
+        // spike). SOCS=CAI is the "reject all non-essential" consent: privacy-preserving.
+        Request.Headers["Cookie"] = "SOCS=CAI";
     }
     Result<HttpResponse> Response = Http.Send(Request);
     if (!Response) {

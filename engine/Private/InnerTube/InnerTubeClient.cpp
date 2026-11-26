@@ -138,6 +138,8 @@ Result<nlohmann::json> InnerTubeClient::PostOnce(const std::string_view Endpoint
             Request.Headers["Authorization"] = SapisidHash::BuildAuthorization(Cookies, Origin, NowUnix());
             Request.Headers["X-Goog-AuthUser"] = Config.SessionIndex;
             Request.Headers["X-Youtube-Bootstrap-Logged-In"] = "true";
+        } else {
+            Request.Headers["Cookie"] = "SOCS=CAI"; // reject-all consent (see ContextBootstrap)
         }
     }
 

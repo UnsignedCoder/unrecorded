@@ -1,4 +1,4 @@
-# Stream resolver
+﻿# Stream resolver
 
 > **When to read this:** touching `/player`, the cipher or n-param transform, PoToken, format selection, URL expiry, or when playback breaks after a YouTube change (start in `TROUBLESHOOTING.md`).
 
@@ -44,7 +44,7 @@ stateDiagram-v2
 - **QuickJS-ng runs only YouTube's snippets** (signature decipher, n-param, BotGuard). It has memory and time limits. Function sources are extracted with a multi-pattern regex list (yt-dlp style) and cached per player version.
 - **PoToken:** BotGuard challenge run in QuickJS with a minimal DOM shim (bgutils approach). GVS PoToken bound to `visitorData`/`dataSyncId`, cached with a TTL. Behind a feature flag, on only if the spike shows it's needed.
 - **Formats:** Auto (Premium 256k), High, Normal, Low, plus a codec preference (Opus or AAC). Audio-only formats preferred. Premium itags: **774** (Opus ~256k) and **141** (AAC 256k).
-- **Ranged chunks ≤10MB** (`&range=`) to avoid throttling. On 403, re-resolve and resume from the byte offset. Re-resolve proactively before `expire`.
+- **Ranged chunks â‰¤10MB** (`&range=`) to avoid throttling. On 403, re-resolve and resume from the byte offset. Re-resolve proactively before `expire`.
 - **SABR-only** responses return `NeedsFallback` and the `FallbackBackend` takes over.
 - **Health canary:** startup self-test on a known track plus `ytm-cli resolve <id>`. On failure: switch to fallback, show a non-blocking banner, log under `LogStream`.
 
@@ -55,8 +55,8 @@ stateDiagram-v2
 - [ ] 3.2 base.js cache, QuickJS runtime, cipher + n-param extraction, tests on stored base.js fixtures
 - [ ] 3.3 PoToken (flagged)
 - [ ] 3.4 FormatSelector
-- [ ] 3.5 URL lifecycle: `expire`, proactive re-resolve, ≤10MB ranges, 403 resume
-- [ ] 3.6 SABR detection → `NeedsFallback`
+- [ ] 3.5 URL lifecycle: `expire`, proactive re-resolve, â‰¤10MB ranges, 403 resume
+- [ ] 3.6 SABR detection â†’ `NeedsFallback`
 - [ ] 3.7 Health canary and banner
 
 **Exit M3:** 50 varied tracks resolve (Premium quality where available), region-locked tracks report UNPLAYABLE cleanly, the fallback plays a track.
@@ -85,3 +85,18 @@ stateDiagram-v2
 - PoToken TTL and what invalidates it.
 - How far ahead of `expire` to re-resolve.
 - Canary track id (stable, globally available).
+
+## Spike results: 2026-11-26 (3.0, signed out; Premium run pending sign-in)
+
+Live `/player` with `WEB_REMIX` 1.20261124.13.00, player `b485e332`, signatureTimestamp **20779** (read from base.js, 2.7 MB):
+
+| Finding | Detail | Consequence |
+|---|---|---|
+| Playability | `OK` for public music videos | Native path viable |
+| Adaptive formats still offered | Yes, **alongside** `serverAbrStreamingUrl` (SABR), not SABR-only | 3.6 SABR detection stays as a guard, not the default path |
+| Audio itags (signed out) | 140 (AAC 128k), 249/250/251 (Opus); **no 141** (256k, expected only for Premium sessions) | ADR-0014 holds: AAC 140/141 via Media Foundation |
+| URL delivery | **100% `signatureCipher`**, no direct URLs | 3.2 cipher + n-param solver in the sandboxed QuickJS is **mandatory** for the native engine |
+| `loudnessDb` | Present (e.g. -6.01) | Feeds `Player::SetTrackLoudnessDb` (4.6) |
+| PoToken | Not yet determined | Next step: decipher one URL and test whether a ranged GET succeeds without a PoToken |
+
+**Bug found by the spike:** signed-out requests intermittently looped through a consent redirect, because our hardened curl has no cookie engine. Fixed by sending `SOCS=CAI` (reject-all consent) on signed-out requests.
