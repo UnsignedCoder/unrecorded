@@ -98,6 +98,35 @@ TEST(Player, PlaybackRateSpeedsUpTheMediaClock) {
     EXPECT_EQ(Fast.GetUnderrunCount(), 0u);
 }
 
+TEST(Player, GaplessHandOverSwitchesClockAndFiresTrackChanged) {
+    Player P(PlayerOptions{.bNullOutput = true});
+    std::atomic<int> Changes{0};
+    P.SetTrackChangedCallback([&] { ++Changes; });
+    ASSERT_TRUE(P.Load(Decoder(1.5)));
+    ASSERT_TRUE(P.QueueNext(Decoder(5.0)));
+    P.Play();
+    std::this_thread::sleep_for(2200ms); // 1.5 s of track 1, then ~0.7 s into track 2
+    EXPECT_EQ(Changes.load(), 1);
+    EXPECT_EQ(P.GetState(), PlayerState::Playing) << "no Ended between gapless tracks";
+    EXPECT_NEAR(static_cast<double>(P.GetPosition().count()), 700.0, 120.0) << "clock restarted at track 2's first sample";
+    EXPECT_NEAR(static_cast<double>(P.GetDuration().count()), 5000.0, 60.0) << "duration now reports track 2";
+    EXPECT_EQ(P.GetUnderrunCount(), 0u) << "no gap: the device never starved at the boundary";
+}
+
+TEST(Player, CrossfadeStartsNextTrackBeforeTheEnd) {
+    Player P(PlayerOptions{.bNullOutput = true});
+    std::atomic<int> Changes{0};
+    P.SetTrackChangedCallback([&] { ++Changes; });
+    P.SetCrossfade(1000ms);
+    ASSERT_TRUE(P.Load(Decoder(3.0)));
+    ASSERT_TRUE(P.QueueNext(Decoder(5.0)));
+    P.Play();
+    std::this_thread::sleep_for(2300ms); // the fade begins at ~2.0 s of track 1
+    EXPECT_EQ(Changes.load(), 1) << "track 2 became current when the fade started";
+    EXPECT_NEAR(static_cast<double>(P.GetPosition().count()), 300.0, 150.0);
+    EXPECT_EQ(P.GetUnderrunCount(), 0u);
+}
+
 TEST(Player, SeekAfterEndRestartsAndVolumeIsClamped) {
     Player P(PlayerOptions{.bNullOutput = true});
     ASSERT_TRUE(P.Load(Decoder(1.5)));

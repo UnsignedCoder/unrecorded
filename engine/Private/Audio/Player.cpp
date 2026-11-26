@@ -1,4 +1,4 @@
-#include "engine/Public/Audio/Player.h"
+﻿#include "engine/Public/Audio/Player.h"
 
 #include <algorithm>
 #include <cmath>
@@ -99,13 +99,14 @@ void Player::RenderAudio(float* Out, const std::uint32_t FrameCount) {
     if (const std::uint64_t Flushes = R->GetFlushCount(); Flushes != SeenFlushes) {
         SeenFlushes = Flushes;
         Resampler->Reset(); // drop pre-seek history so no stale audio leaks out
+        ConsumedSinceFlush = 0;
     }
     if (!bOutputRunning.load(std::memory_order_acquire)) {
         std::fill(Out, Out + Samples, 0.0f);
         return;
     }
 
-    // Always through the resampler: transparent at 1.0, ±2% for Jam drift correction.
+    // Always through the resampler: transparent at 1.0, Â±2% for Jam drift correction.
     const double Rate = PlaybackRate.load(std::memory_order_relaxed);
     const auto Pull = [R, Ch](float* Dst, const std::size_t MaxFrames) { return R->Read(Dst, MaxFrames * Ch) / Ch; };
     std::size_t Produced = 0;
@@ -113,7 +114,18 @@ void Player::RenderAudio(float* Out, const std::uint32_t FrameCount) {
         const std::size_t Block = std::min<std::size_t>(FrameCount - Produced, ResamplerBlockFrames);
         const std::size_t Got = Resampler->Process(Pull, Out + Produced * Ch, Block, Rate);
         // The position clock counts media time (source frames consumed), not wall time.
-        FramesSinceBase.fetch_add(Resampler->GetConsumedFrames(), std::memory_order_release);
+        const std::uint64_t Consumed = Resampler->GetConsumedFrames();
+        const std::uint64_t Boundary = PendingBoundary.load(std::memory_order_acquire);
+        if (Boundary != UINT64_MAX && ConsumedSinceFlush + Consumed >= Boundary) {
+            // The queued track just became audible: restart the clock at its first sample.
+            BasePositionMs.store(0, std::memory_order_relaxed);
+            FramesSinceBase.store(ConsumedSinceFlush + Consumed - Boundary, std::memory_order_release);
+            PendingBoundary.store(UINT64_MAX, std::memory_order_release);
+            bTrackChanged.store(true, std::memory_order_release);
+        } else {
+            FramesSinceBase.fetch_add(Consumed, std::memory_order_release);
+        }
+        ConsumedSinceFlush += Consumed;
         Produced += Got;
         if (Got < Block) {
             break;
@@ -196,6 +208,9 @@ Result<void> Player::Load(std::unique_ptr<IAudioDecoder> InDecoder) {
     SampleRate.store(Format.SampleRate);
     Resampler = std::make_unique<VariableRateResampler>(Format.Channels, ResamplerBlockFrames);
     SeenFlushes = 0;
+    ConsumedSinceFlush = 0;
+    PendingBoundary.store(UINT64_MAX);
+    bTrackChanged.store(false);
     DurationMs.store(Decoder->GetDuration().count());
     BasePositionMs.store(0);
     FramesSinceBase.store(0);
@@ -254,6 +269,8 @@ void Player::Stop() {
     {
         std::scoped_lock Lock(ControlMutex);
         Decoder.reset();
+        NextDecoder.reset();
+        PreviousDecoder.reset();
         Ring.reset();
         PendingSeekMs = -1;
     }
@@ -262,31 +279,123 @@ void Player::Stop() {
     }
 }
 
+void Player::SetCrossfade(const std::chrono::milliseconds Length) {
+    CrossfadeMs.store(std::clamp<long long>(Length.count(), 0, 12'000));
+}
+
+void Player::SetTrackChangedCallback(std::function<void()> Callback) {
+    std::scoped_lock Lock(CallbackMutex);
+    OnTrackChanged = std::move(Callback);
+}
+
+Result<void> Player::QueueNext(std::unique_ptr<IAudioDecoder> Next) {
+    if (!Next) {
+        return MakeError(ErrorCode::InvalidArgument, "null decoder");
+    }
+    const PcmFormat Format = Next->GetFormat();
+    if (Format.SampleRate != SampleRate.load() || Format.Channels != Channels.load()) {
+        // Same-format requirement keeps the shared ring and resampler valid. YTM AAC is always 44.1k stereo.
+        return MakeError(ErrorCode::InvalidArgument, "queued track has a different PCM format");
+    }
+    {
+        std::scoped_lock Lock(ControlMutex);
+        if (!Decoder) {
+            return MakeError(ErrorCode::InvalidState, "nothing loaded");
+        }
+        NextDecoder = std::move(Next);
+    }
+    bDecodeFinished.store(false);
+    ControlCv.notify_all();
+    return {};
+}
+
+bool Player::WriteAll(const std::stop_token& Token, const float* Samples, const std::size_t Count) {
+    std::size_t Written = 0;
+    while (Written < Count) {
+        Written += Ring->Write(Samples + Written, Count - Written);
+        if (Written < Count) {
+            std::unique_lock Lock(ControlMutex);
+            ControlCv.wait_for(Lock, Token, std::chrono::milliseconds{10}, [this] { return PendingSeekMs >= 0; });
+            if (Token.stop_requested() || PendingSeekMs >= 0) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 void Player::DecodeLoop(const std::stop_token Token) {
-    std::vector<float> Chunk;
-    Chunk.reserve(8192);
-    std::size_t ChunkOffset = 0; // samples of Chunk already written to the ring
+    const std::uint32_t Ch = Channels.load();
+    const std::uint32_t Rate = SampleRate.load();
+    std::vector<float> A;         // current track: decoded, not yet written
+    std::size_t AOffset = 0;
+    std::vector<float> B;         // next track during a crossfade
+    std::size_t BOffset = 0;
+    std::uint64_t WrittenSinceFlush = 0;    // frames written to the ring since the last flush
+    std::uint64_t CurrentFramesWritten = 0; // frames of the current track written
+    bool bCurrentEnded = false;
+    bool bFading = false;
+    std::uint64_t FadeFrames = 0;
+    std::uint64_t FadeDone = 0;
+    std::vector<float> Mix;
+
+    const auto TotalFramesOf = [Rate](const IAudioDecoder& D) {
+        return static_cast<std::uint64_t>(D.GetDuration().count()) * Rate / 1000;
+    };
 
     while (!Token.stop_requested()) {
+        // --- The callback crossed a track boundary: promote metadata, notify ---
+        if (bTrackChanged.exchange(false)) {
+            {
+                std::scoped_lock Lock(ControlMutex);
+                PreviousDecoder.reset();
+                DurationMs.store(Decoder->GetDuration().count());
+            }
+            std::function<void()> Callback;
+            {
+                std::scoped_lock Lock(CallbackMutex);
+                Callback = OnTrackChanged;
+            }
+            if (Callback) {
+                Callback();
+            }
+        }
+
+        // --- Seek ---
         long long SeekTo = -1;
         {
             std::scoped_lock Lock(ControlMutex);
             std::swap(SeekTo, PendingSeekMs);
+            if (SeekTo >= 0 && PreviousDecoder) {
+                // The seek arrived before the queued track became audible, so it targets the old track.
+                // Rewind the already-started next track so it plays from its beginning later.
+                if (const auto Rewound = Decoder->Seek(std::chrono::milliseconds{0}); !Rewound) {
+                    YTM_LOG(LogAudio, Warning, "Could not rewind queued track: {}", Rewound.error().ToString());
+                }
+                NextDecoder = std::move(Decoder);
+                Decoder = std::move(PreviousDecoder);
+            }
         }
-
         if (SeekTo >= 0) {
             if (Result<std::chrono::milliseconds> Seeked = Decoder->Seek(std::chrono::milliseconds{SeekTo}); !Seeked) {
                 YTM_LOG(LogAudio, Error, "Seek failed: {}", Seeked.error().ToString());
                 SetState(PlayerState::Error);
                 return;
             }
-            Chunk.clear();
-            ChunkOffset = 0;
+            if (bFading && NextDecoder) {
+                if (const auto Rewound = NextDecoder->Seek(std::chrono::milliseconds{0}); !Rewound) {
+                    YTM_LOG(LogAudio, Warning, "Could not rewind queued track after seek: {}", Rewound.error().ToString());
+                }
+            }
+            A.clear(); AOffset = 0; B.clear(); BOffset = 0;
+            bFading = false; bCurrentEnded = false; FadeDone = 0;
+            PendingBoundary.store(UINT64_MAX);
             Ring->RequestFlush();
-            // The audio callback performs the flush (it owns the read index). Wait for it.
             while (Ring->IsFlushPending() && !Token.stop_requested()) {
                 std::this_thread::sleep_for(std::chrono::milliseconds{1});
             }
+            WrittenSinceFlush = 0;
+            CurrentFramesWritten = static_cast<std::uint64_t>(SeekTo) * Rate / 1000;
             BasePositionMs.store(SeekTo);
             FramesSinceBase.store(0, std::memory_order_release);
             bDecodeFinished.store(false);
@@ -296,38 +405,108 @@ void Player::DecodeLoop(const std::stop_token Token) {
             continue;
         }
 
+        // --- Everything written: wait for the device to drain, then report Ended ---
         if (bDecodeFinished.load()) {
-            // Everything decoded: report Ended once the device has drained the buffer.
-            if (Ring->Size() == 0 && State.load() == PlayerState::Playing) {
+            if (Ring->Size() == 0 && State.load() == PlayerState::Playing && PendingBoundary.load() == UINT64_MAX) {
                 bOutputRunning.store(false);
                 SetState(PlayerState::Ended);
             }
             std::unique_lock Lock(ControlMutex);
-            ControlCv.wait_for(Lock, Token, std::chrono::milliseconds{20}, [this] { return PendingSeekMs >= 0; });
+            ControlCv.wait_for(Lock, Token, std::chrono::milliseconds{20}, [this] { return PendingSeekMs >= 0 || bTrackChanged.load() || NextDecoder != nullptr; });
             continue;
         }
 
-        if (ChunkOffset >= Chunk.size()) {
-            Chunk.clear();
-            ChunkOffset = 0;
-            Result<std::size_t> Frames = Decoder->DecodeNext(Chunk);
+        // --- Refill the current track ---
+        if (AOffset >= A.size() && !bCurrentEnded) {
+            A.clear(); AOffset = 0;
+            Result<std::size_t> Frames = Decoder->DecodeNext(A);
             if (!Frames) {
                 YTM_LOG(LogAudio, Error, "Decode failed: {}", Frames.error().ToString());
                 SetState(PlayerState::Error);
                 return;
             }
-            if (*Frames == 0) {
-                bDecodeFinished.store(true);
-                continue;
+            bCurrentEnded = (*Frames == 0);
+        }
+
+        IAudioDecoder* Next = nullptr;
+        {
+            std::scoped_lock Lock(ControlMutex);
+            Next = NextDecoder.get();
+        }
+        const auto CrossfadeFrames = static_cast<std::uint64_t>(CrossfadeMs.load()) * Rate / 1000;
+
+        // --- Begin a crossfade once the current tail is within the fade length ---
+        if (!bFading && Next && CrossfadeFrames > 0 && !bCurrentEnded) {
+            const std::uint64_t Total = TotalFramesOf(*Decoder);
+            if (Total > CrossfadeFrames && CurrentFramesWritten + CrossfadeFrames >= Total) {
+                bFading = true;
+                FadeFrames = Total - CurrentFramesWritten;
+                FadeDone = 0;
+                PendingBoundary.store(WrittenSinceFlush); // the new track's clock starts with the fade
             }
         }
 
-        ChunkOffset += Ring->Write(Chunk.data() + ChunkOffset, Chunk.size() - ChunkOffset);
-        if (ChunkOffset < Chunk.size()) {
-            // Ring full: wait a little (or until a seek/stop arrives).
-            std::unique_lock Lock(ControlMutex);
-            ControlCv.wait_for(Lock, Token, std::chrono::milliseconds{10}, [this] { return PendingSeekMs >= 0; });
+        // --- Hand-over: current track exhausted (gapless, or end of a fade) ---
+        if (bCurrentEnded && AOffset >= A.size()) {
+            if (!Next) {
+                bDecodeFinished.store(true);
+                continue;
+            }
+            std::scoped_lock Lock(ControlMutex);
+            if (!bFading) {
+                PendingBoundary.store(WrittenSinceFlush);
+            }
+            PreviousDecoder = std::move(Decoder);
+            Decoder = std::move(NextDecoder);
+            // After a fade, B holds the new track's decoded-but-unwritten audio: carry it over.
+            A = std::move(B);
+            AOffset = BOffset;
+            B.clear();
+            BOffset = 0;
+            CurrentFramesWritten = bFading ? FadeDone : 0;
+            bCurrentEnded = false;
+            bFading = false;
+            continue;
         }
+
+        if (!bFading) {
+            const std::size_t Count = A.size() - AOffset;
+            if (!WriteAll(Token, A.data() + AOffset, Count)) {
+                continue; // interrupted by seek/stop
+            }
+            AOffset += Count;
+            WrittenSinceFlush += Count / Ch;
+            CurrentFramesWritten += Count / Ch;
+            continue;
+        }
+
+        // --- Crossfading: equal-power mix of the current tail and the next head ---
+        if (BOffset >= B.size()) {
+            B.clear();
+            BOffset = 0;
+            if (Next->DecodeNext(B).value_or(0) == 0) {
+                bFading = false; // next track shorter than the fade: finish unmixed
+                continue;
+            }
+        }
+        const std::size_t Frames = std::min(A.size() - AOffset, B.size() - BOffset) / Ch;
+        Mix.resize(Frames * Ch);
+        for (std::size_t F = 0; F < Frames; ++F) {
+            const double Progress = std::min(1.0, static_cast<double>(FadeDone + F) / static_cast<double>(std::max<std::uint64_t>(FadeFrames, 1)));
+            const auto GainOut = static_cast<float>(std::cos(Progress * 1.5707963267948966));
+            const auto GainIn = static_cast<float>(std::sin(Progress * 1.5707963267948966));
+            for (std::uint32_t C = 0; C < Ch; ++C) {
+                Mix[F * Ch + C] = A[AOffset + F * Ch + C] * GainOut + B[BOffset + F * Ch + C] * GainIn;
+            }
+        }
+        if (!WriteAll(Token, Mix.data(), Mix.size())) {
+            continue;
+        }
+        AOffset += Frames * Ch;
+        BOffset += Frames * Ch;
+        FadeDone += Frames;
+        WrittenSinceFlush += Frames;
+        CurrentFramesWritten += Frames;
     }
 }
 

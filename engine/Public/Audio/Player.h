@@ -63,6 +63,22 @@ namespace unsignedhx {
 
         /** @brief Opens a track and starts buffering. Doesn't start output until Play(). */
         Result<void> Load(std::unique_ptr<IAudioDecoder> Decoder);
+
+        /**
+         * @brief Queues the track that follows the current one (gapless / crossfade).
+         *
+         * The decode thread starts writing it into the buffer as soon as the current track's
+         * data ends (or, with crossfade, CrossfadeLength before the end). The position clock
+         * and the TrackChanged callback switch at the exact sample where it becomes audible.
+         * Must have the same sample rate and channel count as the current track.
+         */
+        Result<void> QueueNext(std::unique_ptr<IAudioDecoder> Next);
+
+        /** @brief 0 = gapless (default). Up to 12 s (plan 4.5). Equal-power curves. */
+        void SetCrossfade(std::chrono::milliseconds Length);
+
+        /** @brief Called (on the decode thread) when the queued track becomes audible. Keep it fast. */
+        void SetTrackChangedCallback(std::function<void()> Callback);
         /** @brief Starts or resumes output. */
         void Play();
         /** @brief Pauses output; the decode buffer stays filled. */
@@ -106,6 +122,8 @@ namespace unsignedhx {
 
     private:
         void DecodeLoop(std::stop_token Token);
+        /** Decode thread: writes Samples into the ring, waiting while full. False if interrupted by stop/seek. */
+        bool WriteAll(const std::stop_token& Token, const float* Samples, std::size_t Count);
         void SetState(PlayerState NewState);
         void StartDevice(const PcmFormat& Format);
         void StopDevice();
@@ -130,10 +148,24 @@ namespace unsignedhx {
         std::atomic<std::uint32_t> Channels{2};
         std::atomic<std::uint32_t> SampleRate{44100};
 
+        // --- Track transitions (gapless / crossfade) ---
+        /** Ring frame index (since last flush) where the next track starts; UINT64_MAX = none. Written by decode thread, read by callback. */
+        std::atomic<std::uint64_t> PendingBoundary{UINT64_MAX};
+        /** Set by the callback when it crosses PendingBoundary; consumed by the decode thread. */
+        std::atomic<bool> bTrackChanged{false};
+        /** Callback-only: source frames consumed since the last flush. */
+        std::uint64_t ConsumedSinceFlush = 0;
+        std::atomic<long long> CrossfadeMs{0};
+        std::function<void()> OnTrackChanged;
+
         // --- Decode thread control ---
         std::mutex ControlMutex;
         std::condition_variable_any ControlCv;
         std::unique_ptr<IAudioDecoder> Decoder;
+        /** Queued next track (not yet started). */
+        std::unique_ptr<IAudioDecoder> NextDecoder;
+        /** Track whose audio is still audible after the decode thread moved on (kept for seeks before the boundary). */
+        std::unique_ptr<IAudioDecoder> PreviousDecoder;
         long long PendingSeekMs = -1;
         std::unique_ptr<SpscRing> Ring;
         std::jthread DecodeThread;
