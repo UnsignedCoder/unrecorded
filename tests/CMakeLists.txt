@@ -38,7 +38,9 @@ if (WIN32)
     target_link_libraries(ytm_engine_tests PRIVATE mfplat mfreadwrite mfuuid)
 endif ()
 add_dependencies(ytm_engine_tests ytm-jsbox)
-target_compile_definitions(ytm_engine_tests PRIVATE YTM_TEST_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
+target_compile_definitions(ytm_engine_tests PRIVATE YTM_TEST_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+        # Gitignored: third-party captures (e.g. player base.js) that must not be committed.
+        YTM_LOCAL_FIXTURES_DIR="${CMAKE_SOURCE_DIR}/local/fixtures")
 
 # Tests named LIVE_* hit the real account; they get the "live" label and are excluded from the default preset.
 gtest_discover_tests(ytm_engine_tests

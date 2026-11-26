@@ -136,6 +136,7 @@ namespace {
                     "  devices                         list audio output devices (* = default)\n"
                     "  play-file <file.m4a> [volume]   play a local MP4/AAC file through the engine\n"
                     "  resolve <videoId> [auto|normal|low]  resolve a playable stream (no audio)\n"
+                    "  record-player                   save the current player + solver outputs to local/fixtures (3.2.5)\n"
                     "  canary [videoId]                stream health check: resolve, fetch the head + a deep range\n"
                     "  play [--volume v] [--native|--fallback] <videoId...>\n"
                     "                                  play tracks (backend chosen like the app); keys: space pause,\n"
@@ -311,6 +312,50 @@ int main(int ArgCount, char** Args) {
                     Stream->MimeType.c_str(), static_cast<unsigned long long>(Stream->ContentLength),
                     static_cast<long long>(Stream->ExpiresAtUnix ? (Stream->ExpiresAtUnix - Now) / 60 : 0), Loudness.c_str(), HostOf(Stream->Url).c_str(),
                     static_cast<long long>(Took.count()));
+        return 0;
+    }
+    if (Command == "record-player") {
+        // 3.2.5: capture the current player and solver outputs for the offline regression test.
+        // base.js is Google's code: it only ever goes to the gitignored local/ folder.
+        StreamStack Stack(Session);
+        const Result<InnerTubeConfig> Config = Session.InnerTube.GetConfig();
+        if (!Config) {
+            return Fail(Config.error());
+        }
+        if (!Config->PlayerJsUrl.starts_with("/s/player/")) {
+            return Fail(Error{ErrorCode::ParseError, "unexpected player JS path"});
+        }
+        const Result<HttpResponse> Js = Session.Http.Send(HttpRequest{.Url = "https://music.youtube.com" + Config->PlayerJsUrl, .MaxResponseBytes = 16 * 1024 * 1024});
+        if (!Js || Js->Status != 200) {
+            return Fail(Js ? Error{ErrorCode::HttpError, "base.js download failed", static_cast<int>(Js->Status)} : Js.error());
+        }
+        if (const Result<void> Prepared = Stack.Solver.PreparePlayer(Config->PlayerId, Js->Body); !Prepared) {
+            return Fail(Prepared.error());
+        }
+        // Deterministic synthetic challenges in the shapes YouTube uses (sig ~100-110, n ~16 chars).
+        constexpr std::string_view Alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+        const auto Make = [&](std::size_t Length, std::size_t Seed) {
+            std::string Out;
+            for (std::size_t I = 0; I < Length; ++I) {
+                Out += Alphabet[(I * 7 + Seed * 13 + I * I) % Alphabet.size()];
+            }
+            return Out;
+        };
+        const std::vector<std::string> Sig = {Make(104, 1), Make(108, 2), Make(110, 3)};
+        const std::vector<std::string> N = {Make(16, 4), Make(15, 5), Make(18, 6)};
+        const Result<CipherSolver::Solutions> Solved = Stack.Solver.Solve(Sig, N);
+        if (!Solved) {
+            return Fail(Solved.error());
+        }
+        json Pairs = {{"player", Config->PlayerId}, {"sig", json::object()}, {"n", json::object()}};
+        for (const auto& [In, Out] : Solved->Sig) { Pairs["sig"][In] = Out; }
+        for (const auto& [In, Out] : Solved->N) { Pairs["n"][In] = Out; }
+        const std::filesystem::path Dir = std::filesystem::current_path() / "local" / "fixtures";
+        std::filesystem::create_directories(Dir);
+        std::ofstream(Dir / ("base_" + Config->PlayerId + ".js"), std::ios::binary) << Js->Body;
+        std::ofstream(Dir / ("base_" + Config->PlayerId + ".pairs.json"), std::ios::binary) << Pairs.dump(2);
+        std::printf("recorded player %s (%zu bytes, %zu sig + %zu n pairs) -> %s\n", Config->PlayerId.c_str(), Js->Body.size(), Solved->Sig.size(),
+                    Solved->N.size(), Dir.string().c_str());
         return 0;
     }
     if (Command == "canary") {

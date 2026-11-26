@@ -189,3 +189,14 @@ The same result came through `ANDROID_VR`, and with the client's User-Agent. Som
 **Canary (3.7):** `RunStreamCanary` resolves `dQw4w9WgXcQ`, fetches the first 64 KB (it must be `ftyp`) and a 64 KB window at 75%. Any failure returns an error, and the caller switches to the fallback player and shows the banner. From the CLI, `ytm-cli canary` exits 0 on OK and 2 on FAIL. Measured warm: resolve 1.4 s, first bytes 0.15 s.
 
 **CLI (3.7, 4.10):** `ytm-cli resolve <id> [auto|normal|low]` prints the itag, size, expiry, loudness and host (never the full URL). `ytm-cli play [--volume v] <id...>` streams natively; keys are space (pause), left/right (seek 10 s), n (next) and q (quit). The CLI ships `ytm-jsbox.exe` and `ejs/` next to itself, the same layout the installer uses. Measured cold-to-audio: **2.6 s** (LIVE test, null output).
+
+## Solver regression fixtures (3.2.5)
+
+```mermaid
+flowchart LR
+    R["ytm-cli record-player"] --> J["local/fixtures/base_id.js<br/>(gitignored, Google's code)"]
+    R --> P["base_id.pairs.json<br/>3 sig + 3 n in -> out"]
+    J & P --> T["CipherSolver.FIXTURE_*<br/>fresh prepare, re-solve, compare"]
+```
+
+First recording: player `b485e332`. Every sig and n output differs from its input (sig 104 -> 103 chars, n 16 -> 13), so the test really checks the transforms. Preprocessing takes 6.6 s.

@@ -1,6 +1,10 @@
 #include <gtest/gtest.h>
 
+#include <cstdio>
+#include <filesystem>
 #include <fstream>
+
+#include <nlohmann/json.hpp>
 #include <regex>
 #include <sstream>
 
@@ -74,4 +78,42 @@ TEST(CipherSolver, LIVE_SolvesCurrentPlayer) {
     ASSERT_TRUE(Again);
     EXPECT_EQ(Again->Sig.at(Sig), R->Sig.at(Sig));
     EXPECT_EQ(Again->N.at(N), R->N.at(N));
+}
+
+// 3.2.5: every player recorded with `ytm-cli record-player` (local/fixtures/base_<id>.js plus
+// base_<id>.pairs.json) must still solve to the recorded outputs. Run this after re-vendoring
+// the solver: it catches regressions offline, against players YouTube no longer serves.
+TEST(CipherSolver, FIXTURE_RecordedPlayersSolveToRecordedOutputs) {
+    const std::filesystem::path Dir = YTM_LOCAL_FIXTURES_DIR;
+    std::vector<std::filesystem::path> Players;
+    std::error_code Ec;
+    for (const auto& Entry : std::filesystem::directory_iterator(Dir, Ec)) {
+        const std::string Name = Entry.path().filename().string();
+        if (Name.starts_with("base_") && Name.ends_with(".js") && std::filesystem::exists(Dir / (Name.substr(0, Name.size() - 3) + ".pairs.json"))) {
+            Players.push_back(Entry.path());
+        }
+    }
+    if (Players.empty()) {
+        GTEST_SKIP() << "no recorded players in " << Dir.string() << " (run: ytm-cli record-player)";
+    }
+    const auto BoxDir = JsSandbox::DefaultExePath().parent_path().parent_path() / "jsbox";
+    JsSandbox Box(BoxDir / "ytm-jsbox.exe");
+    CipherSolver Solver(Box, BoxDir / "ejs"); // no disk cache: exercise preprocessing every time
+    for (const auto& JsPath : Players) {
+        const std::string Name = JsPath.filename().string();
+        const std::string PlayerId = Name.substr(5, Name.size() - 8);
+        std::ifstream JsFile(JsPath, std::ios::binary);
+        const std::string Js{std::istreambuf_iterator<char>(JsFile), std::istreambuf_iterator<char>()};
+        std::ifstream PairsFile(Dir / ("base_" + PlayerId + ".pairs.json"), std::ios::binary);
+        const auto Pairs = nlohmann::json::parse(PairsFile);
+        ASSERT_TRUE(Solver.PreparePlayer(PlayerId, Js)) << PlayerId;
+        std::vector<std::string> Sig, N;
+        for (const auto& [In, Out] : Pairs.at("sig").items()) { Sig.push_back(In); }
+        for (const auto& [In, Out] : Pairs.at("n").items()) { N.push_back(In); }
+        auto Solved = Solver.Solve(Sig, N);
+        ASSERT_TRUE(Solved) << PlayerId << ": " << Solved.error().ToString();
+        for (const auto& [In, Out] : Pairs.at("sig").items()) { EXPECT_EQ(Solved->Sig.at(In), Out.get<std::string>()) << PlayerId << " sig"; }
+        for (const auto& [In, Out] : Pairs.at("n").items()) { EXPECT_EQ(Solved->N.at(In), Out.get<std::string>()) << PlayerId << " n"; }
+        std::printf("player %s: %zu sig + %zu n pairs match\n", PlayerId.c_str(), Sig.size(), N.size());
+    }
 }

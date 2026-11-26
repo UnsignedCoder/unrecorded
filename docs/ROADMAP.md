@@ -11,7 +11,7 @@
 | P2 Parsers | **Code complete** (models, nav, renderers, pages, MusicApi, browse CLI; synthetic-fixture tests); real-fixture validation + 2.1.2 schema + live mutation tests pending sign-in | `phase/02-parsers` |
 | P4 Audio | **Core complete**: MF AAC decode (ADR-0014), RangeFetcher, Player, gapless/crossfade, rate control, loudness, devices. Pending: 4.3.4 exclusive mode, 4.9 PlaybackReporter, 4.10 live play (need streams) | `phase/04-audio` |
 | P5 Library/Queue/Cache | **Core complete**: QueueModel, SyncService+LibraryCacheManager (schema), SearchEngine (0.29 ms/50k), AES-GCM cache (ADR-0015), ThumbnailCache, NetworkMonitor, HistoryRecorder (SQLite). Pending: 5.6 AoT prefetch wiring + 5.7.2/5.7.3 offline UX (need playback controller/UI), 5.9.4 ATV/OMV canonicalisation, 5.9.6 backfill (need sign-in) | `phase/05-library` |
-| P3 Stream | **Native path works end to end**: sandboxed sig/n solver (ADR-0016), StreamResolver with client chain, URL lifecycle (proactive + 403 refresh), canary + backend policy, WebView2 FallbackBackend (live-verified), `ytm-cli resolve/canary/play`. Signed out, native streams are cut off after ~1 min (ADR-0017). Pending: Premium spike (3.0.2), 3.2.5 fixtures, 3.3 PoToken (if needed), 3.1.3 playbackTracking (with 4.9) | `phase/05-library` |
+| P3 Stream | **Native path works end to end**: sandboxed sig/n solver (ADR-0016), StreamResolver with client chain, URL lifecycle (proactive + 403 refresh), canary + backend policy, WebView2 FallbackBackend (live-verified), `ytm-cli resolve/canary/play`. Signed out, native streams are cut off after ~1 min (ADR-0017). Pending: Premium spike (3.0.2), 3.3 PoToken (if needed), 3.1.3 playbackTracking (with 4.9) | `phase/05-library` |
 | P6–P13 | Not started | |
 
 ```mermaid
@@ -251,12 +251,12 @@ ytm-desktop/
   - [x] 3.1.1 Send `playbackContext.contentPlaybackContext.signatureTimestamp` and use a client-strategy chain with ordered fallbacks. (Signed in: WEB_REMIX. Signed out: WEB_REMIX, then ANDROID_VR. See ADR-0017.)
   - [x] 3.1.2 Parse `playabilityStatus`: OK, UNPLAYABLE (region), LOGIN_REQUIRED, AGE_CHECK.
   - [ ] 3.1.3 Parse `streamingData.adaptiveFormats`, `playerConfig.audioConfig.loudnessDb` and `playbackTracking`. (Formats and loudness are done; `playbackTracking` comes with 4.9.)
-- [ ] 3.2 **Player JS + QuickJS:**
+- [x] 3.2 **Player JS + QuickJS:**
   - [x] 3.2.1 Download `base.js` once per player id; cache signatureTimestamp and the preprocessed player.
   - [x] 3.2.2 Run QuickJS-ng v0.18.0 (vendored) **out of process** in `ytm-jsbox.exe`: low-integrity/AppContainer, job object with memory, CPU and time limits, JSON IPC over stdio, no bytecode loading, no std/os modules (ADR-0010).
   - [x] 3.2.3 Extract the signature-decipher function and the **n-param** transform. Done with the AST-based yt-dlp-ejs 0.8.0 solver, hash-pinned and run inside the sandbox (ADR-0016), instead of regexes.
   - [x] 3.2.4 Cache the preprocessed player per player version (in the sandbox and on disk).
-  - [ ] 3.2.5 Tests against stored base.js fixtures with known input/output pairs.
+  - [x] 3.2.5 Tests against stored base.js fixtures with known input/output pairs. (`ytm-cli record-player` into gitignored `local/fixtures`; `CipherSolver.FIXTURE_*` re-solves every recorded player offline)
 - [ ] 3.3 **PoToken:**
   - [ ] 3.3.1 Fetch the BotGuard challenge and run it in QuickJS with a minimal DOM shim (bgutils approach).
   - [ ] 3.3.2 Mint the GVS PoToken bound to visitorData/dataSyncId and cache it with a TTL.
