@@ -42,6 +42,7 @@ add_executable(ytm_engine_tests
         engine/Api/EngineApiTests.cpp
         engine/Lyrics/LrcParserTests.cpp
         engine/Lyrics/LyricsSyncTests.cpp
+        engine/Lyrics/LyricsProviderTests.cpp
 )
 target_link_libraries(ytm_engine_tests PRIVATE ytm_engine GTest::gtest GTest::gtest_main unofficial::sqlite3::sqlite3)
 if (WIN32)

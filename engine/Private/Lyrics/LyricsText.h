@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -56,5 +57,40 @@ namespace unsignedhx::Lyrics::Detail {
 
     /** @brief a + b, clamped to the int64 range (no signed overflow). */
     std::int64_t SaturatingAdd(std::int64_t A, std::int64_t B);
+
+    /** @brief A word as a source gives it, before the document is assembled. */
+    struct TimedWord {
+        /** Start (track time, already within 0..Limits::MaxTimeMs). */
+        std::int64_t StartMs = 0;
+        /** An end the source states (a following empty stamp); otherwise the next word's start. */
+        std::optional<std::int64_t> ExplicitEndMs;
+        /** Text with its spacing. */
+        std::string Text;
+    };
+
+    /** @brief A timed line as a source gives it (LRC line, YouTube cue), in any order. */
+    struct TimedLine {
+        /** Start (track time, already within 0..Limits::MaxTimeMs). */
+        std::int64_t StartMs = 0;
+        /** An end the source states (trailing word stamp, cue end); otherwise the next line's start. */
+        std::optional<std::int64_t> ExplicitEndMs;
+        /** Display text (sanitised). */
+        std::string Text;
+        /** Word timing in order, or empty. */
+        std::vector<TimedWord> Words;
+        /** A blank source line came before this one (verse break). */
+        bool bBreakBefore = false;
+        /** Empty or music-note text: an instrumental marker, not a displayed line. */
+        bool bMarker = false;
+    };
+
+    /**
+     * @brief The shared second half of every synced parser (ADR-0040): stable sort by start,
+     *        instrumental markers turned into line ends and verse breaks, EndMs filled in, words
+     *        clamped into their line, verses numbered. Returns a document with bSynced true.
+     * @param Lines Source lines (moved from).
+     * @param TrackDurationMs Track length for the last line; 0 if unknown.
+     */
+    Document AssembleTimed(std::vector<TimedLine> Lines, std::int64_t TrackDurationMs);
 
 } // namespace unsignedhx::Lyrics::Detail

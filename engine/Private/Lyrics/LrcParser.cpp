@@ -11,32 +11,10 @@ namespace {
     using Detail::GapThresholdMs;
     using Detail::SanitizeText;
     using Detail::Trim;
-
-    /** A word before line EndMs is known. */
-    struct RawWord {
-        /** Start in file time (before [offset:]). */
-        std::int64_t StartMs = 0;
-        /** Set by a following empty stamp (`word<00:02.00><00:02.50>next`) or a trailing one. */
-        std::optional<std::int64_t> ExplicitEndMs;
-        /** Text with its spacing. */
-        std::string Text;
-    };
-
-    /** A timed line before sorting and EndMs. */
-    struct RawLine {
-        /** Start in file time. */
-        std::int64_t StartMs = 0;
-        /** A trailing word stamp with no text after it. */
-        std::optional<std::int64_t> ExplicitEndMs;
-        /** Display text. */
-        std::string Text;
-        /** Word timing, shifted for repeated stamps. */
-        std::vector<RawWord> Words;
-        /** A blank source line came before this one. */
-        bool bBreakBefore = false;
-        /** Empty or music-note text: an "instrumental from here" marker, not a lyric. */
-        bool bMarker = false;
-    };
+    /** While parsing, times are file time (before [offset:] is folded in). */
+    using RawWord = Detail::TimedWord;
+    /** While parsing, times are file time (before [offset:] is folded in). */
+    using RawLine = Detail::TimedLine;
 
     /** Reads exactly Min..Max ASCII digits; Max is small enough that the value can't overflow. */
     bool ReadDigits(const std::string_view Text, const std::size_t Min, const std::size_t Max, std::int64_t& Out) {
@@ -360,7 +338,26 @@ Document ParseLrc(const std::string_view Text, std::int64_t TrackDurationMs) {
             }
         }
     }
-    std::stable_sort(Raw.begin(), Raw.end(), [](const RawLine& A, const RawLine& B) { return A.StartMs < B.StartMs; });
+    return Detail::AssembleTimed(std::move(Raw), TrackDurationMs);
+}
+
+Document Detail::AssembleTimed(std::vector<TimedLine> Raw, std::int64_t TrackDurationMs) {
+    TrackDurationMs = std::clamp<std::int64_t>(TrackDurationMs, 0, Limits::MaxTimeMs);
+    // Callers fold their times in already; clamp again so no source can hand us a wild value.
+    const auto Clamp = [](const std::int64_t T) { return std::clamp<std::int64_t>(T, 0, Limits::MaxTimeMs); };
+    for (TimedLine& L : Raw) {
+        L.StartMs = Clamp(L.StartMs);
+        if (L.ExplicitEndMs) {
+            L.ExplicitEndMs = Clamp(*L.ExplicitEndMs);
+        }
+        for (TimedWord& W : L.Words) {
+            W.StartMs = Clamp(W.StartMs);
+            if (W.ExplicitEndMs) {
+                W.ExplicitEndMs = Clamp(*W.ExplicitEndMs);
+            }
+        }
+    }
+    std::stable_sort(Raw.begin(), Raw.end(), [](const TimedLine& A, const TimedLine& B) { return A.StartMs < B.StartMs; });
 
     // Markers (empty / music-note lines) end the line before them and break the verse.
     Document Doc;
@@ -368,7 +365,10 @@ Document ParseLrc(const std::string_view Text, std::int64_t TrackDurationMs) {
     std::vector<std::optional<std::int64_t>> ExplicitEnds;
     std::vector<bool> Breaks;
     bool bBreakNext = false;
-    for (RawLine& L : Raw) {
+    for (TimedLine& L : Raw) {
+        if (Doc.Lines.size() >= Limits::MaxLines) {
+            break;
+        }
         if (L.bMarker) {
             if (!Doc.Lines.empty() && !ExplicitEnds.back()) {
                 ExplicitEnds.back() = L.StartMs;
@@ -380,7 +380,7 @@ Document ParseLrc(const std::string_view Text, std::int64_t TrackDurationMs) {
         Out.StartMs = L.StartMs;
         Out.Text = std::move(L.Text);
         Out.Words.reserve(L.Words.size());
-        for (RawWord& W : L.Words) {
+        for (TimedWord& W : L.Words) {
             Out.Words.push_back(Word{.StartMs = W.StartMs, .EndMs = W.ExplicitEndMs.value_or(-1), .Text = std::move(W.Text)});
         }
         ExplicitEnds.push_back(L.ExplicitEndMs);
@@ -391,13 +391,11 @@ Document ParseLrc(const std::string_view Text, std::int64_t TrackDurationMs) {
 
     for (std::size_t I = 0; I < Doc.Lines.size(); ++I) {
         Line& L = Doc.Lines[I];
-        const bool bHasNext = I + 1 < Doc.Lines.size();
-        const std::int64_t NextStart = bHasNext ? Doc.Lines[I + 1].StartMs : 0;
         std::int64_t End = 0;
-        if (bHasNext) {
-            End = NextStart;
+        if (I + 1 < Doc.Lines.size()) {
+            End = Doc.Lines[I + 1].StartMs;
         } else {
-            End = TrackDurationMs > L.StartMs ? TrackDurationMs : Detail::SaturatingAdd(L.StartMs, Detail::LineHoldMs);
+            End = TrackDurationMs > L.StartMs ? TrackDurationMs : SaturatingAdd(L.StartMs, LineHoldMs);
         }
         if (ExplicitEnds[I]) {
             End = std::min(End, *ExplicitEnds[I]);
@@ -419,7 +417,7 @@ Document ParseLrc(const std::string_view Text, std::int64_t TrackDurationMs) {
 
     int Verse = 0;
     for (std::size_t I = 0; I < Doc.Lines.size(); ++I) {
-        if (I > 0 && (Breaks[I] || Doc.Lines[I].StartMs - Detail::EffectiveEnd(Doc.Lines, I - 1) > GapThresholdMs)) {
+        if (I > 0 && (Breaks[I] || Doc.Lines[I].StartMs - EffectiveEnd(Doc.Lines, I - 1) > GapThresholdMs)) {
             ++Verse;
         }
         Doc.Lines[I].Verse = Verse;

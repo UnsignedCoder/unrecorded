@@ -137,6 +137,8 @@ namespace {
                     "                                  fetch + parse a page, print canonical JSON\n"
                     "  raw <endpoint> <json-body>    POST to an InnerTube endpoint, print the JSON\n"
                     "  record <endpoint> <json> <name> save a raw response to local/fixtures/<name>.json\n"
+                    "  record-as android_music <endpoint> <json> <name>\n"
+                    "                                  one request as another client, saved to local/fixtures/<name>.json\n"
                     "  scrub <in.json> <out.json>      scrub personal data from a recorded fixture\n"
                     "  devices                         list audio output devices (* = default)\n"
                     "  play-file <file.m4a> [volume]   play a local MP4/AAC file through the engine\n"
@@ -531,6 +533,32 @@ int main(int ArgCount, char** Args) {
         }
         Controller.WaitIdle();
         Reporter.Flush();
+        return 0;
+    }
+    if (Command == "record-as" && Argv.size() == 6) {
+        // One request as another InnerTube client (spikes such as 8.1.1). The answer goes to
+        // the gitignored local/ folder only; scrub it before it becomes a fixture.
+        if (Argv[2] != "android_music") {
+            PrintUsage();
+            return 1;
+        }
+        Result<nlohmann::json> Body = ParseJson(Argv[4]);
+        if (!Body) {
+            return Fail(Body.error());
+        }
+        Result<nlohmann::json> Response = Session.InnerTube.PostAs(ClientProfiles::AndroidMusic(), Argv[3], std::move(*Body));
+        if (!Response) {
+            return Fail(Response.error());
+        }
+        const std::filesystem::path Dir = std::filesystem::current_path() / "local" / "fixtures";
+        std::filesystem::create_directories(Dir);
+        const std::filesystem::path Out = Dir / (std::string(Argv[5]) + ".json");
+        std::ofstream(Out, std::ios::binary) << Response->dump(2);
+        std::printf("recorded -> %s (top-level keys:", Out.string().c_str());
+        for (const auto& [Key, Value] : Response->items()) {
+            std::printf(" %s", Key.c_str());
+        }
+        std::printf(")\n");
         return 0;
     }
     if ((Command == "raw" && Argv.size() == 4) || (Command == "record" && Argv.size() == 5)) {

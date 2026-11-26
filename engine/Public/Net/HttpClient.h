@@ -40,6 +40,11 @@ namespace unsignedhx {
         std::size_t MaxResponseBytes = 64ull * 1024 * 1024;
         /** Retries for network errors, 429 and 5xx (exponential backoff + jitter). 0 disables. */
         int MaxRetries = 2;
+        /**
+         * Follow https redirects (up to 5). Off for host-pinned third parties (LRCLIB, plan
+         * 8.1.2): a redirect answers as its 3xx status instead of taking the request elsewhere.
+         */
+        bool bFollowRedirects = true;
     };
 
     /** @brief A completed HTTP response. */
