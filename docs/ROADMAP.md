@@ -447,17 +447,17 @@ For each page, first check the matching YTM page in the browser for **informatio
 
 ## Phase 8: Synced lyrics and share cards → M8 "Better than Spotify lyrics"
 
-- [ ] 8.1 **Providers chain**, each a `ILyricsProvider` with a confidence score:
-  - [ ] 8.1.1 (a) **YTM timed lyrics**: spike which client/params return `timedLyricsData` (mobile music client context).
-  - [ ] 8.1.2 (b) **LRCLIB** (`/api/get` by title, artist, album and duration; synced LRC; `/api/search` fallback).
-  - [ ] 8.1.3 (c) YTM plain lyrics: unsynced view, but still shareable.
-  - [ ] 8.1.4 Results cached in LyricsCache, with source attribution shown.
-- [ ] 8.2 **LrcParser:**
+- [x] 8.1 **Providers chain**, each a `ILyricsProvider` with a confidence score: (`LyricsService`, `Engine::GetSyncedLyrics`, `ytm-cli lyrics`)
+  - [x] 8.1.1 (a) **YTM timed lyrics**: spike which client/params return `timedLyricsData` (mobile music client context). (ANDROID_MUSIC 7.21.50, `browse` of the `MPLYt` page, no account cookies; ADR-0041)
+  - [x] 8.1.2 (b) **LRCLIB** (`/api/get` by title, artist, album and duration; synced LRC; `/api/search` fallback). (pinned host, no redirects, size caps, ±2 s match, `lyrics.lrclib` opt-out; ADR-0042)
+  - [x] 8.1.3 (c) YTM plain lyrics: unsynced view, but still shareable. (`Lyrics::FromPlainLyrics`)
+  - [x] 8.1.4 Results cached in LyricsCache, with source attribution shown. (engine side: hashed file names, TTLs, negative results; ADR-0043)
+- [x] 8.2 **LrcParser:**
   - [x] 8.2.1 Standard LRC, plus enhanced word-level `<mm:ss.xx>` tags, plus offset tags. (`Lyrics::ParseLrc`: several stamps per line, `[offset:]` folded in, metadata ignored, size/line/stamp/word caps, no exceptions; ADR-0040)
   - [x] 8.2.2 Verse grouping (blank lines or gaps over 4s). (empty and ♪ timed lines are instrumental markers: they end the line before and break the verse)
-  - [ ] 8.2.3 Per-track user offset nudge (±50ms steps), persisted.
-- [ ] 8.3 **LyricsSync:**
-  - [ ] 8.3.1 Driven by the **audio engine's sample clock** (not a UI timer) and interpolated at the display refresh rate.
+  - [x] 8.2.3 Per-track user offset nudge (±50ms steps), persisted. (`Engine::SetLyricsOffset`, `LyricsOffsetStore`, ±10 s)
+- [x] 8.3 **LyricsSync:** (engine side; the view consumes it in 8.4)
+  - [x] 8.3.1 Driven by the **audio engine's sample clock** (not a UI timer) and interpolated at the display refresh rate. (engine side: lock-free `Engine::GetPlaybackPosition`; the view polls it per frame)
   - [x] 8.3.2 Binary-search the active line. (`Lyrics::Locate`: pure, allocation-free, applies the user offset)
   - [x] 8.3.3 Word-level fill when the data has it, otherwise a smooth per-line progress fill. (engine side: `Cursor::WordProgress` / `LineProgress`)
   - [x] 8.3.4 Instrumental-gap indicator. (engine side: `Cursor::bInGap` / `GapProgress`, intro included)

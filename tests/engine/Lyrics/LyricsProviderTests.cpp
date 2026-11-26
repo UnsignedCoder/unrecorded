@@ -224,6 +224,20 @@ TEST(LrclibProvider, ServerErrorsAndRedirectsAreErrorsNotMisses) {
     EXPECT_FALSE(Provider.Fetch(ExampleQuery(), {}));
 }
 
+// Hits lrclib.net (public, no account): two requests at most. Run deliberately (win-debug-live).
+TEST(LrclibProvider, LIVE_FindsAWellKnownSong) {
+    HttpClient Http{DefaultUserAgent};
+    LrclibProvider Provider([&](const HttpRequest& R, const std::stop_token& T) { return Http.Send(R, T); });
+    const TrackQuery Query{.VideoId = "dQw4w9WgXcQ", .Title = "Never Gonna Give You Up", .Artist = "Rick Astley", .Album = "Whenever You Need Somebody",
+                           .DurationMs = 214'000};
+    Result<std::optional<ProviderAnswer>> Answer = Provider.Fetch(Query, {});
+    ASSERT_TRUE(Answer) << Answer.error().ToString();
+    ASSERT_TRUE(*Answer);
+    EXPECT_TRUE((*Answer)->Doc.bSynced);
+    EXPECT_GE((*Answer)->Confidence, Confidence::AcceptAtOnce);
+    EXPECT_GT((*Answer)->Doc.Lines.size(), 20u);
+}
+
 TEST(LrclibProvider, HostileBodiesNeverThrow) {
     const TrackQuery Query = ExampleQuery();
     for (const char* Body : {"", "null", "[]", "{}", "[1,2,3]", "{\"syncedLyrics\":5,\"plainLyrics\":[]}", "{\"duration\":1e308,\"syncedLyrics\":\"[00:01.00]x\"}",

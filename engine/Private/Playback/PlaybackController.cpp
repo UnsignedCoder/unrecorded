@@ -87,6 +87,8 @@ std::uint64_t PlaybackController::PublishPending(const std::optional<QueueItem>&
         Snapshot.Duration = Item ? std::chrono::milliseconds{std::chrono::seconds{Item->Song.DurationSeconds}} : std::chrono::milliseconds{0};
         Snapshot.BufferedRanges.clear();
         Snapshot.bAd = false;
+        bLiveNative.store(false);
+        LivePositionMs.store(0);
         Callback = OnChange;
         Copy = Snapshot;
     }
@@ -223,6 +225,15 @@ void PlaybackController::DetachFallback() {
 PlaybackSnapshot PlaybackController::GetSnapshot() const {
     std::scoped_lock Lock(Mutex);
     return Snapshot;
+}
+
+std::chrono::milliseconds PlaybackController::GetLivePosition() const {
+    // The native backend outlives the controller, so reading its clock from any thread is safe;
+    // the flag only says whether that clock belongs to the track on screen.
+    if (bLiveNative.load() && Deps.Native) {
+        return Deps.Native->GetPosition();
+    }
+    return std::chrono::milliseconds{LivePositionMs.load()};
 }
 
 void PlaybackController::SetChangeCallback(std::function<void(const PlaybackSnapshot&)> Callback) {
@@ -553,6 +564,8 @@ void PlaybackController::Publish() {
             Snapshot.bAd = Active && Active->IsPlayingAd();
             Snapshot.BufferedRanges = Active ? Active->GetBufferedRanges() : std::vector<std::pair<double, double>>{};
         }
+        bLiveNative.store(!bPendingLoad && Active != nullptr && Active == Deps.Native);
+        LivePositionMs.store(Snapshot.Position.count());
         Callback = OnChange;
         Copy = Snapshot;
     }

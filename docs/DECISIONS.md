@@ -276,3 +276,12 @@ This replaces the regex plan for 3.2.3 and 3.2.4.
 - `lyrics.lrclib` (default on) turns it off; `Engine::SetLrclibEnabled` applies it live, and nothing is sent while off.
 - Confidence scale 0..100: YTM timed 100, LRCLIB get synced 90, search synced 80 (exact) / 60 (loose title), YTM plain 50, LRCLIB plain 45 (get) / 40 (search). The chain stops at the first answer ≥ 70 and otherwise keeps the best ≥ 40.
 **Consequences:** unsynced YouTube lyrics beat LRCLIB plain text, and a loose LRCLIB match only wins when nothing better exists. LRCLIB's newer word-level `lyricsfile` (YAML) is not read yet.
+
+### ADR-0043: Lyrics cache with TTLs and negative entries; nudges in a separate roaming file; position from the sample clock (2026-11-26, plan 8.1.4, 8.2.3, 8.3.1)
+**Context:** a lyrics lookup costs up to four requests (`next`, YTM timed, LRCLIB get/search, YTM plain), and most plays repeat tracks. Providers improve over time (LRCLIB gains synced versions). The user's nudge must survive cache clears. The view needs the playhead every frame, but the snapshot ticks at ~1 Hz and `GetSnapshot` takes the controller's mutex.
+**Decision:**
+- `LyricsCache`: one JSON file per track in `cache/lyrics`, named by SHA-256 of a fixed label plus the video id (ids are validated first; the raw id never reaches the file system). Entries keep `Origin` and `Attribution`. TTL 30 days for synced, 7 days for unsynced (a synced version may show up), 1 day for "no provider has lyrics". A failure of every provider is not cached. Loads re-validate like network data and delete bad files; the folder is pruned (temp files, older than 30 days, more than 5,000 entries) once per run.
+- `LyricsOffsetStore`: `lyrics_offsets.json` in the roaming data folder, keys hashed the same way, values rounded to 50 ms and clamped to ±10 s, 0 removes. Not part of the cache entry, so a refresh or a cleared cache keeps the nudge.
+- `LyricsService` runs the chain and lets concurrent requests for the same track share one run; other tracks never wait.
+- `Engine::GetPlaybackPosition` reads the native Player's atomics directly through `PlaybackController::GetLivePosition` while the native backend owns the current track (a flag set when snapshots are published), else the last published position. Lock-free.
+**Consequences:** a repeat play shows lyrics with no network at all. Plain lyrics are re-checked weekly. The fallback player's position is still ~1 Hz (it comes from the page), so lyrics there step instead of gliding; it is the emergency path only.

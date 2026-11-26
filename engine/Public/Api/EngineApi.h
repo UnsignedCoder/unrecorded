@@ -16,6 +16,7 @@
 #include "engine/Public/InnerTube/MusicApi.h"
 #include "engine/Public/InnerTube/Parsers/Pages.h"
 #include "engine/Public/Library/SearchEngine.h"
+#include "engine/Public/Lyrics/Lyrics.h"
 #include "engine/Public/Model/Models.h"
 #include "engine/Public/Playback/PlaybackController.h"
 #include "engine/Public/Queue/QueueModel.h"
@@ -25,7 +26,7 @@ namespace unsignedhx {
     class ThumbnailCache;
 
     /** @brief Engine API level. Bumped on every change to this header or Events.h (ENGINE_API.md changelog). */
-    inline constexpr int EngineApiVersion = 3;
+    inline constexpr int EngineApiVersion = 4;
 
     /** @brief Completion of an async command. Runs on an engine worker thread, never the caller's. */
     template <typename T>
@@ -63,6 +64,8 @@ namespace unsignedhx {
         bool bNormalizeLoudness = true;
         /** v3: crossfade length, 0..12 s (4.5). SetCrossfadeSeconds() changes it live. */
         int CrossfadeSeconds = 0;
+        /** v4: ask LRCLIB for lyrics (`lyrics.lrclib`; sends title/artist/album/duration to lrclib.net). SetLrclibEnabled() changes it live. */
+        bool bLyricsLrclib = true;
     };
 
     /** @brief The audio cache as the settings page shows it (v3). No file names or keys. */
@@ -201,8 +204,35 @@ namespace unsignedhx {
         bool IsDownloadPending(const std::string& VideoId) const;
 
         // --- Lyrics ---
-        /** @brief Plain YTM lyrics for a track (nullopt if it has none). Synced providers come in Phase 8. */
+        /** @brief Plain YTM lyrics for a track (nullopt if it has none). GetSyncedLyrics supersedes it. */
         void GetLyrics(const std::string& VideoId, Completion<std::optional<Pages::PlainLyrics>> Done);
+        /**
+         * @brief The best lyrics for a track through the provider chain (plan 8.1, v4): YTM timed,
+         *        then LRCLIB, then YTM plain, cached on disk with the source attribution.
+         *
+         * A cache hit answers without any network. On a miss: one `next` (lyrics browse id plus
+         * title/artist/album/duration; the queue or `music/get_queue` fill gaps), then the
+         * providers, all rate-limited. Document::OffsetMs carries the stored nudge.
+         * @param Done nullopt when no provider has lyrics (remembered for a day); an error for
+         *        a bad id or when every provider failed (not cached, so a retry can succeed).
+         */
+        void GetSyncedLyrics(const std::string& VideoId, Completion<std::optional<Lyrics::Document>> Done);
+        /**
+         * @brief Saves the user's lyrics nudge for a track (8.2.3, v4), on a worker. Rounded to
+         *        50 ms and clamped to ±10 s; 0 removes it. Positive = lyrics later. The UI applies
+         *        the same value to the Document it holds (OffsetMs); the next GetSyncedLyrics returns it.
+         */
+        void SetLyricsOffset(const std::string& VideoId, std::int64_t OffsetMs);
+        /** @brief LRCLIB on or off (`lyrics.lrclib`, v4). Off: no request goes to lrclib.net. */
+        void SetLrclibEnabled(bool bEnabled);
+        /**
+         * @brief Position of the current track from the audio sample clock (v4, plan 8.3.1).
+         *
+         * Lock-free and cheap: call it every display frame (lyrics). With the native backend it
+         * advances every audio period; with the fallback, or while loading, it is the last
+         * published position (Events tick, ~1 Hz). Pair it with Lyrics::Locate.
+         */
+        std::chrono::milliseconds GetPlaybackPosition() const;
 
         // --- Listening history (v3, in progress) ---
         /**

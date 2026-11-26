@@ -2,7 +2,7 @@
 
 > **When to read this:** adding or changing a command or event that a UI uses, or syncing the `ui/web` branch after an API change.
 
-**Status:** **v1 frozen 2026-11-26, now v3 in progress** (`EngineApiVersion = 3`, tag `engine-api-v1`). Headers: `engine/Public/Api/EngineApi.h` and `engine/Public/Api/Events.h`, plus the model, queue and playback types they use. Implementation: `engine/Private/Api/Engine.cpp`.
+**Status:** **v1 frozen 2026-11-26, now v4** (`EngineApiVersion = 4`, tag `engine-api-v1`). Headers: `engine/Public/Api/EngineApi.h` and `engine/Public/Api/Events.h`, plus the model, queue and playback types they use. Implementation: `engine/Private/Api/Engine.cpp`.
 
 ## Contract shape
 
@@ -80,7 +80,7 @@ sequenceDiagram
 | Playback | `PlayTracks(tracks, start, context)`, `PlayRadio(videoId)`, then `Playback()`: `PlayCurrent`, `PlayIndex`, `Next`, `Previous`, `TogglePause`, `Seek`, `Stop`, `SetVolume`, `GetSnapshot`, `IsPlayable` |
 | Queue | `Queue()` (thread-safe `QueueModel`: `PlayNext`, `AddToQueue`, `Move`, `Remove`, `ClearUpcoming`, `SetShuffle`, `SetRepeat`, `GetItems`, `GetRevision`). Persisted to `queue.json` |
 | Mutations | `RateTrack`, `CreatePlaylist`, `DeletePlaylist`, `EditPlaylist(PlaylistEdit[])`, `SetSubscribed` |
-| Lyrics | `GetLyrics(videoId)`: plain YTM lyrics in v1; synced providers arrive with Phase 8 as v2 |
+| Lyrics | `GetLyrics(videoId)`: plain YTM lyrics (v1). v4: `GetSyncedLyrics(videoId)` (provider chain + cache, `Lyrics::Document`), `SetLyricsOffset(videoId, ms)`, `SetLrclibEnabled(bool)`, `GetPlaybackPosition()` (sample clock, per frame) with `Lyrics::Locate` |
 | Images | `GetThumbnail(url, sizePx)` (allowlisted image hosts, disk + memory cache) |
 | History (v3) | `GetListeningHistory`, `DeleteHistoryPlay`, `ClearListeningHistory` (local, work signed out) |
 | Settings | The app owns `settings.json` (SettingsBridge). v3 adds `EngineOptions::OutputDeviceId / bNormalizeLoudness / CrossfadeSeconds` (read at startup) and live `SetLoudnessNormalization`, `SetCrossfadeSeconds`, `SetAudioCacheLimit` |
@@ -114,7 +114,20 @@ sequenceDiagram
 
 ## Changelog
 
-### v3 (in progress)
+### v4 (Phase 8, synced lyrics)
+
+Additions only. The lyrics types live in `engine/Public/Lyrics/Lyrics.h` (`Document`, `Line`, `Word`, `Cursor`, `Locate`); see `docs/engine/LYRICS.md`.
+
+| Addition | What for |
+|---|---|
+| `Engine::GetSyncedLyrics(videoId, Completion<std::optional<Lyrics::Document>>)` | The best lyrics: cache, else one `next` plus YTM timed → LRCLIB → YTM plain (rate-limited). nullopt = no provider has any (remembered a day); an error = every provider failed (not cached). `OffsetMs` carries the stored nudge |
+| `Engine::SetLyricsOffset(videoId, offsetMs)` | Persist the user's nudge (50 ms steps, ±10 s, positive = lyrics later) on a worker. The UI also sets `Document::OffsetMs` on the copy it holds |
+| `Engine::SetLrclibEnabled(bool)` + `EngineOptions::bLyricsLrclib` | The `lyrics.lrclib` setting (default on). Off: nothing is sent to lrclib.net |
+| `Engine::GetPlaybackPosition()` → `PlaybackController::GetLivePosition()` | Lock-free position from the native Player's sample clock (atomics), cheap enough for every display frame; the last published position on the fallback or while loading. The ~1 Hz snapshot tick is unchanged |
+| `MusicApi::GetTimedLyrics(browseId, durationMs)`, `ClientProfiles::AndroidMusic()` | Timed lyrics as the ANDROID_MUSIC client, no cookies (ADR-0041) |
+| `HttpRequest::bFollowRedirects` | Per-request redirect switch (off for host-pinned LRCLIB) |
+
+### v3
 
 Additions only (no signature changes), for the settings page and error UX (plan 7.12, 7.14):
 - `EngineOptions`: `OutputDeviceId`, `bNormalizeLoudness`, `CrossfadeSeconds`.
@@ -125,7 +138,8 @@ Additions only (no signature changes), for the settings page and error UX (plan 
 
 | Version | Date | Change |
 |---|---|---|
-| v3 | 2026-11-26 | In progress: settings/error UX and the Phase 7 pages, see above |
+| v4 | 2026-11-26 | Synced lyrics: `GetSyncedLyrics`, `SetLyricsOffset`, `SetLrclibEnabled`, `GetPlaybackPosition`, `EngineOptions::bLyricsLrclib` |
+| v3 | 2026-11-26 | Settings/error UX and the Phase 7 pages, see above |
 | v2 | 2026-11-26 | `Browse(browseId, params, done)` overload; `Card::BrowseParams` (mood/genre pages). Fixes the parser leaking params into `Card::Subtitle` |
 | v1 | 2026-11-26 | Initial freeze: Engine facade (account, browse, search, library, playback, queue, mutations, plain lyrics, thumbnails) and the events above |
 

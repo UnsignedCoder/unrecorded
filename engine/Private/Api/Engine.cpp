@@ -22,6 +22,12 @@
 #include "engine/Public/InnerTube/ContextBootstrap.h"
 #include "engine/Public/InnerTube/InnerTubeClient.h"
 #include "engine/Public/Library/LibraryCache.h"
+#include "engine/Public/Lyrics/LrclibProvider.h"
+#include "engine/Public/Lyrics/LyricsCache.h"
+#include "engine/Public/Lyrics/LyricsOffsetStore.h"
+#include "engine/Public/Lyrics/LyricsService.h"
+#include "engine/Public/Lyrics/YtmPlainProvider.h"
+#include "engine/Public/Lyrics/YtmTimedProvider.h"
 #include "engine/Public/Net/HttpClient.h"
 #include "engine/Public/Net/NetworkMonitor.h"
 #include "engine/Public/Playback/FallbackBackend.h"
@@ -83,6 +89,22 @@ struct Engine::Impl {
     std::unique_ptr<ILibrarySource> LibrarySource = MakeMusicApiLibrarySource(Api);
     SyncService Sync{*LibrarySource, Library};
     std::unique_ptr<HistoryRecorder> History;
+
+    // --- Lyrics (Phase 8) ---
+    /** Provider-chain results on disk (cache/lyrics). */
+    Lyrics::LyricsCache LyricsDiskCache{Paths::GetCacheDir() / "lyrics"};
+    /** The user's per-track nudges (roaming: survives cache clears). */
+    Lyrics::LyricsOffsetStore LyricsOffsets{Paths::GetDataDir() / "lyrics_offsets.json"};
+    /** (a) YouTube Music timed lyrics, as ANDROID_MUSIC (ADR-0041). */
+    Lyrics::YtmTimedProvider LyricsYtmTimed{[this](const std::string& BrowseId, const std::int64_t DurationMs, const std::stop_token& Token) {
+        return Api.GetTimedLyrics(BrowseId, DurationMs, Token);
+    }};
+    /** (b) LRCLIB (ADR-0042); on/off from EngineOptions::bLyricsLrclib. */
+    Lyrics::LrclibProvider LyricsLrclib{[this](const HttpRequest& Request, const std::stop_token& Token) { return Http.Send(Request, Token); }};
+    /** (c) YouTube Music plain lyrics. */
+    Lyrics::YtmPlainProvider LyricsYtmPlain{[this](const std::string& BrowseId, const std::stop_token& Token) { return Api.GetLyrics(BrowseId, Token); }};
+    /** Cache + chain + nudge. */
+    Lyrics::LyricsService LyricsPipeline{LyricsDiskCache, LyricsOffsets, {&LyricsYtmTimed, &LyricsLrclib, &LyricsYtmPlain}};
 
     // --- Playback ---
     QueueModel Queue;
@@ -277,6 +299,7 @@ Result<std::unique_ptr<Engine>> Engine::Create(const EngineOptions& Options) {
     std::unique_ptr<Engine> Self(new Engine());
     Impl& I = *Self->Pimpl;
     I.Options = Options;
+    I.LyricsLrclib.SetEnabled(Options.bLyricsLrclib);
 
     if (Result<CookieJar> Jar = I.Credentials.Load(); Jar) {
         I.InnerTube.SetCookies(std::move(*Jar));
@@ -787,6 +810,75 @@ void Engine::GetLyrics(const std::string& VideoId, Completion<std::optional<Page
         }
         return Pimpl->Api.GetLyrics(Next->LyricsBrowseId, T);
     });
+}
+
+void Engine::GetSyncedLyrics(const std::string& VideoId, Completion<std::optional<Lyrics::Document>> Done) {
+    Impl& I = *Pimpl;
+    I.Run<std::optional<Lyrics::Document>>(std::move(Done), [&I, VideoId](const std::stop_token& T) -> Result<std::optional<Lyrics::Document>> {
+        // Only called on a cache miss: one `next` gives the lyrics page and usually the metadata.
+        const auto Describe = [&I, &VideoId](const std::stop_token& Token) -> Result<Lyrics::TrackQuery> {
+            Lyrics::TrackQuery Query{.VideoId = VideoId};
+            const auto Fill = [&Query](const Track& Song) {
+                if (Query.Title.empty()) {
+                    Query.Title = Song.Title;
+                }
+                if (Query.Artist.empty() && !Song.Artists.empty()) {
+                    Query.Artist = Song.Artists.front().Name;
+                }
+                if (Query.Album.empty()) {
+                    Query.Album = Song.Album.Name;
+                }
+                if (Query.DurationMs <= 0 && Song.DurationSeconds > 0) {
+                    Query.DurationMs = static_cast<std::int64_t>(Song.DurationSeconds) * 1000;
+                }
+            };
+            Result<Pages::WatchNext> Next = I.Api.GetWatchNext(VideoId, {}, Token);
+            if (!Next) {
+                return std::unexpected(Next.error());
+            }
+            Query.LyricsBrowseId = Next->LyricsBrowseId;
+            for (const Track& Song : Next->Queue) {
+                if (Song.VideoId == VideoId) {
+                    Fill(Song);
+                    break;
+                }
+            }
+            for (const QueueItem& Item : I.Queue.GetItems()) {
+                if (Item.Song.VideoId == VideoId) {
+                    Fill(Item.Song);
+                    break;
+                }
+            }
+            if (Query.Title.empty() || Query.Artist.empty() || Query.DurationMs <= 0) {
+                if (Result<std::vector<Track>> Tracks = I.Api.GetQueueTracks({VideoId}, Token); Tracks && !Tracks->empty()) {
+                    Fill(Tracks->front());
+                }
+            }
+            return Query;
+        };
+        Result<std::optional<Lyrics::Document>> Doc = I.LyricsPipeline.Get(VideoId, Describe, T);
+        if (Doc && *Doc) {
+            YTM_LOG(LogLyrics, Info, "{}: {} lines from {} ({})", VideoId, (*Doc)->Lines.size(), (*Doc)->Attribution, (*Doc)->bSynced ? "synced" : "unsynced");
+        }
+        return Doc;
+    });
+}
+
+void Engine::SetLyricsOffset(const std::string& VideoId, const std::int64_t OffsetMs) {
+    Impl& I = *Pimpl;
+    I.Pool.Submit([&I, VideoId, OffsetMs](std::stop_token) {
+        if (Result<std::int64_t> Saved = I.LyricsPipeline.SetOffset(VideoId, OffsetMs); !Saved) {
+            YTM_LOG(LogLyrics, Warning, "lyrics offset not saved: {}", Saved.error().ToString());
+        }
+    });
+}
+
+void Engine::SetLrclibEnabled(const bool bEnabled) {
+    Pimpl->LyricsLrclib.SetEnabled(bEnabled);
+}
+
+std::chrono::milliseconds Engine::GetPlaybackPosition() const {
+    return Pimpl->Controller ? Pimpl->Controller->GetLivePosition() : std::chrono::milliseconds{0};
 }
 
 void Engine::GetThumbnail(const std::string& Url, const int SizePx, Completion<std::string> Done) {

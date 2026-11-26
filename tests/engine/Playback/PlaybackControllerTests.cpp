@@ -113,6 +113,32 @@ namespace {
     const std::vector<std::uint8_t> FakeFile(4096, 0x42);
 } // namespace
 
+TEST(PlaybackController, LivePositionReadsTheNativeClockBetweenTicks) {
+    QueueModel Queue;
+    Queue.SetQueue(Tracks({"aaaaaaaaaaa"}), 0, {});
+    FakeBackend Native("native");
+    PlaybackController C(Queue, {.Native = &Native});
+    EXPECT_EQ(C.GetLivePosition(), 0ms) << "idle";
+    C.PlayCurrent();
+    C.WaitIdle();
+    Native.SetPosition(12'345ms); // the audio clock moved; no snapshot was published since
+    EXPECT_EQ(C.GetLivePosition(), 12'345ms);
+    C.Stop();
+    C.WaitIdle();
+    Native.SetPosition(99'000ms);
+    EXPECT_EQ(C.GetLivePosition(), 0ms) << "a stopped track's clock is not reported";
+
+    QueueModel FallbackQueue;
+    FallbackQueue.SetQueue(Tracks({"bbbbbbbbbbb"}), 0, {});
+    FakeBackend Native2("native");
+    FakeBackend Fallback("fallback");
+    PlaybackController F(FallbackQueue, {.Native = &Native2, .GetFallback = [&]() -> IPlaybackBackend* { return &Fallback; }, .Choice = BackendChoice::Fallback});
+    F.PlayCurrent();
+    F.WaitIdle();
+    Native2.SetPosition(77'000ms);
+    EXPECT_EQ(F.GetLivePosition(), 0ms) << "on the fallback: the last published position, never the idle native clock";
+}
+
 TEST(PlaybackController, PlaysAdvancesOnEndAndReportsNativePlays) {
     QueueModel Queue;
     Queue.SetQueue(Tracks({"aaaaaaaaaaa", "bbbbbbbbbbb"}), 0, {});
