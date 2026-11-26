@@ -1,0 +1,60 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "ytm-desktop metadata.json (library snapshot)",
+  "type": "object",
+  "required": ["schema_version", "fetched_at", "playlists"],
+  "properties": {
+    "schema_version": { "type": "integer", "minimum": 1 },
+    "fetched_at": { "type": "integer", "minimum": 0 },
+    "playlists": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["playlist_id", "title", "track_count", "tracks"],
+        "properties": {
+          "playlist_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "title": { "type": "string", "maxLength": 1024 },
+          "track_count": { "type": "integer", "minimum": 0 },
+          "owned": { "type": "boolean" },
+          "tracks": { "type": "array", "items": { "$ref": "#/definitions/track" } }
+        }
+      }
+    },
+    "albums": { "type": "array", "items": { "$ref": "#/definitions/card" } },
+    "artists": { "type": "array", "items": { "$ref": "#/definitions/card" } },
+    "subscriptions": { "type": "array", "items": { "$ref": "#/definitions/card" } }
+  },
+  "definitions": {
+    "ref": {
+      "type": "object",
+      "required": ["id", "name"],
+      "properties": { "id": { "type": "string", "maxLength": 128 }, "name": { "type": "string", "maxLength": 1024 } }
+    },
+    "track": {
+      "type": "object",
+      "required": ["video_id", "title", "artists", "album", "duration_seconds", "explicit"],
+      "properties": {
+        "video_id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{11}$" },
+        "title": { "type": "string", "maxLength": 1024 },
+        "artists": { "type": "array", "items": { "$ref": "#/definitions/ref" } },
+        "album": { "$ref": "#/definitions/ref" },
+        "duration_seconds": { "type": "integer", "minimum": 0 },
+        "duration_label": { "type": "string" },
+        "explicit": { "type": "boolean" },
+        "thumbnail_url": { "type": "string" },
+        "set_video_id": { "type": "string" },
+        "like_status": { "enum": ["INDIFFERENT", "LIKE", "DISLIKE"] },
+        "is_available": { "type": "boolean" }
+      }
+    },
+    "card": {
+      "type": "object",
+      "required": ["kind", "title"],
+      "properties": {
+        "kind": { "type": "string" },
+        "title": { "type": "string", "maxLength": 1024 },
+        "browse_id": { "type": "string", "maxLength": 128 }
+      }
+    }
+  }
+}

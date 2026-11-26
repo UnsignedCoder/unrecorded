@@ -42,6 +42,7 @@ add_library(ytm_engine STATIC
         Private/Queue/QueueModel.cpp
         # --- Library ---
         Private/Library/SearchEngine.cpp
+        Private/Library/LibraryCache.cpp
         # --- Model ---
         Private/Model/Models.cpp
         # --- DevTools ---
@@ -54,6 +55,12 @@ if (WIN32)
     find_package(unofficial-webview2 CONFIG REQUIRED)
     target_link_libraries(ytm_engine PRIVATE unofficial::webview2::webview2)
 endif ()
+
+# Embed the metadata schema (single source of truth: Private/Library/metadata_schema.json).
+file(READ ${CMAKE_CURRENT_SOURCE_DIR}/Private/Library/metadata_schema.json YTM_METADATA_SCHEMA)
+file(WRITE ${PROJECT_BINARY_DIR}/generated/generated/MetadataSchema.h
+     "#pragma once\n// Generated from engine/Private/Library/metadata_schema.json\ninline constexpr const char* EmbeddedMetadataSchema = R\"schema(${YTM_METADATA_SCHEMA})schema\";\n")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/Private/Library/metadata_schema.json)
 
 find_package(nlohmann_json CONFIG REQUIRED)
 find_package(valijson CONFIG REQUIRED)
