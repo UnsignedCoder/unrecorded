@@ -22,6 +22,7 @@ Rectangle {
                 { page: "home", label: qsTr("Home"), icon: "home" },
                 { page: "explore", label: qsTr("Explore"), icon: "explore" },
                 { page: "library", label: qsTr("Library"), icon: "library" },
+                { page: "history", label: qsTr("History"), icon: "history" },
             ]
             delegate: NavItem {
                 required property var modelData

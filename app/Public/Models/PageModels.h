@@ -1,5 +1,6 @@
 #pragma once
 #include <functional>
+#include <memory>
 #include <optional>
 
 #include <QString>
@@ -10,6 +11,7 @@
 #include "app/Public/Models/VariantListModel.h"
 #include "engine/Public/Core/EventBus.h"
 #include "engine/Public/Core/Result.h"
+#include "engine/Public/Api/EngineApi.h"
 #include "engine/Public/Model/Models.h"
 
 namespace unsignedhx {
@@ -155,6 +157,8 @@ namespace unsignedhx {
         QString Error;
         QString Title;
         QVariantList Chips;
+        /** The search query Chips came from (kept while filtering that query). */
+        QString ChipsQuery;
         QVariantMap TopResult;
         QString ContinuationToken;
         int Generation = 0;
@@ -213,32 +217,72 @@ namespace unsignedhx {
     };
 
     /**
-     * @brief The user's library for the Library page (plan 6.2.3 Playlists).
+     * @brief The user's library for the Library page and library-scope search (plans 6.2.3, 7.6, 7.9.3).
      *
-     * `section`: "playlists" (with liked songs first), "albums", "artists" or "subscriptions".
-     * Rows are cards (title, subtitle, thumbnail, browseId/playlistId, kind). Re-reads on
-     * LibraryUpdated, so a sync shows up live.
+     * `section`: "playlists" (liked songs first), "songs" (every library track once, liked
+     * songs first), "albums", "artists", "subscriptions", or "all" (playlists + albums +
+     * artists cards, for library-scope search). Card sections have card rows (title, subtitle,
+     * thumbnail, browseId/playlistId, kind); "songs" has track rows (TrackRoleKeys()).
+     *
+     * `filter` narrows the rows instantly: songs through the engine's SearchEngine
+     * (Engine::SearchLibrary, relevance order), cards with the same tokeniser (every query
+     * token must prefix a token of the title or subtitle; case and diacritics folded). `sort`
+     * is "default" (YTM order, or relevance while filtering), "title", "titleDesc", "artist",
+     * "album" or "year". Re-reads on LibraryUpdated, so a sync shows up live.
+     *
+     * @note The song search is injectable (SetSongSearch), so tests run on synthetic libraries.
      */
     class LibraryModel : public VariantListModel {
         Q_OBJECT
         QML_ELEMENT
         Q_PROPERTY(QString section READ GetSection WRITE SetSection NOTIFY sectionChanged)
+        /** Instant local filter (empty = everything). */
+        Q_PROPERTY(QString filter READ GetFilter WRITE SetFilter NOTIFY filterChanged)
+        /** Sort key (see the class doc). */
+        Q_PROPERTY(QString sort READ GetSort WRITE SetSort NOTIFY sortChanged)
+        /** Rows in this section before filtering (tells "no matches" from "empty library"). */
+        Q_PROPERTY(int totalCount READ GetTotalCount NOTIFY countChanged)
 
     public:
+        /** Library-wide song search: query → hits in relevance order. */
+        using SongSearchFn = std::function<std::vector<LibraryHit>(const std::string& Query)>;
+
         explicit LibraryModel(QObject* Parent = nullptr);
 
         QString GetSection() const { return Section; }
         void SetSection(const QString& Value);
+        QString GetFilter() const { return Filter; }
+        void SetFilter(const QString& Value);
+        QString GetSort() const { return Sort; }
+        void SetSort(const QString& Value);
+        int GetTotalCount() const { return TotalCount; }
         /** @brief Shows a snapshot (GUI thread). Public for tests. */
         void Show(const LibrarySnapshot& Library);
+        /** @brief Replaces the song search (tests). By default it is Engine::SearchLibrary. */
+        void SetSongSearch(SongSearchFn InSearch) { SongSearch = std::move(InSearch); }
+
+        /** @brief Songs section: plays the visible rows, starting at Index. */
+        Q_INVOKABLE void playAt(int Index);
+        /** @brief Songs section: plays the visible rows shuffled. */
+        Q_INVOKABLE void shuffleAll();
 
     signals:
         void sectionChanged();
+        void filterChanged();
+        void sortChanged();
 
     private:
         void Refresh();
+        /** Rebuilds the rows from Snapshot, Section, Filter and Sort. */
+        void Rebuild();
         Engine* EngineRef = nullptr;
         QString Section = QStringLiteral("playlists");
+        QString Filter;
+        QString Sort = QStringLiteral("default");
+        int TotalCount = 0;
+        /** The library shown (the engine's snapshot, or a test copy). */
+        std::shared_ptr<const LibrarySnapshot> Snapshot;
+        SongSearchFn SongSearch;
         std::vector<EventSubscription> Subscriptions;
     };
 } // namespace unsignedhx

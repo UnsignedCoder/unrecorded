@@ -44,7 +44,9 @@ Window {
         width: item ? item.implicitWidth : 240
         // Reading `revision` makes the binding re-run on every skin (re)load: a bare function call wouldn't.
         source: SkinManager.revision >= 0 ? SkinManager.componentUrl("Sidebar") : ""
-        onLoaded: if (item.router !== undefined) item.router = appRouter
+        // `"router" in item`, not `item.router !== undefined`: an unset var property *is* undefined,
+        // so that test never passed and the sidebar's nav did nothing.
+        onLoaded: if ("router" in item) item.router = appRouter
     }
 
     // Routed content. Pages are re-created on navigation (their models reload; history is cheap).
@@ -62,6 +64,7 @@ Window {
             case "explore": return explorePage
             case "library": return libraryPage
             case "search": return searchPage
+            case "history": return historyPage
             case "browse": return browsePage
             case "playlist": return trackListPage
             case "album": return trackListPage
@@ -76,8 +79,9 @@ Window {
     Component { id: explorePage; ShelfPage { router: appRouter; browseId: "FEmusic_explore"; heading: qsTr("Explore"); onToast: (t) => toasts.show(t) } }
     Component {
         id: searchPage
-        ShelfPage { router: appRouter; query: appRouter.current.props.query || ""; heading: qsTr("Results for “%1”").arg(appRouter.current.props.query || ""); onToast: (t) => toasts.show(t) }
+        SearchPage { router: appRouter; query: appRouter.current.props.query || ""; scope: appRouter.current.props.scope || "ytm"; onToast: (t) => toasts.show(t) }
     }
+    Component { id: historyPage; HistoryPage { router: appRouter; onToast: (t) => toasts.show(t) } }
     Component {
         id: browsePage
         ShelfPage {

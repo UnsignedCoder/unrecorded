@@ -215,3 +215,39 @@ Bugs found while building the shell (all fixed):
 **Slots (6.5.3).** Below the content sit the offline banner (`EngineBridge.online`) and the "playing through YouTube's own player" banner (`showFallbackBanner`, plan 3.7), then the PlayerBar, which Phase 7.1 completes.
 
 **Pages wired so far:** `ShelfPage` (Home, Explore, mood/More pages, search results with chips and top result; continuations on scroll), `TrackListPage` (playlist/album/liked: header with play and shuffle), `LibraryPage` (tabs + grid), and a placeholder for artists (7.8).
+
+## Library, search and history (7.6, 7.9, 7.10)
+
+```mermaid
+flowchart LR
+    subgraph TB["TitleBar"]
+        SF["SearchField"] --> SS["SearchSuggestions popup<br/>(never takes focus)"]
+        SS --- SSM["SearchSuggestionsModel<br/>debounce 250 ms · 1 in flight<br/>prefix cache · recent (settings.json)"]
+    end
+    SSM -->|"GetSearchSuggestions"| ENG["Engine"]
+    SSM -->|"SearchLibrary (instant)"| ENG
+    SF -->|"submit → addRecent"| R["Router: search {query, scope}"]
+    R --> SP["SearchPage"]
+    SP -->|"YouTube Music"| SPM["ShelfPageModel.search(q, chipParams)"]
+    SP -->|"Your library"| LM2["LibraryModel songs + all<br/>(filter = query)"]
+    SPM --> ENG
+    LP["LibraryPage<br/>tabs · sort · filter"] --> LM["LibraryModel<br/>section / filter / sort"]
+    LM -->|"snapshot"| LC["LibraryCache (synced)"]
+    LM -->|"songs filter"| SE["SearchEngine (Engine::SearchLibrary)"]
+    HP["HistoryPage<br/>grouped by local day"] --> HM["HistoryModel"]
+    HM -->|"GetListeningHistory · DeleteHistoryPlay ·<br/>ClearListeningHistory (v3)"| HR["HistoryRecorder (listening.db)"]
+```
+
+**Library page (7.6).** Tabs Playlists, Songs, Albums, Artists, Subscriptions over one `LibraryModel` (`section`). Songs is every library track once (liked songs first, then playlists in library order) as `TrackRow`s with Play and Shuffle; the other tabs are a `CardGrid`. The filter field narrows instantly: songs through the engine's `SearchEngine` (`Engine::SearchLibrary`, relevance order, diacritics and case folded, prefix on the last token as you type), cards with the same tokeniser (every query token must prefix a word of the title or subtitle). The sort menu offers per tab: Recently added (YTM order, or relevance while filtering), Title A–Z / Z–A, Artist A–Z, Album A–Z (songs) and Newest first (albums). `totalCount` tells "no matches" (with a "Search YouTube Music" action) from "nothing synced" (with Sync now). Signed out with no library on disk, the page shows a designed state (`EmptyState`) explaining the library and offering **Sign in**. Ctrl+Shift+F focuses the filter.
+
+**Search (7.9).**
+- *Suggestions dropdown (7.9.1):* `SearchSuggestions` is a popup under the title-bar field that never takes focus, so typing stays in the field. It shows recent searches (with per-item remove and **Clear**), network suggestions, and up to four instant library matches ("In your library", click plays). Up/Down move the highlight, Enter picks it (or submits the text when nothing is highlighted), Esc clears. `SearchSuggestionsModel` keeps the account safe: a request starts only after 250 ms without a keystroke, only one is in flight (when it lands, only the latest text is fetched), answers are cached per normalised prefix, and a failure is not retried. Recent searches are local (`search.recent` in settings.json, at most 20) and written off the GUI thread (ADR-0031).
+- *Filter chips (7.9.2):* the chips come from the search response (Songs, Videos, Albums, Artists, Community playlists, Featured playlists, Podcasts, Episodes, Profiles) behind an **All** chip; a chip re-runs the search with its params. While a chip is active the unfiltered chip set stays (ADR-0030), and a filtered category is laid out as a full list (tracks) or a card grid instead of carousels.
+- *Scope toggle (7.9.3):* a `SegmentedControl` switches **YouTube Music** (network search, run once on first show) and **Your library** (local and instant: matching playlists/albums/artists as cards, then songs). Signed out with no library, library scope offers Sign in; no matches offers to search YouTube Music.
+- Results open through the Router: cards via `router.openCard` (album, playlist, artist, mood), artist/album links on rows, songs and videos play.
+
+**History (7.10).** `HistoryModel` reads the engine's local listening history (`listening.db`), newest first, so it works signed out and offline. Rows are grouped by the play's own local day (its stored UTC offset): Today, Yesterday, weekday names for the last week, then dates. Each row shows the time, the track (artwork from the library, else the video still: ADR-0031), and a remove button; the row menu has Play from here, Play next, Add to queue, Start radio and Remove from history. **Clear all history** asks first. Removing is optimistic (the row goes at once; a failure reloads), and both deletes go through the engine's residue-free delete APIs (M6). The model reloads shortly after each play ends.
+
+**Design components added:** `EmptyState` (icon disc, headline, body, optional action) and `SegmentedControl` (pill toggle with a sliding highlight; Left/Right keys).
+
+Verified in the running app (signed out, screenshots in `local/p7-a2d/`): the signed-out Library and History states; live suggestions for "daft pu" with keyboard selection; real network search for "daft punk" with grouped results, the Songs and Albums chips, and the library-scope signed-out state; and, with a synthetic library and history seeded into a temp `YTM_DESKTOP_HOME`, the playlist grid, songs list, "evora" filtering "Évora" across songs and albums, the sort menu, library matches in the dropdown, library-scope results, and the day-grouped History page. Tests: `AppBridgeTests` (library songs/cards filter and sort, suggestion debounce/coalescing/cache, recent-search persistence, history grouping and deletes, search chips), `tst_search_library.qml`, `HistoryRecorderTests` and `ParserTests` (flat search shape).

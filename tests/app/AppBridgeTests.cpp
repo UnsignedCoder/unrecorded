@@ -22,6 +22,8 @@
 #include "app/Public/Design/SkinManager.h"
 #include "app/Public/Design/ThemeManager.h"
 #include "app/Public/Models/PageModels.h"
+#include "app/Public/Models/SearchModels.h"
+#include "engine/Public/Library/SearchEngine.h"
 #include "app/Public/Shell/ExternalUrlGuard.h"
 #include "engine/Public/Core/Settings.h"
 #include "engine/Public/Library/LibraryCache.h"
@@ -151,6 +153,290 @@ private slots:
         Model.SetSection(QStringLiteral("albums"));
         Model.Show(Library);
         QCOMPARE(Model.get(0).value("kind").toString(), QStringLiteral("album"));
+    }
+
+    /** A synthetic signed-in library: liked songs + two playlists sharing a track, albums, artists. */
+    static LibrarySnapshot SyntheticLibrary() {
+        LibrarySnapshot L;
+        Track Halo = MakeTrack("halo0000001", "Halo");
+        Halo.Artists = {{"UCbey", "Beyoncé"}};
+        Track Around = MakeTrack("around00001", "Around the World");
+        Around.Artists = {{"UCdp", "Daft Punk"}};
+        Around.Album = {"MPREb_hw", "Homework"};
+        Track Zebra = MakeTrack("zebra000001", "Zebra");
+        Zebra.Artists = {{"UCbh", "Beach House"}};
+        L.Playlists = {Playlist{.Id = "PLroad", .Title = "Road trip", .Author = "Me", .TrackCount = 2, .Tracks = {Zebra, Around}},
+                       Playlist{.Id = "LM", .Title = "Liked", .TrackCount = 2, .Tracks = {Halo, Around}}};
+        L.Albums = {Card{.Kind = ItemKind::Album, .Title = "Discovery", .Subtitle = "Album • Daft Punk", .BrowseId = "MPREb_d", .Year = "2001"},
+                    Card{.Kind = ItemKind::Album, .Title = "Bloom", .Subtitle = "Album • Beach House", .BrowseId = "MPREb_b", .Year = "2012"},
+                    Card{.Kind = ItemKind::Album, .Title = "Écoute", .Subtitle = "Album • Ann", .BrowseId = "MPREb_e", .Year = "1999"}};
+        L.Artists = {Card{.Kind = ItemKind::Artist, .Title = "Daft Punk", .BrowseId = "UCdp"}};
+        return L;
+    }
+
+    void LibrarySongsAreUniqueLikedFirstAndFilterThroughSearchEngine() {
+        const LibrarySnapshot Library = SyntheticLibrary();
+        const SearchEngine Index(Library.Playlists); // the engine's own index, over the same playlists
+        LibraryModel Model;
+        Model.SetSongSearch([&](const std::string& Query) {
+            std::vector<LibraryHit> Out;
+            for (const SearchHit& H : Index.SearchLibraryWide(Query, 500)) {
+                Out.push_back(LibraryHit{*H.Item, H.PlaylistId, H.Position, H.Score});
+            }
+            return Out;
+        });
+        Model.SetSection(QStringLiteral("songs"));
+        Model.Show(Library);
+        QCOMPARE(Model.rowCount(), 3); // "Around the World" is in two playlists: listed once
+        QCOMPARE(Model.GetTotalCount(), 3);
+        QCOMPARE(Model.get(0).value("title").toString(), QStringLiteral("Halo")); // liked songs first
+        QCOMPARE(Model.get(2).value("title").toString(), QStringLiteral("Zebra"));
+        QVERIFY(Model.get(0).contains("playable"));
+
+        Model.SetFilter(QStringLiteral("beyonce")); // diacritics fold
+        QCOMPARE(Model.rowCount(), 1);
+        QCOMPARE(Model.get(0).value("videoId").toString(), QStringLiteral("halo0000001"));
+        QCOMPARE(Model.GetTotalCount(), 3);
+        Model.SetFilter(QStringLiteral("daft wor")); // as-you-type prefix on the last token
+        QCOMPARE(Model.rowCount(), 1);
+        QCOMPARE(Model.get(0).value("title").toString(), QStringLiteral("Around the World"));
+        Model.SetFilter(QStringLiteral("qqqqqq"));
+        QCOMPARE(Model.rowCount(), 0);
+
+        Model.SetFilter({});
+        Model.SetSort(QStringLiteral("title"));
+        QCOMPARE(Model.get(0).value("title").toString(), QStringLiteral("Around the World"));
+        Model.SetSort(QStringLiteral("artist"));
+        QCOMPARE(Model.get(0).value("artistsText").toString(), QStringLiteral("Beach House"));
+    }
+
+    void LibraryCardsFilterAndSort() {
+        LibraryModel Model;
+        Model.SetSection(QStringLiteral("albums"));
+        Model.Show(SyntheticLibrary());
+        QCOMPARE(Model.rowCount(), 3);
+        Model.SetSort(QStringLiteral("title"));
+        QCOMPARE(Model.get(0).value("title").toString(), QStringLiteral("Bloom"));
+        Model.SetSort(QStringLiteral("titleDesc"));
+        QCOMPARE(Model.get(0).value("title").toString(), QStringLiteral("Écoute"));
+        Model.SetSort(QStringLiteral("year"));
+        QCOMPARE(Model.get(0).value("title").toString(), QStringLiteral("Bloom")); // newest first
+        Model.SetSort(QStringLiteral("default"));
+
+        Model.SetFilter(QStringLiteral("disc"));
+        QCOMPARE(Model.rowCount(), 1);
+        Model.SetFilter(QStringLiteral("daft")); // subtitle matches too
+        QCOMPARE(Model.rowCount(), 1);
+        QCOMPARE(Model.get(0).value("title").toString(), QStringLiteral("Discovery"));
+        Model.SetFilter(QStringLiteral("ecou")); // diacritics and case fold
+        QCOMPARE(Model.rowCount(), 1);
+        Model.SetFilter(QStringLiteral("house bloom")); // every token, any order
+        QCOMPARE(Model.rowCount(), 1);
+        Model.SetFilter(QStringLiteral("bloom zzz"));
+        QCOMPARE(Model.rowCount(), 0);
+        QCOMPARE(Model.GetTotalCount(), 3);
+
+        // "all" (library-scope search): playlists + albums + artists together.
+        Model.SetFilter(QStringLiteral("daft"));
+        Model.SetSection(QStringLiteral("all"));
+        QCOMPARE(Model.rowCount(), 2); // the album and the artist
+        Model.SetFilter(QStringLiteral("liked"));
+        QCOMPARE(Model.rowCount(), 1);
+        QCOMPARE(Model.get(0).value("playlistId").toString(), QStringLiteral("LM"));
+    }
+
+    void SearchSuggestionsDebounceCoalesceAndCache() {
+        QStringList Requested;
+        std::vector<std::function<void(Result<std::vector<std::string>>)>> Pending;
+        SearchSuggestionsModel Model(
+            [&](const QString& Prefix, std::function<void(Result<std::vector<std::string>>)> Done) {
+                Requested << Prefix;
+                Pending.push_back(std::move(Done));
+            },
+            {});
+        Model.SetDebounceMs(30);
+        Model.SetQuery(QStringLiteral("d"));
+        Model.SetQuery(QStringLiteral("da"));
+        Model.SetQuery(QStringLiteral("Daf"));
+        QTRY_COMPARE(Requested.size(), 1); // only the text the typing paused on
+        QCOMPARE(Requested[0], QStringLiteral("daf"));
+        QVERIFY(Model.IsLoading());
+
+        // Typing on while the request runs: nothing more goes out yet.
+        Model.SetQuery(QStringLiteral("daft"));
+        Model.SetQuery(QStringLiteral("daft p"));
+        QTest::qWait(80);
+        QCOMPARE(Requested.size(), 1);
+
+        // The stale reply is cached but not shown; then only the latest text is fetched.
+        std::thread([&] { Pending[0](std::vector<std::string>{"daft punk", "daft punk get lucky"}); }).join();
+        QTRY_COMPARE(Requested.size(), 2);
+        QCOMPARE(Requested[1], QStringLiteral("daft p"));
+        QVERIFY(Model.GetSuggestions().isEmpty());
+        std::thread([&] { Pending[1](std::vector<std::string>{"daft punk"}); }).join();
+        QTRY_COMPARE(Model.GetSuggestions(), QStringList{QStringLiteral("daft punk")});
+
+        // Back to a cached prefix: instant, no request.
+        Model.SetQuery(QStringLiteral("daf"));
+        QCOMPARE(Model.GetSuggestions().size(), 2);
+        QTest::qWait(80);
+        QCOMPARE(Requested.size(), 2);
+
+        // A failure isn't retried in a loop.
+        Model.SetQuery(QStringLiteral("xyz"));
+        QTRY_COMPARE(Requested.size(), 3);
+        std::thread([&] { Pending[2](MakeError(ErrorCode::NetworkUnavailable, "offline")); }).join();
+        QTest::qWait(120);
+        QCOMPARE(Requested.size(), 3);
+        QCOMPARE(Model.GetFetchCount(), 3);
+
+        Model.SetQuery({});
+        QVERIFY(Model.GetSuggestions().isEmpty());
+    }
+
+    void RecentSearchesPersistLocallyAndClear() {
+        QTemporaryDir Dir;
+        const std::filesystem::path File = Dir.filePath(QStringLiteral("settings.json")).toStdWString();
+        {
+            Settings Store;
+            (void)Store.Load(File);
+            Store.Set<std::string>("ui.skin", "mine"); // someone else's key must survive our writes
+            QVERIFY(Store.Save());
+        }
+        const auto NoFetch = [](const QString&, std::function<void(Result<std::vector<std::string>>)>) {};
+        {
+            SearchSuggestionsModel Model(NoFetch, File);
+            Model.addRecent(QStringLiteral("daft punk"));
+            Model.addRecent(QStringLiteral("  beach   house "));
+            Model.addRecent(QStringLiteral("Daft Punk")); // the same search moves to the top
+            QCOMPARE(Model.GetRecent(), (QStringList{QStringLiteral("Daft Punk"), QStringLiteral("beach house")}));
+            Model.SetQuery(QStringLiteral("bea"));
+            QCOMPARE(Model.GetRecent(), QStringList{QStringLiteral("beach house")}); // filtered while typing
+            for (int I = 0; I < 30; ++I) {
+                Model.addRecent(QStringLiteral("q%1").arg(I));
+            }
+            Model.SetQuery({});
+            QCOMPARE(Model.GetRecent().size(), 20); // bounded
+            Model.removeRecent(QStringLiteral("q29"));
+            SearchSuggestionsModel::WaitForWrites();
+        }
+        {
+            SearchSuggestionsModel Reloaded(NoFetch, File);
+            QCOMPARE(Reloaded.GetRecent().size(), 19);
+            QCOMPARE(Reloaded.GetRecent().first(), QStringLiteral("q28"));
+            Reloaded.clearRecent();
+            SearchSuggestionsModel::WaitForWrites();
+        }
+        SearchSuggestionsModel Cleared(NoFetch, File);
+        QVERIFY(Cleared.GetRecent().isEmpty());
+        Settings Store;
+        QVERIFY(Store.Load(File));
+        QCOMPARE(Store.Get<std::string>("ui.skin", ""), std::string("mine"));
+    }
+
+    static PlayRecord Play(const char* Instance, const char* VideoId, std::int64_t StartedAt, int OffsetMinutes = 60) {
+        PlayRecord P;
+        P.InstanceId = Instance;
+        P.VideoId = VideoId;
+        P.Title = std::string("Song ") + Instance;
+        P.StartedAtUtc = StartedAt;
+        P.UtcOffsetMinutes = OffsetMinutes;
+        P.Artists = {{"UC1", "Ann"}};
+        P.AlbumName = "Album";
+        P.DurationMs = 213'000;
+        return P;
+    }
+
+    void HistoryGroupsByLocalDayAndDeletes() {
+        // "Now": Thursday 2026-11-26 12:00 at UTC+1.
+        const std::int64_t Now = QDateTime(QDate(2026, 11, 26), QTime(11, 0), QTimeZone::UTC).toSecsSinceEpoch();
+        const auto At = [](int Day, int Hour, int Minute) { return QDateTime(QDate(2026, 11, Day), QTime(Hour, Minute), QTimeZone::UTC).toSecsSinceEpoch(); };
+        std::vector<PlayRecord> Stored = {
+            Play("p1", "aaaaaaaaaaa", At(26, 9, 5)),          // today 10:05 local
+            Play("p2", "bbbbbbbbbbb", At(25, 23, 30)),        // 00:30 local on the 26th: today, not yesterday
+            Play("p3", "ccccccccccc", At(25, 12, 0)),         // yesterday
+            Play("p4", "bad/id", At(23, 12, 0)),              // Monday
+            Play("p5", "eeeeeeeeeee", At(2, 12, 0)),          // weeks ago: a date
+        };
+        int Loads = 0;
+        QStringList Deleted;
+        bool bFailNext = false;
+        HistoryModel Model(
+            [&](int, std::function<void(Result<std::vector<PlayRecord>>)> Done) {
+                ++Loads;
+                std::thread([&, Done] { Done(Stored); }).join();
+            },
+            [&](const QString& Id, std::function<void(Result<void>)> Done) {
+                Deleted << (Id.isEmpty() ? QStringLiteral("<all>") : Id);
+                if (bFailNext) {
+                    Done(MakeError(ErrorCode::IoError, "disk"));
+                    return;
+                }
+                if (Id.isEmpty()) {
+                    Stored.clear();
+                } else {
+                    std::erase_if(Stored, [&](const PlayRecord& P) { return Q(P.InstanceId) == Id; });
+                }
+                Done({});
+            });
+        Model.SetNow(Now, 60);
+        Model.reload();
+        QTRY_COMPARE(Model.rowCount(), 5);
+        QCOMPARE(Model.get(0).value("dayLabel").toString(), QStringLiteral("Today"));
+        QCOMPARE(Model.get(1).value("dayLabel").toString(), QStringLiteral("Today"));
+        QCOMPARE(Model.get(2).value("dayLabel").toString(), QStringLiteral("Yesterday"));
+        QCOMPARE(Model.get(3).value("dayLabel").toString(), QLocale().dayName(1));
+        QVERIFY(Model.get(4).value("dayLabel").toString().contains(QStringLiteral("2")));
+        QCOMPARE(Model.get(0).value("timeLabel").toString(), QLocale().toString(QTime(10, 5), QLocale::ShortFormat));
+        QCOMPARE(Model.get(0).value("artistsText").toString(), QStringLiteral("Ann"));
+        QCOMPARE(Model.get(0).value("durationLabel").toString(), QStringLiteral("3:33"));
+        QCOMPARE(Model.get(0).value("thumbnail").toString(), QStringLiteral("https://i.ytimg.com/vi/aaaaaaaaaaa/hqdefault.jpg"));
+        QCOMPARE(Model.get(3).value("thumbnail").toString(), QString()); // not a video id: no URL built from it
+
+        QSignalSpy DeletedSpy(&Model, &HistoryModel::deleted);
+        Model.remove(1);
+        QCOMPARE(Model.rowCount(), 4); // gone at once
+        QTRY_COMPARE(DeletedSpy.count(), 1);
+        QCOMPARE(Deleted.last(), QStringLiteral("p2"));
+        QVERIFY(DeletedSpy.last().at(0).toBool());
+
+        bFailNext = true;
+        const int LoadsBefore = Loads;
+        Model.remove(0);
+        QTRY_COMPARE(DeletedSpy.count(), 2);
+        QVERIFY(!DeletedSpy.last().at(0).toBool());
+        QTRY_COMPARE(Model.rowCount(), 4); // the failure reloaded the truth
+        QVERIFY(Loads > LoadsBefore);
+
+        bFailNext = false;
+        Model.clearAll();
+        QCOMPARE(Model.rowCount(), 0);
+        QTRY_COMPARE(DeletedSpy.count(), 3);
+        QCOMPARE(Deleted.last(), QStringLiteral("<all>"));
+        QTest::qWait(30);
+        QCOMPARE(Model.rowCount(), 0);
+    }
+
+    void SearchKeepsItsChipsWhileFilteringAndHasNoFakeContinuation() {
+        ShelfPageModel Model;
+        Model.SetLoader([&](const QString&, const QString& Chip, const QString&, bool, std::function<void(Result<ShelfPageModel::Loaded>)> Done) {
+            ShelfPage Page;
+            Page.Shelves.push_back(Shelf{.Title = Chip.isEmpty() ? "Songs" : "Filtered"});
+            Page.ContinuationToken = "tok";
+            // A filtered response's chips point back to "all" (empty params here).
+            Page.Chips = Chip.isEmpty() ? std::vector<std::pair<std::string, std::string>>{{"Songs", "pS"}, {"Albums", "pA"}}
+                                        : std::vector<std::pair<std::string, std::string>>{{"Songs", ""}};
+            Done(ShelfPageModel::Loaded{std::move(Page), std::nullopt});
+        });
+        Model.search(QStringLiteral("daft punk"));
+        QTRY_COMPARE(Model.GetChips().size(), 2);
+        QVERIFY(!Model.canFetchMore({})); // search has no continuation call: never re-run it as "more"
+        Model.search(QStringLiteral("daft punk"), QStringLiteral("pA"));
+        QTRY_COMPARE(Model.get(0).value("title").toString(), QStringLiteral("Filtered"));
+        QCOMPARE(Model.GetChips().size(), 2);
+        QCOMPARE(Model.GetChips()[1].toMap().value("params").toString(), QStringLiteral("pA"));
+        Model.search(QStringLiteral("air"), QStringLiteral("pA")); // a new query takes its own chips
+        QTRY_COMPARE(Model.GetChips().size(), 1);
     }
 
     void PlayerBridgeTracksTheSnapshot() {

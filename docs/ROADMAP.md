@@ -418,17 +418,17 @@ For each page, first check the matching YTM page in the browser for **informatio
 - [ ] 7.3 **Queue panel:** drag reorder, remove, "playing from" context, save queue as playlist.
 - [ ] 7.4 **Home:** shelves with continuations, mood chips, quick picks.
 - [ ] 7.5 **Explore:** new releases, charts (with country picker), moods and genres.
-- [ ] 7.6 **Library:** Playlists, Songs, Albums, Artists and Subscriptions tabs; sort; instant local filter through SearchEngine.
+- [x] 7.6 **Library:** Playlists, Songs, Albums, Artists and Subscriptions tabs; sort; instant local filter through SearchEngine.
 - [ ] 7.7 **Playlist page:**
   - [ ] 7.7.1 Header, play/shuffle/radio, download (pin).
   - [ ] 7.7.2 **In-playlist search** (doc's headline feature).
   - [ ] 7.7.3 For owned playlists: edit, reorder, remove, rename, privacy.
 - [ ] 7.8 **Album page** and **Artist page** (subscribe, top songs, discography sections, similar artists).
-- [ ] 7.9 **Search:**
-  - [ ] 7.9.1 Suggestions dropdown and recent searches.
-  - [ ] 7.9.2 Filter chips (Songs, Videos, Albums, Artists, Playlists, Community playlists).
-  - [ ] 7.9.3 **Library / YouTube Music scope toggle** (doc Â§4.2 dual mode).
-- [ ] 7.10 **History page.**
+- [x] 7.9 **Search:**
+  - [x] 7.9.1 Suggestions dropdown and recent searches.
+  - [x] 7.9.2 Filter chips (Songs, Videos, Albums, Artists, Playlists, Community playlists).
+  - [x] 7.9.3 **Library / YouTube Music scope toggle** (doc §4.2 dual mode).
+- [x] 7.10 **History page.**
 - [ ] 7.11 **Context menus everywhere:** play next, add to queue, add to playlist, start radio, go to album/artist, like, download, share link (copies the music.youtube.com URL).
 - [ ] 7.12 **Settings:**
   - [ ] 7.12.1 Account and switcher, sign out.
