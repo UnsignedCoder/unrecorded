@@ -89,6 +89,23 @@ namespace unsignedhx {
     Result<OpenedStream> OpenStream(StreamResolver& Resolver, HttpClient& Http, const std::string& VideoId, AudioQuality Quality = AudioQuality::Auto,
                                     std::chrono::seconds RefreshMargin = std::chrono::minutes(5));
 
+    /** @brief A whole track in memory, for the audio cache (5.6). */
+    struct DownloadedTrack {
+        /** The complete MP4 file. */
+        std::vector<std::uint8_t> Bytes;
+        /** Format it came from (141/140). */
+        int Itag = 0;
+    };
+
+    /**
+     * @brief Resolves and downloads a whole track through the same ranged, self-refreshing
+     *        fetcher playback uses (prefetch, 5.6.2).
+     * @param MaxBytes Refuse tracks larger than this (a 1-hour mix at 256k is about 115 MB).
+     * @note Blocking and cancellable via Token. Low priority: call from the prefetch thread only.
+     */
+    Result<DownloadedTrack> DownloadStream(StreamResolver& Resolver, HttpClient& Http, const std::string& VideoId, const std::stop_token& Token,
+                                           std::uint64_t MaxBytes = 200ull * 1024 * 1024);
+
     /** @brief Known, long-lived track the canary resolves by default. */
     inline constexpr const char* CanaryVideoId = "dQw4w9WgXcQ";
 

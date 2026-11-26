@@ -68,3 +68,28 @@ stateDiagram-v2
 - How `music/get_queue` and `next` interact for album and playlist contexts.
 - Whether "play next" items survive a shuffle toggle in place.
 - Persistence format and file location (`settings.json` vs. its own file).
+
+## PlaybackController (2026-11-26)
+
+```mermaid
+flowchart TD
+    CMD["UI / CLI command<br/>(queued, never blocks)"] --> W["controller worker thread"]
+    W --> C{"cached?"}
+    C -- yes --> NC["native: LoadSource(cache)<br/>source = cache"]
+    C -- no --> O{"online?"}
+    O -- no --> SK["skip to next playable<br/>(bounded by queue size)"]
+    O -- yes --> B{"startup choice"}
+    B -- native --> N["NativeBackend.Load"]
+    B -- fallback --> F["FallbackBackend.Load"]
+    N -- "ShouldRetryOnFallback" --> F
+    N & F & NC --> P["Play + PlaybackReporter.Begin (native, not cached)"]
+    P --> E["backend Ended -> QueueModel.Next()"]
+    P --> PF["prefetch thread: next 2 uncached<br/>DownloadStream -> AudioCacheManager.Store"]
+```
+
+- **One worker thread** runs every command in order. A 1 s tick feeds the reporter, re-plans prefetch when the queue revision changes, and publishes `PlaybackSnapshot` (current item, state, position, source `native`/`fallback`/`cache`, ad flag, online flag, last error).
+- **Prefetch** runs on its own thread. A queue edit cancels a download that is no longer wanted. A track that failed is not retried this session. It is disabled when signed out, because a whole-track download can't succeed past the ~1 minute cut-off (ADR-0017).
+- **Previous** restarts the track after 3 s, like every player.
+- **Safety:** backend callbacks only queue work; the destructor joins both threads and detaches the callbacks.
+- **Tests:** a scripted fake backend plus the real encrypted cache in a temp folder: advance on Ended, fallback retry rules, offline cache-only playback, prefetch ahead with no retry of failures, Previous. 300 repeated runs, 0 failures. `ytm-cli play` runs on it (live: native playback while prefetch was attempted).
+- **Known gap:** the first track of a session is not cached (only tracks that were "upcoming" get prefetched), and cached plays have no loudness (it isn't stored in the inventory yet) and no stats ping (no fresh tracking URLs offline).

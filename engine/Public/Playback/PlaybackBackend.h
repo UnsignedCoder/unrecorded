@@ -3,8 +3,12 @@
 #include <functional>
 #include <string>
 
+#include <memory>
+
+#include "engine/Public/Audio/ByteSource.h"
 #include "engine/Public/Audio/Player.h"
 #include "engine/Public/Core/Result.h"
+#include "engine/Public/Stream/StreamResolver.h"
 
 namespace unsignedhx {
     /**
@@ -53,5 +57,18 @@ namespace unsignedhx {
         virtual bool SupportsRateControl() const = 0;
         /** @brief Registers the state-change callback (replaces any previous one). */
         virtual void SetStateCallback(StateCallback Callback) = 0;
+
+        /**
+         * @brief Plays a track from a local byte source (the encrypted audio cache, 5.6.6).
+         * @return InvalidState for backends that can't (the fallback plays only YouTube's own stream).
+         */
+        virtual Result<void> LoadSource(std::shared_ptr<IByteSource> Source) {
+            (void)Source;
+            return MakeError(ErrorCode::InvalidState, "this backend cannot play local sources");
+        }
+        /** @brief Stats URLs of the current track if this backend must report plays itself (4.9), else nullptr. */
+        virtual const PlaybackTracking* GetTracking() const { return nullptr; }
+        /** @brief True while an ad plays (only YouTube's own player shows ads). */
+        virtual bool IsPlayingAd() const { return false; }
     };
 } // namespace unsignedhx

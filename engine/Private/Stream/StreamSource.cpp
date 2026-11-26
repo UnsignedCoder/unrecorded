@@ -86,6 +86,37 @@ Result<OpenedStream> OpenStream(StreamResolver& Resolver, HttpClient& Http, cons
     return OpenedStream{std::move(Source), std::move(*First)};
 }
 
+Result<DownloadedTrack> DownloadStream(StreamResolver& Resolver, HttpClient& Http, const std::string& VideoId, const std::stop_token& Token,
+                                       const std::uint64_t MaxBytes) {
+    Result<OpenedStream> Opened = OpenStream(Resolver, Http, VideoId);
+    if (!Opened) {
+        return std::unexpected(Opened.error());
+    }
+    const std::uint64_t Total = Opened->Stream.ContentLength;
+    if (Total > MaxBytes) {
+        return MakeError(ErrorCode::InvalidArgument, std::format("track too large to cache ({} bytes)", Total));
+    }
+    DownloadedTrack Out;
+    Out.Itag = Opened->Stream.Itag;
+    Out.Bytes.resize(static_cast<std::size_t>(Total));
+    std::uint64_t Offset = 0;
+    while (Offset < Total) {
+        if (Token.stop_requested()) {
+            return MakeError(ErrorCode::Cancelled, "download cancelled");
+        }
+        const std::size_t Want = static_cast<std::size_t>(std::min<std::uint64_t>(Total - Offset, 1024 * 1024));
+        Result<std::size_t> Got = Opened->Source->ReadAt(Offset, std::span<std::byte>(reinterpret_cast<std::byte*>(Out.Bytes.data() + Offset), Want));
+        if (!Got) {
+            return std::unexpected(Got.error());
+        }
+        if (*Got == 0) {
+            return MakeError(ErrorCode::IoError, "stream ended early");
+        }
+        Offset += *Got;
+    }
+    return Out;
+}
+
 Result<CanaryReport> RunStreamCanary(StreamResolver& Resolver, HttpClient& Http, const std::string& VideoId) {
     using Clock = std::chrono::steady_clock;
     const auto Ms = [](Clock::duration D) { return std::chrono::duration_cast<std::chrono::milliseconds>(D); };

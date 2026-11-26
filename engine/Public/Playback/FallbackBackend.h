@@ -112,7 +112,7 @@ namespace unsignedhx {
         void SetStateCallback(StateCallback Callback) override;
 
         /** @brief True while YouTube is playing an ad (UI shows "Ad" instead of the track). */
-        bool IsPlayingAd() const;
+        bool IsPlayingAd() const override;
 
     private:
         struct Impl;

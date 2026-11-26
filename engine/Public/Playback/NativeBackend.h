@@ -40,6 +40,9 @@ namespace unsignedhx {
         bool SupportsRateControl() const override { return true; }
         void SetStateCallback(StateCallback Callback) override { Output.SetStateCallback(std::move(Callback)); }
 
+        Result<void> LoadSource(std::shared_ptr<IByteSource> Source) override;
+        const PlaybackTracking* GetTracking() const override { return bTrackingValid ? &CurrentStream.Tracking : nullptr; }
+
         /** @brief The underlying player (gapless queueing, rate control, crossfade). */
         Player& GetPlayer() { return Output; }
 
@@ -57,5 +60,7 @@ namespace unsignedhx {
         Player Output;
         /** Last loaded stream. */
         ResolvedStream CurrentStream;
+        /** False after LoadSource (a cached play has no fresh tracking URLs). */
+        bool bTrackingValid = false;
     };
 } // namespace unsignedhx

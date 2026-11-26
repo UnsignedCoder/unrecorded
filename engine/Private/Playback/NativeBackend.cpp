@@ -24,6 +24,21 @@ Result<void> NativeBackend::Load(const std::string& VideoId) {
         return Loaded;
     }
     CurrentStream = std::move(Opened->Stream);
+    bTrackingValid = true;
+    return {};
+}
+
+Result<void> NativeBackend::LoadSource(std::shared_ptr<IByteSource> Source) {
+    Result<std::unique_ptr<IAudioDecoder>> Decoder = CreateMediaFoundationDecoder(std::move(Source));
+    if (!Decoder) {
+        return std::unexpected(Decoder.error());
+    }
+    Output.SetTrackLoudnessDb(0.0f); // TODO: store loudnessDb in the cache inventory so cached plays are normalised too
+    if (Result<void> Loaded = Output.Load(std::move(*Decoder)); !Loaded) {
+        return Loaded;
+    }
+    CurrentStream = ResolvedStream{};
+    bTrackingValid = false;
     return {};
 }
 

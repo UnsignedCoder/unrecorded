@@ -10,7 +10,7 @@
 | P1 Auth + InnerTube | **Code complete**; live sign-in check pending (user must sign in in the login window) | `phase/01-auth-innertube` |
 | P2 Parsers | **Code complete** (models, nav, renderers, pages, MusicApi, browse CLI; synthetic-fixture tests); real-fixture validation + 2.1.2 schema + live mutation tests pending sign-in | `phase/02-parsers` |
 | P4 Audio | **Code complete**: MF AAC decode (ADR-0014), RangeFetcher, Player, gapless/crossfade, rate control, loudness, devices, exclusive mode, PlaybackReporter, `ytm-cli play`. Pending: M4 exit check with the Premium session (full tracks, plays in YTM history) | `phase/04-audio` |
-| P5 Library/Queue/Cache | **Core complete**: QueueModel, SyncService+LibraryCacheManager (schema), SearchEngine (0.29 ms/50k), AES-GCM cache (ADR-0015), ThumbnailCache, NetworkMonitor, HistoryRecorder (SQLite). Pending: 5.6 AoT prefetch wiring + 5.7.2/5.7.3 offline UX (need playback controller/UI), 5.9.4 ATV/OMV canonicalisation, 5.9.6 backfill (need sign-in) | `phase/05-library` |
+| P5 Library/Queue/Cache | **Done except 5.9.6**: QueueModel, SyncService+LibraryCacheManager (schema), SearchEngine (0.29 ms/50k), AES-GCM cache (ADR-0015), ThumbnailCache, NetworkMonitor, HistoryRecorder (SQLite), **PlaybackController** (cache-first playback, prefetch of the next 2, offline skip, fallback retry, reporting). Pending: 5.9.6 history backfill (needs sign-in) | `phase/05-library` |
 | P3 Stream | **Native path works end to end**: sandboxed sig/n solver (ADR-0016), StreamResolver with client chain, URL lifecycle (proactive + 403 refresh), canary + backend policy, WebView2 FallbackBackend (live-verified), `ytm-cli resolve/canary/play`. Signed out, native streams are cut off after ~1 min (ADR-0017). Pending: Premium spike (3.0.2), 3.3 PoToken (if needed) | `phase/05-library` |
 | P6–P13 | Not started | |
 
@@ -349,10 +349,10 @@ ytm-desktop/
   - [x] 5.6.4 LRU eviction to a size limit; inventory JSON.
   - [x] 5.6.5 **Pinned offline downloads** for playlists and albums (the desktop version of Premium downloads), exempt from eviction.
   - [x] 5.6.6 Decrypt-on-read streaming into the decoder, never written to disk as plaintext.
-- [ ] 5.7 **Offline mode:**
+- [x] 5.7 **Offline mode:**
   - [x] 5.7.1 Detect the network state.
-  - [ ] 5.7.2 Library from `metadata.json`, playback from cache.
-  - [ ] 5.7.3 Uncached tracks greyed out.
+  - [x] 5.7.2 Library from `metadata.json`, playback from cache. (LibraryCacheManager warm start + `PlaybackController` plays cached tracks first, offline included)
+  - [x] 5.7.3 Uncached tracks greyed out. (`PlaybackController::IsPlayable` + `bOnline` in the snapshot; offline playback skips uncached tracks. The QML rows bind to it in P7)
 - [x] 5.8 **ThumbnailCache:** disk + memory LRU, size variants through URL params (`=w544-h544`).
 
 - [x] 5.9 **HistoryRecorder + listening.db** (see `docs/ai/AI_AND_MCP.md` §1; moved here from Phase 13 so history builds up early)

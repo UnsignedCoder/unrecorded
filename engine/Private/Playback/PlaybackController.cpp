@@ -1,0 +1,418 @@
+#include "engine/Public/Playback/PlaybackController.h"
+
+#include <algorithm>
+
+#include "engine/Public/Cache/AudioCacheManager.h"
+#include "engine/Public/Core/LogCategories.h"
+#include "engine/Public/Playback/PlaybackReporter.h"
+
+namespace unsignedhx {
+
+PlaybackController::PlaybackController(QueueModel& InQueue, Dependencies InDeps) : Queue(InQueue), Deps(std::move(InDeps)) {
+    if (Deps.Native) {
+        Deps.Native->SetStateCallback([this](PlayerState S) {
+            Post([this, S] {
+                if (Active == Deps.Native && S == PlayerState::Ended) {
+                    OnTrackEnded();
+                } else {
+                    Publish();
+                }
+            });
+        });
+    }
+    Worker = std::jthread([this](std::stop_token Token) { WorkerLoop(Token); });
+    Prefetcher = std::jthread([this](std::stop_token Token) { PrefetchLoop(Token); });
+}
+
+PlaybackController::~PlaybackController() {
+    {
+        std::scoped_lock Lock(Mutex);
+        if (PrefetchCancel) {
+            PrefetchCancel->request_stop();
+        }
+    }
+    Prefetcher.request_stop();
+    Worker.request_stop();
+    PrefetchCv.notify_all();
+    Cv.notify_all();
+    if (Prefetcher.joinable()) {
+        Prefetcher.join();
+    }
+    if (Worker.joinable()) {
+        Worker.join();
+    }
+    // Backends outlive us: make sure they can't call into a dead controller.
+    if (Deps.Native) {
+        Deps.Native->SetStateCallback(nullptr);
+    }
+    if (FallbackHooked) {
+        FallbackHooked->SetStateCallback(nullptr);
+    }
+}
+
+// --- Commands ---
+
+void PlaybackController::PlayCurrent() {
+    Post([this] { LoadAndPlay(Queue.GetCurrent(), static_cast<int>(Queue.GetItems().size())); });
+}
+
+void PlaybackController::PlayIndex(const std::size_t Index) {
+    Post([this, Index] {
+        if (Queue.JumpTo(Index)) {
+            LoadAndPlay(Queue.GetCurrent(), static_cast<int>(Queue.GetItems().size()));
+        }
+    });
+}
+
+void PlaybackController::Next() {
+    Post([this] { LoadAndPlay(Queue.Next(), static_cast<int>(Queue.GetItems().size())); });
+}
+
+void PlaybackController::Previous() {
+    Post([this] {
+        if (Active && Active->GetPosition() > std::chrono::seconds(3)) {
+            Active->Seek(std::chrono::milliseconds{0});
+            Publish();
+            return;
+        }
+        LoadAndPlay(Queue.Previous(), 0);
+    });
+}
+
+void PlaybackController::TogglePause() {
+    Post([this] {
+        if (!Active) {
+            return;
+        }
+        if (Active->GetState() == PlayerState::Paused) {
+            Active->Play();
+        } else {
+            Active->Pause();
+        }
+        Publish();
+    });
+}
+
+void PlaybackController::Seek(const std::chrono::milliseconds Position) {
+    Post([this, Position] {
+        if (Active) {
+            Active->Seek(Position);
+            Publish();
+        }
+    });
+}
+
+void PlaybackController::Stop() {
+    Post([this] {
+        EndReporting();
+        if (Active) {
+            Active->Stop();
+        }
+        Active = nullptr;
+        Publish();
+    });
+}
+
+void PlaybackController::SetVolume(const float Linear) {
+    Post([this, Linear] {
+        Volume = std::clamp(Linear, 0.0f, 1.0f);
+        if (Active) {
+            Active->SetVolume(Volume);
+        }
+    });
+}
+
+// --- Queries ---
+
+PlaybackSnapshot PlaybackController::GetSnapshot() const {
+    std::scoped_lock Lock(Mutex);
+    return Snapshot;
+}
+
+void PlaybackController::SetChangeCallback(std::function<void(const PlaybackSnapshot&)> Callback) {
+    std::scoped_lock Lock(Mutex);
+    OnChange = std::move(Callback);
+}
+
+bool PlaybackController::IsPlayable(const std::string& VideoId) const {
+    return IsOnlineNow() || (Deps.Cache && Deps.Cache->IsCached(VideoId));
+}
+
+void PlaybackController::WaitIdle() {
+    std::unique_lock Lock(Mutex);
+    IdleCv.wait(Lock, [&] { return Commands.empty() && !bBusy && PrefetchPlan.empty() && PrefetchCurrent.empty(); });
+}
+
+bool PlaybackController::IsOnlineNow() const {
+    return !Deps.IsOnline || Deps.IsOnline();
+}
+
+// --- Worker ---
+
+void PlaybackController::Post(std::function<void()> Command) {
+    {
+        std::scoped_lock Lock(Mutex);
+        Commands.push_back(std::move(Command));
+    }
+    Cv.notify_one();
+}
+
+void PlaybackController::WorkerLoop(std::stop_token Token) {
+    while (!Token.stop_requested()) {
+        std::function<void()> Command;
+        {
+            std::unique_lock Lock(Mutex);
+            Cv.wait_for(Lock, Token, std::chrono::seconds(1), [&] { return !Commands.empty(); });
+            if (Token.stop_requested()) {
+                return;
+            }
+            if (!Commands.empty()) {
+                Command = std::move(Commands.front());
+                Commands.pop_front();
+            }
+            bBusy = true;
+        }
+        if (Command) {
+            Command();
+        } else {
+            Tick();
+        }
+        {
+            std::scoped_lock Lock(Mutex);
+            bBusy = false;
+        }
+        IdleCv.notify_all();
+    }
+}
+
+IPlaybackBackend* PlaybackController::AcquireFallback() {
+    IPlaybackBackend* Fallback = Deps.GetFallback ? Deps.GetFallback() : nullptr;
+    if (Fallback && Fallback != FallbackHooked) {
+        FallbackHooked = Fallback;
+        Fallback->SetStateCallback([this, Fallback](PlayerState S) {
+            Post([this, Fallback, S] {
+                if (Active == Fallback && S == PlayerState::Ended) {
+                    OnTrackEnded();
+                } else {
+                    Publish();
+                }
+            });
+        });
+    }
+    return Fallback;
+}
+
+void PlaybackController::EndReporting() {
+    if (bReporting && Deps.Reporter && Active) {
+        Deps.Reporter->Update(Active->GetPosition(), false);
+        Deps.Reporter->End();
+    }
+    bReporting = false;
+}
+
+void PlaybackController::LoadAndPlay(std::optional<QueueItem> Item, int SkipsLeft) {
+    EndReporting();
+    if (Active) {
+        Active->Stop();
+    }
+    Active = nullptr;
+    bFromCache = false;
+    bEndHandled = false;
+    if (!Item) {
+        {
+            std::scoped_lock Lock(Mutex);
+            Snapshot.Current.reset();
+        }
+        Publish();
+        return;
+    }
+    const std::string& VideoId = Item->Song.VideoId;
+    Result<void> Loaded = MakeError(ErrorCode::Unknown, "not loaded");
+
+    // 1. The encrypted cache first: instant, and the only way to play offline.
+    if (Deps.Cache && Deps.Cache->IsCached(VideoId)) {
+        if (Result<std::shared_ptr<IByteSource>> Source = Deps.Cache->Open(VideoId); Source) {
+            Loaded = Deps.Native->LoadSource(std::move(*Source));
+            if (Loaded) {
+                Active = Deps.Native;
+                bFromCache = true;
+            }
+        } else {
+            Loaded = std::unexpected(Source.error());
+        }
+        if (!Loaded) {
+            YTM_LOG(LogCache, Warning, "{}: cached copy unusable ({}); streaming instead", VideoId, Loaded.error().ToString());
+        }
+    }
+    // 2./3. Stream it, if we're online.
+    if (!Active) {
+        if (!IsOnlineNow()) {
+            Loaded = MakeError(ErrorCode::NetworkUnavailable, "offline and not downloaded");
+        } else {
+            IPlaybackBackend* Backend = Deps.Choice == BackendChoice::Native ? Deps.Native : AcquireFallback();
+            if (!Backend) {
+                Loaded = MakeError(ErrorCode::InvalidState, "no playback backend available");
+            } else {
+                Loaded = Backend->Load(VideoId);
+                if (Loaded) {
+                    Active = Backend;
+                } else if (Backend == Deps.Native && ShouldRetryOnFallback(Loaded.error())) {
+                    YTM_LOG(LogFallback, Info, "{}: native failed ({}); retrying on the fallback", VideoId, Loaded.error().ToString());
+                    if (IPlaybackBackend* Fallback = AcquireFallback(); Fallback) {
+                        Loaded = Fallback->Load(VideoId);
+                        if (Loaded) {
+                            Active = Fallback;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if (!Active) {
+        YTM_LOG(LogAudio, Warning, "{} skipped: {}", VideoId, Loaded.error().ToString());
+        {
+            std::scoped_lock Lock(Mutex);
+            Snapshot.LastError = Item->Song.Title + ": " + Loaded.error().Message;
+        }
+        // Skip to the next playable track, but never loop forever over an unplayable queue.
+        if (SkipsLeft > 0) {
+            LoadAndPlay(Queue.Next(), SkipsLeft - 1);
+        } else {
+            Publish();
+        }
+        return;
+    }
+
+    Active->SetVolume(Volume);
+    Active->Play();
+    // 4. Report native plays (YouTube's own player reports for itself on the fallback).
+    if (Deps.Reporter && !bFromCache) {
+        if (const PlaybackTracking* Tracking = Active->GetTracking()) {
+            Deps.Reporter->Begin(*Tracking, std::chrono::seconds(Item->Song.DurationSeconds));
+            bReporting = true;
+        }
+    }
+    {
+        std::scoped_lock Lock(Mutex);
+        Snapshot.Current = std::move(Item);
+        Snapshot.LastError.clear();
+    }
+    Publish();
+    PlanPrefetch();
+}
+
+void PlaybackController::OnTrackEnded() {
+    if (bEndHandled) {
+        return;
+    }
+    bEndHandled = true;
+    LoadAndPlay(Queue.Next(), static_cast<int>(Queue.GetItems().size()));
+}
+
+void PlaybackController::Tick() {
+    if (Active && bReporting && Deps.Reporter) {
+        Deps.Reporter->Update(Active->GetPosition(), Active->GetState() == PlayerState::Playing);
+    }
+    if (Queue.GetRevision() != PlannedRevision) {
+        PlanPrefetch();
+    }
+    PrefetchCv.notify_all(); // re-check online state
+    if (Active) {
+        Publish();
+    }
+}
+
+void PlaybackController::Publish() {
+    std::function<void(const PlaybackSnapshot&)> Callback;
+    PlaybackSnapshot Copy;
+    {
+        std::scoped_lock Lock(Mutex);
+        Snapshot.State = Active ? Active->GetState() : PlayerState::Idle;
+        Snapshot.Position = Active ? Active->GetPosition() : std::chrono::milliseconds{0};
+        Snapshot.Duration = Active ? Active->GetDuration() : std::chrono::milliseconds{0};
+        Snapshot.Source = !Active ? "" : bFromCache ? "cache" : Active->GetName();
+        Snapshot.bAd = Active && Active->IsPlayingAd();
+        Snapshot.bOnline = IsOnlineNow();
+        Callback = OnChange;
+        Copy = Snapshot;
+    }
+    if (Callback) {
+        Callback(Copy);
+    }
+}
+
+// --- Prefetch ---
+
+void PlaybackController::PlanPrefetch() {
+    if (!Deps.Cache || !Deps.Download || Deps.PrefetchCount <= 0) {
+        return;
+    }
+    const std::vector<QueueItem> Items = Queue.GetItems();
+    const std::size_t Current = Queue.GetCurrentIndex();
+    std::vector<std::string> Plan;
+    for (std::size_t I = Current + 1; I < Items.size() && static_cast<int>(Plan.size()) < Deps.PrefetchCount; ++I) {
+        const std::string& Id = Items[I].Song.VideoId;
+        if (!Deps.Cache->IsCached(Id)) {
+            Plan.push_back(Id);
+        }
+    }
+    {
+        std::scoped_lock Lock(Mutex);
+        PlannedRevision = Queue.GetRevision();
+        std::erase_if(Plan, [&](const std::string& Id) { return PrefetchFailed.contains(Id); });
+        PrefetchPlan = std::move(Plan);
+        // The track being downloaded is no longer wanted: cancel it.
+        if (!PrefetchCurrent.empty() && std::ranges::find(PrefetchPlan, PrefetchCurrent) == PrefetchPlan.end() && PrefetchCancel) {
+            PrefetchCancel->request_stop();
+        }
+        // The one in flight is not re-queued.
+        std::erase(PrefetchPlan, PrefetchCurrent);
+    }
+    PrefetchCv.notify_all();
+    IdleCv.notify_all();
+}
+
+void PlaybackController::PrefetchLoop(std::stop_token Token) {
+    while (!Token.stop_requested()) {
+        std::string VideoId;
+        std::stop_token JobToken;
+        {
+            std::unique_lock Lock(Mutex);
+            PrefetchCv.wait(Lock, Token, [&] { return !PrefetchPlan.empty() && IsOnlineNow(); });
+            if (Token.stop_requested()) {
+                return;
+            }
+            VideoId = PrefetchPlan.front();
+            PrefetchPlan.erase(PrefetchPlan.begin());
+            PrefetchCurrent = VideoId;
+            PrefetchCancel.emplace();
+            JobToken = PrefetchCancel->get_token();
+        }
+        const auto Started = std::chrono::steady_clock::now();
+        Result<DownloadedTrack> Track = Deps.Download(VideoId, JobToken);
+        bool bFailed = false;
+        if (Track) {
+            if (Result<void> Stored = Deps.Cache->Store(VideoId, Track->Bytes, Track->Itag); Stored) {
+                YTM_LOG(LogCache, Info, "Prefetched {} ({} KB, itag {}) in {} ms", VideoId, Track->Bytes.size() / 1024, Track->Itag,
+                        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - Started).count());
+            } else {
+                bFailed = true;
+                YTM_LOG(LogCache, Warning, "Prefetch of {} could not be stored: {}", VideoId, Stored.error().ToString());
+            }
+        } else if (Track.error().Code != ErrorCode::Cancelled) {
+            bFailed = true;
+            YTM_LOG(LogCache, Info, "Prefetch of {} failed: {}", VideoId, Track.error().ToString());
+        }
+        {
+            std::scoped_lock Lock(Mutex);
+            if (bFailed) {
+                PrefetchFailed.insert(VideoId);
+            }
+            PrefetchCurrent.clear();
+            PrefetchCancel.reset();
+        }
+        IdleCv.notify_all();
+    }
+}
+
+} // namespace unsignedhx

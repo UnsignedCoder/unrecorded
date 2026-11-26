@@ -28,6 +28,7 @@ add_library(ytm_engine STATIC
         Private/Playback/FallbackProtocol.cpp
         Private/Playback/BackendPolicy.cpp
         Private/Playback/PlaybackReporter.cpp
+        Private/Playback/PlaybackController.cpp
         # --- Net ---
         Private/Net/HttpClient.cpp
         # --- Auth ---

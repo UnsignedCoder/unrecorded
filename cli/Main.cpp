@@ -33,7 +33,11 @@ using nlohmann::json;
 #include "engine/Public/Playback/BackendPolicy.h"
 #include "engine/Public/Playback/FallbackBackend.h"
 #include "engine/Public/Playback/NativeBackend.h"
+#include "engine/Public/Playback/PlaybackController.h"
 #include "engine/Public/Playback/PlaybackReporter.h"
+#include "engine/Public/Cache/AudioCacheManager.h"
+#include "engine/Public/Net/NetworkMonitor.h"
+#include "engine/Public/Queue/QueueModel.h"
 #include "engine/Public/Stream/CipherSolver.h"
 #include "engine/Public/Stream/JsSandbox.h"
 #include "engine/Public/Stream/StreamResolver.h"
@@ -141,7 +145,7 @@ namespace {
                     "  canary [videoId]                stream health check: resolve, fetch the head + a deep range\n"
                     "  play [--volume v] [--exclusive] [--native|--fallback] <videoId...>\n"
                     "                                  play tracks (backend chosen like the app); keys: space pause,\n"
-                    "                                  left/right seek 10 s, n next, q quit\n");
+                    "                                  left/right seek 10 s, n next, p previous, q quit\n");
     }
 } // namespace
 
@@ -428,99 +432,102 @@ int main(int ArgCount, char** Args) {
         // 4.9: native plays are reported to YouTube (signed in only; SendStatsPing sends
         // nothing otherwise). The fallback's own YouTube player reports for itself.
         PlaybackReporter Reporter([&Session](const std::string& Url) { return Session.InnerTube.SendStatsPing(Url); });
-        Native.SetVolume(Volume);
         std::unique_ptr<FallbackBackend> Fallback;
         // The fallback starts on first use; it shares the login window's profile (3.8.4).
         const auto GetFallback = [&]() -> IPlaybackBackend* {
             if (!Fallback) {
-                Fallback = std::make_unique<FallbackBackend>(FallbackOptions{.ProfileDirectory = Paths::GetLocalDir() / "webview2-login"});
-                if (const Result<void> Started = Fallback->Start(); !Started) {
+                auto Created = std::make_unique<FallbackBackend>(FallbackOptions{.ProfileDirectory = Paths::GetLocalDir() / "webview2-login"});
+                if (const Result<void> Started = Created->Start(); !Started) {
                     std::fprintf(stderr, "  fallback player unavailable: %s\n", Started.error().ToString().c_str());
-                    Fallback.reset();
                     return nullptr;
                 }
-                Fallback->SetVolume(Volume);
+                Fallback = std::move(Created);
             }
             return Fallback.get();
         };
-
-        for (std::size_t I = FirstId; I < Argv.size(); ++I) {
-            const std::string VideoId(Argv[I]);
-            std::printf("[%zu/%zu] %s: loading...\n", I - FirstId + 1, Argv.size() - FirstId, VideoId.c_str());
-            IPlaybackBackend* Backend = Decision.Choice == BackendChoice::Native ? static_cast<IPlaybackBackend*>(&Native) : GetFallback();
-            if (!Backend) {
-                return 1;
-            }
-            Result<void> Loaded = Backend->Load(VideoId);
-            if (!Loaded && Backend == &Native && !Forced && ShouldRetryOnFallback(Loaded.error())) {
-                std::printf("  native failed (%s); retrying on the fallback player\n", Loaded.error().ToString().c_str());
-                Backend = GetFallback();
-                Loaded = Backend ? Backend->Load(VideoId) : Result<void>(MakeError(ErrorCode::InvalidState, "no fallback"));
-            }
-            if (!Loaded) {
-                std::fprintf(stderr, "  skipped: %s\n", Loaded.error().ToString().c_str());
-                continue;
-            }
-            Backend->Play();
-            const bool bReport = Backend == &Native;
-            if (bReport) {
-                Reporter.Begin(Native.GetCurrentStream().Tracking, std::chrono::seconds(Native.GetCurrentStream().LengthSeconds));
-            }
-            auto LastReport = std::chrono::steady_clock::now();
-            bool bNext = false;
-            while (!bNext) {
-                const PlayerState S = Backend->GetState();
-                if (S == PlayerState::Ended || S == PlayerState::Error) {
-                    break;
-                }
-                while (_kbhit()) {
-                    const int Key = _getch();
-                    const auto Position = Backend->GetPosition();
-                    if (Key == 0 || Key == 224) {
-                        const int Arrow = _getch();
-                        if (Arrow == 75) {
-                            Backend->Seek(std::max(Position - std::chrono::milliseconds{10'000}, std::chrono::milliseconds{0}));
-                        } else if (Arrow == 77) {
-                            Backend->Seek(Position + std::chrono::milliseconds{10'000});
-                        }
-                    } else if (Key == ' ') {
-                        if (Backend->GetState() == PlayerState::Paused) {
-                            Backend->Play();
-                        } else {
-                            Backend->Pause();
-                        }
-                    } else if (Key == 'n') {
-                        bNext = true;
-                    } else if (Key == 'q') {
-                        if (bReport) {
-                            Reporter.Update(Backend->GetPosition(), false);
-                            Reporter.End();
-                            Reporter.Flush();
-                        }
-                        Backend->Stop();
-                        std::printf("\n");
-                        return 0;
-                    }
-                }
-                if (bReport && std::chrono::steady_clock::now() - LastReport >= std::chrono::seconds(1)) {
-                    LastReport = std::chrono::steady_clock::now();
-                    Reporter.Update(Backend->GetPosition(), Backend->GetState() == PlayerState::Playing);
-                }
-                const long long Pos = Backend->GetPosition().count() / 1000;
-                const long long Dur = Backend->GetDuration().count() / 1000;
-                const bool bAd = Backend == Fallback.get() && Fallback->IsPlayingAd();
-                std::printf("\r  %02lld:%02lld / %02lld:%02lld  %-9s %-8s %s", Pos / 60, Pos % 60, Dur / 60, Dur % 60, PlayerStateName(Backend->GetState()),
-                            Backend->GetName(), bAd ? "[ad]" : "    ");
-                std::fflush(stdout);
-                std::this_thread::sleep_for(std::chrono::milliseconds{100});
-            }
-            std::printf("\n  %s\n", PlayerStateName(Backend->GetState()));
-            if (bReport) {
-                Reporter.Update(Backend->GetPosition(), false);
-                Reporter.End();
-            }
-            Backend->Stop();
+        // Encrypted audio cache + prefetch of the next two tracks (5.6).
+        std::unique_ptr<AudioCacheManager> Cache;
+        if (auto Created = AudioCacheManager::Create(Paths::GetCacheDir() / "audio", Paths::GetDataDir() / "audio_cache_key.bin", 2ull * 1024 * 1024 * 1024);
+            Created) {
+            Cache = std::move(*Created);
+        } else {
+            std::fprintf(stderr, "warning: audio cache unavailable: %s\n", Created.error().ToString().c_str());
         }
+        NetworkMonitor Network;
+        QueueModel Queue;
+        std::vector<Track> Tracks;
+        for (std::size_t I = FirstId; I < Argv.size(); ++I) {
+            Tracks.push_back(Track{.VideoId = std::string(Argv[I]), .Title = std::string(Argv[I])});
+        }
+        Queue.SetQueue(Tracks, 0, QueueContext{});
+
+        PlaybackController Controller(Queue, PlaybackController::Dependencies{
+                                                 .Native = &Native,
+                                                 .GetFallback = GetFallback,
+                                                 .Choice = Decision.Choice,
+                                                 .Cache = Cache.get(),
+                                                 .Reporter = &Reporter,
+                                                 .IsOnline = [&Network] { return Network.IsOnline(); },
+                                                 // Signed out, googlevideo cuts streams off after ~1 min (ADR-0017),
+                                                 // so a whole-track download can't succeed: don't prefetch.
+                                                 .Download = Session.InnerTube.HasSession()
+                                                     ? PlaybackController::DownloadFn([&Stack, &Session](const std::string& Id, const std::stop_token& Token) {
+                                                           return DownloadStream(Stack.Resolver, Session.Http, Id, Token);
+                                                       })
+                                                     : PlaybackController::DownloadFn{},
+                                             });
+        Controller.SetVolume(Volume);
+        Controller.PlayCurrent();
+
+        // Wait for the first load, then follow the controller until the queue runs out.
+        std::uint64_t LastItem = 0;
+        bool bStarted = false;
+        while (true) {
+            const PlaybackSnapshot S = Controller.GetSnapshot();
+            if (S.Current) {
+                bStarted = true;
+                if (S.Current->ItemId != LastItem) {
+                    LastItem = S.Current->ItemId;
+                    std::printf("\n[%zu/%zu] %s\n", Queue.GetCurrentIndex() + 1, Tracks.size(), S.Current->Song.VideoId.c_str());
+                }
+            } else if (bStarted || !S.LastError.empty()) {
+                if (!S.LastError.empty()) {
+                    std::printf("\n  last error: %s\n", S.LastError.c_str());
+                }
+                break;
+            }
+            while (_kbhit()) {
+                const int Key = _getch();
+                if (Key == 0 || Key == 224) {
+                    const int Arrow = _getch();
+                    if (Arrow == 75) {
+                        Controller.Seek(std::max(S.Position - std::chrono::milliseconds{10'000}, std::chrono::milliseconds{0}));
+                    } else if (Arrow == 77) {
+                        Controller.Seek(S.Position + std::chrono::milliseconds{10'000});
+                    }
+                } else if (Key == ' ') {
+                    Controller.TogglePause();
+                } else if (Key == 'n') {
+                    Controller.Next();
+                } else if (Key == 'p') {
+                    Controller.Previous();
+                } else if (Key == 'q') {
+                    Controller.Stop();
+                    Controller.WaitIdle();
+                    Reporter.Flush();
+                    std::printf("\n");
+                    return 0;
+                }
+            }
+            const long long Pos = S.Position.count() / 1000;
+            const long long Dur = S.Duration.count() / 1000;
+            std::printf("\r  %02lld:%02lld / %02lld:%02lld  %-9s %-8s %s%s", Pos / 60, Pos % 60, Dur / 60, Dur % 60, PlayerStateName(S.State),
+                        S.Source.c_str(), S.bAd ? "[ad] " : "", S.bOnline ? "" : "[offline]");
+            std::fflush(stdout);
+            std::this_thread::sleep_for(std::chrono::milliseconds{150});
+        }
+        Controller.WaitIdle();
+        Reporter.Flush();
         return 0;
     }
     if ((Command == "raw" && Argv.size() == 4) || (Command == "record" && Argv.size() == 5)) {
