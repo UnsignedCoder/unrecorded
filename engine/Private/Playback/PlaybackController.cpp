@@ -14,6 +14,9 @@ PlaybackController::PlaybackController(QueueModel& InQueue, Dependencies InDeps)
             Post([this, S] {
                 if (Active == Deps.Native && S == PlayerState::Ended) {
                     OnTrackEnded();
+                } else if (Active == Deps.Native && S == PlayerState::Error) {
+                    CloseInstance(InstanceEndReason::Error);
+                    Publish();
                 } else {
                     Publish();
                 }
@@ -25,6 +28,8 @@ PlaybackController::PlaybackController(QueueModel& InQueue, Dependencies InDeps)
 }
 
 PlaybackController::~PlaybackController() {
+    Post([this] { CloseInstance(InstanceEndReason::Replaced); });
+    WaitForCommands();
     {
         std::scoped_lock Lock(Mutex);
         if (PrefetchCancel) {
@@ -96,7 +101,13 @@ void PlaybackController::TogglePause() {
 void PlaybackController::Seek(const std::chrono::milliseconds Position) {
     Post([this, Position] {
         if (Active) {
+            TrackInstance(); // count what was heard before the jump
             Active->Seek(Position);
+            if (!InstanceId.empty()) {
+                EmitInstance({.Type = PlaybackInstanceEvent::Kind::Seeked, .MediaMs = Position.count(), .FromMs = InstancePosition.count(),
+                              .ToMs = Position.count(), .bByUser = true});
+                InstancePosition = Position;
+            }
             Publish();
         }
     });
@@ -104,6 +115,7 @@ void PlaybackController::Seek(const std::chrono::milliseconds Position) {
 
 void PlaybackController::Stop() {
     Post([this] {
+        CloseInstance(InstanceEndReason::Stopped);
         EndReporting();
         if (Active) {
             Active->Stop();
@@ -136,6 +148,11 @@ void PlaybackController::SetChangeCallback(std::function<void(const PlaybackSnap
 
 bool PlaybackController::IsPlayable(const std::string& VideoId) const {
     return IsOnlineNow() || (Deps.Cache && Deps.Cache->IsCached(VideoId));
+}
+
+void PlaybackController::WaitForCommands() {
+    std::unique_lock Lock(Mutex);
+    IdleCv.wait(Lock, [&] { return (Commands.empty() && !bBusy) || Worker.get_stop_token().stop_requested(); });
 }
 
 void PlaybackController::WaitIdle() {
@@ -193,6 +210,9 @@ IPlaybackBackend* PlaybackController::AcquireFallback() {
             Post([this, Fallback, S] {
                 if (Active == Fallback && S == PlayerState::Ended) {
                     OnTrackEnded();
+                } else if (Active == Fallback && S == PlayerState::Error) {
+                    CloseInstance(InstanceEndReason::Error);
+                    Publish();
                 } else {
                     Publish();
                 }
@@ -211,6 +231,8 @@ void PlaybackController::EndReporting() {
 }
 
 void PlaybackController::LoadAndPlay(std::optional<QueueItem> Item, int SkipsLeft) {
+    CloseInstance(PendingCloseReason);
+    PendingCloseReason = InstanceEndReason::Skipped;
     EndReporting();
     if (Active) {
         Active->Stop();
@@ -292,6 +314,10 @@ void PlaybackController::LoadAndPlay(std::optional<QueueItem> Item, int SkipsLef
             bReporting = true;
         }
     }
+    InstanceId = PlaybackPings::MakeCpn();
+    InstancePosition = std::chrono::milliseconds{0};
+    bInstancePlaying = true;
+    EmitInstance({.Type = PlaybackInstanceEvent::Kind::Started, .Item = Item, .Source = bFromCache ? "cache" : Active->GetName()});
     {
         std::scoped_lock Lock(Mutex);
         Snapshot.Current = std::move(Item);
@@ -306,10 +332,54 @@ void PlaybackController::OnTrackEnded() {
         return;
     }
     bEndHandled = true;
+    TrackInstance();
+    PendingCloseReason = InstanceEndReason::Completed;
     LoadAndPlay(Queue.Next(), static_cast<int>(Queue.GetItems().size()));
 }
 
+void PlaybackController::EmitInstance(PlaybackInstanceEvent Event) {
+    if (!Deps.OnInstance) {
+        return;
+    }
+    Event.InstanceId = InstanceId;
+    if (Event.MediaMs == 0 && Active && Event.Type != PlaybackInstanceEvent::Kind::Started) {
+        Event.MediaMs = Active->GetPosition().count();
+    }
+    Deps.OnInstance(Event);
+}
+
+void PlaybackController::TrackInstance() {
+    if (InstanceId.empty() || !Active) {
+        return;
+    }
+    const PlayerState State = Active->GetState();
+    const bool bPlayingNow = State == PlayerState::Playing;
+    const std::chrono::milliseconds Now = Active->GetPosition();
+    const auto Delta = Now - InstancePosition;
+    if (bInstancePlaying && Delta > std::chrono::milliseconds{0} && Delta <= std::chrono::milliseconds{3000}) {
+        EmitInstance({.Type = PlaybackInstanceEvent::Kind::Progress, .MediaMs = Now.count(), .DeltaMs = Delta.count()});
+    } else if (Delta > std::chrono::milliseconds{3000} || Delta < std::chrono::milliseconds{0}) {
+        // A jump the user didn't ask for here (Jam hard seek, backend correction).
+        EmitInstance({.Type = PlaybackInstanceEvent::Kind::Seeked, .MediaMs = Now.count(), .FromMs = InstancePosition.count(), .ToMs = Now.count()});
+    }
+    InstancePosition = Now;
+    if (bInstancePlaying != bPlayingNow && State != PlayerState::Ended) {
+        EmitInstance({.Type = bPlayingNow ? PlaybackInstanceEvent::Kind::Resumed : PlaybackInstanceEvent::Kind::Paused, .MediaMs = Now.count()});
+        bInstancePlaying = bPlayingNow;
+    }
+}
+
+void PlaybackController::CloseInstance(const InstanceEndReason Reason) {
+    if (InstanceId.empty()) {
+        return;
+    }
+    TrackInstance();
+    EmitInstance({.Type = PlaybackInstanceEvent::Kind::Ended, .MediaMs = InstancePosition.count(), .Reason = Reason});
+    InstanceId.clear();
+}
+
 void PlaybackController::Tick() {
+    TrackInstance();
     if (Active && bReporting && Deps.Reporter) {
         Deps.Reporter->Update(Active->GetPosition(), Active->GetState() == PlayerState::Playing);
     }

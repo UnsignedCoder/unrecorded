@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <filesystem>
 #include <map>
@@ -214,4 +215,59 @@ TEST(PlaybackController, PreviousRestartsAfterThreeSeconds) {
     C.Previous(); // now under 3 s: go back a track
     C.WaitIdle();
     EXPECT_EQ(C.GetSnapshot().Current->Song.VideoId, "aaaaaaaaaaa");
+}
+
+TEST(PlaybackController, EmitsPlayInstancesWithRenderedTimeSeeksAndEndReasons) {
+    QueueModel Queue;
+    Queue.SetQueue(Tracks({"aaaaaaaaaaa", "bbbbbbbbbbb"}), 0, {});
+    FakeBackend Native("native");
+    std::mutex Mutex;
+    std::vector<PlaybackInstanceEvent> Events;
+    PlaybackController C(Queue, {.Native = &Native, .OnInstance = [&](const PlaybackInstanceEvent& E) {
+                                     std::scoped_lock Lock(Mutex);
+                                     Events.push_back(E);
+                                 }});
+    using K = PlaybackInstanceEvent::Kind;
+    C.PlayCurrent();
+    C.WaitIdle();
+    Native.SetPosition(2s);
+    C.Seek(10s); // 2 s heard, then a user seek (not progress)
+    C.WaitIdle();
+    Native.SetPosition(12s);
+    C.Next(); // 2 more seconds, then skipped
+    C.WaitIdle();
+    Native.SetPosition(1500ms);
+    Native.FinishTrack(); // b completes
+    C.WaitIdle();
+
+    std::scoped_lock Lock(Mutex);
+    std::map<std::string, std::int64_t> Heard;
+    std::vector<std::pair<K, std::string>> Shape;
+    for (const auto& E : Events) {
+        if (E.Type == K::Progress) {
+            Heard[E.InstanceId] += E.DeltaMs;
+        } else {
+            Shape.emplace_back(E.Type, E.InstanceId);
+        }
+    }
+    ASSERT_EQ(Shape.size(), 5u); // Started a, Seeked a, Ended a, Started b, Ended b
+    EXPECT_EQ(Shape[0].first, K::Started);
+    EXPECT_EQ(Shape[1].first, K::Seeked);
+    EXPECT_EQ(Shape[2].first, K::Ended);
+    EXPECT_EQ(Shape[3].first, K::Started);
+    EXPECT_EQ(Shape[4].first, K::Ended);
+    const std::string A = Shape[0].second, B = Shape[3].second;
+    EXPECT_EQ(A.size(), 16u);
+    EXPECT_NE(A, B); // a new id per play
+    EXPECT_EQ(Heard[A], 4000); // 0-2 s and 10-12 s; the seeked-over 8 s never count
+    EXPECT_EQ(Heard[B], 1500);
+    const auto Find = [&](K Type, const std::string& Id) {
+        return *std::find_if(Events.begin(), Events.end(), [&](const auto& E) { return E.Type == Type && E.InstanceId == Id; });
+    };
+    EXPECT_TRUE(Find(K::Seeked, A).bByUser);
+    EXPECT_EQ(Find(K::Seeked, A).FromMs, 2000);
+    EXPECT_EQ(Find(K::Seeked, A).ToMs, 10000);
+    EXPECT_EQ(Find(K::Ended, A).Reason, InstanceEndReason::Skipped);
+    EXPECT_EQ(Find(K::Ended, B).Reason, InstanceEndReason::Completed);
+    EXPECT_EQ(Find(K::Started, A).Item->Song.VideoId, "aaaaaaaaaaa");
 }

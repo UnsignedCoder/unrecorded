@@ -40,6 +40,49 @@ namespace unsignedhx {
         std::string LastError;
     };
 
+    /** @brief Why a play instance closed (maps to HistoryRecorder's PlayEndReason). */
+    enum class InstanceEndReason : std::uint8_t {
+        /** Played to the end. */
+        Completed,
+        /** The user moved to another track. */
+        Skipped,
+        /** Something else replaced it (queue replaced, controller shut down). */
+        Replaced,
+        /** The user stopped playback. */
+        Stopped,
+        /** The backend failed mid-track. */
+        Error,
+    };
+
+    /**
+     * @brief One play of one track, as the history, AI and Jam features see it
+     *        (ENGINE_API.md: PlaybackInstance* events; AI_AND_MCP.md §5).
+     *
+     * Every play, replay or repeat-one gets a new InstanceId. Progress is media time actually
+     * rendered while playing (the Player's sample clock), never wall time and never a seek.
+     */
+    struct PlaybackInstanceEvent {
+        enum class Kind : std::uint8_t { Started, Progress, Paused, Resumed, Seeked, Ended };
+        /** What happened. */
+        Kind Type = Kind::Started;
+        /** 16-character random id of this play. */
+        std::string InstanceId;
+        /** The item being played (Started only). */
+        std::optional<QueueItem> Item;
+        /** "native", "fallback" or "cache" (Started only). */
+        std::string Source;
+        /** Position when the event happened. */
+        std::int64_t MediaMs = 0;
+        /** Progress: rendered media time since the previous Progress. */
+        std::int64_t DeltaMs = 0;
+        /** Seeked: from/to positions, and whether the user did it. */
+        std::int64_t FromMs = 0;
+        std::int64_t ToMs = 0;
+        bool bByUser = false;
+        /** Ended: why. */
+        InstanceEndReason Reason = InstanceEndReason::Completed;
+    };
+
     /**
      * @brief Ties the queue, the two backends, the audio cache, prefetch and play reporting together.
      *
@@ -84,6 +127,8 @@ namespace unsignedhx {
             DownloadFn Download;
             /** How many upcoming tracks to keep cached ahead. */
             int PrefetchCount = 2;
+            /** Play-instance events (history, AI, Jam), on the worker thread; may be null. */
+            std::function<void(const PlaybackInstanceEvent&)> OnInstance;
         };
 
         PlaybackController(QueueModel& InQueue, Dependencies InDeps);
@@ -122,6 +167,8 @@ namespace unsignedhx {
 
     private:
         void Post(std::function<void()> Command);
+        /** Blocks until the command queue is drained (destructor). */
+        void WaitForCommands();
         void WorkerLoop(std::stop_token Token);
         void PrefetchLoop(std::stop_token Token);
         /** Worker: loads Item (with fallbacks) and plays it; skips unplayable items. */
@@ -139,6 +186,12 @@ namespace unsignedhx {
         IPlaybackBackend* AcquireFallback();
         /** Worker: closes the current play's report. */
         void EndReporting();
+        /** Worker: emits an instance event (no-op without OnInstance). */
+        void EmitInstance(PlaybackInstanceEvent Event);
+        /** Worker: counts rendered media time and detects pause/resume/seek. */
+        void TrackInstance();
+        /** Worker: closes the open instance, if any, with Reason. */
+        void CloseInstance(InstanceEndReason Reason);
 
         QueueModel& Queue;
         Dependencies Deps;
@@ -152,6 +205,12 @@ namespace unsignedhx {
         bool bEndHandled = false;
         /** Fallback whose state callback points at us. */
         IPlaybackBackend* FallbackHooked = nullptr;
+        // --- Current play instance (worker thread only) ---
+        std::string InstanceId;
+        std::chrono::milliseconds InstancePosition{0};
+        bool bInstancePlaying = false;
+        /** Reason the next LoadAndPlay closes the current instance with. */
+        InstanceEndReason PendingCloseReason = InstanceEndReason::Skipped;
         float Volume = 1.0f;
 
         // --- Worker queue ---
