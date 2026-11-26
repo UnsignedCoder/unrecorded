@@ -1,4 +1,4 @@
-# Packages Unrecorded for release (9.10.1, 9.10.2; ADR-0059, ADR-0060). See docs/BUILD.md "Packaging".
+# Packages Unrecorded for release (9.10.1, 9.10.2; ADR-0060, ADR-0066). See docs/BUILD.md "Packaging".
 #
 #   powershell -ExecutionPolicy Bypass -File tools\package.ps1 [-SkipBuild] [-NoInstaller]
 #                [-WebView2RuntimeDir <extracted Fixed Version runtime>] [-Iscc <path to ISCC.exe>]

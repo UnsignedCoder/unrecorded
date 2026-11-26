@@ -503,21 +503,21 @@ For each page, first check the matching YTM page in the browser for **informatio
   - [ ] 9.7.5 Profile with ETW/WPA and the QML profiler.
 - [ ] 9.8 **Accessibility:** full keyboard navigation, focus rings, `Accessible.name`.
 - [ ] 9.9 **Crash handling:** minidumps plus a "copy diagnostic bundle" button (logs redacted).
-- [ ] 9.10 **Packaging:**
-  - [ ] 9.10.1 `windeployqt` + `qmlimportscanner`.
-    - Rule (M6): imageformats only `qjpeg`, `qwebp`, `qsvg` (png is built in); no `qmltooling`; never an absolute-path `qt.conf`. Already enforced by `app/CMakeLists.txt` and a test (`docs/BUILD.md`).
-  - [ ] 9.10.2 Inno Setup installer with per-user install.
-  - [ ] 9.10.3 Update check against GitHub Releases.
-  - [ ] 9.10.4 Release workflow in CI.
-  - [ ] 9.10.5 Version stamping.
+- [x] 9.10 **Packaging** (2026-11-26, branch `phase/09-package-brand`; ADR-0060, ADR-0061, ADR-0063, ADR-0066; M9 part 2 pass in `docs/SECURITY.md`):
+  - [x] 9.10.1 `windeployqt` + `qmlimportscanner`: `tools/package.ps1` stages `out/dist/Unrecorded/` and fails on PDBs (symbols go to a separate zip), debug Qt, banned or unexpected image plugins, `qmltooling` or an absolute `qt.conf`. App-local MSVC runtime. WebView2: system Evergreen by default, `-WebView2RuntimeDir` bundles a Microsoft-signed Fixed Version runtime (not by default: ~200 MB and every Edge fix would need a release).
+    - Rule (M6): imageformats only `qjpeg`, `qwebp`, `qsvg` (png is built in); no `qmltooling`; never an absolute-path `qt.conf`. Enforced by `app/CMakeLists.txt`, a test, and the package checks (`docs/BUILD.md`).
+  - [x] 9.10.2 Inno Setup 7.1.1 installer (passed the dependency gate), per user: `%LOCALAPPDATA%\Programs\Unrecorded`, Start-menu shortcut with AppUserModelID `Unsignedhx.Unrecorded`, nothing else registered; uninstall removes our opt-in protocol/autostart entries and asks before deleting user data. 26.4 MB. Not code-signed yet (M9-47 open).
+  - [x] 9.10.3 Update check against GitHub Releases: **notify only** (never downloads or runs anything), pinned HTTPS host, no redirects, 256 KB cap, strict semver, page URL rebuilt from the tag; daily by default (`updates.check`), "Check now" in Settings > About. Fixture tests, no network.
+  - [x] 9.10.4 Release workflow (`.github/workflows/release.yml`): `v*` tags, SHA-pinned actions, least privilege, tag = `project(VERSION)`, Qt from the cached verified source build, provenance attestation, **draft** release with installer, portable zip, symbols and `SHA256SUMS`. Not triggered yet.
+  - [x] 9.10.5 Version stamping: `project(VERSION)` into `Version.h`, VERSIONINFO, About, the update check, the installer and the tag check; dev builds show `-dev+<git short SHA>`.
 
-- [ ] 9.11 **Brand + animated startup**
-  - [ ] 9.11.1 Pick the app name: shortlist, then check it against existing apps, trademarks (USPTO/EUIPO/WIPO), the Microsoft Store, GitHub and domains. No "YouTube"/"YTM" in the product name (Google trademarks). The user makes the final choice. **Chosen: "Unrecorded"** (2026-11-25). Initial search: no app or software by that name; the nearest mark is USPTO "UNRECORD" reg. 7646473 (Drama Studios, video game, Class 9), a different product. Formal clearance still to do
-  - [ ] 9.11.2 Logo: an original vector mark (SVG master), monochrome and colour variants, sized app icon set (.ico 16–256, tray, taskbar), installer art
-  - [ ] 9.11.3 Animated startup: a short (≤1.2s), smooth QML/Shader animation of the logo forming plus the name reveal. **It plays while the warm-start library load runs, so it never adds to the 800ms startup budget.** Skippable (click/key), shortened on warm starts, honours Windows "reduce animations", runs at 60fps on the GPU
-  - [ ] 9.11.4 Rename across the app: window titles, About, installer, `%APPDATA%` folder migration (ytm-desktop to the new name, moving existing data), README, and docs
+- [x] 9.11 **Brand + animated startup** (2026-11-26; ADR-0062, ADR-0064, ADR-0065, ADR-0067)
+  - [x] 9.11.1 Pick the app name: shortlist, then check it against existing apps, trademarks (USPTO/EUIPO/WIPO), the Microsoft Store, GitHub and domains. No "YouTube"/"YTM" in the product name (Google trademarks). The user makes the final choice. **Chosen: "Unrecorded"** (2026-11-25). Clearance check done (ADR-0067): no app or mark named "Unrecorded" found; nearest mark USPTO "UNRECORD" (Drama Studios, video game, Class 9; a 2026 application 99681858 with unread goods is flagged for the user); `unrecorded.com` parked for sale, `unrecorded.app` taken (no site).
+  - [x] 9.11.2 Logo: three open record grooves forming a "U" around a dot; SVG masters (colour, app tile, mono black/white), `.ico` 16 to 256, tray/taskbar PNGs, installer art, all from `tools/brand/make_brand.py` (stdlib only). Wired into the exe resource, the window icon and the tray.
+  - [x] 9.11.3 Animated startup: a fragment-shader mark forming plus a clipped name reveal, 1.2 s cold / 0.6 s warm, an overlay that takes no input (clicks pass through; any key or click skips), not created with Windows animations off. Debug measurement in `docs/PERFORMANCE.md`; **release fps measurement pending** (the dev desktop stopped exposing windows during the session).
+  - [x] 9.11.4 Rename across the app: window title, application name, About, installer, README, docs; `%APPDATA%`/`%LOCALAPPDATA%` `ytm-desktop` to `Unrecorded` moved on first start in one rename (never merged; a junction is never followed; DPAPI files verified after the move). Repo and binary names unchanged.
 
-**Exit M9:** clean-VM install, sign in, play, uninstall. Release `v1.0.0` drafted.
+**Exit M9:** clean-VM install, sign in, play, uninstall (**pending, for the user**). Release `v1.0.0` drafted (bump `project(VERSION)` and push the tag when ready).
 
 ---
 

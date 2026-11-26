@@ -32,7 +32,8 @@
 | Engine process | Malicious media files / player JS / BotGuard JS | Up-to-date FFmpeg with a minimal component set; QuickJS with memory/time limits and no host I/O bindings |
 | Fallback WebView2 | Navigation to attacker pages, script bridge abuse, a compromised page driving the engine | **Implemented (3.8):** top-level navigation limited to 3 hosts; every request filtered (`WebResourceRequested`, all contexts) to a Google/YouTube allowlist with userinfo/backslash/suffix tricks rejected; inbound messages only from the `https://music.youtube.com/` source, validated against an exact six-key shape (`ParsePageMessage`, 4 KB, depth 2); a fixed outbound command set; popups, downloads, permissions, dialogs, DevTools and host objects off; hosts-only logging. Worst case for a hostile page: false state or position reports, never code or file access in the engine |
 | User skins/themes | Code execution, data exfiltration | **Implemented (6.6/6.7):** themes are data: allowlisted tokens, re-serialised before storage, slug file names, 64 KB cap. Skins are code: per-skin explicit trust before anything runs, only allowlisted slots from the skin's own folder, QML has no network at all (`OfflineQmlNetworkFactory`, tested and live-verified) and no file APIs. Residual: a trusted skin can use bridge commands and `Qt.openUrlExternally` (documented in the consent text) |
-| Updates | Hijacked update channel | HTTPS GitHub Releases + signature/hash verification (Phase 9) |
+| Updates | Hijacked update channel, malicious payloads, downgrades | **Implemented (9.10.3):** notify only. The app never downloads or runs an update; one pinned HTTPS GET to GitHub's API, no redirects, strict semver tag, page URL rebuilt from the tag and opened in the browser (ADR-0061). Releases carry `SHA256SUMS` and a build provenance attestation |
+| Installer | Elevation abuse, planted DLLs, leftover registrations | **Implemented (9.10.2):** per-user, no admin, registers only a Start-menu shortcut; uninstall removes our opt-in HKCU entries only if they point at this copy (ADR-0066) |
 | Jam server | Spoofed host actions, spam, DoS, room enumeration | Server-side authority checks, 128-bit join tokens, token-bucket limits, schema validation |
 
 ## Milestone log
@@ -213,3 +214,50 @@ flowchart LR
 | Global hotkeys taking keys from other programs | Info | All empty by default, Ctrl/Alt/Win required, media keys not offered, `RegisterHotKey` only (no keyboard hook) | `HotkeyChordsParseAndRoundTrip` |
 
 **Residual risk:** same-user malware can still rewrite the HKCU registrations and `settings.json`, pose as Discord, or squat the single-instance pipe name before the app starts (forwarding then fails closed).
+
+### M9 (part 2): packaging and updates (2026-11-26)
+
+**Scope:** 9.10 and 9.11: `tools/package.ps1`, the Inno Setup installer (`tools/installer/Unrecorded.iss`), the release workflow (`.github/workflows/release.yml`), the update check (`engine/*/Update`, `UpdateBridge`), version stamping, the brand assets and their generator, the startup animation, and the `ytm-desktop` to `Unrecorded` data-folder migration (`Paths`). New tool: Inno Setup 7.1.1 (gate in `docs/DEPENDENCIES.md`). Findings M9-40 to M9-49 in `docs/security/findings.json`; design in ADR-0060 to ADR-0067.
+
+```mermaid
+flowchart LR
+    T["v* tag"] --> W["release.yml<br/>pinned actions, read-only"]
+    W --> P["package.ps1<br/>allowlist + checks"]
+    P --> A["SHA256SUMS +<br/>provenance attestation"]
+    A --> D["DRAFT release<br/>(human publishes)"]
+    D -.->|"user downloads in the browser"| U["installer, per user"]
+    APP["app: daily check"] -->|"GET, pinned host"| GH["api.github.com"]
+    GH -->|"tag only"| APP
+    APP -->|"opens page"| BR["browser"]
+```
+
+**Real-world updater and installer attacks researched:**
+- **Update-channel hijack with unverified payloads:** Notepad++'s WinGUp, [CVE-2025-15556](https://nvd.nist.gov/vuln/detail/CVE-2025-15556) (in CISA KEV). The hosting provider was compromised from June to December 2025 and selected users got malicious installers; fixed by verifying installer signatures (8.8.9) and then the signed XML manifest (8.9.2) ([Help Net Security](https://helpnetsecurity.com/2026/02/18/notepad-secure-update-download)). eScan antivirus fetched updates over plain HTTP for years, and attackers in the network path swapped the package to drop GuptiMiner (Avast/Gen Digital, [2024](https://gendigital.com/blog/insights/research/guptiminer-hijacking-antivirus-updates-for-distributing-backdoors-and-casual-mining)).
+- **Broken signature checks:** electron-updater compared the publisher *name* to the certificate's CN instead of validating the signature ([Doyensec 2020](https://blog.doyensec.com/2020/02/24/electron-updater-update-signature-bypass.html)).
+- **Signed but trojanised builds from the vendor itself:** CCleaner (2017), ASUS Live Update "ShadowHammer" (2019) and 3CX (2023). Signatures prove origin, not intent; provenance and reproducibility help, auto-install hurts.
+- **Downgrade and rollback attacks** (replaying an old vulnerable release as the "latest"), the reason TUF exists.
+- **Installer DLL planting:** setup programs loading DLLs from the Downloads folder ([CVE-2025-15595](https://nvd.nist.gov/vuln/detail/CVE-2025-15595), Inno Setup ≤ 6.2.1, and many NSIS-era installers), and elevated installers or updaters as privilege-escalation targets.
+- **CI supply chain:** tag-moved actions (tj-actions/changed-files 2025) and over-privileged release tokens.
+- **Data-folder moves:** junction or symlink planting at a path a program later renames or deletes (the classic "follow the link" file-operation bugs).
+
+| Threat | Exposure | Fix / status | Test |
+|---|---|---|---|
+| A hijacked or spoofed update answer delivers code | None by design | The app never downloads or runs an update (ADR-0061). It shows a banner, and the user installs from the browser (SmartScreen, download protections) | review; `UpdateChecker.*` |
+| A tampered answer steers the browser elsewhere | Low | Only `tag_name` is read; it must be `v` + strict semver from URL-safe characters; the page URL is rebuilt from it under the fixed `github.com/blackingg/ytm-desktop/releases/tag/` prefix, re-checked by `UpdateBridge` and by `ExternalUrlGuard`. `html_url`, asset URLs, names and notes are ignored (the fixture points them at `evil.example`) | `ParsesARealShapedReleaseAndIgnoresItsUrls`, `RefusesDraftsPrereleasesAndOddTags` |
+| Redirect, plain HTTP, oversized or deep JSON | Low | Pinned URL, HttpClient refuses http, no redirects (a 3xx is an error), 256 KB cap, depth 16, no retries | `SendsOnePinnedNoRedirectRequestWithACap`, `NoUpdateWhenCurrentOrNoReleaseOrError` |
+| Downgrade or "fake older latest" | Low | Offered only if strictly newer by semver precedence; drafts and pre-releases refused | `OrdersBySemverPrecedence` |
+| Privacy of the check | Info | Default on, once a day; one anonymous GET (IP and version only, `Unrecorded/<v>` UA, no cookies or tokens); a toggle in Settings > About | `SendsOnePinnedNoRedirectRequestWithACap` |
+| Elevated installer or updater as an escalation path | None | Per-user install (`PrivilegesRequired=lowest`), no service, no scheduled task, no elevated helper | install test |
+| Installer registers more than it says, or uninstall leaves entry points | Low | Only a Start-menu shortcut. Uninstall deletes the `unrecorded://` key and the `Run` value **only when they point at this copy** (another copy keeps its own), and asks before deleting user data (default No) | install/uninstall test with planted entries |
+| Shipping debug or attack-surface files | Low | `package.ps1` fails on PDBs, debug Qt DLLs, any image plugin other than `qjpeg`/`qwebp`/`qsvg`, `qmltooling`, an absolute `qt.conf` | dist check in every package run |
+| Tampered Inno Setup or a tampered compiler at package time | Low | Pinned version, SHA-256 checked against GitHub's digest and the release attestation, Authenticode signer Pyrsys B.V. checked before every ISCC run (locally and in CI) | gate log |
+| CI supply chain: moved action tags, token abuse | Low | Actions pinned to full SHAs (resolved through the GitHub API); `contents: read` everywhere except the final draft job (`contents: write`, `id-token`/`attestations: write`); `persist-credentials: false`; the tag must equal `project(VERSION)`; the result is a **draft** a human publishes | workflow review |
+| Users can't verify an unsigned installer | Medium (until signed) | `SHA256SUMS` plus a Sigstore build-provenance attestation (`gh attestation verify`). **Open (M9-47):** obtain a code-signing certificate and add `SignTool` | — |
+| Junction planted at `%APPDATA%\ytm-desktop` before the rename moves it | Low | `MigrateLegacyFolder` refuses reparse points (never followed or moved); one rename, never a copy or merge; failure keeps the old folder | `RefusesAJunctionAtTheOldName`, `NeverMergesWhenBothHoldData`, `FailedMoveKeepsEverythingInTheLegacyFolder` |
+| The move breaks the encrypted session or cache key | Low | DPAPI is user-bound, not path-bound; the entropy and AAD labels keep their old text | `DpapiFilesStillOpenAfterTheMove` |
+| The startup overlay blocks the UI or steals input | Low | No focus, no mouse handling; the app-wide filter only observes; a wall-clock timer ends it even when no frames render (found while measuring) | `tst_startup.qml` |
+| Lookalike branding (trademark or user confusion) | Info | Original mark, no triangle or red tile; the old red play-glyph tray icon replaced | review |
+
+**Carried over:** M9-08 (`dwmapi.dll` and `dbghelp.dll` aren't KnownDLLs). The per-user install folder is writable by the user, so it is no stronger than the user account; delay-loading those imports is being done with the crash-handling work (9.9).
+
+**Residual risk:** until the installer is signed, a user who downloads from a look-alike site gets no SmartScreen reputation to warn them. Same-user malware can replace files in `%LOCALAPPDATA%\Programs\Unrecorded`, as it could with any per-user app.

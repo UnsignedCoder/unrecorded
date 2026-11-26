@@ -1,6 +1,6 @@
 name: Release
 
-# Drafts a GitHub release when a version tag is pushed (9.10.4, ADR-0060). Nothing is published
+# Drafts a GitHub release when a version tag is pushed (9.10.4, ADR-0066). Nothing is published
 # automatically: a maintainer reviews the draft, tests the installer on a clean VM (Exit M9) and
 # publishes it by hand. See docs/BUILD.md "Release".
 on:

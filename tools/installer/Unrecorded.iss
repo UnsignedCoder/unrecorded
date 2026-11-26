@@ -1,4 +1,4 @@
-; Unrecorded installer (9.10.2, ADR-0060). Built by tools\package.ps1 with Inno Setup 7.1.1:
+; Unrecorded installer (9.10.2, ADR-0066). Built by tools\package.ps1 with Inno Setup 7.1.1:
 ;   ISCC /DAppVersion=<x.y.z> /DSourceDir=<out\dist\Unrecorded> /DOutputDir=<out> /DRepoRoot=<repo> Unrecorded.iss
 ;
 ; Per user, no admin: %LOCALAPPDATA%\Programs\Unrecorded, a Start-menu shortcut carrying the

@@ -4,6 +4,8 @@
 
 **Status:** Planned (Phase 6)
 
+> **Brand colours are not theme tokens.** The Unrecorded mark (`app/resources/brand/`, ADR-0064) keeps its teal-to-violet gradient in every theme, like share cards do, because it identifies the app; the startup overlay's background does follow `Theme.background`.
+
 ## Two tiers of customisation
 
 ```mermaid
@@ -18,7 +20,7 @@ flowchart TD
         TM --> TS["Theme singleton"]
     end
     subgraph T2["Tier 2: QML skins, code"]
-        SF["%APPDATA%\ytm-desktop\skins\name\<br/>skin.json + QML"] --> SCAN{"InspectFolder:<br/>no DLL/EXE, no plugin qmldir,<br/>no links, ≤256 files / 16 MB"}
+        SF["%APPDATA%\Unrecorded\skins\name\<br/>skin.json + QML"] --> SCAN{"InspectFolder:<br/>no DLL/EXE, no plugin qmldir,<br/>no links, ≤256 files / 16 MB"}
         SCAN -- fails --> BAD["invalid, never loads"]
         SCAN -- "ok + SHA-256" --> WARN{"consent stored for<br/>this exact digest?"}
         WARN -- no --> ASK["'skins are code' prompt"] --> SM
@@ -51,7 +53,7 @@ sequenceDiagram
 
 - **Theme tokens** cover colours, typography, spacing, radii and motion durations. The doc's `.ytmtheme` format is imported with **allowlisted tokens only** (doc §5.3 security rule). Anything outside the allowlist is ignored.
 - **Skins are code**, so using one shows a warning, and the consent covers **that exact content** (SHA-256 of the folder). Skin QML has **no network access** (`QQmlNetworkAccessManagerFactory` blocks it), **no native code**, and can open only allowlisted https pages externally (M6, below).
-- Skins live in `%APPDATA%\ytm-desktop\skins\<name>\` with a `skin.json` manifest and QML files that override the default skin component by component.
+- Skins live in `%APPDATA%\Unrecorded\skins\<name>\` with a `skin.json` manifest and QML files that override the default skin component by component.
 - A documented **skin API** lists which bridge objects and components are exposed.
 - Built-in themes ship as `app/resources/themes/*.json`.
 

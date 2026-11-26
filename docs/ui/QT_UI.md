@@ -297,6 +297,7 @@ flowchart LR
 | Storage | `cache.max_mb` (256 MB..100 GB), folder (read-only), Clear cache (downloads kept), downloads list with Remove | live |
 | General | `library.sync_interval_minutes` (manual, 15 min..1 day; signed in only), `startup.page` (home/explore/library), Appearance shortcut, `jam.server_url` (https/wss only, stored) | live / next start |
 | Windows (9.1 to 9.6) | `windows.close_to_tray`, `windows.autostart`, `windows.prevent_sleep`, `windows.track_toasts`, `windows.link_protocol` (+ Remove), `hotkeys.<action>` (click, press a chord; `Desktop.hotkeyStatus` shows conflicts), `discord.enabled`, `discord.client_id` (17 to 20 digits). See `docs/PLATFORM_WINDOWS.md` | live (through the `Desktop` singleton) |
+| About + updates (9.10.3) | Version (`AppSettings.appVersion`: `x.y.z-dev+<sha>` in dev builds), copyright, `updates.check` (daily, default on), "Check now", status and "View release" (the `Updates` singleton; the banner in `Main.qml` shows a newer release). Notify only, see `docs/PLATFORM_WINDOWS.md` | live |
 | Shortcuts | the current key map (display) | |
 | Logs | Open folder (only the logs folder, allowed by ExternalUrlGuard), `logs.levels.<Category>` per category | live |
 | About | version, API level, PolyForm Noncommercial, third-party licences (from `docs/DEPENDENCIES.md`) | |
