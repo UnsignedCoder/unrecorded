@@ -71,6 +71,34 @@ $env:YTM_UPDATE_GOLDEN = "1"; .\build\win-debug\app\ytm_lyrics_tests.exe GoldenC
 - Mutating tests (like, playlist edits) must revert their change, even on failure (use a scope guard).
 - `LrclibProvider.LIVE_FindsAWellKnownSong` talks to lrclib.net (public, no account, at most two requests). Lyrics fixtures (`tests/fixtures/synthetic/lyrics_timed_android.json`, `lrclib_get.json`, `lrclib_search.json`) keep the real response shapes and timings with synthetic text: no copyrighted lyrics in the repo. Raw captures from `ytm-cli record-as` stay in `local/`.
 
+## Jam server tests (`server/jam`, Phase 10)
+
+```mermaid
+flowchart LR
+    T["node --test<br/>(one process per file)"] --> S["startJamServer<br/>127.0.0.1, port 0,<br/>short timers"]
+    T --> C["TestClient: ws + real Ed25519 key<br/>rest(): node:http"]
+    C <--> S
+    C --> V{"every frame:<br/>schema-valid?<br/>seq gap-free?"}
+    S --> G{"gateway: outgoing<br/>frames schema-valid?"}
+```
+
+```powershell
+cd server\jam
+npm ci --ignore-scripts      # once (exact pins from package-lock.json)
+npm run typecheck            # tsc --noEmit
+npm test                     # unit, FR-01..FR-15 integration and security tests (~9 s)
+node --test test/fr/fr09-12-lifecycle.test.ts                      # one file
+node --test --test-name-pattern="FR-09" "test/**/*.test.ts"        # by name
+npm run gen:check            # generated protocol types match the schemas
+docker build -f server/jam/Dockerfile --target test .              # same suite on the image's Node 26 LTS (from the repo root)
+```
+
+- **No mocks** (doc §17): each test starts a real server on an ephemeral localhost port and talks to it with real WebSocket clients (`ws`) holding real Ed25519 keys and real HTTP requests. The grace period, idle TTL, sweeper, handshake timeout and rate limits are configurable, so the tests run the production logic with short timers.
+- `test/helpers.ts`: `startServer(overrides)`, `roomWith(server, guests)`, `TestClient.Join(...)` (runs the challenge/hello handshake), `Next`/`Saw`/`Reply` (poll with a timeout, never a fixed sleep), `teardown`. Every frame a `TestClient` receives is validated against the schemas and checked for seq gaps (from the first snapshot); `teardown` fails the test on any violation, and the gateway also counts invalid outgoing frames. A root `after()` hook closes servers a failed test left open.
+- The REST helper uses `node:http`, not `fetch`: undici refuses the WHATWG "bad ports", and an ephemeral port lands on one now and then (it caused the only flakes seen).
+- Layout: `test/unit/` (validator, schemas and examples, generator check, token buckets, text cleaning, lock, Bus order, store copies, crypto, source hygiene), `test/fr/` (one file per FR group, named after the FRs), `test/security.test.ts` (one test per M10 finding).
+- Before committing changes to the server, run the whole suite **10 times in a row** (it touches timers and sockets): `for ($i=1; $i -le 10; $i++) { npm test | Select-String "^ℹ (pass|fail)" }`. Results of 2026-11-26: 76 tests, 10/10 runs green after the bad-port fix.
+
 ## Concurrency tests
 
 Any test touching threads (TaskPool, EventBus, RangeFetcher, Player, ring buffers) must pass **100 consecutive repeats** before commit:

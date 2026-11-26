@@ -14,7 +14,8 @@
 | P3 Stream | **Native path works end to end**: sandboxed sig/n solver (ADR-0016), StreamResolver with client chain, URL lifecycle (proactive + 403 refresh), canary + backend policy, WebView2 FallbackBackend (live-verified), `ytm-cli resolve/canary/play`. Signed out, native streams are cut off after ~1 min (ADR-0017). **Premium verified 2026-11-26**: AAC 256 kbps (itag 141), full tracks, no PoToken (ADR-0035) | merged to `main` |
 | P6 Qt foundations | **Code complete (M6 exit criteria met 2026-11-26)**: engine API v2 + Qt bridge/models, artwork + palette, design system (20 components, own icons), shell with Snap Layouts + router, themes (4 built-ins, safe import, live editor), skins (consent, offline QML, hot reload), 42 UI tests. **M1 to M6 security pass done 2026-11-26** (35 findings, all closed except 2 planned for packaging) | merged to `main` |
 | P7 Pages + player UI | **In progress** | `phase/07-pages` |
-| P8–P13 | Not started | |
+| P10 Jam core | **Server side code complete** (2026-11-26): protocol v1 schemas + generated types, single-node server (gateway/orchestrator over a Bus), identity handshake, all FR integration tests (76 tests), clock-sync server side, Dockerfile + deploy guide. Pending: JamClient (10.6), Jam UI (10.7), verification (10.8), the hosting decision (10.9) | `phase/10-jam-server` |
+| P8, P9, P11–P13 | See their sections | |
 
 ```mermaid
 flowchart LR
@@ -523,32 +524,32 @@ For each page, first check the matching YTM page in the browser for **informatio
 
 ## Phase 10: The Jam, core (single-node, all FRs) → M10 "Listen together"
 
-- [ ] 10.1 **`protocol/jam`:**
-  - [ ] 10.1.1 JSON Schemas for the envelope `{type, seq, ts, payload}` and every event in doc §9 (`state_delta`, `state_snapshot`, `playhead`, `reaction_burst`, `chat_message`, `host_changed`, `participant_joined/left`, `error`), plus the client→server commands.
-  - [ ] 10.1.2 REST contracts (CreateRoom, AddToQueue, Skip, TransferHost, Meta).
-  - [ ] 10.1.3 Generate TS types; validate in C++ with valijson.
-- [ ] 10.2 **Server (`server/jam`, TypeScript on Node with uWebSockets.js, vitest):**
-  - [ ] 10.2.1 Modules mirror the doc's split from day one: `orchestrator/` (authority, validation, queue rules) and `gateway/` (sockets, per-room `seq`, fan-out), talking over a `Bus` interface (in-process implementation now, Redis in Phase 11).
-  - [ ] 10.2.2 `StateStore` interface with an in-memory implementation.
-  - [ ] 10.2.3 The single process runs both.
-- [ ] 10.3 **Identity and security:**
-  - [ ] 10.3.1 Per-install Ed25519 keypair, plus the YTM display name, avatar and channelId from the account. Sign the handshake.
-  - [ ] 10.3.2 `host_token`.
-  - [ ] 10.3.3 **Join links are 128-bit random tokens, separate from session_id.**
-  - [ ] 10.3.4 Room denylist (FR-14).
-  - [ ] 10.3.5 Token-bucket limits: reactions 10 burst / 3 per second, chat 5 burst / 1 per second (doc §13).
-  - [ ] 10.3.6 ADR: there is no "YTM Auth Service", so this is self-asserted identity plus key continuity.
-- [ ] 10.4 **FR-01…FR-15**, each implemented with its own integration test that uses real WS/REST clients and no mocks (doc §17):
-  - [ ] 10.4.1 Create and join (FR-01–03).
-  - [ ] 10.4.2 Queue: add (FR-04); host-only remove, reorder, skip, pause (FR-05); 200-track cap (FR-13).
-  - [ ] 10.4.3 Fan-out: playback changes (FR-06); reactions and chat (FR-07/08, with a 50-message backfill on join).
-  - [ ] 10.4.4 Host failover after a 5s grace to the earliest joiner (FR-09), plus a "You're the DJ now" message.
-  - [ ] 10.4.5 24h idle expiry (FR-10).
-  - [ ] 10.4.6 Snapshot within 1s for late joiners (FR-11).
-  - [ ] 10.4.7 Leaving without affecting others (FR-12).
-  - [ ] 10.4.8 Kick with no rejoin (FR-14).
-  - [ ] 10.4.9 `GET /meta` (FR-15).
-- [ ] 10.5 **Clock sync:** repeated ping/pong samples; `offset = server_ts − (local_ts − RTT/2)` taken from the minimum-RTT sample; periodic refresh.
+- [x] 10.1 **`protocol/jam`:** **Done 2026-11-26** (`phase/10-jam-server`).
+  - [x] 10.1.1 JSON Schemas for the envelope `{type, seq, ts, payload}` and every event in doc §9 (`state_delta`, `state_snapshot`, `playhead`, `reaction_burst`, `chat_message`, `host_changed`, `participant_joined/left`, `error`), plus the client→server commands. Payloads defined from our reading of doc §9 (the doc is not in the repo); private `challenge`/`welcome`/`host_granted`/`ack`/`pong`/`room_closed`/`join_token_rotated` added.
+  - [x] 10.1.2 REST contracts (CreateRoom, AddToQueue, Skip, TransferHost, Meta). `rest.schema.json`, plus ResolveJoin (`GET /v1/join/{token}`).
+  - [x] 10.1.3 Generate TS types; validate in C++ with valijson. Own generator `protocol/jam/tools/gen-types.ts` and subset validator (ADR-0065). The valijson side is specified in JAM_PROTOCOL.md and is implemented with 10.6.
+- [x] 10.2 **Server (`server/jam`, TypeScript on Node with uWebSockets.js, vitest):** **Done 2026-11-26**: `ws` 8.23.0 and `node:test` instead (uWebSockets.js failed the dependency gate, ADR-0064).
+  - [x] 10.2.1 Modules mirror the doc's split from day one: `orchestrator/` (authority, validation, queue rules) and `gateway/` (sockets, per-room `seq`, fan-out), talking over a `Bus` interface (in-process implementation now, Redis in Phase 11). In-process Bus: FIFO, asynchronous (ADR-0067).
+  - [x] 10.2.2 `StateStore` interface with an in-memory implementation.
+  - [x] 10.2.3 The single process runs both. `node src/main.ts`, no build step.
+- [x] 10.3 **Identity and security:** **Server side done 2026-11-26**; M10 (server) mini pass in SECURITY.md, findings M10-01 to M10-24.
+  - [x] 10.3.1 Per-install Ed25519 keypair, plus the YTM display name, avatar and channelId from the account. Sign the handshake. Server: signed challenge (single-use nonce bound to the room). Client key storage and reading the name/avatar/channelId from the account are 10.6.
+  - [x] 10.3.2 `host_token`. Key-bound, rotated on transfer and failover.
+  - [x] 10.3.3 **Join links are 128-bit random tokens, separate from session_id.** Rotatable by the host.
+  - [x] 10.3.4 Room denylist (FR-14). Plus `rotate_join_token`, since a new key can reuse the link.
+  - [x] 10.3.5 Token-bucket limits: reactions 10 burst / 3 per second, chat 5 burst / 1 per second (doc §13). Plus queue, pulse, ping, per-socket frame and per-IP REST buckets.
+  - [x] 10.3.6 ADR: there is no "YTM Auth Service", so this is self-asserted identity plus key continuity. ADR-0063.
+- [x] 10.4 **FR-01…FR-15**, each implemented with its own integration test that uses real WS/REST clients and no mocks (doc §17): **Server side done 2026-11-26**: 76 tests in `server/jam/test` (TESTING.md), 10/10 repeat runs green.
+  - [x] 10.4.1 Create and join (FR-01–03).
+  - [x] 10.4.2 Queue: add (FR-04); host-only remove, reorder, skip, pause (FR-05); 200-track cap (FR-13).
+  - [x] 10.4.3 Fan-out: playback changes (FR-06); reactions and chat (FR-07/08, with a 50-message backfill on join).
+  - [x] 10.4.4 Host failover after a 5s grace to the earliest joiner (FR-09), plus a "You're the DJ now" message. Grace configurable; `host_granted` carries the message.
+  - [x] 10.4.5 24h idle expiry (FR-10). Idle = no accepted command (pulses count).
+  - [x] 10.4.6 Snapshot within 1s for late joiners (FR-11). A few ms on loopback.
+  - [x] 10.4.7 Leaving without affecting others (FR-12).
+  - [x] 10.4.8 Kick with no rejoin (FR-14).
+  - [x] 10.4.9 `GET /meta` (FR-15).
+- [x] 10.5 **Clock sync:** repeated ping/pong samples; `offset = server_ts − (local_ts − RTT/2)` taken from the minimum-RTT sample; periodic refresh. **Server side done 2026-11-26**: gateway-answered pong with protocol (monotonic, epoch-anchored), wall and monotonic times; client algorithm in JAM_CLIENT_SYNC.md (client side lands with 10.6).
 - [ ] 10.6 **Engine JamClient (C++):**
   - [ ] 10.6.1 Connection: WS client, reconnect with backoff, seq-gap detection → snapshot resync.
   - [ ] 10.6.2 Host sends the 1s `pos_ms` pulse from the **audio sample clock**.
@@ -569,7 +570,7 @@ For each page, first check the matching YTM page in the browser for **informatio
   - [ ] 10.8.1 `ytm-cli jam-client` headless participants.
   - [ ] 10.8.2 `tools/drift-meter`: captures loopback from two instances and cross-correlates to measure real audio drift. Target p95 under 300ms; aim for under 50ms.
   - [ ] 10.8.3 Chaos-lite: kill the host process, drop the network for 2s at a transition.
-- [ ] 10.9 **Deploy single node:** Dockerfile and a deploy guide. **Decision point:** ask the user where to host (VPS, Fly.io, home server) before deploying.
+- [ ] 10.9 **Deploy single node:** Dockerfile and a deploy guide. **Decision point:** ask the user where to host (VPS, Fly.io, home server) before deploying. **Dockerfile and guide done 2026-11-26** (`server/jam/Dockerfile`, Node 26 LTS by digest, non-root; JAM_OPERATIONS.md covers a VPS, Fly.io and a home server). **Not deployed: waiting for the user to choose the host.**
 - [ ] 10.10 **Unrecorded Connect (cross-device playback, requested 2026-11-26, ADR-0036):** Spotify Connect–style control of one listener's own devices, reusing the Jam server, protocol and sync code.
   - [ ] 10.10.1 Device pairing: a private "Connect group" per user. A new device joins by scanning a QR code or typing a short one-time code shown on a device already in the group (the server can't verify Google accounts, so pairing, not the YouTube login, decides who's in the group). Per-device Ed25519 keys (10.3.1); remove a device from any other.
   - [ ] 10.10.2 Presence: every running device in the group shows up (name, type, now playing, volume); stale devices drop after a heartbeat timeout.
