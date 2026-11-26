@@ -66,7 +66,39 @@ Add a `### M<N> (<date>)` section for each pass, covering: scope reviewed, findi
 
 **Open (could not verify):** Qt git-tag signing, WER LocalDumps configuration on dev machines, `QT_QML_DEBUG` absence in release builds (check at packaging).
 
-## M6 security pass (2026-11-26)
+### M1 to M6: one combined pass (2026-11-26)
+
+Milestones M1 to M5 were built back to back on phase branches and never merged on their own, so this pass covers everything since M0: auth and cookies, the InnerTube client and parsers, stream resolution and the JS sandbox, the audio pipeline, the encrypted cache, library sync and history, the Engine API, and the Qt app with themes and skins. Every finding, with its status and fixing commit, is also in [`docs/security/findings.json`](security/findings.json), which the dev board (`tools/devboard/index.html`) reads.
+
+```mermaid
+flowchart LR
+  review[Code review: 5 parallel reviewers + /security-review] --> triage[Triage by severity]
+  cve[CVE re-check of every pin] --> triage
+  research[Real-world attack research] --> triage
+  triage --> fix[Fixes with regression tests]
+  fix --> log[findings.json + this log]
+  log --> merge[Merge to main]
+```
+
+**1. Code review.** Five reviewers covered stream/sandbox, auth/cookies, cache/storage, the Qt app and the fallback WebView2. Findings and fixes are in the tables below.
+
+**2. CVE re-check (2026-11-26).** Every pin in `docs/DEPENDENCIES.md` re-checked against NVD, GHSA and OSV. One change: quickjs-ng moved from v0.18.0 to audited master `e74f8971` for use-after-free fixes that no release contains yet (see the 2026-11-26 audit there). The WebView2 runtime minimum is now 157.0.4341.46 for CVE-2026-125350 (exploited in the wild, CISA KEV 2026-11-10).
+
+**3. Attack research.** Techniques checked against us: plugin-system code execution through QML `qmldir` plugins; protocol-handler chains (ms-msdt "Follina", search-ms:, UNC `file://`) through `openUrlExternally`; NTLM hash leaks through rich text and UNC URLs; image-decoder bugs (libwebp CVE-2023-4863 class) through exotic Qt image plugins; environment-variable redirection of plugin and browser loading; WebView2 service-worker requests that bypass request filters; JS-engine escapes from the cipher sandbox; poisoned on-disk caches causing crash loops; infostealers reading session files. Each is a row below or in M0.
+
+### Sandbox, QML text and cookies
+
+| Finding | Severity | Fix | Test |
+|---|---|---|---|
+| The JS sandbox ran at low integrity only: an escaped script could still read `cookies.bin`, call DPAPI as the user and open sockets | High | `ytm-jsbox` runs in an AppContainer with zero capabilities, Microsoft-signed DLLs only, no child processes, a CPU-time cap; fails closed (ADR-0010b) | `JsSandbox.ChildIsACapabilitylessAppContainerWithMitigations` |
+| quickjs-ng v0.18.0 lacks upstream use-after-free fixes (Map/Set clear, FinalizationRegistry, generators, modules) | High | Re-pinned to audited master `e74f8971`, archive hash pinned | Full cipher suite, live and recorded players |
+| Hostile sandbox replies (player code can redefine `ytmSolve` and `JSON`) threw inside nlohmann and crashed the engine, again on every start via the `.pp.js` cache | Medium | Replies type-checked end to end, every challenge must be answered, a bad reply drops the prepared player and its cache file | `CipherSolver.FIXTURE_HostileSolverRepliesAreErrorsNotCrashes` |
+| Writing a request to a sandbox that stopped reading blocked forever while resolver locks were held | Medium | Write on a helper thread with a deadline; on timeout kill the job and cancel the I/O | Sandbox suite |
+| QML `Text` defaulted to AutoText: a track title like `<img src="file://host/x">` made Windows fetch a UNC path (NTLM leak) | High | `textFormat: Text.PlainText` everywhere, and a test fails the build if a `Text` forgets it | `AppBridgeTests::EveryQmlTextIsPlainText` |
+| Any QML URL could point at a remote host or a UNC share | High | `SafeUrlInterceptor`: qrc, `image://` and files under the app and active-skin folders only | `AppBridgeTests::UrlInterceptorBlocksUncRemoteAndOutsideFiles` |
+| Thumbnail response freed while a decode completion was in flight (use-after-free) | Medium | Owner handshake between the response and its worker | App tests |
+| Imported `.google.com` account cookies could reach YouTube requests or collide with `SAPISID` | Medium | The cookie jar keeps youtube.com cookies only | `CookieJar.ParsesNetscapeFileAndFiltersDomainsAndExpiry` |
+| The `.gitignore` rule `cache/` also matched `engine/*/Cache` (case-insensitive file system), so the cache code was never committed or reviewed and clean clones didn't build | High (process) | Rule anchored to `/cache/`; sources committed and reviewed in this pass | Clean build |
 
 ### Cache, storage and history
 
