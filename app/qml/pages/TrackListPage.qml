@@ -2,10 +2,13 @@ import QtQuick
 import YtmDesktop
 
 // Playlist / album / liked songs (7.7, 7.8): header (art, type, title, owner, year, count,
-// duration, description), Play / Shuffle / Radio / Download, the in-playlist search field
-// (instant, local: CollectionPageModel.filter) and, for owned playlists, Edit (rename,
-// privacy) plus per-row move up/down and remove. Albums number their tracks and show
+// duration, description), Play / Shuffle / Radio / Download, and, for owned playlists, Edit
+// (rename, privacy) plus per-row move up/down and remove. Albums number their tracks and show
 // "Releases for you"-style carousels under the list.
+//
+// The whole list loads in the background after the first batch ("Loading all N songs…",
+// ADR-0037). The in-playlist search is the title-bar field (ADR-0038): this page is its
+// `scope` (searchScopeName, setSearch, searchNoMatches, searchComplete, focusResults).
 ListView {
     id: page
     required property var router
@@ -14,15 +17,25 @@ ListView {
     property bool editing: false
     signal trackMenu(var track, real x, real y)
     signal toast(string text)
+    /** "Search YouTube Music for …" from the no-match row: the shell runs it as a global search. */
+    signal globalSearchRequested(string text)
 
     readonly property alias collection: tracks
     readonly property var head: tracks.header
     readonly property bool isAlbum: (head.kind || page.kind) === "album"
 
-    /** Ctrl+F on this page focuses the in-playlist search (Main.qml asks pages for this). */
-    function focusFilter() {
-        if (page.headerItem)
-            page.headerItem.filterField.forceActiveFocus()
+    // --- The title-bar search's scope (ADR-0038) ---
+    readonly property string searchScopeName: head.title || (isAlbum ? qsTr("this album") : qsTr("this playlist"))
+    readonly property string searchText: tracks.filter.trim()
+    readonly property bool searchNoMatches: searchText !== "" && tracks.count === 0
+    /** Every track is loaded, so "no matches" is final. */
+    readonly property bool searchComplete: !tracks.loading && !tracks.loadingAll
+    function setSearch(text) { tracks.filter = text }
+    function focusResults() {
+        if (tracks.count === 0)
+            return false
+        page.currentIndex = 0
+        page.forceActiveFocus()
         return true
     }
 
@@ -41,7 +54,6 @@ ListView {
     }
 
     header: Column {
-        property alias filterField: filter
         width: page.width - page.leftMargin - page.rightMargin
         spacing: Theme.spacing.l
         topPadding: Theme.spacing.xl
@@ -118,10 +130,10 @@ ListView {
             }
         }
 
-        // Actions + in-playlist search.
+        // Actions (the in-playlist search is the title-bar field).
         Item {
             width: parent.width
-            height: Math.max(actions.height, filter.height)
+            height: actions.height
             Row {
                 id: actions
                 spacing: Theme.spacing.m
@@ -158,23 +170,72 @@ ListView {
                     onClicked: { nameField.text = page.head.title || ""; editDialog.open() }
                 }
             }
-            SearchField {
-                id: filter
-                anchors.right: parent.right
-                anchors.verticalCenter: parent.verticalCenter
-                width: Math.min(320, parent.width - actions.width - Theme.spacing.l)
-                placeholderText: page.isAlbum ? qsTr("Search in this album") : qsTr("Search in this playlist")
-                onTextChanged: tracks.filter = text
-                Keys.onDownPressed: page.forceActiveFocus()
+        }
+
+        // Background load of the rest of the list (ADR-0037).
+        Column {
+            id: loadAll
+            objectName: "loadAllProgress"
+            width: parent.width
+            spacing: Theme.spacing.xs
+            visible: tracks.loadingAll || tracks.loadAllError !== ""
+            Label {
+                width: parent.width
+                secondary: true
+                role: "caption"
+                text: tracks.loadAllError !== ""
+                      ? qsTr("Loaded %1 of %2 songs. The rest didn't load: %3").arg(tracks.loadedCount).arg(tracks.expectedCount).arg(tracks.loadAllError)
+                      : qsTr("Loading all %1 songs… %2 so far").arg(tracks.expectedCount).arg(tracks.loadedCount)
+            }
+            Rectangle {
+                visible: tracks.loadAllError === ""
+                width: Math.min(parent.width, 320)
+                height: 3
+                radius: 2
+                color: Theme.surfaceRaised
+                Rectangle {
+                    width: parent.width * Math.min(1, tracks.loadedCount / Math.max(1, tracks.expectedCount))
+                    height: parent.height
+                    radius: parent.radius
+                    color: Theme.accent
+                    Behavior on width { NumberAnimation { duration: Theme.motion.normal } }
+                }
+            }
+            Button {
+                visible: tracks.loadAllError !== ""
+                variant: "text"
+                text: qsTr("Try again")
+                onClicked: tracks.retryLoadAll()
             }
         }
+
+        // In-playlist search results (the field is in the title bar).
         Label {
-            visible: tracks.filter.trim() !== ""
+            visible: page.searchText !== "" && !page.searchNoMatches
             secondary: true
             role: "caption"
-            text: tracks.count === 0 ? qsTr("No matches for “%1”").arg(tracks.filter.trim())
-                  : qsTr("%1 of %2 tracks").arg(tracks.count).arg(tracks.totalCount)
-                    + (tracks.filterSource === "library" ? qsTr(" · from your synced library") : "")
+            text: qsTr("%1 of %2 tracks").arg(tracks.count).arg(tracks.totalCount)
+                  + (tracks.filterSource === "library" ? qsTr(" · from your synced library") : "")
+                  + (tracks.loadingAll ? qsTr(" · still loading") : "")
+        }
+        Row {
+            objectName: "noMatchesRow"
+            visible: page.searchNoMatches
+            spacing: Theme.spacing.s
+            Label {
+                anchors.verticalCenter: parent.verticalCenter
+                secondary: true
+                text: (page.isAlbum ? qsTr("No matches in this album") : qsTr("No matches in this playlist"))
+                      + (tracks.loadingAll ? qsTr(" yet (still loading)") : "") + ":"
+            }
+            Button {
+                objectName: "noMatchesGlobalSearch"
+                anchors.verticalCenter: parent.verticalCenter
+                variant: "text"
+                iconName: "search"
+                text: qsTr("Search YouTube Music for “%1”").arg(page.searchText)
+                onClicked: page.globalSearchRequested(page.searchText)
+            }
         }
         Label {
             visible: page.editing && tracks.filter.trim() !== ""

@@ -334,7 +334,7 @@ flowchart LR
     end
     SP --> SPM -->|"Browse / BrowseContinuation"| E["Engine"]
     CP --> CPM -->|"GetCharts(country)"| E
-    TL --> COL -->|"GetPlaylist / GetAlbum<br/>SearchLibrary (local)<br/>EditPlaylist · DownloadTracks<br/>PlayWatchPlaylist"| E
+    TL --> COL -->|"CollectionStore: GetPlaylistFirstPage<br/>+ GetPlaylistContinuation · GetAlbum<br/>SearchLibrary (local)<br/>EditPlaylist · DownloadTracks<br/>PlayWatchPlaylist"| E
     AP --> APM -->|"GetArtist · SetSubscribed<br/>PlayWatchPlaylist"| E
     SP & TL & AP -->|"See all: Router.openMore(id, params)"| R["Router"]
 ```
@@ -354,7 +354,7 @@ flowchart LR
 | Header | type, title, owner/artists (links to the artist), privacy (owner only), year, song count, duration (YTM's label, else summed), description; album "Releases for you" carousels under the list |
 | Play / Shuffle / Radio | the full list from a row; shuffle starts at a random track with shuffle on; radio = `PlayWatchPlaylist("RDAMPL" + id)` |
 | Download (7.7.1) | `download()` queues every available, not-yet-pinned track on the engine's `OfflineDownloader` (ADR-0029); the button shows saved/total and removes the pins when everything is saved. Signed out it only explains. Rows show a downloaded badge |
-| In-playlist search (7.7.2) | `filter`: SearchEngine for synced playlists, folded local filter otherwise (ADR-0028); Ctrl+F on the page focuses it; "5 of 100 tracks · from your synced library" |
+| In-playlist search (7.7.2) | `filter`: SearchEngine for synced playlists (when the synced copy is at least as long as the page's list), folded local filter otherwise (ADR-0028); typed in the title-bar field (ADR-0038, below); "5 of 100 tracks · from your synced library" |
 | Owner edits (7.7.3) | Edit mode (owned + signed in only): move up/down, remove, and a dialog for rename and privacy. Optimistic, reload on failure |
 
 **Artist page (7.8): `ArtistPageModel`.** Header: round art, name, monthly audience, subscribers, description, Shuffle (`ShuffleId`), Mix (`RadioId`) and Subscribe (optimistic, reverts on failure; signed out it explains). Shelves in YTM's order: top songs (one TrackShelf column), albums, singles & EPs, videos, live performances, featured on, playlists, and similar artists as round cards. Every "See all" goes through `Router.openMore(browseId, params)`: `VL…` opens the playlist page, `MPRE…` an album, a bare `UC…` the artist, anything else (discography `MPAD…`, artist sections with params) a browse page, which renders as a grid.
@@ -369,6 +369,63 @@ flowchart LR
 **Tests:** `ytm_page_tests` (QtTest, 11 cases: folding and token filter, library-search mapping and fallback, every owner edit and its mutation, failure reload, ownership/sign-in/filter guards, downloads, artist shelves and subscribe revert, charts country flow, shelf see-all params), `tst_page_routes.qml` (6 cases: see-all routing, the charts button, TrackShelf columns, MoodTile, the collection page's filter hook, artist page without an engine), and engine `PagesV3.*` + `OfflineDownloader.*`.
 
 **Live check (signed out, 2026-11-26):** Home with a chip and with continuations loaded, Explore, Charts for Nigeria and Brazil with the picker open, an artist page with similar artists and a discography "See all" grid, an EP page with "Releases for you", a 100-track editorial playlist filtered to 5 tracks by "davido", and the signed-out download message. Screenshots in `local/p7/`. Owner edits and real downloads need a signed-in account and were verified with test doubles only.
+
+## Full playlists and the playlist search (7.7.4, 7.7.5, ADR-0037, ADR-0038)
+
+```mermaid
+sequenceDiagram
+    participant P as TrackListPage + CollectionPageModel
+    participant S as CollectionStore (app-wide)
+    participant L as Library snapshot
+    participant E as Engine (RateLimiter)
+    P->>S: Open(kind, id)
+    alt loaded this session
+        S-->>P: every track at once (memory)
+        S->>E: GetPlaylistFirstPage (refresh, 30 s apart at most)
+        E-->>S: same count and first tracks: header only
+    else in the synced library
+        S->>L: FindPlaylist
+        S-->>P: library copy at once
+        S->>E: GetPlaylistFirstPage (refresh; a short copy loads in full)
+    else first visit
+        S->>E: GetPlaylistFirstPage
+        E-->>S: header + ~100 tracks + token
+        S-->>P: reset: rows on screen, "Loading all N songs…"
+        loop one request at a time until no token
+            S->>E: GetPlaylistContinuation(token)
+            E-->>S: ~100 tracks (folded for the filter on the worker)
+            S-->>P: appended(from, count): one beginInsertRows
+            S->>E: QueueModel::ExtendContext (if play started early)
+        end
+        S-->>P: complete: header count / duration cover everything
+    end
+```
+
+**Why it was a chunk.** YTM now wraps a playlist shelf's continuation token in a `commandExecutorCommand` next to a "Reload for updates" popup; the parser looked for a bare `continuationCommand`, found nothing, and every playlist (and every library copy the sync stored) stopped at 100 tracks. Public playlist headers also start with "2.8k views", which was read as the track count (28). Both are fixed in the parser (`PagesV3.PublicPlaylistSkipsViewsAndFindsTheWrappedContinuation`), and the incremental library sync re-fetches copies that are short of their count.
+
+**`CollectionStore`** (`app/Public/Models/CollectionStore.h`) owns the lists, keyed `kind:id`. The fetch is the store's, not the page's: leave mid-load and come back, and it has kept going; play early, and the queue keeps growing (`FollowQueue` → `QueueModel::ExtendContext`, which stops once the context changes). Memory is bounded (16 lists or 60,000 tracks, least recently used first; an entry on screen, loading or feeding the queue is never evicted) and one collection stops at 25,000 tracks. A batch that fails keeps what loaded and offers "Try again", which resumes from the failed token.
+
+**`CollectionPageModel`** reads tracks straight from the store entry: `rowCount/data/get` index a `Visible` vector, so nothing per row is built on the GUI thread. New batches are one `beginInsertRows` each (no reset); with a filter active only the batch's matches are inserted. Each track's folded "title artists album" text comes from the engine worker that delivered it. Downloads are counted incrementally per batch, recounts after download events are coalesced (200 ms), and a download started mid-load also queues the later batches. New properties: `loadingAll`, `complete`, `loadedCount`, `expectedCount`, `loadAllError`, `retryLoadAll()`.
+
+**The title-bar search on a playlist page (ADR-0038).** `Main.qml` hands the title bar the current page as its `scope` when the page has `searchScopeName`. Then:
+
+| | |
+|---|---|
+| Placeholder | "Search in <playlist name>" |
+| Typing | filters the page instantly (`setSearch`), no suggestions dropdown and no suggestion requests |
+| Enter | matches: moves into the list; none: searches YouTube Music |
+| "Search YouTube Music" button | same text as a global search (the query stays in the field) |
+| No match | inline "No matches in this playlist: Search YouTube Music for '<text>'" ("yet (still loading)" while batches arrive) |
+| Settings > General | `search.playlistFallbackToGlobal` (default off): searches YouTube Music by itself 900 ms after typing stops, once the playlist is fully loaded |
+| Ctrl+F | focuses the title-bar field (now in playlist mode) |
+
+Leaving the page clears its filter text. Other pages keep the global search unchanged.
+
+**Tests.** `ytm_page_tests`: a 5,200-track playlist streams in as 51 sequential continuations (never two in flight), one insert per batch and no resets; the filter covers later batches; reopening is instant and an unchanged refresh costs one request; a changed refresh swaps in whole; a short library copy shows at once and then loads in full; a failed batch keeps rows and resumes; the queue grows with later batches and stops when the context changes; a download mid-load covers later batches; eviction never drops a list on screen. `tst_titlebar_search.qml` (5 cases: scoped placeholder and filtering, the button, Enter with and without matches, leaving the page, the opt-in fallback and its wait for a complete list, the page's no-match action). Engine: `QueueModel.ExtendContext*`, `LibraryCache.IncrementalSyncRefetchesACopyThatStoppedShort`, `PagesV3.PublicPlaylistSkipsViews…`. `ytm_app_tests`: the settings key.
+
+**Live check (signed in, 2026-11-26).** Mood Swings (427 tracks, library copy synced short at 100): shown at once, "Loading all 427 songs… 200 so far", then all 426 listed tracks (YTM lists one fewer than it counts); "doja" in the title bar found 3 tracks that sit past track 200, and "Search YouTube Music" opened the global results with the query kept. Back to the playlist: instant, complete. Shards (265) complete with the filter. A public 327-track playlist ("Best English Songs of all time 2000-2021"): first 100 then the rest, and "asake" showed the no-match action. The Settings toggle is in General. Screenshots: `local/p7full_*.png`. Playing was not exercised live (it would write to the account's history); the queue growth is covered by the tests.
+
+**Found on the way.** The UI stall watchdog deadlocked the app on its first stall: it suspended the GUI thread inside `malloc` and then allocated itself. `CrashReporter::CaptureThreadStack` now allocates nothing while the thread is suspended (fixed array, `RtlVirtualUnwind`), with a regression test.
 
 ## Player bar, Now Playing, queue and mini player (7.1, 7.2, 7.3, 7.13)
 

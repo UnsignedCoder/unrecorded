@@ -1291,6 +1291,12 @@ private slots:
         SettingsBridge Reloaded(File, nullptr); // a restart sees the same values
         QCOMPARE(Reloaded.value("playback.quality").toString(), QStringLiteral("low"));
         QCOMPARE(Reloaded.value("cache.max_mb").toInt(), 512);
+
+        // ADR-0038: the playlist search's automatic YouTube Music fallback is opt-in.
+        QCOMPARE(Reloaded.value("search.playlistFallbackToGlobal").toBool(), false);
+        QVERIFY(!Reloaded.setValue("search.playlistFallbackToGlobal", "yes").isEmpty()); // wrong type
+        QVERIFY(Reloaded.setValue("search.playlistFallbackToGlobal", true).isEmpty());
+        QCOMPARE(SettingsBridge(File, nullptr).value("search.playlistFallbackToGlobal").toBool(), true);
     }
 
     void HandEditedOutOfRangeSettingsReadAsDefaults() {

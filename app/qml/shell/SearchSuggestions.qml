@@ -15,6 +15,9 @@ T.Popup {
 
     property int highlight: -1
     property bool dismissed: false
+    /** The field is filtering a page (playlist search, ADR-0038): no dropdown, no suggestion requests. */
+    property bool suppressed: false
+    onSuppressedChanged: { if (!suppressed) suggestModel.query = field.text; refresh() }
 
     readonly property bool typing: suggestModel.query.trim() !== ""
     // Flat list: [{group, kind: "recent" | "suggestion" | "library", text, track}].
@@ -34,7 +37,7 @@ T.Popup {
     onEntriesChanged: { highlight = -1; refresh() }
 
     function refresh() {
-        const wanted = field.activeFocus && !dismissed && entries.length > 0
+        const wanted = field.activeFocus && !dismissed && !suppressed && entries.length > 0
         if (wanted && !opened)
             open()
         else if (!wanted && opened)
@@ -72,7 +75,7 @@ T.Popup {
     Connections {
         target: popup.field
         function onActiveFocusChanged() { if (popup.field.activeFocus) popup.dismissed = false; popup.refresh() }
-        function onTextChanged() { popup.suggestModel.query = popup.field.text }
+        function onTextChanged() { if (!popup.suppressed) popup.suggestModel.query = popup.field.text }
         function onTextEdited() { popup.dismissed = false; popup.refresh() }
     }
     onClosed: if (field.activeFocus) dismissed = true // pressed outside: stay shut until the next keystroke

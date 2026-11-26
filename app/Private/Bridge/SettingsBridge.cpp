@@ -80,6 +80,8 @@ const std::vector<SettingsBridge::Spec>& SettingsBridge::Specs() {
          {QStringLiteral("0"), QStringLiteral("15"), QStringLiteral("30"), QStringLiteral("60"), QStringLiteral("180"), QStringLiteral("360"), QStringLiteral("1440")}},
         {"startup.page", K::String, QStringLiteral("home"), 0, 0, {QStringLiteral("home"), QStringLiteral("explore"), QStringLiteral("library")}},
         {"jam.server_url", K::String, QString()},
+        // ADR-0038: a playlist page's search with no match goes on to a YouTube Music search by itself.
+        {"search.playlistFallbackToGlobal", K::Bool, false},
     };
     return All;
 }

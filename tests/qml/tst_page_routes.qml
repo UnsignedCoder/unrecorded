@@ -69,10 +69,15 @@ TestCase {
 
     function test_collectionPageOffersItsFilterAndNoEditsWhenNotOwned() {
         const page = createTemporaryObject(collectionComp, tc, { kind: "playlist", sourceId: "" })
-        verify(page.focusFilter())
+        verify("searchScopeName" in page) // the title bar's search scope (ADR-0038)
+        compare(page.searchScopeName, "this playlist")
         compare(page.collection.editable, false)
-        page.collection.filter = "abc"
+        page.setSearch("abc")
+        compare(page.collection.filter, "abc")
         compare(page.collection.count, 0)
+        verify(page.searchNoMatches)
+        verify(page.searchComplete)
+        verify(!page.focusResults()) // nothing to move into
     }
 
     function test_artistPageStartsEmptyWithoutAnEngine() {

@@ -309,6 +309,14 @@ Flickable {
                     onPicked: (v) => page.save("startup.page", v)
                 }
             }
+            // On a playlist or album page the title-bar search filters that list (ADR-0038).
+            Toggle {
+                objectName: "playlistFallbackToggle"
+                width: parent.width
+                text: qsTr("When nothing matches in a playlist, search YouTube Music automatically")
+                checked: page.setting("search.playlistFallbackToGlobal") === true
+                onToggled: page.save("search.playlistFallbackToGlobal", checked)
+            }
             Row2 {
                 title: qsTr("Themes and skins")
                 note: qsTr("Current theme: %1").arg(Theme.name)

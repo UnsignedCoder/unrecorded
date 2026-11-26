@@ -39,6 +39,8 @@ Window {
         anchors.top: parent.top
         router: appRouter
         chrome: windowChrome
+        // A playlist or album page turns the title-bar search into its in-page search (ADR-0038).
+        scope: content.item && ("searchScopeName" in content.item) ? content.item : null
         onSearchSubmitted: (query) => appRouter.go("search", { query: query })
     }
 
@@ -109,6 +111,7 @@ Window {
             kind: appRouter.current.page
             sourceId: appRouter.current.page === "album" ? (appRouter.current.props.browseId || "") : (appRouter.current.props.playlistId || "")
             onToast: (t) => toasts.show(t)
+            onGlobalSearchRequested: (text) => appTitleBar.searchGlobally(text)
         }
     }
     Component { id: libraryPage; LibraryPage { router: appRouter } }
@@ -284,7 +287,8 @@ Window {
     Shortcut { sequences: ["Alt+Left", StandardKey.Back]; onActivated: appRouter.back() }
     Shortcut { sequences: ["Alt+Right", StandardKey.Forward]; onActivated: appRouter.forward() }
     Shortcut { sequences: ["Ctrl+L", "/"]; onActivated: appTitleBar.searchField.forceActiveFocus() }
-    // Ctrl+F searches inside the open page when it has a filter (playlist/album, 7.7.2).
+    // Ctrl+F searches inside the open page when it has a filter; on a playlist or album the
+    // title-bar field itself is that filter (ADR-0038), so it lands there.
     Shortcut {
         sequence: "Ctrl+F"
         onActivated: if (!(content.item && content.item.focusFilter && content.item.focusFilter())) appTitleBar.searchField.forceActiveFocus()
