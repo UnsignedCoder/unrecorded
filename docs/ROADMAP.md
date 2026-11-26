@@ -344,8 +344,8 @@ ytm-desktop/
   - [x] 5.5.2 File format `[12B nonce][ciphertext][16B tag]`.
   - [x] 5.5.3 ADR: this deviates from the doc's CBC + PBKDF2(machine id). GCM adds tamper detection and DPAPI gives stronger binding with less code. The intent-barrier disclaimer stays.
 - [x] 5.6 **AudioCacheManager** (doc Â§4.4):
-  - [x] 5.6.1 `SHA256(videoId).ytmc` naming.
-  - [x] 5.6.2 Ahead-of-time prefetch of the next 2â€“3 queue tracks.
+  - [x] 5.6.1 Opaque file naming: `HMAC-SHA256(NameKey, videoId).ytmc` with the video id bound into the GCM AAD (`.ytmc` v2, M6 pass, ADR-0023; v1 `SHA256(videoId)` names migrated).
+  - [x] 5.6.2 Ahead-of-time prefetch of the next 2-3 queue tracks.
   - [x] 5.6.3 Played-song cache.
   - [x] 5.6.4 LRU eviction to a size limit; inventory JSON.
   - [x] 5.6.5 **Pinned offline downloads** for playlists and albums (the desktop version of Premium downloads), exempt from eviction.

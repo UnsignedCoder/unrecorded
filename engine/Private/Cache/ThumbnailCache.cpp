@@ -3,8 +3,10 @@
 #include <algorithm>
 #include <fstream>
 #include <regex>
+#include <span>
 #include <vector>
 
+#include "engine/Public/Core/AtomicFile.h"
 #include "engine/Public/Core/LogCategories.h"
 #include "engine/Public/Crypto/Hash.h"
 
@@ -14,6 +16,18 @@ ThumbnailCache::ThumbnailCache(std::filesystem::path InDirectory, FetchFn InFetc
     : Directory(std::move(InDirectory)), Fetch(std::move(InFetch)), MaxDiskBytes(InMaxDiskBytes), MaxMemoryBytes(InMaxMemoryBytes) {
     std::error_code Ec;
     std::filesystem::create_directories(Directory, Ec);
+    // Crash leftovers: a `.img.tmp` is never read, so it would sit there forever.
+    std::vector<std::filesystem::path> Temps;
+    for (const auto& Item : std::filesystem::directory_iterator(Directory, Ec)) {
+        if (Item.path().extension() == ".tmp") {
+            Temps.push_back(Item.path());
+        }
+    }
+    for (const std::filesystem::path& Temp : Temps) {
+        std::filesystem::remove(Temp, Ec);
+    }
+    std::scoped_lock Lock(DiskMutex);
+    TrimDiskLocked();
 }
 
 bool ThumbnailCache::IsAllowedHost(const std::string& Url) {
@@ -64,11 +78,13 @@ Result<std::string> ThumbnailCache::Get(const std::string& Url, const int SizePx
     const std::filesystem::path File = Directory / (Key + ".img");
     std::string Bytes;
     std::error_code Ec;
-    if (std::filesystem::exists(File, Ec)) {
-        std::ifstream In(File, std::ios::binary);
+    if (std::ifstream In(File, std::ios::binary); In) {
         Bytes.assign(std::istreambuf_iterator<char>(In), std::istreambuf_iterator<char>());
+    }
+    if (!Bytes.empty()) {
         std::filesystem::last_write_time(File, std::filesystem::file_time_type::clock::now(), Ec); // LRU touch
     } else {
+        // Missing, or trimmed between listing and reading: fetch again rather than serve an empty image.
         Result<std::string> Fetched = Fetch(Sized, Token);
         if (!Fetched) {
             return Fetched;
@@ -77,13 +93,16 @@ Result<std::string> ThumbnailCache::Get(const std::string& Url, const int SizePx
             return MakeError(ErrorCode::InvalidArgument, "thumbnail implausibly large");
         }
         Bytes = std::move(*Fetched);
-        std::filesystem::path Temp = File;
-        Temp += ".tmp";
-        {
-            std::ofstream Out(Temp, std::ios::binary | std::ios::trunc);
-            Out.write(Bytes.data(), static_cast<std::streamsize>(Bytes.size()));
+        const std::span<const std::uint8_t> Data(reinterpret_cast<const std::uint8_t*>(Bytes.data()), Bytes.size());
+        if (Result<void> Written = WriteFileAtomic(File, Data); Written) {
+            std::scoped_lock DiskLock(DiskMutex);
+            DiskBytes += Bytes.size();
+            if (DiskBytes > MaxDiskBytes) {
+                TrimDiskLocked();
+            }
+        } else {
+            YTM_LOG(LogCache, Warning, "Thumbnail not cached on disk: {}", Written.error().ToString());
         }
-        std::filesystem::rename(Temp, File, Ec);
     }
 
     std::scoped_lock Lock(Mutex);
@@ -102,6 +121,16 @@ Result<std::string> ThumbnailCache::Get(const std::string& Url, const int SizePx
 }
 
 void ThumbnailCache::TrimDisk() {
+    std::scoped_lock Lock(DiskMutex);
+    TrimDiskLocked();
+}
+
+std::uint64_t ThumbnailCache::GetDiskBytes() const {
+    std::scoped_lock Lock(DiskMutex);
+    return DiskBytes;
+}
+
+void ThumbnailCache::TrimDiskLocked() {
     std::error_code Ec;
     std::vector<std::pair<std::filesystem::file_time_type, std::filesystem::path>> Files;
     std::uint64_t Total = 0;
@@ -116,9 +145,12 @@ void ThumbnailCache::TrimDisk() {
         if (Total <= MaxDiskBytes) {
             break;
         }
-        Total -= std::filesystem::file_size(Path, Ec);
-        std::filesystem::remove(Path, Ec);
+        const std::uintmax_t Size = std::filesystem::file_size(Path, Ec);
+        if (!Ec && std::filesystem::remove(Path, Ec)) {
+            Total -= std::min<std::uint64_t>(Total, Size);
+        }
     }
+    DiskBytes = Total;
 }
 
 } // namespace unsignedhx

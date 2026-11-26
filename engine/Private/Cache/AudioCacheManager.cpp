@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <chrono>
 #include <fstream>
+#include <optional>
+#include <set>
 
 #include <windows.h>
 #include <dpapi.h>
@@ -10,6 +12,7 @@
 #include <nlohmann/json.hpp>
 
 #include "engine/Public/Cache/EncryptedFile.h"
+#include "engine/Public/Core/AtomicFile.h"
 #include "engine/Public/Core/Json.h"
 #include "engine/Public/Core/LogCategories.h"
 #include "engine/Public/Crypto/Hash.h"
@@ -18,6 +21,14 @@ namespace unsignedhx {
 
 namespace {
     constexpr char KeyEntropy[] = "unsignedhx.ytm-desktop.cache-key.v1";
+    /** HMAC label that derives the file-name key from the cache key (domain separation). */
+    constexpr std::string_view NameKeyLabel = "ytm-desktop.cache.name.v1";
+    /** AAD of the v2 inventory; v1 inventories were sealed with an empty AAD. */
+    constexpr std::string_view InventoryAad = "ytm-desktop.inventory.v2";
+    constexpr int InventoryFormat = 2;
+    constexpr const char* InventoryName = "inventory.bin";
+
+    std::span<const std::uint8_t> AsBytes(const std::string_view Text) { return {reinterpret_cast<const std::uint8_t*>(Text.data()), Text.size()}; }
 
     std::int64_t NowUnix() {
         return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
@@ -37,30 +48,73 @@ namespace {
             std::vector<std::uint8_t> Blob = ReadAll(KeyFile);
             DATA_BLOB In{static_cast<DWORD>(Blob.size()), Blob.data()};
             DATA_BLOB Out{};
-            if (CryptUnprotectData(&In, nullptr, &Entropy, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &Out) && Out.cbData == AesGcm::KeyBytes) {
-                std::vector<std::uint8_t> Key(Out.pbData, Out.pbData + Out.cbData);
+            if (CryptUnprotectData(&In, nullptr, &Entropy, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &Out)) {
+                const bool bRightSize = Out.cbData == AesGcm::KeyBytes;
+                std::vector<std::uint8_t> Key;
+                if (bRightSize) {
+                    Key.assign(Out.pbData, Out.pbData + Out.cbData);
+                }
                 SecureZeroMemory(Out.pbData, Out.cbData);
                 LocalFree(Out.pbData);
-                return Key;
+                if (bRightSize) {
+                    return Key;
+                }
             }
             YTM_LOG(LogCache, Warning, "Cache key unusable (different user/machine?); creating a new key and discarding the old cache");
         }
-        std::vector<std::uint8_t> Key = AesGcm::RandomBytes(AesGcm::KeyBytes);
-        DATA_BLOB In{static_cast<DWORD>(Key.size()), Key.data()};
+        Result<std::vector<std::uint8_t>> Key = AesGcm::RandomBytes(AesGcm::KeyBytes);
+        if (!Key) {
+            return std::unexpected(Key.error());
+        }
+        DATA_BLOB In{static_cast<DWORD>(Key->size()), Key->data()};
         DATA_BLOB Out{};
         if (!CryptProtectData(&In, L"ytm-desktop cache key", &Entropy, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &Out)) {
+            SecureZeroMemory(Key->data(), Key->size());
             return MakeError(ErrorCode::CryptoError, "could not protect the cache key");
         }
         std::filesystem::create_directories(KeyFile.parent_path(), Ec);
-        {
-            std::ofstream File(KeyFile, std::ios::binary | std::ios::trunc);
-            File.write(reinterpret_cast<const char*>(Out.pbData), Out.cbData);
-        }
+        // Atomic + flushed: a crash mid-write must never leave a torn key (that would wipe the cache).
+        const Result<void> Written = WriteFileAtomic(KeyFile, std::span<const std::uint8_t>(Out.pbData, Out.cbData));
         LocalFree(Out.pbData);
+        if (!Written) {
+            SecureZeroMemory(Key->data(), Key->size());
+            return std::unexpected(Written.error());
+        }
         OutCreated = true;
         return Key;
     }
+
+    /** Type-checked inventory row (an authenticated file, but never trust shapes). nullopt = skip. */
+    std::optional<CacheEntry> EntryFromJson(const nlohmann::json& Row) {
+        if (!Row.is_object()) {
+            return std::nullopt;
+        }
+        const auto V = Row.find("v");
+        if (V == Row.end() || !V->is_string() || V->get_ref<const std::string&>().empty() ||
+            V->get_ref<const std::string&>().size() > EncryptedFile::MaxBoundIdBytes) {
+            return std::nullopt;
+        }
+        CacheEntry Entry;
+        Entry.VideoId = V->get<std::string>();
+        if (const auto B = Row.find("b"); B != Row.end() && B->is_number_unsigned()) {
+            Entry.Bytes = B->get<std::uint64_t>();
+        }
+        if (const auto T = Row.find("t"); T != Row.end() && T->is_number_integer()) {
+            Entry.LastPlayedUnix = T->get<std::int64_t>();
+        }
+        if (const auto P = Row.find("p"); P != Row.end() && P->is_boolean()) {
+            Entry.bPinned = P->get<bool>();
+        }
+        if (const auto I = Row.find("i"); I != Row.end() && I->is_number_integer()) {
+            Entry.Itag = static_cast<int>(std::clamp<std::int64_t>(I->get<std::int64_t>(), 0, 100'000));
+        }
+        return Entry;
+    }
+
+    bool IsValidVideoId(const std::string& VideoId) { return !VideoId.empty() && VideoId.size() <= EncryptedFile::MaxBoundIdBytes; }
 } // namespace
+
+AudioCacheManager::~AudioCacheManager() { SecureZeroMemory(NameKey.data(), NameKey.size()); }
 
 Result<std::unique_ptr<AudioCacheManager>> AudioCacheManager::Create(const std::filesystem::path& Directory, const std::filesystem::path& KeyFile,
                                                                      const std::uint64_t MaxBytes) {
@@ -75,55 +129,176 @@ Result<std::unique_ptr<AudioCacheManager>> AudioCacheManager::Create(const std::
         return std::unexpected(Key.error());
     }
     Result<AesGcm> Cipher = AesGcm::Create(*Key);
+    Result<std::array<std::uint8_t, 32>> NameKey = Hash::HmacSha256(*Key, AsBytes(NameKeyLabel));
     SecureZeroMemory(Key->data(), Key->size());
     if (!Cipher) {
         return std::unexpected(Cipher.error());
+    }
+    if (!NameKey) {
+        return std::unexpected(NameKey.error());
     }
 
     std::unique_ptr<AudioCacheManager> Manager(new AudioCacheManager());
     Manager->Directory = Directory;
     Manager->Cipher = std::make_shared<const AesGcm>(std::move(*Cipher));
+    Manager->NameKey = *NameKey;
+    SecureZeroMemory(NameKey->data(), NameKey->size());
     Manager->MaxBytes = MaxBytes;
     std::scoped_lock Lock(Manager->Mutex);
     if (bNewKey) {
         // Files sealed with a previous key can never be read again: remove them.
         for (const auto& Item : std::filesystem::directory_iterator(Directory, Ec)) {
-            if (Item.path().extension() == ".ytmc" || Item.path().filename() == "inventory.bin") {
+            if (Item.path().extension() == ".ytmc" || Item.path().filename() == InventoryName) {
                 std::filesystem::remove(Item.path(), Ec);
             }
         }
     } else {
         Manager->LoadInventory();
     }
+    Manager->SweepOrphans();
+    Manager->EvictLocked();
+    if (Result<void> Saved = Manager->SaveInventory(); !Saved) {
+        YTM_LOG(LogCache, Warning, "Cache inventory not saved at startup: {}", Saved.error().ToString());
+    }
     return Manager;
 }
 
-std::filesystem::path AudioCacheManager::FileFor(const std::string& VideoId) const {
-    return Directory / (Hash::ToHex(Hash::Sha256(VideoId)) + ".ytmc");
+Result<std::filesystem::path> AudioCacheManager::FileFor(const std::string& VideoId) const {
+    Result<std::array<std::uint8_t, 32>> Mac = Hash::HmacSha256(NameKey, AsBytes(VideoId));
+    if (!Mac) {
+        return std::unexpected(Mac.error());
+    }
+    return Directory / (Hash::ToHex(*Mac) + ".ytmc");
+}
+
+Result<std::filesystem::path> AudioCacheManager::GetFilePath(const std::string& VideoId) const {
+    std::scoped_lock Lock(Mutex);
+    return FileFor(VideoId);
 }
 
 void AudioCacheManager::LoadInventory() {
-    const std::filesystem::path Path = Directory / "inventory.bin";
-    std::vector<std::uint8_t> Blob = ReadAll(Path);
+    const std::vector<std::uint8_t> Blob = ReadAll(Directory / InventoryName);
     if (Blob.size() <= AesGcm::NonceBytes) {
         return;
     }
     const std::span<const std::uint8_t> Nonce(Blob.data(), AesGcm::NonceBytes);
-    Result<std::vector<std::uint8_t>> Plain = Cipher->Open(Nonce, std::span<const std::uint8_t>(), std::span(Blob).subspan(AesGcm::NonceBytes));
+    const std::span<const std::uint8_t> Sealed = std::span(Blob).subspan(AesGcm::NonceBytes);
+    bool bLegacy = false;
+    Result<std::vector<std::uint8_t>> Plain = Cipher->Open(Nonce, AsBytes(InventoryAad), Sealed);
+    if (!Plain) {
+        Plain = Cipher->Open(Nonce, std::span<const std::uint8_t>(), Sealed);
+        bLegacy = static_cast<bool>(Plain);
+    }
     if (!Plain) {
         YTM_LOG(LogCache, Warning, "Cache inventory failed authentication; rebuilding from scratch");
         return;
     }
     Result<nlohmann::json> Json = ParseJson(std::string_view(reinterpret_cast<const char*>(Plain->data()), Plain->size()));
-    if (!Json || !Json->is_array()) {
+    SecureZeroMemory(Plain->data(), Plain->size());
+    if (!Json) {
         return;
     }
-    for (const auto& Row : *Json) {
-        CacheEntry Entry{Row.value("v", ""), Row.value("b", std::uint64_t{0}), Row.value("t", std::int64_t{0}), Row.value("p", false), Row.value("i", 0)};
-        std::error_code Ec;
-        if (!Entry.VideoId.empty() && std::filesystem::exists(FileFor(Entry.VideoId), Ec)) {
-            Entries.emplace(Entry.VideoId, std::move(Entry));
+    const nlohmann::json* Rows = nullptr;
+    if (bLegacy && Json->is_array()) {
+        Rows = &*Json;
+    } else if (!bLegacy && Json->is_object()) {
+        const auto Format = Json->find("format");
+        const auto Items = Json->find("entries");
+        if (Format != Json->end() && Format->is_number_integer() && Format->get<std::int64_t>() == InventoryFormat && Items != Json->end() &&
+            Items->is_array()) {
+            Rows = &*Items;
         }
+    }
+    if (!Rows) {
+        YTM_LOG(LogCache, Warning, "Cache inventory has an unexpected shape; rebuilding from scratch");
+        return;
+    }
+
+    std::size_t Migrated = 0;
+    std::size_t Dropped = 0;
+    for (const nlohmann::json& Row : *Rows) {
+        std::optional<CacheEntry> Entry = EntryFromJson(Row);
+        if (!Entry) {
+            continue;
+        }
+        std::error_code Ec;
+        if (bLegacy) {
+            // v1 names were SHA256(videoId): re-seal pinned downloads; plain cache is dropped
+            // (the sweep deletes the old file), it is re-fetched on the next play.
+            const std::filesystem::path LegacyPath = Directory / (Hash::ToHex(Hash::Sha256(Entry->VideoId)) + ".ytmc");
+            if (!Entry->bPinned || !std::filesystem::exists(LegacyPath, Ec)) {
+                ++Dropped;
+                continue;
+            }
+            if (Result<void> Done = MigrateLegacyFile(Entry->VideoId, LegacyPath); !Done) {
+                YTM_LOG(LogCache, Warning, "Pinned track could not be migrated to the v2 cache format: {}", Done.error().ToString());
+                ++Dropped;
+                continue;
+            }
+            ++Migrated;
+            Entries.emplace(Entry->VideoId, std::move(*Entry));
+            continue;
+        }
+        const Result<std::filesystem::path> Path = FileFor(Entry->VideoId);
+        if (Path && std::filesystem::exists(*Path, Ec)) {
+            Entries.emplace(Entry->VideoId, std::move(*Entry));
+        }
+    }
+    if (bLegacy) {
+        YTM_LOG(LogCache, Info, "Cache migrated to v2 names: {} pinned tracks re-sealed, {} cached tracks dropped", Migrated, Dropped);
+    }
+}
+
+Result<void> AudioCacheManager::MigrateLegacyFile(const std::string& VideoId, const std::filesystem::path& LegacyPath) {
+    Result<std::shared_ptr<EncryptedByteSource>> Source = EncryptedByteSource::Open(LegacyPath, Cipher, VideoId, true);
+    if (!Source) {
+        return std::unexpected(Source.error());
+    }
+    const std::optional<std::uint64_t> Size = (*Source)->Size();
+    if (!Size || *Size > 2ull * 1024 * 1024 * 1024) {
+        return MakeError(ErrorCode::InvalidArgument, "legacy cache file implausibly large");
+    }
+    // Plaintext stays in memory only and is wiped after re-sealing.
+    std::vector<std::uint8_t> Plain(static_cast<std::size_t>(*Size));
+    Result<std::size_t> Read = (*Source)->ReadAt(0, std::as_writable_bytes(std::span(Plain)));
+    Source->reset();
+    if (!Read || *Read != Plain.size()) {
+        SecureZeroMemory(Plain.data(), Plain.size());
+        return Read ? MakeError(ErrorCode::IoError, "legacy cache file short read") : Result<void>(std::unexpected(Read.error()));
+    }
+    const Result<std::filesystem::path> Target = FileFor(VideoId);
+    Result<void> Written = Target ? EncryptedFile::Write(*Target, *Cipher, VideoId, Plain) : Result<void>(std::unexpected(Target.error()));
+    SecureZeroMemory(Plain.data(), Plain.size());
+    if (!Written) {
+        return Written;
+    }
+    std::error_code Ec;
+    std::filesystem::remove(LegacyPath, Ec);
+    return {};
+}
+
+void AudioCacheManager::SweepOrphans() {
+    std::set<std::filesystem::path> Keep;
+    for (const auto& [Id, E] : Entries) {
+        if (const Result<std::filesystem::path> Path = FileFor(Id); Path) {
+            Keep.insert(Path->filename());
+        }
+    }
+    std::error_code Ec;
+    std::vector<std::filesystem::path> Orphans;
+    for (const auto& Item : std::filesystem::directory_iterator(Directory, Ec)) {
+        const std::filesystem::path& Path = Item.path();
+        const bool bTemp = Path.extension() == ".tmp";
+        const bool bUnreferenced = Path.extension() == ".ytmc" && !Keep.contains(Path.filename());
+        if (bTemp || bUnreferenced) {
+            Orphans.push_back(Path);
+        }
+    }
+    for (const std::filesystem::path& Path : Orphans) {
+        std::filesystem::remove(Path, Ec);
+    }
+    if (!Orphans.empty()) {
+        YTM_LOG(LogCache, Info, "Removed {} orphaned cache files (crash leftovers or unreferenced)", Orphans.size());
     }
 }
 
@@ -132,24 +307,18 @@ Result<void> AudioCacheManager::SaveInventory() const {
     for (const auto& [Id, E] : Entries) {
         Rows.push_back({{"v", E.VideoId}, {"b", E.Bytes}, {"t", E.LastPlayedUnix}, {"p", E.bPinned}, {"i", E.Itag}});
     }
-    const std::string Text = Rows.dump();
-    const std::vector<std::uint8_t> Nonce = AesGcm::RandomBytes(AesGcm::NonceBytes);
-    Result<std::vector<std::uint8_t>> Sealed = Cipher->Seal(Nonce, std::span<const std::uint8_t>(),
-                                                            std::span(reinterpret_cast<const std::uint8_t*>(Text.data()), Text.size()));
+    const std::string Text = nlohmann::json({{"format", InventoryFormat}, {"entries", std::move(Rows)}}).dump();
+    const Result<std::vector<std::uint8_t>> Nonce = AesGcm::RandomBytes(AesGcm::NonceBytes);
+    if (!Nonce) {
+        return std::unexpected(Nonce.error());
+    }
+    Result<std::vector<std::uint8_t>> Sealed = Cipher->Seal(*Nonce, AsBytes(InventoryAad), AsBytes(Text));
     if (!Sealed) {
         return std::unexpected(Sealed.error());
     }
-    const std::filesystem::path Path = Directory / "inventory.bin";
-    std::filesystem::path Temp = Path;
-    Temp += ".tmp";
-    {
-        std::ofstream File(Temp, std::ios::binary | std::ios::trunc);
-        File.write(reinterpret_cast<const char*>(Nonce.data()), static_cast<std::streamsize>(Nonce.size()));
-        File.write(reinterpret_cast<const char*>(Sealed->data()), static_cast<std::streamsize>(Sealed->size()));
-    }
-    std::error_code Ec;
-    std::filesystem::rename(Temp, Path, Ec);
-    return Ec ? MakeError(ErrorCode::IoError, "inventory write failed") : Result<void>{};
+    std::vector<std::uint8_t> Blob(*Nonce);
+    Blob.insert(Blob.end(), Sealed->begin(), Sealed->end());
+    return WriteFileAtomic(Directory / InventoryName, Blob);
 }
 
 bool AudioCacheManager::IsCached(const std::string& VideoId) const {
@@ -163,12 +332,16 @@ Result<std::shared_ptr<IByteSource>> AudioCacheManager::Open(const std::string& 
     if (It == Entries.end()) {
         return MakeError(ErrorCode::NotFound, "not cached");
     }
-    Result<std::shared_ptr<EncryptedByteSource>> Source = EncryptedByteSource::Open(FileFor(VideoId), Cipher);
+    const Result<std::filesystem::path> Path = FileFor(VideoId);
+    if (!Path) {
+        return std::unexpected(Path.error());
+    }
+    Result<std::shared_ptr<EncryptedByteSource>> Source = EncryptedByteSource::Open(*Path, Cipher, VideoId);
     if (!Source) {
         // Corrupt or tampered: drop it so it's re-downloaded instead of failing forever.
         YTM_LOG(LogCache, Warning, "Cached file failed validation ({}); removing", Source.error().ToString());
         std::error_code Ec;
-        std::filesystem::remove(FileFor(VideoId), Ec);
+        std::filesystem::remove(*Path, Ec);
         Entries.erase(It);
         (void)SaveInventory();
         return std::unexpected(Source.error());
@@ -179,8 +352,15 @@ Result<std::shared_ptr<IByteSource>> AudioCacheManager::Open(const std::string& 
 }
 
 Result<void> AudioCacheManager::Store(const std::string& VideoId, const std::span<const std::uint8_t> Plaintext, const int Itag) {
+    if (!IsValidVideoId(VideoId)) {
+        return MakeError(ErrorCode::InvalidArgument, "invalid video id");
+    }
     std::scoped_lock Lock(Mutex);
-    if (Result<void> Written = EncryptedFile::Write(FileFor(VideoId), *Cipher, Plaintext); !Written) {
+    const Result<std::filesystem::path> Path = FileFor(VideoId);
+    if (!Path) {
+        return std::unexpected(Path.error());
+    }
+    if (Result<void> Written = EncryptedFile::Write(*Path, *Cipher, VideoId, Plaintext); !Written) {
         return Written;
     }
     CacheEntry& Entry = Entries[VideoId];
@@ -202,8 +382,10 @@ Result<void> AudioCacheManager::SetPinned(const std::string& VideoId, const bool
 
 Result<void> AudioCacheManager::Remove(const std::string& VideoId) {
     std::scoped_lock Lock(Mutex);
-    std::error_code Ec;
-    std::filesystem::remove(FileFor(VideoId), Ec);
+    if (const Result<std::filesystem::path> Path = FileFor(VideoId); Path) {
+        std::error_code Ec;
+        std::filesystem::remove(*Path, Ec);
+    }
     Entries.erase(VideoId);
     return SaveInventory();
 }
@@ -215,8 +397,10 @@ Result<void> AudioCacheManager::Clear(const bool bIncludePinned) {
             ++It;
             continue;
         }
-        std::error_code Ec;
-        std::filesystem::remove(FileFor(It->first), Ec);
+        if (const Result<std::filesystem::path> Path = FileFor(It->first); Path) {
+            std::error_code Ec;
+            std::filesystem::remove(*Path, Ec);
+        }
         It = Entries.erase(It);
     }
     return SaveInventory();
@@ -253,8 +437,10 @@ void AudioCacheManager::EvictLocked() {
         Remove.push_back(E->VideoId);
     }
     for (const std::string& Id : Remove) {
-        std::error_code Ec;
-        std::filesystem::remove(FileFor(Id), Ec);
+        if (const Result<std::filesystem::path> Path = FileFor(Id); Path) {
+            std::error_code Ec;
+            std::filesystem::remove(*Path, Ec);
+        }
         Entries.erase(Id);
     }
     if (!Remove.empty()) {

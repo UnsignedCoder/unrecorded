@@ -5,7 +5,7 @@
 #include <cstring>
 #include <fstream>
 
-#include <windows.h>
+#include "engine/Public/Core/AtomicFile.h"
 
 namespace unsignedhx {
 
@@ -26,62 +26,69 @@ namespace {
         return Nonce;
     }
 
-    std::vector<std::uint8_t> AadFor(const std::vector<std::uint8_t>& Header, const std::uint64_t Index, const bool bLast) {
+    /** v1: header || index || is_last. v2 appends u16 BE len(id) || id, binding the file to its track. */
+    std::vector<std::uint8_t> AadFor(const std::vector<std::uint8_t>& Header, const std::uint64_t Index, const bool bLast, const std::uint8_t Version,
+                                     const std::string_view BoundId) {
         std::vector<std::uint8_t> Aad(Header);
         const auto I = static_cast<std::uint32_t>(Index);
         Aad.insert(Aad.end(), {static_cast<std::uint8_t>(I >> 24), static_cast<std::uint8_t>(I >> 16), static_cast<std::uint8_t>(I >> 8),
                                static_cast<std::uint8_t>(I), static_cast<std::uint8_t>(bLast ? 1 : 0)});
+        if (Version >= 2) {
+            const auto Length = static_cast<std::uint16_t>(BoundId.size());
+            Aad.push_back(static_cast<std::uint8_t>(Length >> 8));
+            Aad.push_back(static_cast<std::uint8_t>(Length));
+            Aad.insert(Aad.end(), BoundId.begin(), BoundId.end());
+        }
         return Aad;
     }
 } // namespace
 
-Result<void> EncryptedFile::Write(const std::filesystem::path& Path, const AesGcm& Cipher, const std::span<const std::uint8_t> Plaintext,
-                                  const std::uint32_t ChunkBytes) {
+Result<void> EncryptedFile::Write(const std::filesystem::path& Path, const AesGcm& Cipher, const std::string_view BoundId,
+                                  const std::span<const std::uint8_t> Plaintext, const std::uint32_t ChunkBytes) {
     if (ChunkBytes < 4096) {
         return MakeError(ErrorCode::InvalidArgument, "chunk too small");
     }
+    if (BoundId.empty() || BoundId.size() > MaxBoundIdBytes) {
+        return MakeError(ErrorCode::InvalidArgument, "bound id missing or too long");
+    }
+    const Result<std::vector<std::uint8_t>> Prefix = AesGcm::RandomBytes(8);
+    if (!Prefix) {
+        return std::unexpected(Prefix.error());
+    }
     std::vector<std::uint8_t> Header(HeaderBytes, 0);
     std::memcpy(Header.data(), "YTMC", 4);
-    Header[4] = 1;
+    Header[4] = CurrentVersion;
     PutU32Le(Header.data() + 8, ChunkBytes);
     PutU64Le(Header.data() + 12, Plaintext.size());
-    const std::vector<std::uint8_t> Prefix = AesGcm::RandomBytes(8);
-    std::memcpy(Header.data() + 20, Prefix.data(), 8);
+    std::memcpy(Header.data() + 20, Prefix->data(), 8);
 
-    std::filesystem::path Temp = Path;
-    Temp += ".tmp";
-    {
-        std::ofstream Out(Temp, std::ios::binary | std::ios::trunc);
-        Out.write(reinterpret_cast<const char*>(Header.data()), static_cast<std::streamsize>(Header.size()));
-        const std::uint64_t Chunks = Plaintext.empty() ? 1 : (Plaintext.size() + ChunkBytes - 1) / ChunkBytes;
-        for (std::uint64_t I = 0; I < Chunks; ++I) {
-            const std::size_t Begin = static_cast<std::size_t>(I * ChunkBytes);
-            const std::size_t Length = std::min<std::size_t>(ChunkBytes, Plaintext.size() - std::min(Begin, Plaintext.size()));
-            const auto Nonce = NonceFor(Prefix.data(), I);
-            Result<std::vector<std::uint8_t>> Sealed = Cipher.Seal(Nonce, AadFor(Header, I, I + 1 == Chunks), Plaintext.subspan(Begin, Length));
-            if (!Sealed) {
-                Out.close();
-                std::filesystem::remove(Temp);
-                return std::unexpected(Sealed.error());
-            }
-            Out.write(reinterpret_cast<const char*>(Sealed->data()), static_cast<std::streamsize>(Sealed->size()));
+    // The writer deletes its temp file on every early return.
+    Result<AtomicFileWriter> Out = AtomicFileWriter::Begin(Path);
+    if (!Out) {
+        return std::unexpected(Out.error());
+    }
+    if (Result<void> Written = Out->Append(Header); !Written) {
+        return Written;
+    }
+    const std::uint64_t Chunks = Plaintext.empty() ? 1 : (Plaintext.size() + ChunkBytes - 1) / ChunkBytes;
+    for (std::uint64_t I = 0; I < Chunks; ++I) {
+        const std::size_t Begin = static_cast<std::size_t>(I * ChunkBytes);
+        const std::size_t Length = std::min<std::size_t>(ChunkBytes, Plaintext.size() - std::min(Begin, Plaintext.size()));
+        const auto Nonce = NonceFor(Prefix->data(), I);
+        Result<std::vector<std::uint8_t>> Sealed =
+            Cipher.Seal(Nonce, AadFor(Header, I, I + 1 == Chunks, CurrentVersion, BoundId), Plaintext.subspan(Begin, Length));
+        if (!Sealed) {
+            return std::unexpected(Sealed.error());
         }
-        if (!Out) {
-            Out.close();
-            std::filesystem::remove(Temp);
-            return MakeError(ErrorCode::IoError, "cache write failed");
+        if (Result<void> Written = Out->Append(*Sealed); !Written) {
+            return Written;
         }
     }
-    std::error_code Ec;
-    std::filesystem::rename(Temp, Path, Ec);
-    if (Ec) {
-        std::filesystem::remove(Temp, Ec);
-        return MakeError(ErrorCode::IoError, "cache rename failed");
-    }
-    return {};
+    return Out->Commit();
 }
 
-Result<std::shared_ptr<EncryptedByteSource>> EncryptedByteSource::Open(const std::filesystem::path& Path, std::shared_ptr<const AesGcm> Cipher) {
+Result<std::shared_ptr<EncryptedByteSource>> EncryptedByteSource::Open(const std::filesystem::path& Path, std::shared_ptr<const AesGcm> Cipher,
+                                                                       const std::string_view BoundId, const bool bAllowLegacyV1) {
     std::shared_ptr<EncryptedByteSource> Source(new EncryptedByteSource());
     Source->File.open(Path, std::ios::binary);
     if (!Source->File) {
@@ -89,9 +96,18 @@ Result<std::shared_ptr<EncryptedByteSource>> EncryptedByteSource::Open(const std
     }
     Source->Header.resize(EncryptedFile::HeaderBytes);
     Source->File.read(reinterpret_cast<char*>(Source->Header.data()), static_cast<std::streamsize>(Source->Header.size()));
-    if (!Source->File || std::memcmp(Source->Header.data(), "YTMC", 4) != 0 || Source->Header[4] != 1) {
-        return MakeError(ErrorCode::CryptoError, "not a .ytmc v1 file");
+    if (!Source->File || std::memcmp(Source->Header.data(), "YTMC", 4) != 0) {
+        return MakeError(ErrorCode::CryptoError, "not a .ytmc file");
     }
+    Source->Version = Source->Header[4];
+    const bool bKnownVersion = Source->Version == EncryptedFile::CurrentVersion || (bAllowLegacyV1 && Source->Version == 1);
+    if (!bKnownVersion) {
+        return MakeError(ErrorCode::CryptoError, "unsupported .ytmc version");
+    }
+    if (Source->Version >= 2 && (BoundId.empty() || BoundId.size() > EncryptedFile::MaxBoundIdBytes)) {
+        return MakeError(ErrorCode::InvalidArgument, "bound id missing or too long");
+    }
+    Source->BoundId = std::string(BoundId);
     Source->ChunkBytes = GetU32Le(Source->Header.data() + 8);
     Source->PlainSize = GetU64Le(Source->Header.data() + 12);
     if (Source->ChunkBytes < 4096 || Source->ChunkBytes > 16 * 1024 * 1024) {
@@ -105,6 +121,12 @@ Result<std::shared_ptr<EncryptedByteSource>> EncryptedByteSource::Open(const std
         return MakeError(ErrorCode::CryptoError, "cache file size mismatch (truncated or extended)");
     }
     Source->Cipher = std::move(Cipher);
+    // Authenticate chunk 0 now: a wrong key, wrong id (swapped/renamed file) or tampered start
+    // fails here, where the cache can drop the entry, instead of mid-playback.
+    std::scoped_lock Lock(Source->Mutex);
+    if (Result<const std::vector<std::uint8_t>*> First = Source->Chunk(0); !First) {
+        return std::unexpected(First.error());
+    }
     return Source;
 }
 
@@ -122,7 +144,7 @@ Result<const std::vector<std::uint8_t>*> EncryptedByteSource::Chunk(const std::u
         return MakeError(ErrorCode::IoError, "cache read failed");
     }
     const auto Nonce = NonceFor(Header.data() + 20, Index);
-    Result<std::vector<std::uint8_t>> Plain = Cipher->Open(Nonce, AadFor(Header, Index, Index + 1 == ChunkCount), Sealed);
+    Result<std::vector<std::uint8_t>> Plain = Cipher->Open(Nonce, AadFor(Header, Index, Index + 1 == ChunkCount, Version, BoundId), Sealed);
     if (!Plain) {
         return std::unexpected(Plain.error());
     }

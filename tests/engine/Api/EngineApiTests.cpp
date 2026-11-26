@@ -7,7 +7,11 @@
 #include <mutex>
 #include <thread>
 
+#include <filesystem>
+#include <fstream>
+
 #include "engine/Public/Api/EngineApi.h"
+#include "engine/Public/Core/Paths.h"
 
 using namespace unsignedhx;
 using namespace std::chrono_literals;
@@ -60,6 +64,21 @@ TEST(EngineApi, QueueSurvivesARestart) {
     EXPECT_EQ(Items[1].Song.VideoId, "kJQP7kiw5Fk");
     EXPECT_EQ((*Again)->Queue().GetCurrentIndex(), 1u);
     (*Again)->Queue().ClearUpcoming();
+}
+
+TEST(EngineApi, TypeConfusedQueueFileIsQuarantinedNotFatal) {
+    ASSERT_TRUE(Paths::Initialise());
+    const auto File = Paths::GetDataDir() / "queue.json";
+    const auto Quarantine = Paths::GetDataDir() / "queue.json.corrupt";
+    std::filesystem::remove(Quarantine);
+    std::ofstream(File, std::ios::binary | std::ios::trunc) << R"({"version":1,"items":"oops","current":"zero"})";
+    {
+        auto E = Engine::Create(Headless());
+        ASSERT_TRUE(E) << "a hostile queue.json must not stop startup";
+        EXPECT_TRUE((*E)->Queue().GetItems().empty());
+        EXPECT_TRUE(std::filesystem::exists(Quarantine)) << "moved aside for inspection, like settings.json";
+    }
+    std::filesystem::remove(Quarantine);
 }
 
 // Whole stack through the facade: browse home, then play a track (null audio) and see the

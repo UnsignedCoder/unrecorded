@@ -8,6 +8,7 @@
 
 #include <nlohmann/json_fwd.hpp>
 
+#include "engine/Public/Core/Result.h"
 #include "engine/Public/Model/Models.h"
 
 namespace unsignedhx {
@@ -81,8 +82,13 @@ namespace unsignedhx {
         bool NeedsMore(std::size_t Threshold = 3) const;
 
         nlohmann::json ToJson() const;
-        /** @brief Restores a persisted queue (invalid input yields an empty queue). */
-        void FromJson(const nlohmann::json& Json);
+        /**
+         * @brief Restores a persisted queue. Every field is type-checked first; any mismatch
+         *        (a string where an array belongs, a bad track) yields an empty queue and
+         *        SchemaViolation, so the caller can quarantine the file. Never throws.
+         * @param Json Parsed queue.json.
+         */
+        Result<void> FromJson(const nlohmann::json& Json);
 
         /** @brief Deterministic shuffles for tests. */
         void SeedForTests(std::uint32_t Seed);

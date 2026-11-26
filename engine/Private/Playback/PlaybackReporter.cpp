@@ -11,11 +11,14 @@ namespace unsignedhx {
 
 namespace PlaybackPings {
 
-std::string MakeCpn() {
+Result<std::string> MakeCpn() {
     constexpr std::string_view Alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-    const std::vector<std::uint8_t> Random = AesGcm::RandomBytes(16);
+    const Result<std::vector<std::uint8_t>> Random = AesGcm::RandomBytes(16);
+    if (!Random) {
+        return std::unexpected(Random.error());
+    }
     std::string Cpn;
-    for (const std::uint8_t Byte : Random) {
+    for (const std::uint8_t Byte : *Random) {
         Cpn += Alphabet[Byte & 63]; // 64 symbols: masking keeps it uniform
     }
     return Cpn;
@@ -63,11 +66,17 @@ PlaybackReporter::~PlaybackReporter() {
 
 void PlaybackReporter::Begin(const PlaybackTracking& Tracking, const std::chrono::seconds Length) {
     End();
+    Result<std::string> NewCpn = PlaybackPings::MakeCpn();
+    if (!NewCpn) {
+        // Without a CSPRNG nonce this play is simply not reported (better than a guessable cpn).
+        YTM_LOG(LogAudio, Error, "Play reporting skipped: {}", NewCpn.error().ToString());
+        return;
+    }
     std::string Ping;
     {
         std::scoped_lock Lock(Mutex);
         Current = Tracking;
-        Cpn = PlaybackPings::MakeCpn();
+        Cpn = std::move(*NewCpn);
         LengthSeconds = static_cast<double>(Length.count());
         bActive = true;
         bWasPlaying = false;

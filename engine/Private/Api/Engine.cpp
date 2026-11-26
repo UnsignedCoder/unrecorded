@@ -10,6 +10,7 @@
 #include "engine/Public/Auth/LoginWindow.h"
 #include "engine/Public/Cache/AudioCacheManager.h"
 #include "engine/Public/Cache/ThumbnailCache.h"
+#include "engine/Public/Core/AtomicFile.h"
 #include "engine/Public/Core/Json.h"
 #include "engine/Public/Core/LogCategories.h"
 #include "engine/Public/Core/Paths.h"
@@ -207,14 +208,41 @@ struct Engine::Impl {
         Bus.Publish(Events::BackendChanged{Chosen});
     }
 
-    void SaveQueue() {
-        std::error_code Ec;
+    /**
+     * Restores queue.json. A malformed or type-confused file (M6: a string where an array was
+     * expected used to throw out of nlohmann and kill startup) is moved to `queue.json.corrupt`
+     * and the app starts with an empty queue, as Settings does.
+     */
+    void LoadQueue() {
         const auto File = Paths::GetDataDir() / "queue.json";
-        const auto Temp = File.string() + ".tmp";
-        if (std::ofstream Out(Temp, std::ios::binary | std::ios::trunc); Out) {
-            Out << Queue.ToJson().dump();
+        std::error_code Ec;
+        constexpr std::uintmax_t MaxQueueBytes = 16ull * 1024 * 1024;
+        const std::uintmax_t Size = std::filesystem::file_size(File, Ec);
+        if (Ec) {
+            return; // no saved queue
         }
-        std::filesystem::rename(Temp, File, Ec);
+        Result<void> Loaded = MakeError(ErrorCode::InvalidArgument, "queue.json too large");
+        if (Size <= MaxQueueBytes) {
+            std::ifstream In(File, std::ios::binary);
+            const std::string Text{std::istreambuf_iterator<char>(In), std::istreambuf_iterator<char>()};
+            Result<nlohmann::json> Saved = ParseJson(Text, JsonLimits{.MaxDepth = 64, .MaxBytes = MaxQueueBytes});
+            Loaded = Saved ? Queue.FromJson(*Saved) : Result<void>(std::unexpected(Saved.error()));
+        }
+        if (Loaded) {
+            return;
+        }
+        std::filesystem::path Quarantine = File;
+        Quarantine += ".corrupt";
+        std::filesystem::rename(File, Quarantine, Ec);
+        YTM_LOG(LogQueue, Error, "Saved queue was unreadable ({}); moved to queue.json.corrupt and starting empty", Loaded.error().ToString());
+    }
+
+    void SaveQueue() {
+        const std::string Text = Queue.ToJson().dump();
+        const std::span<const std::uint8_t> Bytes(reinterpret_cast<const std::uint8_t*>(Text.data()), Text.size());
+        if (Result<void> Written = WriteFileAtomic(Paths::GetDataDir() / "queue.json", Bytes); !Written) {
+            YTM_LOG(LogQueue, Warning, "Queue not saved: {}", Written.error().ToString());
+        }
     }
 };
 
@@ -252,12 +280,7 @@ Result<std::unique_ptr<Engine>> Engine::Create(const EngineOptions& Options) {
     } else {
         YTM_LOG(LogCore, Warning, "Listening history unavailable: {}", History.error().ToString());
     }
-    if (std::ifstream QueueFile(Paths::GetDataDir() / "queue.json", std::ios::binary); QueueFile) {
-        const std::string Text{std::istreambuf_iterator<char>(QueueFile), std::istreambuf_iterator<char>()};
-        if (Result<nlohmann::json> Saved = ParseJson(Text); Saved) {
-            I.Queue.FromJson(*Saved);
-        }
-    }
+    I.LoadQueue();
 
     I.Native = std::make_unique<NativeBackend>(I.Resolver, I.Http, PlayerOptions{.bNullOutput = Options.bNullAudio, .bExclusive = Options.bExclusiveAudio},
                                                Options.Quality);

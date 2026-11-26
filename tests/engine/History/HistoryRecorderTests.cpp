@@ -148,3 +148,117 @@ TEST(HistoryRecorder, DeleteRangeAlsoFixesRollupsAndDeleteAllWipes) {
     ASSERT_TRUE(R.ExportJson(Export));
     EXPECT_TRUE(std::filesystem::exists(Export));
 }
+
+namespace {
+    /** Row count of a table, read through a separate connection (UTF-8 path). */
+    std::int64_t CountRows(const std::filesystem::path& Db, const char* Table) {
+        sqlite3* H = nullptr;
+        const std::u8string Path = Db.u8string();
+        if (sqlite3_open_v2(reinterpret_cast<const char*>(Path.c_str()), &H, SQLITE_OPEN_READONLY, nullptr) != SQLITE_OK) {
+            sqlite3_close(H);
+            return -1;
+        }
+        sqlite3_stmt* S = nullptr;
+        sqlite3_prepare_v2(H, (std::string("SELECT COUNT(*) FROM ") + Table + ";").c_str(), -1, &S, nullptr);
+        const std::int64_t N = sqlite3_step(S) == SQLITE_ROW ? sqlite3_column_int64(S, 0) : -1;
+        sqlite3_finalize(S);
+        sqlite3_close(H);
+        return N;
+    }
+
+    void Play(HistoryRecorder& R, const std::string& InstanceId, const Track& T) {
+        R.OnInstanceStarted(InstanceId, T, {});
+        R.OnProgress(InstanceId, 60'000);
+        R.OnEnded(InstanceId, PlayEndReason::Completed);
+    }
+} // namespace
+
+TEST(HistoryRecorder, DeletePlayRemovesOrphanTracksAndArtistsButKeepsSharedOnes) {
+    const auto Db = FreshDb("orphans");
+    auto Rec = HistoryRecorder::Open(Db, "test");
+    ASSERT_TRUE(Rec);
+    Track Other = Song("otherSong01");
+    Other.Artists = {{"UCotherArtist", "Only Here"}};
+    Play(**Rec, "a", Song("sharedSong1"));
+    Play(**Rec, "b", Other);
+    Play(**Rec, "c", Song("sharedSong1"));
+    (*Rec)->Flush();
+    EXPECT_EQ(CountRows(Db, "tracks"), 2);
+    EXPECT_EQ(CountRows(Db, "artists"), 3);
+
+    ASSERT_TRUE((*Rec)->DeletePlay("b"));
+    EXPECT_EQ((*Rec)->GetRecentPlays(10).size(), 2u);
+    EXPECT_EQ(CountRows(Db, "tracks"), 1) << "the deleted play's track row would still say it was played";
+    EXPECT_EQ(CountRows(Db, "artists"), 2) << "artist only credited on the deleted track is gone";
+    EXPECT_EQ(CountRows(Db, "daily_rollups"), 1);
+
+    ASSERT_TRUE((*Rec)->DeletePlay("a"));
+    EXPECT_EQ(CountRows(Db, "tracks"), 1) << "still referenced by play c";
+    ASSERT_TRUE((*Rec)->DeletePlay("c"));
+    EXPECT_EQ(CountRows(Db, "tracks"), 0);
+    EXPECT_EQ(CountRows(Db, "artists"), 0);
+    EXPECT_EQ(CountRows(Db, "track_artists"), 0);
+    EXPECT_EQ(CountRows(Db, "daily_rollups"), 0);
+}
+
+TEST(HistoryRecorder, DeletingAnOpenPlayStopsItFromBeingCheckpointedBack) {
+    auto Rec = HistoryRecorder::Open(FreshDb("openplay"), "test");
+    ASSERT_TRUE(Rec);
+    auto& R = **Rec;
+    R.OnInstanceStarted("live", Song("playingNow1"), {});
+    R.OnProgress("live", 20'000);
+    R.CheckpointNow();
+    ASSERT_EQ(R.GetRecentPlays(10).size(), 1u);
+    ASSERT_TRUE(R.DeleteRange(Now() - 60, Now() + 60));
+    R.OnProgress("live", 20'000);
+    R.CheckpointNow();
+    R.OnEnded("live", PlayEndReason::Completed);
+    R.Flush();
+    EXPECT_TRUE(R.GetRecentPlays(10).empty()) << "the in-memory open play must not resurrect the deleted row";
+
+    R.OnInstanceStarted("live2", Song("playingNow2"), {});
+    R.CheckpointNow();
+    ASSERT_TRUE(R.DeletePlay("live2"));
+    R.OnEnded("live2", PlayEndReason::Completed);
+    R.Flush();
+    EXPECT_TRUE(R.GetRecentPlays(10).empty());
+}
+
+TEST(HistoryRecorder, DeleteAllRemovesQuarantinedAndBackupCopies) {
+    const auto Db = FreshDb("residue");
+    const auto Dir = Db.parent_path();
+    auto Rec = HistoryRecorder::Open(Db, "test");
+    ASSERT_TRUE(Rec);
+    Play(**Rec, "x", Song("residue0001"));
+    (*Rec)->Flush();
+    for (const char* Name : {"listening.db.corrupt", "listening.db.v1.bak", "listening.db.corrupt-wal", "other.db.bak", "listening.dbx.bak"}) {
+        std::ofstream(Dir / Name) << "old history";
+    }
+    ASSERT_TRUE((*Rec)->DeleteAll());
+    EXPECT_FALSE(std::filesystem::exists(Dir / "listening.db.corrupt"));
+    EXPECT_FALSE(std::filesystem::exists(Dir / "listening.db.v1.bak"));
+    EXPECT_FALSE(std::filesystem::exists(Dir / "listening.db.corrupt-wal"));
+    EXPECT_TRUE(std::filesystem::exists(Dir / "other.db.bak")) << "only our own database's copies";
+    EXPECT_TRUE(std::filesystem::exists(Dir / "listening.dbx.bak"));
+    EXPECT_TRUE(std::filesystem::exists(Db));
+    EXPECT_EQ(CountRows(Db, "tracks"), 0);
+}
+
+TEST(HistoryRecorder, PathsWithQuotesAndNonAsciiAreBoundNotSpliced) {
+    const auto Root = std::filesystem::temp_directory_path() / "ytm-history-tests" / u8"quote's ü日本";
+    std::filesystem::remove_all(Root);
+    std::filesystem::create_directories(Root);
+    const auto Db = Root / "listening.db";
+    auto Rec = HistoryRecorder::Open(Db, "test");
+    ASSERT_TRUE(Rec) << Rec.error().ToString();
+    Play(**Rec, "q", Song("quoteSong01"));
+    (*Rec)->Flush();
+    EXPECT_TRUE(std::filesystem::exists(Db)) << "opened at the real UTF-8 path, not a mangled ANSI one";
+
+    // A crafted name that would end the string literal and append SQL if spliced in.
+    const auto Backup = Root / "x'; DROP TABLE plays; --.bak";
+    ASSERT_TRUE((*Rec)->WriteBackup(Backup));
+    EXPECT_TRUE(std::filesystem::exists(Backup));
+    EXPECT_EQ(CountRows(Backup, "plays"), 1);
+    EXPECT_EQ((*Rec)->GetRecentPlays(10).size(), 1u) << "nothing was injected into the live database";
+}

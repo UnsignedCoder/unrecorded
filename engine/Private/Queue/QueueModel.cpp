@@ -7,6 +7,91 @@
 
 namespace unsignedhx {
 
+namespace {
+    using JsonPredicate = bool (nlohmann::json::*)() const noexcept;
+
+    /** True if Key is absent from Object, or present with the type Is checks. */
+    bool AbsentOr(const nlohmann::json& Object, const char* Key, const JsonPredicate Is) {
+        const auto It = Object.find(Key);
+        return It == Object.end() || ((*It).*Is)();
+    }
+
+    /** {"id": string, "name": string}, both optional (ArtistRef / AlbumRef). */
+    bool IsValidRef(const nlohmann::json& Ref) {
+        return Ref.is_object() && AbsentOr(Ref, "id", &nlohmann::json::is_string) && AbsentOr(Ref, "name", &nlohmann::json::is_string);
+    }
+
+    /** Every field ToJson(Track) writes, with its type. A wrong type anywhere rejects the track. */
+    bool IsValidTrack(const nlohmann::json& T) {
+        if (!T.is_object()) {
+            return false;
+        }
+        const auto Id = T.find("video_id");
+        if (Id == T.end() || !Id->is_string()) {
+            return false;
+        }
+        for (const char* Key : {"title", "duration_label", "thumbnail_url", "set_video_id", "like_status"}) {
+            if (!AbsentOr(T, Key, &nlohmann::json::is_string)) {
+                return false;
+            }
+        }
+        if (!AbsentOr(T, "duration_seconds", &nlohmann::json::is_number_integer) || !AbsentOr(T, "explicit", &nlohmann::json::is_boolean) ||
+            !AbsentOr(T, "is_available", &nlohmann::json::is_boolean)) {
+            return false;
+        }
+        if (const auto Artists = T.find("artists"); Artists != T.end()) {
+            if (!Artists->is_array() || !std::ranges::all_of(*Artists, IsValidRef)) {
+                return false;
+            }
+        }
+        if (const auto Album = T.find("album"); Album != T.end() && !IsValidRef(*Album)) {
+            return false;
+        }
+        if (const auto Tokens = T.find("feedback_tokens"); Tokens != T.end()) {
+            if (!Tokens->is_object() || !AbsentOr(*Tokens, "add", &nlohmann::json::is_string) || !AbsentOr(*Tokens, "remove", &nlohmann::json::is_string)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** Full shape check of a persisted queue (ToJson's output), before anything is read from it. */
+    bool IsValidQueue(const nlohmann::json& Json) {
+        if (!Json.is_object()) {
+            return false;
+        }
+        const auto Version = Json.find("version");
+        const auto Items = Json.find("items");
+        if (Version == Json.end() || !Version->is_number_integer() || Version->get<std::int64_t>() != 1 || Items == Json.end() || !Items->is_array()) {
+            return false;
+        }
+        for (const auto& Row : *Items) {
+            const bool bRowOk = Row.is_object() && Row.contains("track") && IsValidTrack(Row["track"]) && AbsentOr(Row, "id", &nlohmann::json::is_number_unsigned) &&
+                                AbsentOr(Row, "user", &nlohmann::json::is_boolean) && AbsentOr(Row, "source", &nlohmann::json::is_string);
+            if (!bRowOk) {
+                return false;
+            }
+        }
+        if (!AbsentOr(Json, "current", &nlohmann::json::is_number_unsigned) || !AbsentOr(Json, "shuffled", &nlohmann::json::is_boolean) ||
+            !AbsentOr(Json, "repeat", &nlohmann::json::is_number_integer)) {
+            return false;
+        }
+        if (const auto C = Json.find("context"); C != Json.end()) {
+            const bool bContextOk = C->is_object() && AbsentOr(*C, "type", &nlohmann::json::is_number_integer) && AbsentOr(*C, "id", &nlohmann::json::is_string) &&
+                                    AbsentOr(*C, "title", &nlohmann::json::is_string) && AbsentOr(*C, "radio", &nlohmann::json::is_string);
+            if (!bContextOk) {
+                return false;
+            }
+        }
+        if (const auto Order = Json.find("original_order"); Order != Json.end()) {
+            if (!Order->is_array() || !std::ranges::all_of(*Order, [](const nlohmann::json& Id) { return Id.is_number_unsigned(); })) {
+                return false;
+            }
+        }
+        return true;
+    }
+} // namespace
+
 void QueueModel::SetQueue(const std::vector<Track>& Tracks, const std::size_t StartIndex, QueueContext InContext) {
     std::scoped_lock Lock(Mutex);
     Items.clear();
@@ -233,14 +318,19 @@ nlohmann::json QueueModel::ToJson() const {
             {"original_order", OriginalOrder}};
 }
 
-void QueueModel::FromJson(const nlohmann::json& Json) {
+Result<void> QueueModel::FromJson(const nlohmann::json& Json) {
     std::scoped_lock Lock(Mutex);
     Items.clear();
     OriginalOrder.clear();
     Current = 0;
-    if (!Json.is_object() || Json.value("version", 0) != 1 || !Json.contains("items") || !Json["items"].is_array()) {
+    // nlohmann's value()/get() throw on a type mismatch; check the whole shape first so a
+    // hand-edited or hostile queue.json can't crash startup.
+    if (!IsValidQueue(Json)) {
+        Context = {};
+        bShuffled = false;
+        Repeat = RepeatMode::Off;
         Touch();
-        return;
+        return MakeError(ErrorCode::SchemaViolation, "queue.json has an unexpected shape");
     }
     for (const auto& Row : Json["items"]) {
         QueueItem Item{TrackFromJson(Row.value("track", nlohmann::json::object())), Row.value("id", std::uint64_t{0}), Row.value("user", false),
@@ -265,6 +355,7 @@ void QueueModel::FromJson(const nlohmann::json& Json) {
         }
     }
     Touch();
+    return {};
 }
 
 } // namespace unsignedhx

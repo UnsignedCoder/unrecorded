@@ -1,6 +1,12 @@
 #include <gtest/gtest.h>
 
+#include <cstring>
 #include <fstream>
+
+#include <windows.h>
+#include <dpapi.h>
+
+#include <nlohmann/json.hpp>
 
 #include "engine/Public/Audio/AudioDecoder.h"
 #include "engine/Public/Cache/AudioCacheManager.h"
@@ -76,11 +82,11 @@ TEST(EncryptedFile, RandomAccessReadsAndNoPlaintextOnDisk) {
     std::vector<std::uint8_t> Plain = Pattern(300'000);
     const std::string Marker = "THIS-IS-PLAINTEXT-MARKER";
     std::copy(Marker.begin(), Marker.end(), Plain.begin() + 1000);
-    ASSERT_TRUE(EncryptedFile::Write(Path, *Cipher, Plain, 64 * 1024));
+    ASSERT_TRUE(EncryptedFile::Write(Path, *Cipher, "vid", Plain, 64 * 1024));
     EXPECT_EQ(ReadText(Path).find(Marker), std::string::npos);
     EXPECT_FALSE(std::filesystem::exists(Dir / "x.ytmc.tmp"));
 
-    auto Source = EncryptedByteSource::Open(Path, Cipher);
+    auto Source = EncryptedByteSource::Open(Path, Cipher, "vid");
     ASSERT_TRUE(Source) << Source.error().ToString();
     EXPECT_EQ((*Source)->Size(), 300'000u);
     for (const std::uint64_t Offset : {0ull, 65'530ull, 131'072ull, 299'000ull}) {
@@ -98,9 +104,9 @@ TEST(EncryptedFile, TamperTruncationExtensionAndChunkSwapAreRejected) {
     const auto Cipher = std::make_shared<const AesGcm>(TestCipher());
     const std::vector<std::uint8_t> Plain = Pattern(200'000);
     const std::uint64_t ChunkOnDisk = 64 * 1024 + 16;
-    auto MakeFile = [&](const char* Name) { const auto P = Dir / Name; EXPECT_TRUE(EncryptedFile::Write(P, *Cipher, Plain, 64 * 1024)); return P; };
+    auto MakeFile = [&](const char* Name) { const auto P = Dir / Name; EXPECT_TRUE(EncryptedFile::Write(P, *Cipher, "sameId", Plain, 64 * 1024)); return P; };
     auto ReadAll = [&](const std::filesystem::path& P) {
-        auto S = EncryptedByteSource::Open(P, Cipher);
+        auto S = EncryptedByteSource::Open(P, Cipher, "sameId");
         if (!S) { return false; }
         std::vector<std::uint8_t> Out(200'000);
         return static_cast<bool>((*S)->ReadAt(0, std::as_writable_bytes(std::span(Out))));
@@ -155,6 +161,8 @@ TEST(AudioCacheManager, StoreOpenDecodeAndEncryptedInventory) {
     // File names and inventory leak nothing about what's cached.
     for (const auto& Item : std::filesystem::directory_iterator(Dir / "audio")) {
         EXPECT_EQ(Item.path().filename().string().find("dQw4w9WgXcQ"), std::string::npos);
+        // M6: the name must not be the guessable SHA256(videoId) either.
+        EXPECT_NE(Item.path().stem().string(), Hash::ToHex(Hash::Sha256("dQw4w9WgXcQ")));
     }
     EXPECT_EQ(ReadText(Dir / "audio" / "inventory.bin").find("dQw4w9WgXcQ"), std::string::npos);
 
@@ -208,4 +216,174 @@ TEST(AudioCacheManager, LostKeyWipesUnreadableCache) {
     std::size_t Files = 0;
     for (const auto& Item : std::filesystem::directory_iterator(Dir / "audio")) { Files += Item.path().extension() == ".ytmc" ? 1 : 0; }
     EXPECT_EQ(Files, 0u) << "undecryptable files removed";
+}
+
+namespace {
+    /** Reads every plaintext byte of a cached track. */
+    std::vector<std::uint8_t> ReadTrack(AudioCacheManager& Cache, const std::string& Id) {
+        auto Source = Cache.Open(Id);
+        if (!Source) { return {}; }
+        std::vector<std::uint8_t> Out(static_cast<std::size_t>((*Source)->Size().value_or(0)));
+        auto Got = (*Source)->ReadAt(0, std::as_writable_bytes(std::span(Out)));
+        return Got && *Got == Out.size() ? Out : std::vector<std::uint8_t>{};
+    }
+
+    /** Writes the DPAPI key blob exactly as the v1 manager did, holding TestCipher()'s key. */
+    void WriteTestKey(const std::filesystem::path& KeyFile) {
+        static constexpr char Entropy[] = "unsignedhx.ytm-desktop.cache-key.v1";
+        std::vector<std::uint8_t> Key(32, 0x42);
+        DATA_BLOB In{static_cast<DWORD>(Key.size()), Key.data()};
+        DATA_BLOB EntropyBlob{static_cast<DWORD>(sizeof(Entropy) - 1), reinterpret_cast<BYTE*>(const_cast<char*>(Entropy))};
+        DATA_BLOB Out{};
+        ASSERT_TRUE(CryptProtectData(&In, L"test", &EntropyBlob, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &Out));
+        std::ofstream(KeyFile, std::ios::binary).write(reinterpret_cast<const char*>(Out.pbData), Out.cbData);
+        LocalFree(Out.pbData);
+    }
+
+    /** A `.ytmc` v1 file (pre-M6: no video id in the AAD), built independently of EncryptedFile. */
+    void WriteV1File(const std::filesystem::path& Path, const AesGcm& Cipher, const std::vector<std::uint8_t>& Plain) {
+        constexpr std::uint32_t Chunk = 64 * 1024;
+        std::vector<std::uint8_t> Header(EncryptedFile::HeaderBytes, 0);
+        std::memcpy(Header.data(), "YTMC", 4);
+        Header[4] = 1;
+        for (int I = 0; I < 4; ++I) { Header[8 + I] = static_cast<std::uint8_t>(Chunk >> (8 * I)); }
+        for (int I = 0; I < 8; ++I) { Header[12 + I] = static_cast<std::uint8_t>(static_cast<std::uint64_t>(Plain.size()) >> (8 * I)); }
+        for (int I = 0; I < 8; ++I) { Header[20 + I] = static_cast<std::uint8_t>(0xA0 + I); }
+        std::ofstream Out(Path, std::ios::binary | std::ios::trunc);
+        Out.write(reinterpret_cast<const char*>(Header.data()), static_cast<std::streamsize>(Header.size()));
+        const std::size_t Chunks = (Plain.size() + Chunk - 1) / Chunk;
+        for (std::size_t C = 0; C < Chunks; ++C) {
+            std::vector<std::uint8_t> Nonce(Header.begin() + 20, Header.end());
+            Nonce.insert(Nonce.end(), {0, 0, static_cast<std::uint8_t>(C >> 8), static_cast<std::uint8_t>(C)});
+            std::vector<std::uint8_t> Aad(Header);
+            Aad.insert(Aad.end(), {0, 0, static_cast<std::uint8_t>(C >> 8), static_cast<std::uint8_t>(C), static_cast<std::uint8_t>(C + 1 == Chunks ? 1 : 0)});
+            const std::size_t Begin = C * Chunk;
+            const std::size_t Length = std::min<std::size_t>(Chunk, Plain.size() - Begin);
+            auto Sealed = Cipher.Seal(Nonce, Aad, std::span(Plain).subspan(Begin, Length));
+            ASSERT_TRUE(Sealed);
+            Out.write(reinterpret_cast<const char*>(Sealed->data()), static_cast<std::streamsize>(Sealed->size()));
+        }
+    }
+
+    /** A v1 inventory: bare JSON array sealed with an empty AAD. */
+    void WriteV1Inventory(const std::filesystem::path& Path, const AesGcm& Cipher, const nlohmann::json& Rows) {
+        const std::vector<std::uint8_t> Nonce(12, 0x5A);
+        const std::string Text = Rows.dump();
+        auto Sealed = Cipher.Seal(Nonce, {}, std::span(reinterpret_cast<const std::uint8_t*>(Text.data()), Text.size()));
+        ASSERT_TRUE(Sealed);
+        std::ofstream Out(Path, std::ios::binary | std::ios::trunc);
+        Out.write(reinterpret_cast<const char*>(Nonce.data()), 12);
+        Out.write(reinterpret_cast<const char*>(Sealed->data()), static_cast<std::streamsize>(Sealed->size()));
+    }
+
+    std::string LegacyName(const std::string& Id) { return Hash::ToHex(Hash::Sha256(Id)) + ".ytmc"; }
+} // namespace
+
+TEST(EncryptedFile, FileIsBoundToItsIdAndV1NeedsExplicitOptIn) {
+    const auto Dir = Fresh("bound");
+    const auto Cipher = std::make_shared<const AesGcm>(TestCipher());
+    const auto Plain = Pattern(70'000);
+    ASSERT_TRUE(EncryptedFile::Write(Dir / "a.ytmc", *Cipher, "trackA", Plain));
+    std::vector<std::uint8_t> Out(Plain.size());
+    EXPECT_FALSE(EncryptedByteSource::Open(Dir / "a.ytmc", Cipher, "trackB")) << "opened under another id: chunk 0's tag must fail";
+    auto Right = EncryptedByteSource::Open(Dir / "a.ytmc", Cipher, "trackA");
+    ASSERT_TRUE(Right);
+    ASSERT_TRUE((*Right)->ReadAt(0, std::as_writable_bytes(std::span(Out))));
+    EXPECT_EQ(Out, Plain);
+
+    WriteV1File(Dir / "old.ytmc", *Cipher, Plain);
+    EXPECT_FALSE(EncryptedByteSource::Open(Dir / "old.ytmc", Cipher, "x")) << "v1 is refused by default";
+    auto Legacy = EncryptedByteSource::Open(Dir / "old.ytmc", Cipher, "x", true);
+    ASSERT_TRUE(Legacy);
+    ASSERT_TRUE((*Legacy)->ReadAt(0, std::as_writable_bytes(std::span(Out))));
+    EXPECT_EQ(Out, Plain);
+    EXPECT_FALSE(EncryptedFile::Write(Dir / "e.ytmc", *Cipher, "", Plain)) << "an empty id binds nothing";
+}
+
+TEST(AudioCacheManager, SwappedOrRenamedFileFailsAuthentication) {
+    const auto Dir = Fresh("swap-manager");
+    auto Cache = AudioCacheManager::Create(Dir / "audio", Dir / "key.bin", 10'000'000);
+    ASSERT_TRUE(Cache);
+    const auto A = Pattern(50'000);
+    auto B = Pattern(60'000);
+    B[0] ^= 0xFF;
+    ASSERT_TRUE((*Cache)->Store("trackAAAAAA", A, 140));
+    ASSERT_TRUE((*Cache)->Store("trackBBBBBB", B, 140));
+    const auto PathA = (*Cache)->GetFilePath("trackAAAAAA");
+    const auto PathB = (*Cache)->GetFilePath("trackBBBBBB");
+    ASSERT_TRUE(PathA && PathB);
+    ASSERT_TRUE(std::filesystem::exists(*PathA));
+    EXPECT_NE(PathA->stem().string(), Hash::ToHex(Hash::Sha256("trackAAAAAA")));
+
+    // Attacker with file access copies B's ciphertext over A's name.
+    std::filesystem::copy_file(*PathB, *PathA, std::filesystem::copy_options::overwrite_existing);
+    EXPECT_TRUE(ReadTrack(**Cache, "trackAAAAAA").empty()) << "swapped file must not decrypt as A";
+    EXPECT_FALSE((*Cache)->IsCached("trackAAAAAA")) << "the tampered entry is dropped";
+    EXPECT_EQ(ReadTrack(**Cache, "trackBBBBBB"), B) << "B itself is untouched";
+}
+
+TEST(AudioCacheManager, LegacyV1CacheMigratesPinnedAndDropsTheRest) {
+    const auto Dir = Fresh("legacy");
+    const auto Audio = Dir / "audio";
+    std::filesystem::create_directories(Audio);
+    WriteTestKey(Dir / "key.bin");
+    const AesGcm Cipher = TestCipher();
+    const auto Pinned = Pattern(150'000);
+    const auto Plain = Pattern(40'000);
+    WriteV1File(Audio / LegacyName("pinnedVid01"), Cipher, Pinned);
+    WriteV1File(Audio / LegacyName("plainVid002"), Cipher, Plain);
+    WriteV1File(Audio / "0123456789abcdef.ytmc", Cipher, Plain); // not in the inventory: unmappable
+    WriteV1Inventory(Audio / "inventory.bin", Cipher,
+                     nlohmann::json::array({{{"v", "pinnedVid01"}, {"b", 150'000}, {"t", 1}, {"p", true}, {"i", 141}},
+                                            {{"v", "plainVid002"}, {"b", 40'000}, {"t", 2}, {"p", false}, {"i", 140}}}));
+
+    auto Cache = AudioCacheManager::Create(Audio, Dir / "key.bin", 10'000'000);
+    ASSERT_TRUE(Cache) << Cache.error().ToString();
+    ASSERT_TRUE((*Cache)->IsCached("pinnedVid01")) << "pinned offline download survives the format change";
+    EXPECT_TRUE((*Cache)->GetInventory().at(0).bPinned);
+    EXPECT_EQ((*Cache)->GetInventory().at(0).Itag, 141);
+    EXPECT_FALSE((*Cache)->IsCached("plainVid002")) << "plain cache is just re-fetched";
+    EXPECT_EQ(ReadTrack(**Cache, "pinnedVid01"), Pinned);
+
+    std::vector<std::string> Names;
+    for (const auto& Item : std::filesystem::directory_iterator(Audio)) { Names.push_back(Item.path().filename().string()); }
+    std::ranges::sort(Names);
+    const auto NewPath = (*Cache)->GetFilePath("pinnedVid01");
+    ASSERT_TRUE(NewPath);
+    std::vector<std::string> Expected = {"inventory.bin", NewPath->filename().string()};
+    std::ranges::sort(Expected);
+    EXPECT_EQ(Names, Expected) << "old-named, unmapped and dropped files are all gone";
+
+    // Second start: already v2, nothing changes.
+    Cache->reset();
+    auto Again = AudioCacheManager::Create(Audio, Dir / "key.bin", 10'000'000);
+    ASSERT_TRUE(Again);
+    EXPECT_EQ(ReadTrack(**Again, "pinnedVid01"), Pinned);
+}
+
+TEST(AudioCacheManager, StartupSweepsOrphansAndEvictsToTheLimit) {
+    const auto Dir = Fresh("sweep");
+    const auto Audio = Dir / "audio";
+    {
+        auto Cache = AudioCacheManager::Create(Audio, Dir / "key.bin", 10'000'000);
+        ASSERT_TRUE(Cache);
+        ASSERT_TRUE((*Cache)->Store("first000001", Pattern(100'000), 140));
+        std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+        ASSERT_TRUE((*Cache)->Store("second00002", Pattern(100'000), 140));
+    }
+    std::ofstream(Audio / "orphan.ytmc") << "crash leftover";
+    std::ofstream(Audio / "abc.ytmc.tmp") << "half written";
+    std::ofstream(Audio / "inventory.bin.tmp") << "half written";
+    std::ofstream(Audio / "keep-me.txt") << "not ours to delete";
+
+    auto Cache = AudioCacheManager::Create(Audio, Dir / "key.bin", 150'000); // limit lowered while closed
+    ASSERT_TRUE(Cache);
+    EXPECT_FALSE(std::filesystem::exists(Audio / "orphan.ytmc"));
+    EXPECT_FALSE(std::filesystem::exists(Audio / "abc.ytmc.tmp"));
+    EXPECT_FALSE(std::filesystem::exists(Audio / "inventory.bin.tmp"));
+    EXPECT_TRUE(std::filesystem::exists(Audio / "keep-me.txt"));
+    EXPECT_FALSE((*Cache)->IsCached("first000001")) << "evicted at startup (oldest)";
+    EXPECT_TRUE((*Cache)->IsCached("second00002"));
+    EXPECT_LE((*Cache)->GetTotalBytes(), 150'000u);
+    EXPECT_FALSE(std::filesystem::exists(Dir / "key.bin.tmp")) << "key written atomically, no temp left";
 }

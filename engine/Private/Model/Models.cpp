@@ -1,5 +1,8 @@
 #include "engine/Public/Model/Models.h"
 
+#include <algorithm>
+#include <cstdint>
+
 #include <nlohmann/json.hpp>
 
 namespace unsignedhx {
@@ -65,29 +68,40 @@ Track TrackFromJson(const nlohmann::json& Json) {
     if (!Json.is_object()) {
         return Value;
     }
-    Value.VideoId = Json.value("video_id", "");
-    Value.Title = Json.value("title", "");
+    // nlohmann's value() throws on a type mismatch; read each field only if it has the right type.
+    const auto Text = [](const nlohmann::json& Object, const char* Key) -> std::string {
+        const auto It = Object.find(Key);
+        return It != Object.end() && It->is_string() ? It->get<std::string>() : std::string();
+    };
+    const auto Flag = [&Json](const char* Key, const bool bDefault) {
+        const auto It = Json.find(Key);
+        return It != Json.end() && It->is_boolean() ? It->get<bool>() : bDefault;
+    };
+    Value.VideoId = Text(Json, "video_id");
+    Value.Title = Text(Json, "title");
     if (const auto It = Json.find("artists"); It != Json.end() && It->is_array()) {
         for (const auto& A : *It) {
             if (A.is_object()) {
-                Value.Artists.push_back({A.value("id", ""), A.value("name", "")});
+                Value.Artists.push_back({Text(A, "id"), Text(A, "name")});
             }
         }
     }
     if (const auto It = Json.find("album"); It != Json.end() && It->is_object()) {
-        Value.Album = {It->value("id", ""), It->value("name", "")};
+        Value.Album = {Text(*It, "id"), Text(*It, "name")};
     }
-    Value.DurationSeconds = Json.value("duration_seconds", 0);
-    Value.DurationLabel = Json.value("duration_label", "");
-    Value.bExplicit = Json.value("explicit", false);
-    Value.ThumbnailUrl = Json.value("thumbnail_url", "");
-    Value.SetVideoId = Json.value("set_video_id", "");
-    const std::string Like = Json.value("like_status", "INDIFFERENT");
+    if (const auto It = Json.find("duration_seconds"); It != Json.end() && It->is_number_integer()) {
+        Value.DurationSeconds = static_cast<int>(std::clamp<std::int64_t>(It->get<std::int64_t>(), 0, 1'000'000'000));
+    }
+    Value.DurationLabel = Text(Json, "duration_label");
+    Value.bExplicit = Flag("explicit", false);
+    Value.ThumbnailUrl = Text(Json, "thumbnail_url");
+    Value.SetVideoId = Text(Json, "set_video_id");
+    const std::string Like = Text(Json, "like_status");
     Value.Like = Like == "LIKE" ? LikeStatus::Like : Like == "DISLIKE" ? LikeStatus::Dislike : LikeStatus::Indifferent;
-    Value.bIsAvailable = Json.value("is_available", true);
+    Value.bIsAvailable = Flag("is_available", true);
     if (const auto It = Json.find("feedback_tokens"); It != Json.end() && It->is_object()) {
-        Value.FeedbackAddToken = It->value("add", "");
-        Value.FeedbackRemoveToken = It->value("remove", "");
+        Value.FeedbackAddToken = Text(*It, "add");
+        Value.FeedbackRemoveToken = Text(*It, "remove");
     }
     return Value;
 }

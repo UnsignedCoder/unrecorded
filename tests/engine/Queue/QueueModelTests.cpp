@@ -101,7 +101,7 @@ TEST(QueueModel, PersistsAcrossRestartsIncludingShuffleState) {
     const nlohmann::json Saved = Q.ToJson();
 
     QueueModel Restored;
-    Restored.FromJson(Saved);
+    ASSERT_TRUE(Restored.FromJson(Saved));
     EXPECT_EQ(Order(Restored), Order(Q));
     EXPECT_EQ(Restored.GetCurrent()->Song.VideoId, Q.GetCurrent()->Song.VideoId);
     EXPECT_TRUE(Restored.IsShuffled());
@@ -115,6 +115,51 @@ TEST(QueueModel, PersistsAcrossRestartsIncludingShuffleState) {
     for (const auto& I : Restored.GetItems()) { EXPECT_TRUE(Ids.insert(I.ItemId).second); }
 
     QueueModel Garbage;
-    Garbage.FromJson(nlohmann::json::parse(R"({"version":99})"));
+    EXPECT_FALSE(Garbage.FromJson(nlohmann::json::parse(R"({"version":99})")));
     EXPECT_FALSE(Garbage.GetCurrent().has_value());
+
+    // Round trip through text too (parsed numbers come back unsigned/signed differently).
+    QueueModel FromText;
+    EXPECT_TRUE(FromText.FromJson(nlohmann::json::parse(Saved.dump())));
+    EXPECT_EQ(Order(FromText), Order(Q));
+}
+
+TEST(QueueModel, HostileShapesAreRejectedWithoutThrowing) {
+    // Each of these made nlohmann's value()/get() throw type_error before M6, killing startup.
+    const char* Hostile[] = {
+        R"("just a string")",
+        R"([1,2,3])",
+        R"({"version":"1","items":[]})",
+        R"({"version":1,"items":"not an array"})",
+        R"({"version":1,"items":["row is a string"]})",
+        R"({"version":1,"items":[{"track":"string track"}]})",
+        R"({"version":1,"items":[{"track":{"video_id":42}}]})",
+        R"({"version":1,"items":[{"track":{"video_id":"a","title":["x"]}}]})",
+        R"({"version":1,"items":[{"track":{"video_id":"a","duration_seconds":"3:30"}}]})",
+        R"({"version":1,"items":[{"track":{"video_id":"a","artists":"Someone"}}]})",
+        R"({"version":1,"items":[{"track":{"video_id":"a","artists":["Someone"]}}]})",
+        R"({"version":1,"items":[{"track":{"video_id":"a","artists":[{"name":7}]}}]})",
+        R"({"version":1,"items":[{"track":{"video_id":"a","album":"Album"}}]})",
+        R"({"version":1,"items":[{"track":{"video_id":"a","feedback_tokens":[]}}]})",
+        R"({"version":1,"items":[{"track":{"video_id":"a","explicit":"yes"}}]})",
+        R"({"version":1,"items":[{"track":{"video_id":"a"},"id":-1}]})",
+        R"({"version":1,"items":[{"track":{"video_id":"a"},"user":"true"}]})",
+        R"({"version":1,"items":[{"track":{"video_id":"a"},"source":{}}]})",
+        R"({"version":1,"items":[],"current":"0"})",
+        R"({"version":1,"items":[],"current":-5})",
+        R"({"version":1,"items":[],"context":"radio"})",
+        R"({"version":1,"items":[],"context":{"type":"Playlist"}})",
+        R"({"version":1,"items":[],"context":{"title":null}})",
+        R"({"version":1,"items":[],"shuffled":1})",
+        R"({"version":1,"items":[],"repeat":"All"})",
+        R"({"version":1,"items":[],"original_order":"1,2"})",
+        R"({"version":1,"items":[],"original_order":[1,"2"]})",
+    };
+    for (const char* Text : Hostile) {
+        QueueModel Q;
+        Q.SetQueue(Tracks({"pre"}), 0, {});
+        Result<void> Loaded = Q.FromJson(nlohmann::json::parse(Text));
+        EXPECT_FALSE(Loaded) << Text;
+        EXPECT_TRUE(Q.GetItems().empty()) << "starts empty: " << Text;
+    }
 }

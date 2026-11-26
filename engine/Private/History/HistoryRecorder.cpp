@@ -45,6 +45,12 @@ namespace {
         sqlite3_stmt* Stmt = nullptr;
     };
 
+    /** SQLite takes UTF-8 paths on Windows; path::string() would use the ANSI code page (lossy, can throw). */
+    std::string Utf8Path(const std::filesystem::path& Path) {
+        const std::u8string Text = Path.u8string();
+        return {reinterpret_cast<const char*>(Text.data()), Text.size()};
+    }
+
     bool Exec(sqlite3* Db, const char* Sql) {
         char* Message = nullptr;
         const int Rc = sqlite3_exec(Db, Sql, nullptr, nullptr, &Message);
@@ -77,6 +83,47 @@ namespace {
             day INTEGER NOT NULL, video_id TEXT NOT NULL, listened_ms INTEGER NOT NULL, plays INTEGER NOT NULL,
             PRIMARY KEY(day, video_id));
     )sql";
+
+    /** Consistent copy of the database. The path is a bound parameter, so quotes in it can't become SQL. */
+    bool VacuumInto(sqlite3* H, const std::filesystem::path& OutFile) {
+        Statement Backup(H, "VACUUM INTO ?1;");
+        Backup.Bind(1, Utf8Path(OutFile));
+        return Backup.Ok() && Backup.Step() == SQLITE_DONE;
+    }
+
+    /**
+     * Writer thread: deletes the plays a filter selects and rebuilds the rollups of the days they
+     * touched from what remains (rollups must not outlive deleted plays). DaysSql and DeleteSql
+     * share the filter's parameters; Bind sets them on a statement. Runs in one transaction.
+     */
+    template <typename BindFn>
+    bool DeletePlaysAndRebuildRollups(sqlite3* H, const char* DaysSql, const char* DeleteSql, BindFn Bind) {
+        if (!Exec(H, "BEGIN;")) {
+            return false;
+        }
+        Statement Days(H, DaysSql);
+        Bind(Days);
+        std::vector<std::int64_t> AffectedDays;
+        while (Days.Step() == SQLITE_ROW) { AffectedDays.push_back(Days.Int(0)); }
+        Statement Delete(H, DeleteSql);
+        Bind(Delete);
+        bool bOk = Days.Ok() && Delete.Ok() && Delete.Step() == SQLITE_DONE;
+        for (const std::int64_t D : AffectedDays) {
+            Statement Clear(H, "DELETE FROM daily_rollups WHERE day=?1;");
+            Clear.Bind(1, D);
+            bOk = bOk && Clear.Step() == SQLITE_DONE;
+            Statement Rebuild(H, R"sql(INSERT INTO daily_rollups(day, video_id, listened_ms, plays)
+                                       SELECT ?1, video_id, SUM(listened_ms), SUM(CASE WHEN sampled=0 THEN 1 ELSE 0 END) FROM plays
+                                       WHERE (started_at + utc_offset_min*60)/86400 = ?1 GROUP BY video_id;)sql");
+            Rebuild.Bind(1, D);
+            bOk = bOk && Rebuild.Step() == SQLITE_DONE;
+        }
+        if (!bOk) {
+            Exec(H, "ROLLBACK;");
+            return false;
+        }
+        return Exec(H, "COMMIT;");
+    }
 } // namespace
 
 struct HistoryRecorder::Db {
@@ -87,12 +134,13 @@ struct HistoryRecorder::Db {
 Result<std::unique_ptr<HistoryRecorder>> HistoryRecorder::Open(const std::filesystem::path& DbFile, std::string InAppVersion) {
     std::unique_ptr<HistoryRecorder> Recorder(new HistoryRecorder());
     Recorder->AppVersion = std::move(InAppVersion);
+    Recorder->DbPath = DbFile;
     std::error_code Ec;
     std::filesystem::create_directories(DbFile.parent_path(), Ec);
 
     const auto OpenDb = [&]() -> bool {
         Recorder->Database = std::make_unique<Db>();
-        const std::string Path = DbFile.string();
+        const std::string Path = Utf8Path(DbFile);
         if (sqlite3_open_v2(Path.c_str(), &Recorder->Database->Handle, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOMUTEX, nullptr) != SQLITE_OK) {
             return false;
         }
@@ -129,9 +177,13 @@ Result<std::unique_ptr<HistoryRecorder>> HistoryRecorder::Open(const std::filesy
     }
     if (Current < SchemaVersion) {
         if (Current > 0) {
-            // Backup before any migration (VACUUM INTO writes a consistent copy).
-            const std::string Backup = std::format("VACUUM INTO '{}.v{}.bak';", DbFile.string(), Current);
-            Exec(H, Backup.c_str());
+            // Backup before any migration (VACUUM INTO writes a consistent copy). The path is a
+            // bound parameter: a quote in the profile path must not become SQL.
+            std::filesystem::path BackupPath = DbFile;
+            BackupPath += std::format(".v{}.bak", Current);
+            if (!VacuumInto(H, BackupPath)) {
+                YTM_LOG(LogLibrary, Warning, "listening.db pre-migration backup failed: {}", sqlite3_errmsg(H));
+            }
         }
         if (!Exec(H, "BEGIN;") || !Exec(H, SchemaV1) || !Exec(H, std::format("PRAGMA user_version={};", SchemaVersion).c_str()) || !Exec(H, "COMMIT;")) {
             Exec(H, "ROLLBACK;");
@@ -300,35 +352,79 @@ void HistoryRecorder::ClosePlay(const std::string& InstanceId, const PlayEndReas
 void HistoryRecorder::SetIncognito(const bool bEnabled) { bIncognito.store(bEnabled); }
 void HistoryRecorder::SetRecordingPaused(const bool bPausedIn) { bPaused.store(bPausedIn); }
 
+bool HistoryRecorder::PurgeResidue() {
+    sqlite3* H = Database->Handle;
+    // Track and artist rows exist only to describe plays; once no play references them they are
+    // listening history by themselves (what was played, when it was first/last seen).
+    const bool bOk = Exec(H, R"sql(BEGIN;
+        DELETE FROM daily_rollups WHERE video_id NOT IN (SELECT video_id FROM plays);
+        DELETE FROM tracks WHERE video_id NOT IN (SELECT video_id FROM plays);
+        DELETE FROM track_artists WHERE video_id NOT IN (SELECT video_id FROM tracks);
+        DELETE FROM artists WHERE channel_id NOT IN (SELECT channel_id FROM track_artists);
+        COMMIT;)sql");
+    if (!bOk) {
+        Exec(H, "ROLLBACK;");
+    }
+    // secure_delete zeroes freed pages; checkpoint before and after VACUUM so neither the main
+    // file nor the WAL keeps the old pages.
+    Exec(H, "PRAGMA secure_delete=ON; PRAGMA wal_checkpoint(TRUNCATE); VACUUM; PRAGMA wal_checkpoint(TRUNCATE);");
+
+    // Quarantined and pre-migration copies still hold the deleted plays.
+    std::error_code Ec;
+    const std::wstring Base = DbPath.filename().wstring() + L".";
+    std::vector<std::filesystem::path> Residue;
+    for (const auto& Item : std::filesystem::directory_iterator(DbPath.parent_path(), Ec)) {
+        const std::wstring Name = Item.path().filename().wstring();
+        if (!Name.starts_with(Base)) {
+            continue;
+        }
+        if (Name.ends_with(L".bak") || Name.ends_with(L".corrupt") || Name.ends_with(L".corrupt-wal") || Name.ends_with(L".corrupt-shm")) {
+            Residue.push_back(Item.path());
+        }
+    }
+    for (const std::filesystem::path& Path : Residue) {
+        std::filesystem::remove(Path, Ec);
+    }
+    if (!Residue.empty()) {
+        YTM_LOG(LogLibrary, Info, "Deleted {} quarantined/backup copies of listening.db", Residue.size());
+    }
+    return bOk;
+}
+
 Result<void> HistoryRecorder::DeleteRange(const std::int64_t FromUtc, const std::int64_t ToUtc) {
     std::promise<bool> Done;
     auto Future = Done.get_future();
     Post([&] {
-        sqlite3* H = Database->Handle;
-        bool bOk = Exec(H, "BEGIN;");
-        // Recompute affected rollups from what remains (rollups must not outlive deleted plays).
-        Statement Days(H, "SELECT DISTINCT (started_at + utc_offset_min*60)/86400 FROM plays WHERE started_at>=?1 AND started_at<?2;");
-        Days.Bind(1, FromUtc).Bind(2, ToUtc);
-        std::vector<std::int64_t> AffectedDays;
-        while (Days.Step() == SQLITE_ROW) { AffectedDays.push_back(Days.Int(0)); }
-        Statement Delete(H, "DELETE FROM plays WHERE started_at>=?1 AND started_at<?2;");
-        Delete.Bind(1, FromUtc).Bind(2, ToUtc);
-        bOk = bOk && Delete.Step() == SQLITE_DONE;
-        for (const std::int64_t D : AffectedDays) {
-            Statement Clear(H, "DELETE FROM daily_rollups WHERE day=?1;");
-            Clear.Bind(1, D);
-            Clear.Step();
-            Statement Rebuild(H, R"sql(INSERT INTO daily_rollups(day, video_id, listened_ms, plays)
-                                       SELECT ?1, video_id, SUM(listened_ms), SUM(CASE WHEN sampled=0 THEN 1 ELSE 0 END) FROM plays
-                                       WHERE (started_at + utc_offset_min*60)/86400 = ?1 GROUP BY video_id;)sql");
-            Rebuild.Bind(1, D);
-            Rebuild.Step();
-        }
-        bOk = bOk && Exec(H, "COMMIT;");
-        Exec(H, "PRAGMA wal_checkpoint(TRUNCATE); VACUUM;");
-        Done.set_value(bOk);
+        // Open plays in the range would be re-checkpointed (and resurrected) on the next tick.
+        std::erase_if(Open_, [&](const auto& Pair) { return Pair.second.StartedAtUtc >= FromUtc && Pair.second.StartedAtUtc < ToUtc; });
+        const bool bOk = DeletePlaysAndRebuildRollups(
+            Database->Handle, "SELECT DISTINCT (started_at + utc_offset_min*60)/86400 FROM plays WHERE started_at>=?1 AND started_at<?2;",
+            "DELETE FROM plays WHERE started_at>=?1 AND started_at<?2;", [&](Statement& S) { S.Bind(1, FromUtc).Bind(2, ToUtc); });
+        const bool bPurged = PurgeResidue();
+        Done.set_value(bOk && bPurged);
     });
     return Future.get() ? Result<void>{} : MakeError(ErrorCode::IoError, "history delete failed");
+}
+
+Result<void> HistoryRecorder::DeletePlay(const std::string& InstanceId) {
+    std::promise<bool> Done;
+    auto Future = Done.get_future();
+    Post([&] {
+        Open_.erase(InstanceId);
+        const bool bOk = DeletePlaysAndRebuildRollups(
+            Database->Handle, "SELECT DISTINCT (started_at + utc_offset_min*60)/86400 FROM plays WHERE instance_id=?1;",
+            "DELETE FROM plays WHERE instance_id=?1;", [&](Statement& S) { S.Bind(1, InstanceId); });
+        const bool bPurged = PurgeResidue();
+        Done.set_value(bOk && bPurged);
+    });
+    return Future.get() ? Result<void>{} : MakeError(ErrorCode::IoError, "history delete failed");
+}
+
+Result<void> HistoryRecorder::WriteBackup(const std::filesystem::path& OutFile) {
+    std::promise<bool> Done;
+    auto Future = Done.get_future();
+    Post([&] { Done.set_value(VacuumInto(Database->Handle, OutFile)); });
+    return Future.get() ? Result<void>{} : MakeError(ErrorCode::IoError, "history backup failed");
 }
 
 Result<void> HistoryRecorder::DeleteAll() {
@@ -337,8 +433,11 @@ Result<void> HistoryRecorder::DeleteAll() {
     Post([&] {
         sqlite3* H = Database->Handle;
         Open_.clear();
-        const bool bOk = Exec(H, "BEGIN; DELETE FROM plays; DELETE FROM daily_rollups; DELETE FROM track_artists; DELETE FROM tracks; DELETE FROM artists; COMMIT;");
-        Exec(H, "PRAGMA wal_checkpoint(TRUNCATE); VACUUM;");
+        bool bOk = Exec(H, "BEGIN; DELETE FROM plays; DELETE FROM daily_rollups; DELETE FROM track_artists; DELETE FROM tracks; DELETE FROM artists; COMMIT;");
+        if (!bOk) {
+            Exec(H, "ROLLBACK;");
+        }
+        bOk = PurgeResidue() && bOk;
         Done.set_value(bOk);
     });
     return Future.get() ? Result<void>{} : MakeError(ErrorCode::IoError, "history wipe failed");

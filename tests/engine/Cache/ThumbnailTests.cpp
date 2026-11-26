@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <atomic>
+#include <fstream>
 
 #include "engine/Public/Cache/ThumbnailCache.h"
 #include "engine/Public/Net/NetworkMonitor.h"
@@ -49,6 +50,27 @@ TEST(ThumbnailCache, MemoryThenDiskThenNetwork) {
     EXPECT_EQ(NetworkCalls.load(), 1) << "disk hit";
     ASSERT_TRUE(Fresh.Get(Url, 544));
     EXPECT_EQ(NetworkCalls.load(), 2) << "different size is a different image";
+}
+
+TEST(ThumbnailCache, StartupSweepsTempsAndDiskStaysUnderTheCap) {
+    const auto Dir = std::filesystem::temp_directory_path() / "ytm-thumb-trim-tests";
+    std::filesystem::remove_all(Dir);
+    std::filesystem::create_directories(Dir);
+    for (const char* Name : {"a.img", "b.img", "c.img"}) {
+        std::ofstream(Dir / Name, std::ios::binary) << std::string(1000, 'x');
+    }
+    std::ofstream(Dir / "d.img.tmp", std::ios::binary) << "crash leftover";
+    auto Fetch = [](const std::string&, const std::stop_token&) -> Result<std::string> { return std::string(2000, 'y'); };
+
+    ThumbnailCache Cache(Dir, Fetch, 2500);
+    EXPECT_FALSE(std::filesystem::exists(Dir / "d.img.tmp"));
+    EXPECT_LE(Cache.GetDiskBytes(), 2500u) << "trimmed at startup";
+
+    ASSERT_TRUE(Cache.Get("https://lh3.googleusercontent.com/new=w60-h60", 226));
+    std::uint64_t OnDisk = 0;
+    for (const auto& Item : std::filesystem::directory_iterator(Dir)) { OnDisk += Item.file_size(); }
+    EXPECT_LE(OnDisk, 2500u) << "trimmed after the insert";
+    EXPECT_EQ(Cache.GetDiskBytes(), OnDisk);
 }
 
 TEST(NetworkMonitor, ProbeAndFailureReportDoNotCrash) {

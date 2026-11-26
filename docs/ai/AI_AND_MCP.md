@@ -103,13 +103,25 @@ stateDiagram-v2
 
 | Data | Default retention | On "delete range or all" |
 |---|---|---|
-| Raw `plays` | 2 years (setting) | Deleted |
-| Daily rollups | Coarsened to **monthly per-artist** after the raw period (own setting) | Deleted or adjusted |
+| Raw `plays` | 2 years (setting) | Deleted (single play, range or all) |
+| In-memory open plays | Until the play ends | Dropped, so a 15 s checkpoint can't write the deleted play back |
+| `tracks` / `artists` / `track_artists` | While a play references them | Rows no remaining play references are deleted |
+| Daily rollups | Coarsened to **monthly per-artist** after the raw period (own setting) | Rebuilt from what remains, orphans deleted |
 | `ai_actions` audit log | 90 days | Deleted |
-| Migration backups | Last 2 | Deleted |
+| Migration backups (`listening.db.v<N>.bak`) | Last 2 | Deleted on every deletion |
+| Quarantined copy (`listening.db.corrupt`, `-wal`, `-shm`) | Until the user deletes history | Deleted on every deletion |
 | Chat transcripts | **Not stored** (opt-in, 30 days) | Deleted |
 
-After any deletion: WAL checkpoint plus `VACUUM`, with `secure_delete` on. Export is JSON/CSV with a documented schema.
+After any deletion (M6 pass): orphan purge, then WAL checkpoint, `VACUUM`, checkpoint again (so the WAL doesn't keep old pages), with `secure_delete` on. The `.bak`/`.corrupt` copies still hold the deleted plays, so they go too. `VACUUM INTO` binds its path as a parameter, and the database path reaches SQLite as UTF-8. Export is JSON/CSV with a documented schema.
+
+```mermaid
+flowchart LR
+    DEL["DeletePlay / DeleteRange / DeleteAll"] --> OPEN["drop matching open plays<br/>(in memory)"]
+    OPEN --> PLAYS["delete plays<br/>rebuild touched rollups"]
+    PLAYS --> ORPH["delete orphan tracks,<br/>track_artists, artists, rollups"]
+    ORPH --> VAC["checkpoint, VACUUM,<br/>checkpoint (secure_delete)"]
+    VAC --> FILES["delete .corrupt and .bak copies"]
+```
 
 **Defaults:**
 - **Recording is ON**, with a clear first-run notice and one-click off.

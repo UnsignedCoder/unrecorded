@@ -28,8 +28,9 @@ namespace unsignedhx {
          * @brief Loads settings from disk, migrating old versions.
          *
          * A missing file yields defaults (empty object at the current version). A corrupt
-         * file is moved aside to `<name>.corrupt` and replaced with defaults, so one bad
-         * write never bricks startup.
+         * file, or one where a known key has the wrong type (e.g. `"ui": "x"` or a string
+         * `schema_version`, which made nlohmann throw at startup before M6), is moved aside
+         * to `<name>.corrupt` and replaced with defaults, so one bad write never bricks startup.
          * @param InFilePath settings.json location.
          */
         Result<void> Load(const std::filesystem::path& InFilePath);

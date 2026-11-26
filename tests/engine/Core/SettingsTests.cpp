@@ -2,6 +2,8 @@
 
 #include <filesystem>
 #include <fstream>
+#include <string>
+#include <vector>
 
 #include "engine/Public/Core/Settings.h"
 
@@ -73,6 +75,42 @@ TEST(Settings, UnversionedFileIsMigrated) {
     ASSERT_TRUE(S.Load(Path));
     EXPECT_EQ(S.Get<int>("schema_version", 0), 1);
     EXPECT_EQ(S.Get<std::string>("ui.theme", ""), "amoled");
+}
+
+TEST(Settings, TypeConfusedFilesAreQuarantinedNotFatal) {
+    // Each of these threw nlohmann::type_error out of Load()/Migrate() or the theme/skin readers.
+    const char* Hostile[] = {
+        R"({"schema_version":"1"})",
+        R"({"schema_version":1.5})",
+        R"({"schema_version":[1]})",
+        R"({"schema_version":1,"ui":"dark"})",
+        R"({"schema_version":1,"ui":{"theme":42}})",
+        R"({"schema_version":1,"ui":{"skin":{"id":"x"}}})",
+        R"({"schema_version":1,"ui":{"skins":"all"}})",
+        R"({"schema_version":1,"ui":{"skins":{"trusted":"skin-a"}}})",
+        R"({"schema_version":1,"ui":{"skins":{"trusted":["ok",7]}}})",
+    };
+    int Index = 0;
+    for (const char* Text : Hostile) {
+        const auto Path = FreshFile(("hostile" + std::to_string(Index++) + ".json").c_str());
+        { std::ofstream(Path) << Text; }
+        Settings S;
+        ASSERT_TRUE(S.Load(Path)) << Text;
+        EXPECT_TRUE(std::filesystem::exists(std::filesystem::path(Path) += ".corrupt")) << Text;
+        EXPECT_FALSE(std::filesystem::exists(Path)) << Text;
+        EXPECT_EQ(S.Get<int>("schema_version", 0), Settings::CurrentSchemaVersion) << Text;
+        EXPECT_EQ(S.Get<std::string>("ui.theme", "default"), "default") << "defaults, not the bad values: " << Text;
+        EXPECT_TRUE(S.Get<std::vector<std::string>>("ui.skins.trusted", {}).empty()) << Text;
+    }
+
+    // Well-typed files with unknown extra keys still load untouched.
+    const auto Good = FreshFile("good.json");
+    { std::ofstream(Good) << R"({"schema_version":1,"ui":{"theme":"nord","skins":{"trusted":["a","b"]}},"future":{"x":[1]}})"; }
+    Settings S;
+    ASSERT_TRUE(S.Load(Good));
+    EXPECT_FALSE(std::filesystem::exists(std::filesystem::path(Good) += ".corrupt"));
+    EXPECT_EQ(S.Get<std::string>("ui.theme", ""), "nord");
+    EXPECT_EQ(S.Get<std::vector<std::string>>("ui.skins.trusted", {}).size(), 2u);
 }
 
 TEST(Settings, SaveBeforeLoadIsAnError) {

@@ -83,9 +83,15 @@ Result<std::vector<std::uint8_t>> AesGcm::Open(const std::span<const std::uint8_
     return Out;
 }
 
-std::vector<std::uint8_t> AesGcm::RandomBytes(const std::size_t Count) {
+Result<std::vector<std::uint8_t>> AesGcm::RandomBytes(const std::size_t Count) {
+    if (Count > 0xFFFF'FFFFull) {
+        return MakeError(ErrorCode::InvalidArgument, "random request too large");
+    }
     std::vector<std::uint8_t> Out(Count);
-    BCryptGenRandom(nullptr, Out.data(), static_cast<ULONG>(Out.size()), BCRYPT_USE_SYSTEM_PREFERRED_RNG);
+    const NTSTATUS Status = BCryptGenRandom(nullptr, Out.data(), static_cast<ULONG>(Out.size()), BCRYPT_USE_SYSTEM_PREFERRED_RNG);
+    if (!BCRYPT_SUCCESS(Status)) {
+        return MakeError(ErrorCode::CryptoError, std::format("BCryptGenRandom failed 0x{:08x}", static_cast<unsigned>(Status)));
+    }
     return Out;
 }
 

@@ -57,7 +57,13 @@ namespace unsignedhx {
      * - open plays are checkpointed every 15 s and closed on the next start after a crash
      *   (`closed_by = recovery`)
      * - incognito / paused recording: nothing is written for those plays
-     * - deletes cover plays and rollups, then WAL checkpoint + VACUUM with secure_delete on
+     * - deletes (one play, a range, everything) leave no residue: the plays, their rollups,
+     *   track/artist rows no remaining play references, and matching in-memory open plays
+     *   (`Open_`, which would otherwise be re-checkpointed) are removed; then WAL checkpoint +
+     *   VACUUM + checkpoint with `secure_delete=ON`, and the quarantined (`.corrupt`) and
+     *   pre-migration backup (`.v<N>.bak`) copies are deleted because they still hold old plays
+     * - the database path goes to SQLite as UTF-8 (`u8string`), and the backup path is bound as a
+     *   parameter of `VACUUM INTO ?`, never spliced into SQL
      *
      * All SQLite work happens on one writer thread. Calls enqueue and return immediately, so
      * the playback controller never blocks on disk.
@@ -82,9 +88,25 @@ namespace unsignedhx {
         // --- Privacy controls ---
         void SetIncognito(bool bEnabled);
         void SetRecordingPaused(bool bPaused);
+        /**
+         * @brief Deletes plays started in [FromUtc, ToUtc), fixes rollups, purges orphans and residue copies.
+         * @param FromUtc Inclusive start, Unix seconds.
+         * @param ToUtc Exclusive end, Unix seconds.
+         */
         Result<void> DeleteRange(std::int64_t FromUtc, std::int64_t ToUtc);
+        /**
+         * @brief Deletes one play (stored or still open), fixes its day's rollup, purges orphans and residue copies.
+         * @param InstanceId The play-instance id.
+         */
+        Result<void> DeletePlay(const std::string& InstanceId);
+        /** @brief Wipes all history, including quarantined and backup copies of the database. */
         Result<void> DeleteAll();
         Result<void> ExportJson(const std::filesystem::path& OutFile);
+        /**
+         * @brief Consistent copy of the database (`VACUUM INTO ?`, path bound as UTF-8; the target must not exist).
+         * @param OutFile Destination file.
+         */
+        Result<void> WriteBackup(const std::filesystem::path& OutFile);
 
         // --- Queries (run on the writer thread, blocking the caller) ---
         std::vector<PlayRecord> GetRecentPlays(int Limit);
@@ -108,6 +130,8 @@ namespace unsignedhx {
         void WriterLoop(std::stop_token Token);
         void ClosePlay(const std::string& InstanceId, PlayEndReason Reason);
         void CheckpointOpenPlays();
+        /** Writer thread: removes orphan rows, compacts, and deletes `.corrupt`/`.bak` copies. */
+        bool PurgeResidue();
 
         struct OpenPlay {
             Track Song;
@@ -120,6 +144,8 @@ namespace unsignedhx {
 
         struct Db;
         std::unique_ptr<Db> Database;
+        /** listening.db location (its siblings hold the `.corrupt`/`.bak` copies). */
+        std::filesystem::path DbPath;
         std::string AppVersion;
         int RecoveredOnOpen = 0;
         bool bQuarantinedOnOpen = false;

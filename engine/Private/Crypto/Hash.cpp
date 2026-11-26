@@ -28,6 +28,16 @@ std::array<std::uint8_t, 32> Sha256(const std::span<const std::uint8_t> Data) { 
 std::array<std::uint8_t, 20> Sha1(const std::string_view Text) { return Sha1(AsBytes(Text)); }
 std::array<std::uint8_t, 32> Sha256(const std::string_view Text) { return Sha256(AsBytes(Text)); }
 
+Result<std::array<std::uint8_t, 32>> HmacSha256(const std::span<const std::uint8_t> Key, const std::span<const std::uint8_t> Data) {
+    std::array<std::uint8_t, 32> Out{};
+    const NTSTATUS Status = BCryptHash(BCRYPT_HMAC_SHA256_ALG_HANDLE, const_cast<PUCHAR>(Key.data()), static_cast<ULONG>(Key.size()),
+                                       const_cast<PUCHAR>(Data.data()), static_cast<ULONG>(Data.size()), Out.data(), static_cast<ULONG>(Out.size()));
+    if (!BCRYPT_SUCCESS(Status)) {
+        return MakeError(ErrorCode::CryptoError, "HMAC-SHA256 failed");
+    }
+    return Out;
+}
+
 std::string ToHex(const std::span<const std::uint8_t> Bytes) {
     static constexpr char Digits[] = "0123456789abcdef";
     std::string Out;

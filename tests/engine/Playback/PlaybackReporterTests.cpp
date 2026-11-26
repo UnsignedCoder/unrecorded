@@ -44,7 +44,9 @@ TEST(PlaybackPings, CpnIsSixteenUrlSafeCharsAndUnique) {
     static const std::regex Pattern("^[A-Za-z0-9_-]{16}$");
     std::set<std::string> Seen;
     for (int I = 0; I < 200; ++I) {
-        const std::string Cpn = PlaybackPings::MakeCpn();
+        const Result<std::string> Made = PlaybackPings::MakeCpn();
+        ASSERT_TRUE(Made);
+        const std::string Cpn = *Made;
         EXPECT_TRUE(std::regex_match(Cpn, Pattern)) << Cpn;
         Seen.insert(Cpn);
     }

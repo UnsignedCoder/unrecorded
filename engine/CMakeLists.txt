@@ -13,6 +13,7 @@ add_library(ytm_engine STATIC
         Private/Core/SchemaValidator.cpp
         Private/Core/Json.cpp
         Private/Core/ProcessHardening.cpp
+        Private/Core/AtomicFile.cpp
         # --- Crypto ---
         Private/Crypto/Hash.cpp
         Private/Crypto/AesGcm.cpp

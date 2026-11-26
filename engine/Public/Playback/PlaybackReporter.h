@@ -13,8 +13,8 @@
 namespace unsignedhx {
     /** @brief Pure helpers for YouTube's playback-stats pings (unit-tested offline). */
     namespace PlaybackPings {
-        /** @brief A 16-character client playback nonce (one per play), from a CSPRNG. */
-        std::string MakeCpn();
+        /** @brief A 16-character client playback nonce (one per play), from a CSPRNG; CryptoError if the RNG fails. */
+        Result<std::string> MakeCpn();
         /** @brief "Playback started" ping: base + `ver=2&cpn=..&cmt=0&el=detailpage`. */
         std::string BuildPlaybackPing(const std::string& BaseUrl, const std::string& Cpn);
         /**

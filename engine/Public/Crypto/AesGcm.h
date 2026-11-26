@@ -37,8 +37,13 @@ namespace unsignedhx {
         Result<std::vector<std::uint8_t>> Open(std::span<const std::uint8_t> Nonce, std::span<const std::uint8_t> Aad,
                                                std::span<const std::uint8_t> SealedData) const;
 
-        /** @brief Cryptographically random bytes (BCryptGenRandom). */
-        static std::vector<std::uint8_t> RandomBytes(std::size_t Count);
+        /**
+         * @brief Cryptographically random bytes (BCryptGenRandom, system-preferred RNG).
+         * @param Count Number of bytes.
+         * @return The bytes, or CryptoError if the RNG fails. Callers must not fall back to
+         *         zeroed or predictable bytes: a key or nonce from a failed RNG is worse than none.
+         */
+        static Result<std::vector<std::uint8_t>> RandomBytes(std::size_t Count);
 
     private:
         AesGcm() = default;

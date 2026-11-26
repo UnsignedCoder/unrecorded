@@ -318,10 +318,16 @@ void PlaybackController::LoadAndPlay(std::optional<QueueItem> Item, int SkipsLef
             bReporting = true;
         }
     }
-    InstanceId = PlaybackPings::MakeCpn();
     InstancePosition = std::chrono::milliseconds{0};
     bInstancePlaying = true;
-    EmitInstance({.Type = PlaybackInstanceEvent::Kind::Started, .Item = Item, .Source = bFromCache ? "cache" : Active->GetName()});
+    if (Result<std::string> NewInstance = PlaybackPings::MakeCpn(); NewInstance) {
+        InstanceId = std::move(*NewInstance);
+        EmitInstance({.Type = PlaybackInstanceEvent::Kind::Started, .Item = Item, .Source = bFromCache ? "cache" : Active->GetName()});
+    } else {
+        // No instance id means no instance events (history skips this play); playback itself goes on.
+        YTM_LOG(LogAudio, Error, "Play instance not tracked: {}", NewInstance.error().ToString());
+        InstanceId.clear();
+    }
     {
         std::scoped_lock Lock(Mutex);
         Snapshot.Current = std::move(Item);
