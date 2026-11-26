@@ -120,6 +120,7 @@ sequenceDiagram
 - **Segments:** a jump of more than 3 s, or backwards, is a seek. It closes the segment where audio was last heard and starts a new one at the target, so skipped audio is never reported as watched.
 - **Safety:** the URLs come from `/player`, which is untrusted, and the ping carries the session. `IsAllowedStatsUrl` admits only `https://{s,music,www}.youtube.com/api/stats/...` with no `\`, `@`, whitespace, CR/LF or `#`. Pings are rate-limited like every InnerTube call, never retried (a duplicate would double-count) and never sent when signed out.
 - **Native only:** on the fallback, YouTube's own player reports for itself.
+- **Cached plays:** a play from the encrypted cache resolved no stream, so it has no stats URLs. When online and signed in, the controller makes one tracking-only `/player` call (`StreamResolver::FetchTracking`: no formats, no cipher work, rate-limited) after playback has started, and reports the play like any other. Offline plays go unreported; YouTube has no offline-play upload we could replay later.
 
 ## Exclusive mode (4.3.4)
 

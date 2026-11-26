@@ -310,6 +310,12 @@ Result<std::unique_ptr<Engine>> Engine::Create(const EngineOptions& Options) {
                      .Choice = I.Decision.Choice,
                      .Cache = I.AudioCache.get(),
                      .Reporter = &I.Reporter,
+                     .FetchTracking = [&I](const std::string& Id) -> Result<PlaybackTracking> {
+                         if (!I.InnerTube.HasSession()) {
+                             return MakeError(ErrorCode::NotSignedIn, "plays are only reported signed in");
+                         }
+                         return I.Resolver.FetchTracking(Id);
+                     },
                      .IsOnline = [&I] { return I.Network.IsOnline(); },
                      // No prefetch signed out: streams are cut off after ~1 min (ADR-0017).
                      .Download = [&I](const std::string& Id, const std::stop_token& Token) -> Result<DownloadedTrack> {

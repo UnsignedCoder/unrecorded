@@ -138,6 +138,11 @@ namespace unsignedhx {
             AudioCacheManager* Cache = nullptr;
             /** Play reporting for native plays; may be null. */
             PlaybackReporter* Reporter = nullptr;
+            /**
+             * Stats URLs for a cached play (StreamResolver::FetchTracking), so plays from the
+             * cache reach YouTube Music history too; null or offline = cached plays go unreported.
+             */
+            std::function<Result<PlaybackTracking>(const std::string& VideoId)> FetchTracking;
             /** Network state; defaults to always online. */
             std::function<bool()> IsOnline;
             /** Whole-track download for prefetch; null disables prefetch. */

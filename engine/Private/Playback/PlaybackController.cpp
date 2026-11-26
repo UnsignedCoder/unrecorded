@@ -427,11 +427,20 @@ void PlaybackController::LoadAndPlay(std::optional<QueueItem> Item, int SkipsLef
 
     Active->SetVolume(Volume);
     Active->Play();
-    // 4. Report native plays (YouTube's own player reports for itself on the fallback).
+    // 4. Report native plays (YouTube's own player reports for itself on the fallback). A cached
+    //    play resolved nothing, so it asks /player for the stats URLs alone; the music is
+    //    already playing while that one request runs.
     if (Deps.Reporter && !bFromCache) {
         if (const PlaybackTracking* Tracking = Active->GetTracking()) {
             Deps.Reporter->Begin(*Tracking, std::chrono::seconds(Item->Song.DurationSeconds));
             bReporting = true;
+        }
+    } else if (Deps.Reporter && Deps.FetchTracking && IsOnlineNow()) {
+        if (Result<PlaybackTracking> Tracking = Deps.FetchTracking(VideoId); Tracking) {
+            Deps.Reporter->Begin(*Tracking, std::chrono::seconds(Item->Song.DurationSeconds));
+            bReporting = true;
+        } else {
+            YTM_LOG(LogAudio, Info, "{}: cached play not reported ({})", VideoId, Tracking.error().ToString());
         }
     }
     InstancePosition = std::chrono::milliseconds{0};

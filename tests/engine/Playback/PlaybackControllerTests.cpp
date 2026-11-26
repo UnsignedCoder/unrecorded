@@ -140,6 +140,49 @@ TEST(PlaybackController, PlaysAdvancesOnEndAndReportsNativePlays) {
     EXPECT_EQ(Pings.load(), 2); // one playback ping per play
 }
 
+TEST(PlaybackController, ReportsCachedPlaysWithFetchedTrackingWhenOnline) {
+    auto Cache = TempCache("ytm-controller-cached-report");
+    ASSERT_TRUE(Cache);
+    ASSERT_TRUE(Cache->Store("cachedtrack", FakeFile, 140));
+    QueueModel Queue;
+    Queue.SetQueue(Tracks({"cachedtrack"}), 0, {});
+    FakeBackend Native("native", /*bReports*/ true);
+    std::atomic<int> Pings{0};
+    std::vector<std::string> PingedUrls;
+    std::mutex PingMutex;
+    PlaybackReporter Reporter([&](const std::string& Url) -> Result<void> {
+        std::scoped_lock Lock(PingMutex);
+        PingedUrls.push_back(Url);
+        ++Pings;
+        return {};
+    });
+    std::atomic<bool> bOnline{true};
+    std::vector<std::string> Fetched;
+    PlaybackController C(Queue, {.Native = &Native,
+                                 .Cache = Cache.get(),
+                                 .Reporter = &Reporter,
+                                 .FetchTracking = [&](const std::string& Id) -> Result<PlaybackTracking> {
+                                     Fetched.push_back(Id);
+                                     return PlaybackTracking{.PlaybackUrl = "https://music.youtube.com/api/stats/playback?docid=" + Id};
+                                 },
+                                 .IsOnline = [&] { return bOnline.load(); }});
+
+    C.PlayCurrent();
+    C.WaitIdle();
+    EXPECT_EQ(C.GetSnapshot().Source, "cache");
+    EXPECT_EQ(Fetched, (std::vector<std::string>{"cachedtrack"}));
+    Reporter.Flush();
+    EXPECT_EQ(Pings.load(), 1);
+
+    // Offline: the cached play still plays, nothing is fetched or reported.
+    bOnline = false;
+    C.PlayIndex(0);
+    C.WaitIdle();
+    Reporter.Flush();
+    EXPECT_EQ(Fetched.size(), 1u);
+    EXPECT_EQ(Pings.load(), 1);
+}
+
 TEST(PlaybackController, PublishesBufferedRangesAndForwardsTheOutputDevice) {
     QueueModel Queue;
     Queue.SetQueue(Tracks({"aaaaaaaaaaa"}), 0, {});

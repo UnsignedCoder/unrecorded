@@ -157,6 +157,15 @@ namespace unsignedhx {
         Result<ResolvedStream> Resolve(const std::string& VideoId, AudioQuality Quality = AudioQuality::Auto);
 
         /**
+         * @brief Only the stats URLs for VideoId: one WEB_REMIX `/player` call, no format
+         *        selection and no cipher work. Used to report plays that come from the cache, which
+         *        never resolve a stream but still belong in YouTube Music history.
+         * @return The attributed tracking URLs; an error if the track isn't playable or YouTube
+         *         sent no playback URL.
+         */
+        Result<PlaybackTracking> FetchTracking(const std::string& VideoId);
+
+        /**
          * @brief Clients tried in order (plan 3.1.1). nullptr = default WEB_REMIX.
          * @note Signed in: WEB_REMIX only. Signed out: WEB_REMIX, then ANDROID_VR (ADR-0017).
          */

@@ -82,7 +82,7 @@ flowchart TD
     B -- native --> N["NativeBackend.Load"]
     B -- fallback --> F["FallbackBackend.Load"]
     N -- "ShouldRetryOnFallback" --> F
-    N & F & NC --> P["Play + PlaybackReporter.Begin (native, not cached)"]
+    N & F & NC --> P["Play + PlaybackReporter.Begin<br/>(native; cached plays fetch tracking first when online)"]
     P --> E["backend Ended -> QueueModel.Next()"]
     P --> PF["prefetch thread: next 2 uncached<br/>DownloadStream -> AudioCacheManager.Store"]
 ```

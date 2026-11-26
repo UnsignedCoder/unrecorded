@@ -483,4 +483,25 @@ Result<ResolvedStream> StreamResolver::ResolveAs(const ClientProfile* Profile, c
     return Out;
 }
 
+Result<PlaybackTracking> StreamResolver::FetchTracking(const std::string& VideoId) {
+    Result<InnerTubeConfig> Config = Client.GetConfig();
+    if (!Config) {
+        return std::unexpected(Config.error());
+    }
+    // No signatureTimestamp: the formats this response carries are never used.
+    nlohmann::json Request = {{"videoId", VideoId}, {"racyCheckOk", true}, {"contentCheckOk", true}};
+    Result<nlohmann::json> Response = Client.Post("player", std::move(Request));
+    if (!Response) {
+        return std::unexpected(Response.error());
+    }
+    const PlayerInfo Info = StreamParsing::ParsePlayerResponse(*Response);
+    if (const auto Failure = StreamParsing::MapPlayability(Info)) {
+        return std::unexpected(*Failure);
+    }
+    if (Info.Tracking.PlaybackUrl.empty()) {
+        return MakeError(ErrorCode::ParseError, "no playback tracking in /player");
+    }
+    return StreamParsing::AttributeTracking(Info.Tracking, "WEB_REMIX", Config->ClientVersion);
+}
+
 } // namespace unsignedhx
