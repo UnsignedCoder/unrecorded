@@ -193,7 +193,7 @@ namespace {
      * hidden WebView2 on the profile, clears all browsing data, closes it and waits for the
      * browser processes to exit so the folder can be deleted.
      */
-    Result<void> ClearProfileBrowsingData(const std::filesystem::path& ProfileDirectory) {
+    Result<void> ClearProfileBrowsingData(const std::filesystem::path& ProfileDirectory, const std::filesystem::path& BrowserFolder) {
         const HRESULT ComInit = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
         WipeState State;
         const HINSTANCE Instance = GetModuleHandleW(nullptr);
@@ -214,7 +214,7 @@ namespace {
 
         // Same options as the login window and fallback: WebView2 refuses a profile opened with others.
         const auto EnvOptions = WebView2Shared::MakeOptions();
-        const HRESULT EnvResult = CreateCoreWebView2EnvironmentWithOptions(nullptr, ProfileDirectory.c_str(), EnvOptions.Get(),
+        const HRESULT EnvResult = CreateCoreWebView2EnvironmentWithOptions(BrowserFolder.empty() ? nullptr : BrowserFolder.c_str(), ProfileDirectory.c_str(), EnvOptions.Get(),
             Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>([&State](HRESULT Result, ICoreWebView2Environment* Environment) -> HRESULT {
                 if (FAILED(Result) || !Environment) {
                     State.Failure = FAILED(Result) ? Result : E_FAIL;
@@ -330,10 +330,10 @@ Result<void> DeleteLoginProfile(const std::filesystem::path& ProfileDirectory) {
     if (!std::filesystem::exists(ProfileDirectory, Ec)) {
         return {};
     }
-    if (Result<std::string> Runtime = WebView2Runtime::CheckInstalled(); Runtime) {
+    if (Result<WebView2Runtime::Installation> Runtime = WebView2Runtime::CheckInstalled(); Runtime) {
         // COM must be STA with a message loop for WebView2; the caller's thread may be MTA.
         Result<void> Cleared = MakeError(ErrorCode::Unknown, "not run");
-        std::thread([&] { Cleared = ClearProfileBrowsingData(ProfileDirectory); }).join();
+        std::thread([&] { Cleared = ClearProfileBrowsingData(ProfileDirectory, Runtime->BrowserFolder); }).join();
         if (!Cleared) {
             YTM_LOG(LogAuth, Warning, "Could not clear the WebView2 profile before deleting it: {}", Cleared.error().ToString());
         }
@@ -351,7 +351,8 @@ Result<void> DeleteLoginProfile(const std::filesystem::path& ProfileDirectory) {
 Result<CookieJar> RunInteractiveLogin(const LoginOptions& Options) {
     // The user types their Google password into this runtime: never into one with a known
     // exploited bug (ADR-0022). The UI turns WebViewOutdated into "update Edge WebView2".
-    if (Result<std::string> Runtime = WebView2Runtime::CheckInstalled(); !Runtime) {
+    Result<WebView2Runtime::Installation> Runtime = WebView2Runtime::CheckInstalled();
+    if (!Runtime) {
         return std::unexpected(Runtime.error());
     }
     const HRESULT ComInit = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
@@ -385,7 +386,7 @@ Result<CookieJar> RunInteractiveLogin(const LoginOptions& Options) {
     std::filesystem::create_directories(Options.ProfileDirectory, Ec);
 
     const auto EnvOptions = WebView2Shared::MakeOptions(); // same profile + options as the fallback player (3.8.4)
-    const HRESULT EnvResult = CreateCoreWebView2EnvironmentWithOptions(nullptr, Options.ProfileDirectory.c_str(), EnvOptions.Get(),
+    const HRESULT EnvResult = CreateCoreWebView2EnvironmentWithOptions(Runtime->FolderArgument(), Options.ProfileDirectory.c_str(), EnvOptions.Get(),
         Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>([&State](HRESULT Result, ICoreWebView2Environment* Environment) -> HRESULT {
             if (FAILED(Result) || !Environment) {
                 State.FailureCode = Result;

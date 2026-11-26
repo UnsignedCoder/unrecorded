@@ -1,6 +1,7 @@
 #pragma once
 #include <array>
 #include <cstdint>
+#include <filesystem>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -52,13 +53,45 @@ namespace unsignedhx {
         /** @brief True if Installed parses and is at least MinimumVersion. Unparseable fails closed. */
         bool IsSupportedVersion(std::wstring_view Installed);
 
+        /** @brief The runtime to start: which version, and from where. */
+        struct Installation {
+            /** Runtime version (UTF-8), e.g. "158.0.4370.45". */
+            std::string Version;
+            /**
+             * Folder of an app-local Fixed Version runtime, passed as browserExecutableFolder to
+             * CreateCoreWebView2EnvironmentWithOptions. Empty means the system (Evergreen) runtime.
+             */
+            std::filesystem::path BrowserFolder;
+            /** @brief The folder argument for environment creation (nullptr for Evergreen). */
+            const wchar_t* FolderArgument() const { return BrowserFolder.empty() ? nullptr : BrowserFolder.c_str(); }
+        };
+
         /**
-         * @brief Finds the installed runtime and checks it against MinimumVersion.
-         * @return The installed version (UTF-8) on success; WebViewOutdated if no runtime is
-         *         installed or it is too old. The message names both versions.
-         * @note Windows only. Cheap (reads the registry through the loader); call it right
-         *       before every environment creation.
+         * @brief Where an app-local Fixed Version runtime is looked for: `WebView2Runtime\` next to
+         *        the running executable. Only this folder is ever considered: no setting or
+         *        environment variable can point the engine at another runtime (HardenProcess
+         *        clears WEBVIEW2_BROWSER_EXECUTABLE_FOLDER for the same reason).
          */
-        Result<std::string> CheckInstalled();
+        std::filesystem::path FixedRuntimeFolder();
+
+        /**
+         * @brief True if File carries a valid Authenticode signature whose signer is Microsoft
+         *        Corporation (chain verified by WinVerifyTrust, signer name checked).
+         */
+        bool IsMicrosoftSigned(const std::filesystem::path& File);
+
+        /**
+         * @brief Picks the runtime and checks it against MinimumVersion.
+         *
+         * An app-local Fixed Version runtime (FixedRuntimeFolder) is preferred when its
+         * msedgewebview2.exe is Microsoft-signed and new enough; otherwise the Evergreen runtime
+         * is checked. A fixed runtime that is present but unsigned or too old is skipped with a
+         * Warning, never used.
+         * @return The chosen installation; WebViewOutdated if neither runtime is usable. The
+         *         message names the versions.
+         * @note Windows only. Cheap; call it right before every environment creation and pass
+         *       Installation::FolderArgument() to CreateCoreWebView2EnvironmentWithOptions.
+         */
+        Result<Installation> CheckInstalled();
     } // namespace WebView2Runtime
 } // namespace unsignedhx

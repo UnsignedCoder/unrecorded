@@ -1,6 +1,11 @@
 #include <gtest/gtest.h>
 
+#include <filesystem>
 #include <string>
+
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 #include "engine/Public/Auth/WebView2Runtime.h"
 
@@ -43,12 +48,39 @@ TEST(WebView2Runtime, MinimumIsCve2026_125350FixAndFailsClosed) {
 #ifdef _WIN32
 // Whatever runtime this machine has, the gate and the pure check must agree.
 TEST(WebView2Runtime, CheckInstalledAgreesWithThePureCheck) {
-    const Result<std::string> Installed = CheckInstalled();
+    const Result<Installation> Installed = CheckInstalled();
     if (Installed) {
-        EXPECT_TRUE(IsSupportedVersion(std::wstring(Installed->begin(), Installed->end())));
+        EXPECT_TRUE(IsSupportedVersion(std::wstring(Installed->Version.begin(), Installed->Version.end())));
     } else {
         EXPECT_EQ(Installed.error().Code, ErrorCode::WebViewOutdated);
         EXPECT_NE(Installed.error().Message.find("157.0.4341.46"), std::string::npos);
     }
+}
+
+// ADR-0034: the only fixed runtime considered is WebView2Runtime\ next to the executable.
+TEST(WebView2Runtime, FixedRuntimeIsOnlyLookedForNextToTheExecutable) {
+    const std::filesystem::path Folder = FixedRuntimeFolder();
+    EXPECT_EQ(Folder.filename(), L"WebView2Runtime");
+    wchar_t Exe[MAX_PATH * 2];
+    GetModuleFileNameW(nullptr, Exe, static_cast<DWORD>(std::size(Exe)));
+    EXPECT_EQ(Folder.parent_path(), std::filesystem::path(Exe).parent_path());
+}
+
+// A valid signature is not enough: the signer must be Microsoft. Our own test binary is
+// unsigned; a runtime linked by tools/webview2-fixed.ps1 is Microsoft-signed.
+TEST(WebView2Runtime, OnlyMicrosoftSignedRuntimesAreTrusted) {
+    wchar_t Exe[MAX_PATH * 2];
+    GetModuleFileNameW(nullptr, Exe, static_cast<DWORD>(std::size(Exe)));
+    EXPECT_FALSE(IsMicrosoftSigned(Exe));
+    EXPECT_FALSE(IsMicrosoftSigned(L"C:\\definitely\\not\\here.exe"));
+    const std::filesystem::path Runtime = FixedRuntimeFolder() / L"msedgewebview2.exe";
+    if (!std::filesystem::exists(Runtime)) {
+        GTEST_SKIP() << "no fixed runtime linked (tools/webview2-fixed.ps1)";
+    }
+    EXPECT_TRUE(IsMicrosoftSigned(Runtime));
+    const Result<Installation> Installed = CheckInstalled();
+    ASSERT_TRUE(Installed) << Installed.error().ToString();
+    EXPECT_EQ(Installed->BrowserFolder, FixedRuntimeFolder()) << "a signed, current fixed runtime wins";
+    EXPECT_NE(Installed->FolderArgument(), nullptr);
 }
 #endif

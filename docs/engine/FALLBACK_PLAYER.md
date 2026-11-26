@@ -103,3 +103,22 @@ The profile is **not** split into an ephemeral fallback profile: the fallback ex
 - YTM's "Video paused. Continue watching?" prompt after long idle listening: not handled yet. The page pauses, and the engine sees Paused while it wants Playing. Decide whether to surface it in the UI or answer it.
 - Showing the window for a bot check (`bVisible`) needs a UI affordance (P6/P7).
 - Retry native automatically when a later canary passes (P6 playback controller).
+
+## Which WebView2 runtime runs (ADR-0034)
+
+```mermaid
+flowchart TD
+  start[CheckInstalled] --> fixed{WebView2Runtime folder next to the exe?}
+  fixed -- yes --> sig{msedgewebview2.exe signed by Microsoft?}
+  sig -- yes --> ver1{at least the minimum version?}
+  ver1 -- yes --> useFixed[Use the fixed runtime]
+  sig -- no --> warn[Warning, ignore it]
+  ver1 -- no --> warn
+  fixed -- no --> ever{Evergreen runtime at least the minimum?}
+  warn --> ever
+  ever -- yes --> useEver[Use the system runtime]
+  ever -- no --> refuse[WebViewOutdated: sign-in and fallback refuse to start]
+```
+
+The login window, the fallback player and the sign-out profile wipe all use the runtime this check picks. For a dev build, `.\tools\webview2-fixed.ps1 -Cab <Microsoft.WebView2.FixedVersionRuntime.<ver>.x64.cab>` verifies and links one.
+

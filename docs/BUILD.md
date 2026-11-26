@@ -36,6 +36,8 @@ Get-AuthenticodeSignature C:\dev\vcpkg\vcpkg.exe        # Valid / Microsoft Corp
 powershell -ExecutionPolicy Bypass -File tools\build-qt.ps1   # 1–2 hours, ~15 GB scratch
 ```
 
+**WebView2 runtime.** Sign-in and the fallback player need WebView2 157.0.4341.46 or newer. If the machine's Edge updater is broken, download Microsoft's Fixed Version runtime CAB and run `.\tools\webview2-fixed.ps1 -Cab <path to the CAB>` after the first build. It verifies Microsoft's signature on the CAB and on every binary, extracts it into `local\webview2-fixed\`, and links it as `WebView2Runtime` next to the app, CLI and test executables (ADR-0034). Re-run it without `-Cab` after deleting a build folder.
+
 ## Everyday
 
 ```powershell

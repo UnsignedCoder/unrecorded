@@ -465,10 +465,11 @@ struct FallbackBackend::Impl {
         }
 
         // A runtime with a known exploited bug never gets the signed-in profile (ADR-0022).
-        if (Result<std::string> Runtime = WebView2Runtime::CheckInstalled(); !Runtime) {
+        if (Result<WebView2Runtime::Installation> Runtime = WebView2Runtime::CheckInstalled(); !Runtime) {
             MarkReady(Runtime.error());
             DestroyWindow(Created);
         } else {
+            BrowserFolder = Runtime->BrowserFolder;
             CreateEnvironment();
         }
 
@@ -494,13 +495,17 @@ struct FallbackBackend::Impl {
         }
     }
 
+    /** Fixed Version runtime folder chosen by CheckInstalled (empty = Evergreen). */
+    std::filesystem::path BrowserFolder;
+
     /** UI thread: creates the environment and controller; failures go to MarkReady and close the window. */
     void CreateEnvironment() {
         HWND Host = Window;
         std::error_code Ec;
         std::filesystem::create_directories(Options.ProfileDirectory, Ec);
         const auto EnvOptions = WebView2Shared::MakeOptions();
-        const HRESULT EnvResult = CreateCoreWebView2EnvironmentWithOptions(nullptr, Options.ProfileDirectory.c_str(), EnvOptions.Get(),
+        const HRESULT EnvResult = CreateCoreWebView2EnvironmentWithOptions(BrowserFolder.empty() ? nullptr : BrowserFolder.c_str(),
+                                                                           Options.ProfileDirectory.c_str(), EnvOptions.Get(),
             Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>([this](HRESULT Result, ICoreWebView2Environment* Env) -> HRESULT {
                 if (FAILED(Result) || !Env) {
                     MarkReady(Error{ErrorCode::Unknown, std::format("WebView2 environment failed (0x{:08x})", static_cast<unsigned>(Result))});

@@ -360,7 +360,7 @@
       "kind": "research",
       "title": "Service-worker requests bypass filtering; old WebView2",
       "technique": "Worker fetches skip AddWebResourceRequestedFilter; CVE-2026-125350 in old runtimes",
-      "fix": "Filter with all request source kinds; require runtime 157.0.4341.46 or newer. Not yet exercised: this machine runs WebView2 149, below the minimum",
+      "fix": "Filter with all request source kinds; require runtime 157.0.4341.46 or newer (Evergreen, or an app-local Microsoft-signed Fixed Version runtime, ADR-0034)",
       "commit": "6440281"
     },
     {
