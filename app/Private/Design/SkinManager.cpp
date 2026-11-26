@@ -183,7 +183,7 @@ SkinManager* SkinManager::create(QQmlEngine* QmlEngine, QJSEngine*) {
 }
 
 const QStringList& SkinManager::OverridableComponents() {
-    static const QStringList Names = {QStringLiteral("PlayerBar"), QStringLiteral("Sidebar")};
+    static const QStringList Names = {QStringLiteral("PlayerBar"), QStringLiteral("Sidebar"), QStringLiteral("LyricsView"), QStringLiteral("ShareCard")};
     return Names;
 }
 
@@ -391,7 +391,9 @@ QUrl SkinManager::componentUrl(const QString& Name) const {
     if (!OverridableComponents().contains(Name)) {
         return {};
     }
-    return QUrl(QStringLiteral("qrc:/qt/qml/YtmDesktop/qml/shell/%1.qml").arg(Name));
+    // Shell components live in qml/shell, the lyrics surfaces (8.4, 8.5) in qml/lyrics.
+    const bool bLyrics = Name == QLatin1String("LyricsView") || Name == QLatin1String("ShareCard");
+    return QUrl(QStringLiteral("qrc:/qt/qml/YtmDesktop/qml/%1/%2.qml").arg(bLyrics ? QStringLiteral("lyrics") : QStringLiteral("shell"), Name));
 }
 
 bool SkinManager::activate(const QString& Id) {

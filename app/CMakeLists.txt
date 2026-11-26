@@ -1,6 +1,6 @@
 # Qt Quick application. Skipped (with a message) until Qt 6.12+ is available at QT_ROOT;
 # see tools/build-qt.ps1 and docs/BUILD.md.
-find_package(Qt6 6.12 QUIET COMPONENTS Quick Network)
+find_package(Qt6 6.12 QUIET COMPONENTS Quick Network ShaderTools)
 if (NOT Qt6_FOUND)
     message(STATUS "Qt 6.12+ not found: skipping the app target (set QT_ROOT, see docs/BUILD.md)")
     return()
@@ -53,6 +53,10 @@ qt_add_qml_module(ytm_ui
             Private/Shell/WindowChrome.cpp         Public/Shell/WindowChrome.h
             Private/Shell/UiStallWatchdog.cpp      Public/Shell/UiStallWatchdog.h
             Private/Shell/ExternalUrlGuard.cpp     Public/Shell/ExternalUrlGuard.h
+            Private/Lyrics/LyricsBackend.cpp       Public/Lyrics/LyricsBackend.h
+            Private/Lyrics/LyricsModel.cpp         Public/Lyrics/LyricsModel.h
+            Private/Lyrics/ShareCardRenderer.cpp   Public/Lyrics/ShareCardRenderer.h
+                                                   Public/Lyrics/ShareSheet.h
         QML_FILES
             qml/Main.qml
             qml/design/Artwork.qml
@@ -121,8 +125,21 @@ qt_add_qml_module(ytm_ui
             qml/shell/Sidebar.qml
             qml/shell/TitleBar.qml
             qml/shell/WindowButton.qml
+            qml/lyrics/GapDots.qml
+            qml/lyrics/LyricsBackdrop.qml
+            qml/lyrics/LyricsLine.qml
+            qml/lyrics/LyricsView.qml
+            qml/lyrics/ShareCard.qml
+            qml/lyrics/SharePanel.qml
         RESOURCES
             qml/design/icons/add.svg
+            qml/design/icons/copy.svg
+            qml/design/icons/fullscreen-exit.svg
+            qml/design/icons/fullscreen.svg
+            qml/design/icons/image.svg
+            qml/design/icons/remove.svg
+            qml/design/icons/select.svg
+            qml/design/icons/text-size.svg
             qml/design/icons/album.svg
             qml/design/icons/arrow-back.svg
             qml/design/icons/arrow-forward.svg
@@ -177,10 +194,23 @@ qt_add_qml_module(ytm_ui
             resources/themes/catppuccin_mocha.json
             resources/themes/nord.json
 )
+# Lyrics background and the "mesh still" share card (8.4.1, 8.5.2): one fragment shader, compiled
+# to .qsb at build time by Qt's own qsb (Qt ShaderTools, build-time only; ADR-0042).
+qt_add_shaders(ytm_ui "ytm_ui_shaders"
+        PREFIX "/qt/qml/YtmDesktop"
+        FILES shaders/meshgradient.frag)
+# The Windows share sheet (8.6.2) is platform code; other systems get a stub.
+if (WIN32)
+    target_sources(ytm_ui PRIVATE Private/Lyrics/Platform/Win/ShareSheetWin.cpp)
+    target_link_libraries(ytm_ui PRIVATE windowsapp)
+else ()
+    target_sources(ytm_ui PRIVATE Private/Lyrics/Platform/ShareSheetStub.cpp)
+endif ()
+
 # The repo root for our "app/Public/..." includes, plus every Public/ folder that holds a
 # QML_ELEMENT header: qmltyperegistrar's generated code includes those by bare file name.
 target_include_directories(ytm_ui PUBLIC ${PROJECT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/Public/Bridge ${CMAKE_CURRENT_SOURCE_DIR}/Public/Models
-        ${CMAKE_CURRENT_SOURCE_DIR}/Public/Design ${CMAKE_CURRENT_SOURCE_DIR}/Public/Shell)
+        ${CMAKE_CURRENT_SOURCE_DIR}/Public/Design ${CMAKE_CURRENT_SOURCE_DIR}/Public/Shell ${CMAKE_CURRENT_SOURCE_DIR}/Public/Lyrics)
 target_link_libraries(ytm_ui PUBLIC ytm_engine Qt6::Quick Qt6::Network)
 if (MSVC)
     target_compile_options(ytm_ui PRIVATE /wd4702)
@@ -271,6 +301,22 @@ if (Qt6Test_FOUND AND YTM_BUILD_TESTS)
     ytm_remove_banned_plugins(ytm_shell_tests)
     add_test(NAME ytm_shell_tests COMMAND ytm_shell_tests)
     set_tests_properties(ytm_shell_tests PROPERTIES ENVIRONMENT "YTM_DESKTOP_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-home")
+
+    # Lyrics model, share-card fit and renderer, golden image (8.4 to 8.6). Needs a real window.
+    qt_add_executable(ytm_lyrics_tests ${PROJECT_SOURCE_DIR}/tests/app/LyricsTests.cpp)
+    target_link_libraries(ytm_lyrics_tests PRIVATE ytm_ui ytm_uiplugin Qt6::Test)
+    target_compile_definitions(ytm_lyrics_tests PRIVATE YTM_GOLDEN_DIR="${PROJECT_SOURCE_DIR}/tests/fixtures/golden")
+    if (MSVC)
+        target_compile_options(ytm_lyrics_tests PRIVATE /wd4702)
+    endif ()
+    add_dependencies(ytm_lyrics_tests ytm_shell_tests) # windeployqt runs one at a time
+    add_custom_command(TARGET ytm_lyrics_tests POST_BUILD
+            COMMAND "${YTM_WINDEPLOYQT}" --qmldir "${CMAKE_CURRENT_SOURCE_DIR}/qml" --no-translations --no-system-d3d-compiler
+                    --no-opengl-sw --no-compiler-runtime ${YTM_DEPLOY_EXCLUDES} $<IF:$<CONFIG:Debug>,--debug,--release> "$<TARGET_FILE:ytm_lyrics_tests>"
+            VERBATIM)
+    ytm_remove_banned_plugins(ytm_lyrics_tests)
+    add_test(NAME ytm_lyrics_tests COMMAND ytm_lyrics_tests)
+    set_tests_properties(ytm_lyrics_tests PROPERTIES ENVIRONMENT "YTM_DESKTOP_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-home" TIMEOUT 120)
 endif ()
 
 # QML tests (Qt Quick Test): components, router, window chrome against the real module.
@@ -279,6 +325,7 @@ if (Qt6QuickTest_FOUND AND YTM_BUILD_TESTS)
     qt_add_executable(ytm_qml_tests ${PROJECT_SOURCE_DIR}/tests/qml/QuickTestMain.cpp)
     target_link_libraries(ytm_qml_tests PRIVATE ytm_ui ytm_uiplugin Qt6::QuickTest)
     target_compile_definitions(ytm_qml_tests PRIVATE QUICK_TEST_SOURCE_DIR="${PROJECT_SOURCE_DIR}/tests/qml")
+    add_dependencies(ytm_qml_tests ytm-desktop) # windeployqt into the same folder: one at a time
     if (MSVC)
         target_compile_options(ytm_qml_tests PRIVATE /wd4702)
     endif ()

@@ -74,6 +74,14 @@ ICONS = {
     # --- Player UI (7.1 to 7.13) ---
     "speaker": f'<rect {STROKE} x="6" y="3" width="12" height="18" rx="2"/><circle {STROKE} cx="12" cy="14.5" r="3"/><circle {FILL} cx="12" cy="7.5" r="1.2"/>',
     "drag": f'<circle {FILL} cx="9" cy="6" r="1.5"/><circle {FILL} cx="15" cy="6" r="1.5"/><circle {FILL} cx="9" cy="12" r="1.5"/><circle {FILL} cx="15" cy="12" r="1.5"/><circle {FILL} cx="9" cy="18" r="1.5"/><circle {FILL} cx="15" cy="18" r="1.5"/>',
+    # --- Lyrics and share cards (8.4 to 8.6) ---
+    "remove": f'<path {STROKE} d="M5 12h14"/>',
+    "fullscreen": f'<path {STROKE} d="M4 9V5.5A1.5 1.5 0 0 1 5.5 4H9M15 4h3.5A1.5 1.5 0 0 1 20 5.5V9M20 15v3.5a1.5 1.5 0 0 1-1.5 1.5H15M9 20H5.5A1.5 1.5 0 0 1 4 18.5V15"/>',
+    "fullscreen-exit": f'<path {STROKE} d="M9 4v3.5A1.5 1.5 0 0 1 7.5 9H4M20 9h-3.5A1.5 1.5 0 0 1 15 7.5V4M15 20v-3.5a1.5 1.5 0 0 1 1.5-1.5H20M4 15h3.5A1.5 1.5 0 0 1 9 16.5V20"/>',
+    "text-size": f'<path {STROKE} d="M3.5 18 8 7l4.5 11M5.2 14h5.6M14 18l3.2-7.5 3.3 7.5M15.1 15.6h4.3"/>',
+    "image": f'<rect {STROKE} x="3.5" y="4.5" width="17" height="15" rx="2"/><circle {FILL} cx="9" cy="9.5" r="1.6"/><path {STROKE} d="m4 17 5-4.5 3.5 3 3-2.5L20 17"/>',
+    "copy": f'<rect {STROKE} x="8.5" y="8.5" width="11" height="11" rx="2"/><path {STROKE} d="M15.5 5.5v-.5A1.5 1.5 0 0 0 14 3.5H5A1.5 1.5 0 0 0 3.5 5v9A1.5 1.5 0 0 0 5 15.5h.5"/>',
+    "select": f'<rect {STROKE} x="4" y="4" width="16" height="16" rx="2.5"/><path {STROKE} d="m8 12.3 2.8 2.7L16 9.5"/>',
 }
 
 

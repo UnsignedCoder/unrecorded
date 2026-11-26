@@ -82,6 +82,8 @@ const std::vector<SettingsBridge::Spec>& SettingsBridge::Specs() {
         {"jam.server_url", K::String, QString()},
         // ADR-0038: a playlist page's search with no match goes on to a YouTube Music search by itself.
         {"search.playlistFallbackToGlobal", K::Bool, false},
+        // 8.4.5: lyrics text size (the lyrics view's text-size button).
+        {"lyrics.font_size", K::String, QStringLiteral("medium"), 0, 0, {QStringLiteral("small"), QStringLiteral("medium"), QStringLiteral("large")}},
     };
     return All;
 }
