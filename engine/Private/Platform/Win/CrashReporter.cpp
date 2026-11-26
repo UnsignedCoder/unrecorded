@@ -1,4 +1,5 @@
 #include "engine/Public/Core/CrashReporter.h"
+#include "engine/Public/Core/ProcessHardening.h"
 
 #include <windows.h>
 #include <dbghelp.h>
@@ -172,6 +173,9 @@ void Install(const std::filesystem::path& Directory) {
     std::filesystem::create_directories(Directory, Ec);
     const std::wstring Text = Directory.wstring();
     wcsncpy_s(ReportDirectory.data(), ReportDirectory.size(), Text.c_str(), _TRUNCATE);
+    // dbghelp is delay-loaded (M9-08); load it now from System32 so the handler never has
+    // to enter the loader in a crashed process.
+    LoadSystemLibrary(L"dbghelp.dll");
     SetUnhandledExceptionFilter(&OnCrash);
 }
 

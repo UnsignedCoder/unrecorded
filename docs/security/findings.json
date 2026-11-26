@@ -648,12 +648,12 @@
       "milestone": "M9",
       "area": "Loading",
       "severity": "low",
-      "status": "planned",
+      "status": "fixed",
       "kind": "research",
       "title": "DLL search-order hijacking",
       "technique": "Planting a DLL next to the exe that the loader resolves before System32 (import table loads run before SetDefaultDllDirectories)",
-      "fix": "Phase 9 code adds only KnownDLLs (shell32, shlwapi, shcore, ole32, user32, advapi32) and API sets. Pre-existing imports dwmapi.dll and dbghelp.dll are not KnownDLLs: delay-load them or rely on a non-writable install dir in 9.10",
-      "commit": "ed5a5d2"
+      "fix": "Every system DLL our own code imports that isn't a KnownDLL (dbghelp, dwmapi, bcrypt, crypt32, winhttp, wintrust, userenv, mfplat, mfreadwrite) is /DELAYLOAD'ed; the __pfnDliNotifyHook2 hook loads it with LOAD_LIBRARY_SEARCH_SYSTEM32 only, and CrashReporter preloads dbghelp at Install. Verified live by planting stub DLLs next to the exe: dbghelp, wintrust, crypt32 still came from System32. Qt's and libcurl's own imports are M9-20",
+      "commit": "phase/09-a11y-crash"
     },
     {
       "id": "M9-09",
@@ -678,6 +678,18 @@
       "technique": "Apps registering common chords take them from every program; hotkey APIs mistaken for keylogging",
       "fix": "All shortcuts empty by default; a chord needs Ctrl/Alt/Win; media keys not offered; RegisterHotKey only reports its own chord (no keyboard hook)",
       "commit": "ed5a5d2"
+    },
+    {
+      "id": "M9-20",
+      "milestone": "M9",
+      "area": "Loading",
+      "severity": "low",
+      "status": "mitigated",
+      "kind": "finding",
+      "title": "Third-party DLLs import non-KnownDLL system DLLs (DLL sideloading)",
+      "technique": "A stub planted next to the exe is resolved by the static imports of Qt and libcurl before main() runs: userenv/version/winmm/netapi32/mpr/authz (Qt6Core), dwmapi/d3d9/uxtheme/winmm/wtsapi32/mscms/uiautomationcore (qwindows, Qt6Gui), winhttp/dnsapi/iphlpapi/secur32 (Qt6Network), bcrypt/iphlpapi/secur32 (libcurl). Reproduced 2026-11-26: planted userenv.dll stopped startup with 0xc000007b; planted winhttp.dll and bcrypt.dll were loaded from the app folder",
+      "fix": "Plugins Qt loads after main() (qwindows, qschannelbackend, native style) are covered: HardenProcess preloads their system imports (dwmapi, d3d9, uxtheme, winmm, wtsapi32, mscms, uiautomationcore, ncrypt, secur32) from System32 so the imports bind to those (test PlantedCopyNextToTheExeLosesToSystem32). PreferSystem32Images set at runtime was measured to have no effect. Residual: the load-time imports of Qt6Core/Gui/Network and libcurl, which need write access to the install folder (same-user code execution). 9.10: installer-only folder, never run from Downloads, evaluate rebuilding Qt/curl with /DEPENDENTLOADFLAG",
+      "commit": "phase/09-a11y-crash"
     }
   ]
 }

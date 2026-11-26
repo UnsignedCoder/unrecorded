@@ -104,4 +104,16 @@ target_link_libraries(ytm_engine
 
 if (WIN32)
     target_link_libraries(ytm_engine PUBLIC shell32 ole32 PRIVATE bcrypt crypt32 winhttp)
+    # M9-08: system DLLs that aren't KnownDLLs would be resolved from the exe's folder first
+    # (a planted copy wins). Every executable that links the engine delay-loads them instead,
+    # and the delay-load hook in ProcessHardening.cpp loads them from System32 only.
+    # /IGNORE:4199: an exe that never calls into one of them (ytm-cli has no crash reporter UI,
+    # tests skip WebView2) gets "no imports found"; that's expected, not a new problem.
+    set(YTM_DELAYLOAD_SYSTEM_DLLS bcrypt.dll crypt32.dll dbghelp.dll mfplat.dll mfreadwrite.dll userenv.dll winhttp.dll wintrust.dll
+        CACHE INTERNAL "System DLLs every executable delay-loads from System32 (M9-08)")
+    foreach (_ytmDll IN LISTS YTM_DELAYLOAD_SYSTEM_DLLS)
+        target_link_options(ytm_engine INTERFACE /DELAYLOAD:${_ytmDll})
+    endforeach ()
+    target_link_options(ytm_engine INTERFACE /IGNORE:4199)
+    target_link_libraries(ytm_engine INTERFACE delayimp)
 endif ()
