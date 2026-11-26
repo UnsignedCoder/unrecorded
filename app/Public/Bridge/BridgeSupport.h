@@ -73,7 +73,7 @@ namespace unsignedhx {
         QVariantList ToVariant(const std::vector<Track>& Values);
         /** Keys: kind, title, subtitle, browseId, browseParams, videoId, playlistId, thumbnail, artists, year, explicit. */
         QVariantMap ToVariant(const Card& Value);
-        /** Keys: title, strapline, moreBrowseId, cards[], tracks[]. */
+        /** Keys: title, strapline, moreBrowseId, moreBrowseParams, cards[], tracks[]. */
         QVariantMap ToVariant(const Shelf& Value);
         /** @brief Inverse of ToVariant(Track) for the fields playback needs (QML passes tracks back to play them). */
         Track TrackFromVariant(const QVariantMap& Value);

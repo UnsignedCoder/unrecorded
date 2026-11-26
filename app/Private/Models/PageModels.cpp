@@ -73,7 +73,7 @@ TrackListModel::LoaderFn TrackListModel::DefaultLoader() {
                     return;
                 }
                 Done(Loaded{{{"title", Q(R->Title)},
-                             {"subtitle", QStringLiteral("%1 â€¢ %2 â€¢ %3").arg(Q(R->Type), Convert::ArtistsText(R->Artists), Q(R->Year))},
+                             {"subtitle", QStringLiteral("%1 • %2 • %3").arg(Q(R->Type), Convert::ArtistsText(R->Artists), Q(R->Year))},
                              {"thumbnail", Q(R->ThumbnailUrl)},
                              {"description", Q(R->Description)},
                              {"playlistId", Q(R->AudioPlaylistId)},
@@ -89,7 +89,7 @@ TrackListModel::LoaderFn TrackListModel::DefaultLoader() {
                 return;
             }
             Done(Loaded{{{"title", Q(R->Title)},
-                         {"subtitle", QStringLiteral("%1 â€¢ %2 tracks").arg(Q(R->Author)).arg(R->TrackCount)},
+                         {"subtitle", QStringLiteral("%1 • %2 tracks").arg(Q(R->Author)).arg(R->TrackCount)},
                          {"thumbnail", Q(R->ThumbnailUrl)},
                          {"description", Q(R->Description)},
                          {"playlistId", Q(R->Id)},
@@ -156,7 +156,7 @@ void TrackListModel::shuffleAll() {
 // --- ShelfPageModel ---
 
 ShelfPageModel::ShelfPageModel(QObject* Parent)
-    : VariantListModel({"title", "strapline", "moreBrowseId", "cards", "tracks"}, Parent), Loader(DefaultLoader()) {}
+    : VariantListModel({"title", "strapline", "moreBrowseId", "moreBrowseParams", "cards", "tracks"}, Parent), Loader(DefaultLoader()) {}
 
 void ShelfPageModel::SetBrowseId(const QString& Value) {
     if (BrowseId == Value && !bSearch) {

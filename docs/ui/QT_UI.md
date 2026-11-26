@@ -214,7 +214,7 @@ Bugs found while building the shell (all fixed):
 
 **Slots (6.5.3).** Below the content sit the offline banner (`EngineBridge.online`) and the "playing through YouTube's own player" banner (`showFallbackBanner`, plan 3.7), then the PlayerBar, which Phase 7.1 completes.
 
-**Pages wired so far:** `ShelfPage` (Home, Explore, mood/More pages, search results with chips and top result; continuations on scroll), `TrackListPage` (playlist/album/liked: header with play and shuffle), `LibraryPage` (tabs + grid), and a placeholder for artists (7.8).
+**Pages wired so far:** `ShelfPage` (Home, Explore, mood/More pages, search results with chips and top result; continuations on scroll), `TrackListPage` (playlist/album/liked: header with play and shuffle), `LibraryPage` (tabs + grid); Phase 7 replaced the artist placeholder with `ArtistPage` and added `ChartsPage` (see "Home, Explore, playlist, album and artist pages").
 
 ## Context menus, settings and error UX (7.11, 7.12, 7.14)
 
@@ -280,3 +280,58 @@ flowchart LR
 **Tests:** `ytm_app_tests` +8 (share links and id validation, actions without an engine, settings validation and persistence, hand-edited values, Jam URL rules, log levels, region-unavailable and playback errors, sign-in failure routing). `tst_menus.qml` (11 cases: menu entries per track/card kind, router navigation, host registration, right-click opens the shared menu with a plain track copy, ErrorState retry, Select, the settings page). Engine: `PlaybackController.ReportsTheCodeAndIdOfTheLastFailure`, `EngineApi.AudioCacheInfoAndDownloadsSignedOut`, extra hostile `settings.json` cases, `Logger::GetCategoryLevel`.
 
 **Live check (signed out, 2026-11-26):** right-click on a Quick picks row opened the track menu; Copy link put `https://music.youtube.com/watch?v=xRVY1QfwMis` on the clipboard with a "Link copied" toast; a playlist card's Add to queue queued 57 songs; the settings page listed the three real output devices, saved `playback.exclusive` with the restart toast, flagged `http://` as a Jam URL, showed all 15 log categories and opened the logs folder in Explorer. Screenshots: `local/p7-*.png`. Not exercised live: downloads, add to playlist and the WebView2/region states (they need a signed-in account or a failing stream; covered by the tests above).
+
+## Home, Explore, playlist, album and artist pages (7.4, 7.5, 7.7, 7.8)
+
+```mermaid
+flowchart LR
+    subgraph Pages
+        SP["ShelfPage<br/>Home · Explore · browse · See all"]
+        CP["ChartsPage<br/>country picker"]
+        TL["TrackListPage<br/>playlist · album · liked"]
+        AP["ArtistPage"]
+    end
+    subgraph Models
+        SPM["ShelfPageModel<br/>continuations"]
+        CPM["ChartsPageModel"]
+        COL["CollectionPageModel<br/>filter · edits · download · radio"]
+        APM["ArtistPageModel<br/>subscribe · shuffle · mix"]
+    end
+    SP --> SPM -->|"Browse / BrowseContinuation"| E["Engine"]
+    CP --> CPM -->|"GetCharts(country)"| E
+    TL --> COL -->|"GetPlaylist / GetAlbum<br/>SearchLibrary (local)<br/>EditPlaylist · DownloadTracks<br/>PlayWatchPlaylist"| E
+    AP --> APM -->|"GetArtist · SetSubscribed<br/>PlayWatchPlaylist"| E
+    SP & TL & AP -->|"See all: Router.openMore(id, params)"| R["Router"]
+```
+
+**Shelf layouts (ShelfPage).** Song shelves (Quick picks, Song mixes, trending, charts) render as `TrackShelf`: columns of four rows that scroll sideways, the whole shelf queued from the clicked song. Mood/genre buttons render as a five-column grid of `MoodTile`s. A page that is a single big shelf ("See all", new releases, an artist's discography) wraps into a card grid. Everything else is a `ShelfCarousel`. A `lead` component slot sits above the shelves (the charts country picker uses it) and `source` swaps in another model.
+
+**Continuations (7.4).** ListView never calls `fetchMore` by itself (found live: Home stopped after two shelves). ShelfPage asks for the next page whenever the end is within one screen, after each load and on scroll. If a page adds nothing, the automatic fetch stops until the user scrolls again, so a bad token can't loop.
+
+**Home chips** filter Home in place (browse params on `FEmusic_home`), and clicking the selected chip clears the filter. On other pages chips still open the mood category.
+
+**Explore and charts (7.5).** Explore shows YTM's own entry buttons (New releases, Charts, Moods & genres) as mood tiles; `Router.openCard` maps the Charts button to the charts page. `ChartsPageModel` (a ShelfPageModel) loads once after its `country` binding is applied (QQmlParserStatus) through `Engine::GetCharts`. The picker lists the 70 countries YTM itself offers, as parsed from the page (name paired with the ISO code of its `frameworkUpdates` entity), so no country list is hard-coded. Codes are validated in the model and in the engine.
+
+**Playlist and album page (7.7, 7.8): `CollectionPageModel`.**
+
+| Feature | How |
+|---|---|
+| Header | type, title, owner/artists (links to the artist), privacy (owner only), year, song count, duration (YTM's label, else summed), description; album "Releases for you" carousels under the list |
+| Play / Shuffle / Radio | the full list from a row; shuffle starts at a random track with shuffle on; radio = `PlayWatchPlaylist("RDAMPL" + id)` |
+| Download (7.7.1) | `download()` queues every available, not-yet-pinned track on the engine's `OfflineDownloader` (ADR-0029); the button shows saved/total and removes the pins when everything is saved. Signed out it only explains. Rows show a downloaded badge |
+| In-playlist search (7.7.2) | `filter`: SearchEngine for synced playlists, folded local filter otherwise (ADR-0028); Ctrl+F on the page focuses it; "5 of 100 tracks · from your synced library" |
+| Owner edits (7.7.3) | Edit mode (owned + signed in only): move up/down, remove, and a dialog for rename and privacy. Optimistic, reload on failure |
+
+**Artist page (7.8): `ArtistPageModel`.** Header: round art, name, monthly audience, subscribers, description, Shuffle (`ShuffleId`), Mix (`RadioId`) and Subscribe (optimistic, reverts on failure; signed out it explains). Shelves in YTM's order: top songs (one TrackShelf column), albums, singles & EPs, videos, live performances, featured on, playlists, and similar artists as round cards. Every "See all" goes through `Router.openMore(browseId, params)`: `VL…` opens the playlist page, `MPRE…` an album, a bare `UC…` the artist, anything else (discography `MPAD…`, artist sections with params) a browse page, which renders as a grid.
+
+**Bugs found while building it (all fixed):**
+- Mojibake (`â€¢`) in the old TrackListModel subtitles; the source is now real UTF-8.
+- The shared Dialog had no implicit height (Templates leave it to the style), so a dialog with a list had a 0-high background. It now sums header, content, footer and padding.
+- A single-column TrackShelf swallowed wheel events (a horizontal Flickable takes vertical wheels); it's non-interactive when it has nothing to scroll.
+- A local `const json* Shelf` in the album parser shadowed the `Shelf` type in a range-for. The new code also keeps the temporary `ShelfPage` alive in a named variable instead of relying on P2718 lifetime extension in range-for.
+- Test driving: `mouse_event` clicks landed on whatever window was on top; the drive script now posts messages to the app's own window only.
+
+**Tests:** `ytm_page_tests` (QtTest, 11 cases: folding and token filter, library-search mapping and fallback, every owner edit and its mutation, failure reload, ownership/sign-in/filter guards, downloads, artist shelves and subscribe revert, charts country flow, shelf see-all params), `tst_page_routes.qml` (6 cases: see-all routing, the charts button, TrackShelf columns, MoodTile, the collection page's filter hook, artist page without an engine), and engine `PagesV3.*` + `OfflineDownloader.*`.
+
+**Live check (signed out, 2026-11-26):** Home with a chip and with continuations loaded, Explore, Charts for Nigeria and Brazil with the picker open, an artist page with similar artists and a discography "See all" grid, an EP page with "Releases for you", a 100-track editorial playlist filtered to 5 tracks by "davido", and the signed-out download message. Screenshots in `local/p7/`. Owner edits and real downloads need a signed-in account and were verified with test doubles only.
+
