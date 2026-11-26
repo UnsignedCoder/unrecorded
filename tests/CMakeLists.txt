@@ -70,3 +70,8 @@ gtest_discover_tests(ytm_engine_tests
         TEST_FILTER "*LIVE_*"
         TEST_SUFFIX ".live"
         PROPERTIES LABELS live)
+
+# drift-meter analysis (tools/drift-meter): pure DSP, no engine or account, so its own small executable.
+add_executable(ytm_drift_meter_tests tools/DriftMeterTests.cpp)
+target_link_libraries(ytm_drift_meter_tests PRIVATE ytm_drift_analysis GTest::gtest GTest::gtest_main)
+gtest_discover_tests(ytm_drift_meter_tests)
