@@ -8,6 +8,7 @@
 #include <string>
 
 #include "engine/Private/Platform/Win/WebView2Environment.h"
+#include "engine/Public/Auth/WebView2Runtime.h"
 #include "engine/Public/Core/LogCategories.h"
 
 using Microsoft::WRL::Callback;
@@ -148,6 +149,11 @@ void DeleteLoginProfile(const std::filesystem::path& ProfileDirectory) {
 }
 
 Result<CookieJar> RunInteractiveLogin(const LoginOptions& Options) {
+    // The user types their Google password into this runtime: never into one with a known
+    // exploited bug (ADR-0022). The UI turns WebViewOutdated into "update Edge WebView2".
+    if (Result<std::string> Runtime = WebView2Runtime::CheckInstalled(); !Runtime) {
+        return std::unexpected(Runtime.error());
+    }
     const HRESULT ComInit = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     const bool bUninitCom = SUCCEEDED(ComInit);
     SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);

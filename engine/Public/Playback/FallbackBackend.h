@@ -93,7 +93,8 @@ namespace unsignedhx {
 
         /**
          * @brief Starts the UI thread and WebView2 and waits until it is ready.
-         * @return An error if the WebView2 runtime is missing or did not start in time.
+         * @return WebViewOutdated if the runtime is missing or older than
+         *         WebView2Runtime::MinimumVersion; another error if it did not start in time.
          */
         Result<void> Start();
 

@@ -32,8 +32,9 @@ namespace unsignedhx {
      *
      * Blocks the calling thread with its own message loop (it initialises COM as STA on that thread).
      *
-     * @return Cookies on success; Cancelled if the user closes the window; Unknown if
-     *         WebView2 isn't available (the Evergreen runtime is missing).
+     * @return Cookies on success; Cancelled if the user closes the window; WebViewOutdated if
+     *         the runtime is missing or older than WebView2Runtime::MinimumVersion (checked
+     *         before any window opens); Unknown if WebView2 fails to start.
      * @note Google may refuse sign-in in embedded browsers. The fallback is importing a
      *       cookies.txt (`ytm-cli login-import`). See docs/engine/AUTH.md.
      */

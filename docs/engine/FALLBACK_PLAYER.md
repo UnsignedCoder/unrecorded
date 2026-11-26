@@ -51,7 +51,8 @@ Public methods never block on the page. They queue a command for the UI thread a
 |---|---|
 | Top-level navigation | https `music.youtube.com`, `consent.youtube.com`, `accounts.google.com`, or `about:blank`. Everything else is cancelled and logged by host |
 | Sub-frames | must pass the request allowlist |
-| Every request (`WebResourceRequested`, all contexts) | https and a host under `youtube.com`, `googlevideo.com`, `ytimg.com`, `ggpht.com`, `googleusercontent.com`, `gstatic.com`, `google.com`, `googleapis.com` (BotGuard/PoToken), `doubleclick.net`, `googleadservices.com`, `googlesyndication.com`, or a Google country domain (`google.com.ng`, `google.de`). Others get a synthetic 403 and the host is logged once. Analytics such as `googletagmanager.com` stay blocked |
+| Runtime version | `WebView2Runtime::CheckInstalled()` before the environment is created: below `157.0.4341.46` (CVE-2026-125350 fix) or with no runtime, `Start()` returns `WebViewOutdated` and no WebView2 starts (ADR-0022) |
+| Every request (`WebResourceRequested`, all contexts **and all source kinds**: documents, service workers, shared workers, via `ICoreWebView2_22`; the plain filter, which workers bypass, is only a logged fallback) | https and a host under `youtube.com`, `googlevideo.com`, `ytimg.com`, `ggpht.com`, `googleusercontent.com`, `gstatic.com`, `google.com`, `googleapis.com` (BotGuard/PoToken), `doubleclick.net`, `googleadservices.com`, `googlesyndication.com`, or a Google country domain (`google.com.ng`, `google.de`). Others get a synthetic 403 and the host is logged once. Analytics such as `googletagmanager.com` stay blocked |
 | Inbound channel | only web messages whose source is `https://music.youtube.com/...`, each validated by `ParsePageMessage`: exactly six keys, a known state, integer ms within 0 to 24 h, a boolean ad flag, an 11-character id or empty. Anything else is dropped and logged |
 | Outbound | a fixed command set (`play`, `pause`, `seek`, `volume`) built by the engine. The script range-checks arguments again |
 | Denied | new windows, downloads, every permission (mic, camera, notifications…), script dialogs, context menus, browser accelerator keys, password and autofill saving |
@@ -92,6 +93,7 @@ The fallback uses the login window's profile folder (`<local>/webview2-login`), 
 
 - `FallbackProtocol.*`: the message shape (11 malformed variants rejected), allowlists (path, suffix, label, userinfo and backslash tricks; http, wss and file schemes), script scope.
 - `BackendPolicy.*`: the startup decision table and per-track retry rules.
+- `WebView2Runtime.*`: version parsing (channel suffixes, malformed and overflowing parts), numeric (not lexical) comparison, the minimum, and that `CheckInstalled` agrees with the pure check on this machine.
 - `FallbackBackend.LIVE_PlaysPausesAndSeeks`: real YouTube Music, muted. Waits through any ad, then checks duration, seek accuracy and that pause holds.
 
 ## Open questions

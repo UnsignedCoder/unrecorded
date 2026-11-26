@@ -13,6 +13,7 @@
 #include <thread>
 
 #include "engine/Private/Platform/Win/WebView2Environment.h"
+#include "engine/Public/Auth/WebView2Runtime.h"
 #include "engine/Public/Core/LogCategories.h"
 
 using Microsoft::WRL::Callback;
@@ -283,8 +284,18 @@ struct FallbackBackend::Impl {
             }).Get(),
             nullptr);
 
-        // Request allowlist (3.8.1): every request of every kind passes through here.
-        WebView->AddWebResourceRequestedFilter(L"*", COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
+        // Request allowlist (3.8.1): every request of every kind passes through here. A plain
+        // AddWebResourceRequestedFilter only sees the document's own requests; service-worker
+        // and shared-worker fetches bypass it, so ask for every source kind where the runtime
+        // has the API (ICoreWebView2_22; every runtime that passes WebView2Runtime has it).
+        if (ComPtr<ICoreWebView2_22> WebView22; SUCCEEDED(WebView.As(&WebView22)) &&
+            SUCCEEDED(WebView22->AddWebResourceRequestedFilterWithRequestSourceKinds(L"*", COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
+                                                                                     COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL))) {
+            YTM_LOG(LogFallback, Debug, "Fallback request filter covers documents, service workers and shared workers");
+        } else {
+            WebView->AddWebResourceRequestedFilter(L"*", COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
+            YTM_LOG(LogFallback, Warning, "WebView2 lacks source-kind filters; worker requests are not filtered (navigation allowlist still applies)");
+        }
         WebView->add_WebResourceRequested(
             Callback<ICoreWebView2WebResourceRequestedEventHandler>([this](ICoreWebView2*, ICoreWebView2WebResourceRequestedEventArgs* Args) -> HRESULT {
                 ComPtr<ICoreWebView2WebResourceRequest> Request;
@@ -453,6 +464,39 @@ struct FallbackBackend::Impl {
             ShowWindow(Created, SW_SHOW);
         }
 
+        // A runtime with a known exploited bug never gets the signed-in profile (ADR-0022).
+        if (Result<std::string> Runtime = WebView2Runtime::CheckInstalled(); !Runtime) {
+            MarkReady(Runtime.error());
+            DestroyWindow(Created);
+        } else {
+            CreateEnvironment();
+        }
+
+        MSG Msg;
+        while (GetMessageW(&Msg, nullptr, 0, 0) > 0) {
+            TranslateMessage(&Msg);
+            DispatchMessageW(&Msg);
+        }
+        {
+            std::scoped_lock Lock(Mutex);
+            Window = nullptr;
+            Commands.clear();
+        }
+        if (Controller) {
+            Controller->Close();
+        }
+        WebView.Reset();
+        Controller.Reset();
+        Environment.Reset();
+        UnregisterClassW(WindowClassName, Instance);
+        if (SUCCEEDED(ComInit)) {
+            CoUninitialize();
+        }
+    }
+
+    /** UI thread: creates the environment and controller; failures go to MarkReady and close the window. */
+    void CreateEnvironment() {
+        HWND Host = Window;
         std::error_code Ec;
         std::filesystem::create_directories(Options.ProfileDirectory, Ec);
         const auto EnvOptions = WebView2Shared::MakeOptions();
@@ -485,28 +529,7 @@ struct FallbackBackend::Impl {
             }).Get());
         if (FAILED(EnvResult)) {
             MarkReady(Error{ErrorCode::Unknown, std::format("WebView2 runtime unavailable (0x{:08x})", static_cast<unsigned>(EnvResult))});
-            DestroyWindow(Created);
-        }
-
-        MSG Msg;
-        while (GetMessageW(&Msg, nullptr, 0, 0) > 0) {
-            TranslateMessage(&Msg);
-            DispatchMessageW(&Msg);
-        }
-        {
-            std::scoped_lock Lock(Mutex);
-            Window = nullptr;
-            Commands.clear();
-        }
-        if (Controller) {
-            Controller->Close();
-        }
-        WebView.Reset();
-        Controller.Reset();
-        Environment.Reset();
-        UnregisterClassW(WindowClassName, Instance);
-        if (SUCCEEDED(ComInit)) {
-            CoUninitialize();
+            DestroyWindow(Host);
         }
     }
 };

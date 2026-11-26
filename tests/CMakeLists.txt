@@ -14,6 +14,7 @@ add_executable(ytm_engine_tests
         engine/Core/JsonTests.cpp
         engine/Core/ProcessHardeningTests.cpp
         engine/Auth/AuthTests.cpp
+        engine/Auth/WebView2RuntimeTests.cpp
         engine/Net/HttpClientTests.cpp
         engine/InnerTube/InnerTubeTests.cpp
         engine/InnerTube/ParserTests.cpp
