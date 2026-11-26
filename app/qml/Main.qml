@@ -239,7 +239,17 @@ Window {
     Shortcut {
         sequence: "Esc"
         enabled: PlayerUi.nowPlayingOpen || PlayerUi.queueOpen
-        onActivated: PlayerUi.nowPlayingOpen ? PlayerUi.nowPlayingOpen = false : PlayerUi.queueOpen = false
+        // Innermost first: the share editor, then full-screen lyrics, then Now Playing itself.
+        onActivated: {
+            if (PlayerUi.lyricsShareOpen)
+                PlayerUi.lyricsShareOpen = false
+            else if (PlayerUi.lyricsFullScreen)
+                PlayerUi.lyricsFullScreen = false
+            else if (PlayerUi.nowPlayingOpen)
+                PlayerUi.nowPlayingOpen = false
+            else
+                PlayerUi.queueOpen = false
+        }
     }
 
     // Skins are code: nothing from a skin runs before the user accepts this once per skin.

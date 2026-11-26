@@ -56,5 +56,27 @@ namespace unsignedhx {
             };
             return Profile;
         }
+
+        /**
+         * @brief YouTube Music for Android. Its `browse` answer for a lyrics page (`MPLYt…`)
+         *        carries `timedLyricsData` (line-timed lyrics) where WEB_REMIX only gets plain
+         *        text (plan 8.1.1, ADR-0040). Used for that one call only.
+         *
+         * No account cookies: the lyrics page is public, and the account is never presented
+         * through a client it doesn't use (bSupportsCookies above).
+         */
+        inline const ClientProfile& AndroidMusic() {
+            static const ClientProfile Profile{
+                .ClientName = "ANDROID_MUSIC",
+                .ClientVersion = "7.21.50",
+                .ClientNameId = 21,
+                .UserAgent = "com.google.android.apps.youtube.music/7.21.50 (Linux; U; Android 14) gzip",
+                .Host = "music.youtube.com",
+                .ExtraClientFields = {{"androidSdkVersion", 34}, {"osName", "Android"}, {"osVersion", "14"}},
+                .bSupportsCookies = false,
+                .bRequiresJsPlayer = false,
+            };
+            return Profile;
+        }
     } // namespace ClientProfiles
 } // namespace unsignedhx

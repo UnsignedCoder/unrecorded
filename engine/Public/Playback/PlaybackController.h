@@ -197,6 +197,15 @@ namespace unsignedhx {
         /** @brief Current snapshot. */
         PlaybackSnapshot GetSnapshot() const;
         /**
+         * @brief Position of the current track, read live for per-frame consumers (lyrics, 8.3.1).
+         *
+         * While the native backend plays, this is the audio sample clock itself (Player's atomics:
+         * frames rendered since the last seek), so it moves every audio period instead of with the
+         * ~1 Hz snapshot tick. Otherwise (fallback, loading, idle) it is the last published
+         * position. Lock-free: any thread, never blocks.
+         */
+        std::chrono::milliseconds GetLivePosition() const;
+        /**
          * @brief Called after every change and on each tick: on the worker thread, except the
          *        "now loading" snapshot of PlayCurrent/PlayIndex/Next/Previous, which is delivered on
          *        the caller's thread before the call returns. Deliveries never overlap or reorder.
@@ -277,6 +286,10 @@ namespace unsignedhx {
         bool bBusy = false;
         PlaybackSnapshot Snapshot;
         std::function<void(const PlaybackSnapshot&)> OnChange;
+        /** True while the native backend is the active, loaded one (set under Mutex, read lock-free). */
+        std::atomic<bool> bLiveNative{false};
+        /** Last published position in ms, for GetLivePosition when the native clock isn't live. */
+        std::atomic<long long> LivePositionMs{0};
         /** Newest load request; bumped under Mutex (PublishPending, Stop), read anywhere. */
         std::atomic<std::uint64_t> LoadGeneration{0};
         /** Generation the worker last started loading (worker thread only). */

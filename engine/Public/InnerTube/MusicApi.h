@@ -5,6 +5,7 @@
 
 #include "engine/Public/Core/Result.h"
 #include "engine/Public/InnerTube/Parsers/Pages.h"
+#include "engine/Public/Lyrics/Lyrics.h"
 #include "engine/Public/Model/Models.h"
 
 namespace unsignedhx {
@@ -71,6 +72,13 @@ namespace unsignedhx {
         Result<Pages::WatchNext> GetWatchNext(const std::string& VideoId, const std::string& PlaylistId = {}, const std::stop_token& Token = {});
         /** @brief Plain lyrics by lyrics browse id (from GetWatchNext). Empty optional = no lyrics. */
         Result<std::optional<Pages::PlainLyrics>> GetLyrics(const std::string& LyricsBrowseId, const std::stop_token& Token = {});
+        /**
+         * @brief Line-timed lyrics by lyrics browse id (8.1.1, ADR-0041): the same browse asked as
+         *        the ANDROID_MUSIC client, without account cookies. Rate-limited like every call.
+         * @param TrackDurationMs For the last line's end; 0 if unknown.
+         * @return Empty optional = the track has no timed lyrics.
+         */
+        Result<std::optional<Lyrics::Document>> GetTimedLyrics(const std::string& LyricsBrowseId, std::int64_t TrackDurationMs, const std::stop_token& Token = {});
         /** @brief Track metadata for video ids (music/get_queue). */
         Result<std::vector<Track>> GetQueueTracks(const std::vector<std::string>& VideoIds, const std::stop_token& Token = {});
 

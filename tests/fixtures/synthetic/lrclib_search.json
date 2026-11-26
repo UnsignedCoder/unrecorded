@@ -1,0 +1,6 @@
+[{"id":1,"name":"Example Song","trackName":"Example Song","artistName":"Example Artist, Example Artist","albumName":"Example Album","duration":209.0,"instrumental":false,"plainLyrics":"Too short a cut","syncedLyrics":"[00:01.00]Wrong cut"},
+{"id":2,"name":"Example Song (Live)","trackName":"Example Song (Live)","artistName":"Example Artist","albumName":"Live","duration":216.5,"instrumental":false,"plainLyrics":"Live plain","syncedLyrics":"[00:02.00]Live synced"},
+{"id":3,"name":"Different Song","trackName":"Different Song","artistName":"Example Artist","albumName":"Example Album","duration":214.0,"instrumental":false,"plainLyrics":"x","syncedLyrics":"[00:03.00]Wrong song"},
+{"id":4,"name":"Example Song","trackName":"Example Song","artistName":"Someone Else","albumName":"Example Album","duration":214.0,"instrumental":false,"plainLyrics":"x","syncedLyrics":"[00:04.00]Wrong artist"},
+{"id":5,"name":"Example Song","trackName":"Example Song","artistName":"Example Artist","albumName":"Example Album","duration":215.0,"instrumental":false,"plainLyrics":"Right plain","syncedLyrics":"[00:05.00]Right synced\n[00:07.00]Second"},
+{"id":6,"name":"Example Song","trackName":"Example Song","artistName":"Example Artist","albumName":null,"duration":"214","instrumental":"yes","plainLyrics":7,"syncedLyrics":null}]

@@ -148,6 +148,46 @@ flowchart LR
 
 **Residual risk:** a trusted skin still has the user's in-app powers (bridge commands, and it can call `SkinManager.trust`/`activate` itself); a URL protocol registered by another program after startup isn't guarded until the next start; malware already running as the user can rewrite `settings.json` (including consent digests).
 
+### M8 (engine half): synced lyrics, mini pass (2026-11-26)
+
+**Scope:** `engine/*/Lyrics` (LRC parser, `Locate`, YTM timed/plain and LRCLIB providers, `LyricsCache`, `LyricsOffsetStore`, `LyricsService`), `MusicApi::GetTimedLyrics`, `HttpRequest::bFollowRedirects`, `Engine::GetPlaybackPosition`. LRCLIB and YouTube answers are treated as hostile; so is the on-disk cache. The full M8 pass (with the lyrics view and share cards) is still due before the milestone merge. Findings M8-01 to M8-08 in [`findings.json`](security/findings.json).
+
+```mermaid
+flowchart LR
+  NET["LRCLIB / InnerTube answer<br/>(hostile)"] --> CAP["size cap<br/>512 KB / 2 MB"] --> JSON["ParseJson<br/>depth 16, no throw"] --> TXT["SanitizeText<br/>UTF-8, controls, 2 KB"] --> LRC["ParseLrc<br/>5-digit minutes, clamps, caps"] --> DOC["Document"]
+  DOC --> CACHE["LyricsCache<br/>hashed name, re-validated on load"]
+  DOC --> UI["view: Text.PlainText only (M8-07)"]
+```
+
+| Technique (precedent) | Exposure before | Fix (tests in `tests/engine/Lyrics/`) |
+|---|---|---|
+| Third-party disclosure of listening habits (any "metadata lookup" feature) | New with LRCLIB | `lyrics.lrclib` opt-out (`SetLrclibEnabled`), only title/artist/album/duration, generic `Unrecorded/<version>` UA, no cookies; cache hits never reach it (M8-01) |
+| Redirect pivots / host confusion (updater and link-preview SSRF) | `HttpClient` followed up to 5 https redirects | URLs built for `https://lrclib.net/api/` only and checked; redirects off for LRCLIB (M8-02) |
+| Integer overflow in subtitle/lyrics timestamp parsers (a classic in media-player subtitle CVEs) | New code | Bounded digit counts, clamps to 24 h, saturating math in `Locate` (M8-03) |
+| Resource exhaustion (huge bodies, line floods, deep JSON) | New code | Response, input, line, stamp, word and text caps; depth 16; fuzz-style invariant test (M8-04) |
+| Path traversal through cache keys | New code | Strict id check, SHA-256 file names, hashed offset keys (M8-05) |
+| Poisoned caches causing crash loops (seen with thumbnail/font caches) | New code | Entries re-validated like network data and deleted when bad (M8-06) |
+| Markup in third-party text (NTLM leaks via `<img src=\host>` in rich text, M1-M6 research) | Engine sanitises; the view is not built yet | **Open for the UI:** lyrics and attribution must be `Text.PlainText` (M8-07) |
+| Account fingerprinting through an unusual client | The spike client could have sent cookies | ANDROID_MUSIC request without cookies, rate-limited (M8-08) |
+
+**No new dependencies.** Everything is first-party code over the existing HttpClient, nlohmann (via `ParseJson`) and CNG hashing.
+
+**Residual risk:** LRCLIB content is user-contributed, so a matching but wrong or offensive lyric can still be shown (confidence cut-off and duration match limit it); the cache and offsets files are plaintext (lyrics are public text; the ids are hashed).
+
+### M8 lyrics UI mini pass (2026-11-26, app half of Phase 8)
+
+**Scope:** `LyricsModel`, the lyrics QML (view, share editor, card), `ShareCardRenderer` (save, clipboard, share sheet). The engine half (providers, LRC parsing, LyricsCache) gets its own review.
+
+| Finding | Severity | Fix | Test |
+|---|---|---|---|
+| M8-20: lyrics are third-party text; a `Text` in rich/styled mode fetches `<img>` sources (file, UNC) | Medium | `Text.PlainText` on every lyric, word, wipe copy, card line and footer | review (grep: no RichText/StyledText under `app/qml/lyrics`) |
+| M8-21: the save API is callable from QML and skins | Medium | Only the dialog's absolute local `.png` path, no `:` streams; pages beside it as `-page-N`, never overwriting; QSaveFile off the GUI thread | `SavePathsStayWhereTheUserPicked`, `GoldenCardAndMultiPageSave` |
+| M8-22: clipboard and share targets keep what they get | Low | Image + "Title · Artist" only; share sheet from memory (streamed StorageFile), no temp files | review |
+| M8-23: `showDocument` takes any map | Low | Caps: 2000 lines, 400 words/line, 2000 chars/line, offset ±10 s | `ShowDocumentIsCappedPlainData` |
+| M8-24: WinRT exceptions and grabs that never finish | Low | All WinRT calls and handlers caught, deferral always completed, 64 MB cap; 5 s grab timeout | review |
+
+**Research applied:** image tags in rich text as a UNC/NTLM-leak and tracking vector (the reason all app text is plain, M1 to M6 "QML text"); share-sheet and clipboard data persisting in other apps and clipboard history (only the image and the visible title/artist go out); temp-file leftovers from share features (none created).
+
 ### M9 (part 1): Windows integration (2026-11-26)
 
 **Scope:** 9.1 to 9.6 (`app/*/Platform`): SMTC, global hotkeys, tray, taskbar, single instance and link handling, the `unrecorded://` protocol, autostart, keep-awake, notifications, Discord Rich Presence. No new dependency: Win32, C++/WinRT headers from the Windows SDK, Qt. Findings M9-01 to M9-10 in `docs/security/findings.json`; design in ADR-0047 to ADR-0051.

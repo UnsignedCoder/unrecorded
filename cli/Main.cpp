@@ -27,6 +27,10 @@
 #include "engine/Public/InnerTube/InnerTubeClient.h"
 #include "engine/Public/InnerTube/MusicApi.h"
 #include "engine/Public/InnerTube/Parsers/Pages.h"
+#include "engine/Public/Lyrics/LrclibProvider.h"
+#include "engine/Public/Lyrics/LyricsService.h"
+#include "engine/Public/Lyrics/YtmPlainProvider.h"
+#include "engine/Public/Lyrics/YtmTimedProvider.h"
 
 using nlohmann::json;
 #include "engine/Public/Net/HttpClient.h"
@@ -137,6 +141,10 @@ namespace {
                     "                                  fetch + parse a page, print canonical JSON\n"
                     "  raw <endpoint> <json-body>    POST to an InnerTube endpoint, print the JSON\n"
                     "  record <endpoint> <json> <name> save a raw response to local/fixtures/<name>.json\n"
+                    "  lyrics [--no-lrclib] [--refresh] <videoId>\n"
+                    "                                  lyrics through the provider chain: source, synced, timed lines\n"
+                    "  record-as android_music <endpoint> <json> <name>\n"
+                    "                                  one request as another client, saved to local/fixtures/<name>.json\n"
                     "  scrub <in.json> <out.json>      scrub personal data from a recorded fixture\n"
                     "  devices                         list audio output devices (* = default)\n"
                     "  play-file <file.m4a> [volume]   play a local MP4/AAC file through the engine\n"
@@ -531,6 +539,104 @@ int main(int ArgCount, char** Args) {
         }
         Controller.WaitIdle();
         Reporter.Flush();
+        return 0;
+    }
+    if (Command == "lyrics" && Argv.size() >= 3) {
+        bool bLrclib = true;
+        bool bRefresh = false;
+        std::string VideoId;
+        for (std::size_t I = 2; I < Argv.size(); ++I) {
+            if (Argv[I] == "--no-lrclib") {
+                bLrclib = false;
+            } else if (Argv[I] == "--refresh") {
+                bRefresh = true;
+            } else {
+                VideoId = std::string(Argv[I]);
+            }
+        }
+        // Wired like the engine (Engine::GetSyncedLyrics), with the same cache and offsets files.
+        MusicApi Api(Session.InnerTube);
+        Lyrics::LyricsCache Cache(Paths::GetCacheDir() / "lyrics");
+        Lyrics::LyricsOffsetStore Offsets(Paths::GetDataDir() / "lyrics_offsets.json");
+        Lyrics::YtmTimedProvider Timed([&Api](const std::string& Id, std::int64_t Ms, const std::stop_token& T) { return Api.GetTimedLyrics(Id, Ms, T); });
+        Lyrics::LrclibProvider Lrclib([&Session](const HttpRequest& R, const std::stop_token& T) { return Session.Http.Send(R, T); }, bLrclib);
+        Lyrics::YtmPlainProvider Plain([&Api](const std::string& Id, const std::stop_token& T) { return Api.GetLyrics(Id, T); });
+        Lyrics::LyricsService Service(Cache, Offsets, {&Timed, &Lrclib, &Plain});
+        if (bRefresh) {
+            (void)Cache.Remove(VideoId);
+        }
+        bool bDescribed = false;
+        const auto Describe = [&](const std::stop_token& T) -> Result<Lyrics::TrackQuery> {
+            bDescribed = true;
+            Result<Pages::WatchNext> Next = Api.GetWatchNext(VideoId, {}, T);
+            if (!Next) {
+                return std::unexpected(Next.error());
+            }
+            Lyrics::TrackQuery Query{.VideoId = VideoId, .LyricsBrowseId = Next->LyricsBrowseId};
+            for (const Track& Song : Next->Queue) {
+                if (Song.VideoId == VideoId) {
+                    Query.Title = Song.Title;
+                    Query.Artist = Song.Artists.empty() ? std::string() : Song.Artists.front().Name;
+                    Query.Album = Song.Album.Name;
+                    Query.DurationMs = static_cast<std::int64_t>(Song.DurationSeconds) * 1000;
+                    break;
+                }
+            }
+            std::printf("track:    %s / %s / %s (%lld s)\n", Query.Title.c_str(), Query.Artist.c_str(), Query.Album.c_str(),
+                        static_cast<long long>(Query.DurationMs / 1000));
+            return Query;
+        };
+        const Result<std::optional<Lyrics::Document>> Doc = Service.Get(VideoId, Describe, {});
+        if (!Doc) {
+            return Fail(Doc.error());
+        }
+        if (!*Doc) {
+            std::printf("no lyrics (%s)\n", bDescribed ? "no provider had any" : "remembered from an earlier lookup");
+            return 0;
+        }
+        const Lyrics::Document& D = **Doc;
+        const char* Origin = D.Origin == Lyrics::Source::YtmTimed ? "YouTube Music (timed)" : D.Origin == Lyrics::Source::Lrclib ? "LRCLIB" : "YouTube Music (plain)";
+        std::printf("source:   %s, \"%s\"%s\nsynced:   %s%s\noffset:   %lld ms\nlines:    %zu\n\n", Origin, D.Attribution.c_str(), bDescribed ? "" : " (cache)",
+                    D.bSynced ? "yes" : "no", D.bWordTimed ? " (word timing)" : "", static_cast<long long>(D.OffsetMs), D.Lines.size());
+        int Verse = 0;
+        for (const Lyrics::Line& L : D.Lines) {
+            if (L.Verse != Verse) {
+                std::printf("\n");
+                Verse = L.Verse;
+            }
+            if (D.bSynced) {
+                std::printf("[%02lld:%05.2f -> %02lld:%05.2f] %s\n", static_cast<long long>(L.StartMs / 60000), static_cast<double>(L.StartMs % 60000) / 1000.0,
+                            static_cast<long long>(L.EndMs / 60000), static_cast<double>(L.EndMs % 60000) / 1000.0, L.Text.c_str());
+            } else {
+                std::printf("%s\n", L.Text.c_str());
+            }
+        }
+        return 0;
+    }
+    if (Command == "record-as" && Argv.size() == 6) {
+        // One request as another InnerTube client (spikes such as 8.1.1). The answer goes to
+        // the gitignored local/ folder only; scrub it before it becomes a fixture.
+        if (Argv[2] != "android_music") {
+            PrintUsage();
+            return 1;
+        }
+        Result<nlohmann::json> Body = ParseJson(Argv[4]);
+        if (!Body) {
+            return Fail(Body.error());
+        }
+        Result<nlohmann::json> Response = Session.InnerTube.PostAs(ClientProfiles::AndroidMusic(), Argv[3], std::move(*Body));
+        if (!Response) {
+            return Fail(Response.error());
+        }
+        const std::filesystem::path Dir = std::filesystem::current_path() / "local" / "fixtures";
+        std::filesystem::create_directories(Dir);
+        const std::filesystem::path Out = Dir / (std::string(Argv[5]) + ".json");
+        std::ofstream(Out, std::ios::binary) << Response->dump(2);
+        std::printf("recorded -> %s (top-level keys:", Out.string().c_str());
+        for (const auto& [Key, Value] : Response->items()) {
+            std::printf(" %s", Key.c_str());
+        }
+        std::printf(")\n");
         return 0;
     }
     if ((Command == "raw" && Argv.size() == 4) || (Command == "record" && Argv.size() == 5)) {

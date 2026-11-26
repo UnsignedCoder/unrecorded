@@ -1,0 +1,149 @@
+{
+  "responseContext": {
+    "serviceTrackingParams": []
+  },
+  "contents": {
+    "elementRenderer": {
+      "newElement": {
+        "properties": {
+          "identifierProperties": {
+            "identifier": "timed_lyrics.eml-ja|0000000000000000"
+          }
+        },
+        "type": {
+          "componentType": {
+            "model": {
+              "timedLyricsModel": {
+                "lyricsData": {
+                  "timedLyricsData": [
+                    {
+                      "cueRange": {
+                        "endTimeMilliseconds": "17943",
+                        "metadata": {
+                          "id": "0"
+                        },
+                        "startTimeMilliseconds": "0"
+                      },
+                      "lyricLine": "♪"
+                    },
+                    {
+                      "cueRange": {
+                        "endTimeMilliseconds": "21923",
+                        "metadata": {
+                          "id": "1"
+                        },
+                        "startTimeMilliseconds": "17943"
+                      },
+                      "lyricLine": "Synthetic line 1"
+                    },
+                    {
+                      "cueRange": {
+                        "endTimeMilliseconds": "26133",
+                        "metadata": {
+                          "id": "2"
+                        },
+                        "startTimeMilliseconds": "21923"
+                      },
+                      "lyricLine": "Synthetic line 2"
+                    },
+                    {
+                      "cueRange": {
+                        "endTimeMilliseconds": "30373",
+                        "metadata": {
+                          "id": "3"
+                        },
+                        "startTimeMilliseconds": "26133"
+                      },
+                      "lyricLine": "Synthetic line 3"
+                    },
+                    {
+                      "cueRange": {
+                        "endTimeMilliseconds": "34443",
+                        "metadata": {
+                          "id": "4"
+                        },
+                        "startTimeMilliseconds": "30373"
+                      },
+                      "lyricLine": "Synthetic line 4"
+                    },
+                    {
+                      "cueRange": {
+                        "endTimeMilliseconds": "39613",
+                        "metadata": {
+                          "id": "5"
+                        },
+                        "startTimeMilliseconds": "34443"
+                      },
+                      "lyricLine": "Synthetic line 5"
+                    },
+                    {
+                      "cueRange": {
+                        "endTimeMilliseconds": "42173",
+                        "metadata": {
+                          "id": "6"
+                        },
+                        "startTimeMilliseconds": "39613"
+                      },
+                      "lyricLine": "Synthetic line 6"
+                    },
+                    {
+                      "cueRange": {
+                        "endTimeMilliseconds": "44243",
+                        "metadata": {
+                          "id": "7"
+                        },
+                        "startTimeMilliseconds": "42173"
+                      },
+                      "lyricLine": "Synthetic line 7"
+                    },
+                    {
+                      "cueRange": {
+                        "endTimeMilliseconds": "46523",
+                        "metadata": {
+                          "id": "8"
+                        },
+                        "startTimeMilliseconds": "44243"
+                      },
+                      "lyricLine": "Synthetic line 8"
+                    },
+                    {
+                      "cueRange": {
+                        "endTimeMilliseconds": "50593",
+                        "metadata": {
+                          "id": "9"
+                        },
+                        "startTimeMilliseconds": "46523"
+                      },
+                      "lyricLine": "Synthetic line 9"
+                    },
+                    {
+                      "cueRange": {
+                        "endTimeMilliseconds": "52773",
+                        "metadata": {
+                          "id": "10"
+                        },
+                        "startTimeMilliseconds": "50593"
+                      },
+                      "lyricLine": "Synthetic line 10"
+                    },
+                    {
+                      "cueRange": {
+                        "endTimeMilliseconds": "55023",
+                        "metadata": {
+                          "id": "11"
+                        },
+                        "startTimeMilliseconds": "52773"
+                      },
+                      "lyricLine": "Synthetic line 11"
+                    }
+                  ],
+                  "sourceMessage": "Source: Example Lyrics Co"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

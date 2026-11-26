@@ -306,7 +306,7 @@ ytm-desktop/
   - [x] 4.4.4 Volume (perceptual curve) and mute.
 - [x] 4.5 **Gapless + crossfade (0–12s):** pre-resolve and pre-decode the next track 15s ahead.
 - [x] 4.6 **Loudness normalisation:** gain from `loudnessDb`, like YTM's stable-volume toggle, with a limiter.
-- [x] 4.7 **RateController:** variable-ratio resampling, Â±2% (for Jam drift correction).
+- [x] 4.7 **RateController:** variable-ratio resampling, ±2% (for Jam drift correction).
 - [x] 4.8 **Jitter buffer:** pre-roll size is configurable (2s in Jam mode, per doc §10.3).
 - [x] 4.9 **PlaybackReporter:** hit the `playbackTracking` videostats and watchtime URLs so YTM history and recommendations keep learning from what the user plays. (Built and unit-tested, wired into `ytm-cli play`; sends only when signed in, so seeing the plays in YTM history is part of the M4 exit check after sign-in.)
 - [x] 4.10 **CLI:** `ytm-cli play <id…>` with a keyboard UI. (Live-verified signed out within the first minute; full tracks need the Premium session, see ADR-0017.)
@@ -447,43 +447,43 @@ For each page, first check the matching YTM page in the browser for **informatio
 
 ## Phase 8: Synced lyrics and share cards → M8 "Better than Spotify lyrics"
 
-- [ ] 8.1 **Providers chain**, each a `ILyricsProvider` with a confidence score:
-  - [ ] 8.1.1 (a) **YTM timed lyrics**: spike which client/params return `timedLyricsData` (mobile music client context).
-  - [ ] 8.1.2 (b) **LRCLIB** (`/api/get` by title, artist, album and duration; synced LRC; `/api/search` fallback).
-  - [ ] 8.1.3 (c) YTM plain lyrics: unsynced view, but still shareable.
-  - [ ] 8.1.4 Results cached in LyricsCache, with source attribution shown.
-- [ ] 8.2 **LrcParser:**
-  - [ ] 8.2.1 Standard LRC, plus enhanced word-level `<mm:ss.xx>` tags, plus offset tags.
-  - [ ] 8.2.2 Verse grouping (blank lines or gaps over 4s).
-  - [ ] 8.2.3 Per-track user offset nudge (Â±50ms steps), persisted.
-- [ ] 8.3 **LyricsSync:**
-  - [ ] 8.3.1 Driven by the **audio engine's sample clock** (not a UI timer) and interpolated at the display refresh rate.
-  - [ ] 8.3.2 Binary-search the active line.
-  - [ ] 8.3.3 Word-level fill when the data has it, otherwise a smooth per-line progress fill.
-  - [ ] 8.3.4 Instrumental-gap indicator.
-- [ ] 8.4 **Lyrics view (QML):**
-  - [ ] 8.4.1 Full-screen and side-panel modes, with the album-palette animated gradient background.
-  - [ ] 8.4.2 Active line bright and scaled, past lines dimmed, upcoming lines muted.
-  - [ ] 8.4.3 Smooth eased auto-scroll; click a line to seek.
-  - [ ] 8.4.4 Scrolling manually pauses auto-scroll and shows a "Back to now" pill.
-  - [ ] 8.4.5 Font-size setting; karaoke-style word wipe when word timing exists.
-- [ ] 8.5 **Share mode:**
-  - [ ] 8.5.1 "Share lyrics" enters selection mode. Click, shift-click and drag select any lines, and a "select verse" shortcut picks a whole verse. **No line limit.**
-  - [ ] 8.5.2 Live card preview and templates:
+- [x] 8.1 **Providers chain**, each a `ILyricsProvider` with a confidence score: (`LyricsService`, `Engine::GetSyncedLyrics`, `ytm-cli lyrics`)
+  - [x] 8.1.1 (a) **YTM timed lyrics**: spike which client/params return `timedLyricsData` (mobile music client context). (ANDROID_MUSIC 7.21.50, `browse` of the `MPLYt` page, no account cookies; ADR-0041)
+  - [x] 8.1.2 (b) **LRCLIB** (`/api/get` by title, artist, album and duration; synced LRC; `/api/search` fallback). (pinned host, no redirects, size caps, ±2 s match, `lyrics.lrclib` opt-out; ADR-0042)
+  - [x] 8.1.3 (c) YTM plain lyrics: unsynced view, but still shareable. (`Lyrics::FromPlainLyrics`)
+  - [x] 8.1.4 Results cached in LyricsCache, with source attribution shown. (engine side: hashed file names, TTLs, negative results; ADR-0043)
+- [x] 8.2 **LrcParser:**
+  - [x] 8.2.1 Standard LRC, plus enhanced word-level `<mm:ss.xx>` tags, plus offset tags. (`Lyrics::ParseLrc`: several stamps per line, `[offset:]` folded in, metadata ignored, size/line/stamp/word caps, no exceptions; ADR-0040)
+  - [x] 8.2.2 Verse grouping (blank lines or gaps over 4s). (empty and ♪ timed lines are instrumental markers: they end the line before and break the verse)
+  - [x] 8.2.3 Per-track user offset nudge (±50ms steps), persisted. (`Engine::SetLyricsOffset`, `LyricsOffsetStore`, ±10 s)
+- [x] 8.3 **LyricsSync:** (engine side; the view consumes it in 8.4)
+  - [x] 8.3.1 Driven by the **audio engine's sample clock** (not a UI timer) and interpolated at the display refresh rate. (engine side: lock-free `Engine::GetPlaybackPosition`; the view polls it per frame)
+  - [x] 8.3.2 Binary-search the active line. (`Lyrics::Locate`: pure, allocation-free, applies the user offset)
+  - [x] 8.3.3 Word-level fill when the data has it, otherwise a smooth per-line progress fill. (engine side: `Cursor::WordProgress` / `LineProgress`)
+  - [x] 8.3.4 Instrumental-gap indicator. (engine side: `Cursor::bInGap` / `GapProgress`, intro included)
+- [x] 8.4 **Lyrics view (QML):** (merged with the engine half 2026-11-26: `MakeEngineLyricsBackend` uses `GetSyncedLyrics`, `SetLyricsOffset`, `GetPlaybackPosition` and `Lyrics::Locate`; ADR-0044)
+  - [x] 8.4.1 Full-screen and side-panel modes, with the album-palette animated gradient background.
+  - [x] 8.4.2 Active line bright and scaled, past lines dimmed, upcoming lines muted.
+  - [x] 8.4.3 Smooth eased auto-scroll; click a line to seek.
+  - [x] 8.4.4 Scrolling manually pauses auto-scroll and shows a "Back to now" pill.
+  - [x] 8.4.5 Font-size setting; karaoke-style word wipe when word timing exists.
+- [x] 8.5 **Share mode:** (ADR-0046: auto-fit 32 → 16 units on a 360-unit card (96 → 48 px exported), then tall card or pages)
+  - [x] 8.5.1 "Share lyrics" enters selection mode. Click, shift-click and drag select any lines, and a "select verse" shortcut picks a whole verse. **No line limit.**
+  - [x] 8.5.2 Live card preview and templates:
     - Blurred album art plus a dark gradient
     - Palette gradient
     - Solid colour from the colour picker
     - Minimal light/dark
     - Animated-mesh still
-  - [ ] 8.5.3 Aspect ratios 1:1, 4:5 and 9:16 (story).
-  - [ ] 8.5.4 Auto-fit typography. Very long selections switch to a tall layout or split into multiple pages, and the user picks.
-  - [ ] 8.5.5 Footer with artwork thumbnail, title, artist and an optional small app mark.
-- [ ] 8.6 **ShareCardRenderer:**
-  - [ ] 8.6.1 Offscreen `QQuickItem::grabToImage` at 3× scale.
-  - [ ] 8.6.2 Actions: **Save PNG** (file dialog), **Copy image** (clipboard), **Share** (Windows share sheet via `IDataTransferManagerInterop`).
-  - [ ] 8.6.3 Tests: render a golden image and compare it with a tolerance.
+  - [x] 8.5.3 Aspect ratios 1:1, 4:5 and 9:16 (story).
+  - [x] 8.5.4 Auto-fit typography. Very long selections switch to a tall layout or split into multiple pages, and the user picks.
+  - [x] 8.5.5 Footer with artwork thumbnail, title, artist and an optional small app mark.
+- [x] 8.6 **ShareCardRenderer:** (ADR-0045: share sheet through C++/WinRT, nothing written to disk)
+  - [x] 8.6.1 Offscreen `QQuickItem::grabToImage` at 3× scale.
+  - [x] 8.6.2 Actions: **Save PNG** (file dialog), **Copy image** (clipboard), **Share** (Windows share sheet via `IDataTransferManagerInterop`).
+  - [x] 8.6.3 Tests: render a golden image and compare it with a tolerance.
 
-**Exit M8:** on a 30-track test set, highlighting stays within Â±100ms by ear and the drift-meter. A multi-verse selection produces a saved PNG and the Windows share sheet opens.
+**Exit M8:** on a 30-track test set, highlighting stays within ±100ms by ear and the drift-meter. A multi-verse selection produces a saved PNG and the Windows share sheet opens.
 
 ---
 

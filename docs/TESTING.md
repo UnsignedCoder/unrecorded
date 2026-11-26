@@ -44,10 +44,32 @@ flowchart TB
 
 Assert behaviour, not positioner geometry: Column/Row lay out only when the window renders a frame.
 
+## Golden images (8.6.3)
+
+```mermaid
+flowchart LR
+    F["fixed data: lines, palette,<br/>generated artwork file"] --> C["ShareCard.qml in a QQuickView"]
+    C --> R["ShareCardRenderer.Render (3×)"]
+    R --> D{"vs tests/fixtures/golden/*.png"}
+    D -- "≤ 0.5 % of pixels differ by > 24/255" --> OK["pass"]
+    D -- "more" --> FAIL["fail"]
+```
+
+`ytm_lyrics_tests` (`GoldenCardAndMultiPageSave`) renders a 4:5 palette share card with fixed text, colours and a generated artwork file (no network, no engine) at 3× and compares it with `tests/fixtures/golden/share-card-palette-4x5.png`. The tolerance (a channel delta over 24 on at most 0.5 % of the pixels) absorbs antialiasing and driver differences but not a layout or colour change.
+
+**Regenerate** after an intended visual change to the card, then look at the new PNG before committing it:
+
+```powershell
+$env:YTM_UPDATE_GOLDEN = "1"; .\build\win-debug\app\ytm_lyrics_tests.exe GoldenCardAndMultiPageSave; Remove-Item Env:YTM_UPDATE_GOLDEN
+```
+
+**Screenshots and frame timing:** set `YTM_SCREENSHOT_DIR` (keep it under the gitignored `local/`) and run `ytm_lyrics_tests ScreenshotsAndFrameTiming`: it renders the real lyrics view and share editor on a fixture document and logs frame timings (numbers in `docs/PERFORMANCE.md`). Without the variable the test is skipped.
+
 ## Live tests
 
 - Run with `ctest --preset win-debug-live` and only when needed. All traffic goes through the engine `RateLimiter`.
 - Mutating tests (like, playlist edits) must revert their change, even on failure (use a scope guard).
+- `LrclibProvider.LIVE_FindsAWellKnownSong` talks to lrclib.net (public, no account, at most two requests). Lyrics fixtures (`tests/fixtures/synthetic/lyrics_timed_android.json`, `lrclib_get.json`, `lrclib_search.json`) keep the real response shapes and timings with synthetic text: no copyrighted lyrics in the repo. Raw captures from `ytm-cli record-as` stay in `local/`.
 
 ## Concurrency tests
 

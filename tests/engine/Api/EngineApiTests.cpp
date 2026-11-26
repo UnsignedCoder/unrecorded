@@ -12,6 +12,9 @@
 
 #include "engine/Public/Api/EngineApi.h"
 #include "engine/Public/Core/Paths.h"
+#include "engine/Public/Lyrics/LrcParser.h"
+#include "engine/Public/Lyrics/LyricsCache.h"
+#include "engine/Public/Lyrics/LyricsOffsetStore.h"
 
 using namespace unsignedhx;
 using namespace std::chrono_literals;
@@ -47,7 +50,35 @@ TEST(EngineApi, StartsSignedOutAndPublishesTheStartupEvents) {
     EXPECT_EQ(E.GetBackendDecision().Choice, BackendChoice::Native); // fallback disabled in this test
     EXPECT_NE(E.GetLibrary(), nullptr);
     EXPECT_TRUE(E.SearchLibrary("anything").empty());
-    EXPECT_EQ(EngineApiVersion, 3);
+    EXPECT_EQ(EngineApiVersion, 4);
+    EXPECT_EQ(E.GetPlaybackPosition(), std::chrono::milliseconds{0}) << "nothing playing";
+}
+
+TEST(EngineApi, SyncedLyricsComeFromTheCacheWithTheStoredNudge) {
+    auto Created = Engine::Create(Headless());
+    ASSERT_TRUE(Created) << Created.error().ToString();
+    Engine& E = **Created;
+    const std::string Id = "cachedlyr01";
+    // Seed the same files the engine uses (its stores read them lazily, on first use).
+    Lyrics::Document Seed = Lyrics::ParseLrc("[00:01.00]from the cache\n", 10'000);
+    Seed.Origin = Lyrics::Source::Lrclib;
+    Seed.Attribution = "LRCLIB";
+    ASSERT_TRUE(Lyrics::LyricsCache(Paths::GetCacheDir() / "lyrics").Store(Id, Seed));
+    ASSERT_TRUE(Lyrics::LyricsOffsetStore(Paths::GetDataDir() / "lyrics_offsets.json").Set(Id, 150));
+
+    std::promise<Result<std::optional<Lyrics::Document>>> Got;
+    E.GetSyncedLyrics(Id, [&](Result<std::optional<Lyrics::Document>> R) { Got.set_value(std::move(R)); });
+    Result<std::optional<Lyrics::Document>> R = Got.get_future().get();
+    ASSERT_TRUE(R && *R) << "a cache hit needs no network";
+    EXPECT_EQ((*R)->Lines[0].Text, "from the cache");
+    EXPECT_EQ((*R)->Attribution, "LRCLIB");
+    EXPECT_EQ((*R)->OffsetMs, 150);
+
+    std::promise<Result<std::optional<Lyrics::Document>>> Bad;
+    E.GetSyncedLyrics("../../evil", [&](Result<std::optional<Lyrics::Document>> X) { Bad.set_value(std::move(X)); });
+    Result<std::optional<Lyrics::Document>> B = Bad.get_future().get();
+    ASSERT_FALSE(B);
+    EXPECT_EQ(B.error().Code, ErrorCode::InvalidArgument);
 }
 
 // M6: sign-out must not leave the Google session in the WebView2 profile on disk.

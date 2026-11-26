@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 import YtmDesktop
@@ -13,6 +14,23 @@ Rectangle {
 
     PaletteExtractor { id: palette; source: PlayerBridge.track.thumbnail || "" }
 
+    // One lyrics model for the side panel, full screen and the share editor: fetched once per
+    // track, and only while lyrics are on screen (8.4).
+    LyricsModel {
+        id: lyricsModel
+        videoId: PlayerBridge.videoId
+        playing: PlayerBridge.playing
+        active: root.visible && (tabs.currentIndex === 1 || PlayerUi.lyricsFullScreen)
+    }
+
+    /** Hands a LyricsView (built-in or a skin's) the model and the palette. */
+    function wireLyricsView(item, fullScreen) {
+        item.lyrics = lyricsModel
+        item.fullScreen = fullScreen
+        item.paletteSource = palette
+        item.fullScreenToggled.connect(() => PlayerUi.lyricsFullScreen = !PlayerUi.lyricsFullScreen)
+    }
+
     // Palette wash: the artwork's dark tone at the top fading into the theme background.
     Rectangle {
         anchors.fill: parent
@@ -24,7 +42,14 @@ Rectangle {
         }
     }
 
-    Keys.onEscapePressed: PlayerUi.nowPlayingOpen = false
+    Keys.onEscapePressed: {
+        if (PlayerUi.lyricsShareOpen)
+            PlayerUi.lyricsShareOpen = false
+        else if (PlayerUi.lyricsFullScreen)
+            PlayerUi.lyricsFullScreen = false
+        else
+            PlayerUi.nowPlayingOpen = false
+    }
 
     IconButton {
         anchors.right: parent.right
@@ -155,27 +180,12 @@ Rectangle {
 
                 QueueList { id: upNext }
 
-                // Lyrics: honest placeholder until the Phase 8 lyrics engine.
-                Item {
-                    Column {
-                        anchors.centerIn: parent
-                        width: Math.min(parent.width, 360)
-                        spacing: Theme.spacing.m
-                        Icon { anchors.horizontalCenter: parent.horizontalCenter; name: "lyrics"; size: 40; color: Theme.textSecondary }
-                        Label {
-                            width: parent.width
-                            horizontalAlignment: Text.AlignHCenter
-                            role: "title"
-                            text: qsTr("Lyrics are on the way")
-                        }
-                        Label {
-                            width: parent.width
-                            horizontalAlignment: Text.AlignHCenter
-                            wrapMode: Text.Wrap
-                            secondary: true
-                            text: qsTr("Synced, line-by-line lyrics arrive in Phase 8.")
-                        }
-                    }
+                // Lyrics (8.4): the side panel. The view is a skin component; full screen reuses the same model.
+                Loader {
+                    id: panelLyrics
+                    active: !PlayerUi.lyricsFullScreen
+                    source: SkinManager.revision >= 0 ? SkinManager.componentUrl("LyricsView") : ""
+                    onLoaded: root.wireLyricsView(item, false)
                 }
 
                 // Related: shelves of the track's related page, fetched once per track when shown.
@@ -253,5 +263,32 @@ Rectangle {
                 }
             }
         }
+    }
+
+    // --- Full-screen lyrics (8.4.1) and the share editor (8.5) ---
+    Loader {
+        anchors.fill: parent
+        z: 10
+        active: PlayerUi.lyricsFullScreen
+        source: SkinManager.revision >= 0 ? SkinManager.componentUrl("LyricsView") : ""
+        onLoaded: root.wireLyricsView(item, true)
+    }
+    Loader {
+        anchors.fill: parent
+        z: 11
+        active: PlayerUi.lyricsShareOpen
+        sourceComponent: SharePanel {
+            lines: lyricsModel.selectedLines
+            title: PlayerBridge.track.title || ""
+            artist: PlayerBridge.track.artistsText || ""
+            artSource: PlayerBridge.track.thumbnail ? EngineBridge.artUrl(PlayerBridge.track.thumbnail, 544) : ""
+            paletteDark: palette.dark
+            paletteVibrant: palette.vibrant
+            paletteMuted: palette.muted
+            paletteDominant: palette.dominant
+            focus: true
+            onClosed: PlayerUi.lyricsShareOpen = false
+        }
+        focus: active
     }
 }
