@@ -121,7 +121,7 @@
       "title": "Rich text from untrusted strings",
       "technique": "QML Text defaults to AutoText: a title like <img src=\"file://host/x\"> makes Windows fetch a UNC path (NTLM leak)",
       "fix": "PlainText on every QML Text plus a lint test that fails the build",
-      "commit": "ed53c05"
+      "commit": "d333428"
     },
     {
       "id": "M6-02",
@@ -133,7 +133,7 @@
       "title": "QML loading remote or UNC URLs",
       "technique": "Any QML url property can point at file://attacker/share or https",
       "fix": "SafeUrlInterceptor: qrc, image://, and files under the app and skins folders only",
-      "commit": "ed53c05"
+      "commit": "d333428"
     },
     {
       "id": "M6-03",
@@ -145,7 +145,7 @@
       "title": "Artwork response use-after-free",
       "technique": "Thumbnail response deleted while a decode completion was still in flight",
       "fix": "Owner handshake between ThumbnailResponse and the worker",
-      "commit": "ed53c05"
+      "commit": "d333428"
     },
     {
       "id": "M6-04",
@@ -157,7 +157,7 @@
       "title": "Google-account cookies sent to YouTube",
       "technique": "Imported .google.com cookies (LSID, account master) leaking to youtube.com requests or colliding with SAPISID",
       "fix": "Cookie jar keeps youtube.com cookies only; collision test",
-      "commit": "c3a1628"
+      "commit": "4b2648b"
     },
     {
       "id": "M6-05",
@@ -169,7 +169,7 @@
       "title": "JS sandbox only at low integrity",
       "technique": "A QuickJS escape could still read cookies.bin, call DPAPI as the user and open sockets",
       "fix": "Capability-less AppContainer, signed-DLL-only, no child processes, CPU cap; Inspect() test",
-      "commit": "b561422"
+      "commit": "93f368b"
     },
     {
       "id": "M6-06",
@@ -181,7 +181,7 @@
       "title": "Unreleased QuickJS use-after-free fixes",
       "technique": "UAFs in Map/Set clear, FinalizationRegistry, generators and modules fixed on master after v0.18.0",
       "fix": "Re-pinned quickjs-ng to audited master e74f8971",
-      "commit": "8bcb995"
+      "commit": "4e53313"
     },
     {
       "id": "M6-07",
@@ -193,7 +193,7 @@
       "title": "Hostile sandbox replies crash the engine",
       "technique": "Player code redefines ytmSolve/JSON; nlohmann value()/at() throw, crash persists via the .pp.js cache",
       "fix": "Type-checked replies, every challenge must be answered, poisoned cache dropped",
-      "commit": "b561422"
+      "commit": "93f368b"
     },
     {
       "id": "M6-08",
@@ -205,7 +205,7 @@
       "title": "Unbounded write to the sandbox",
       "technique": "A child that stops reading blocks WriteFile forever while resolver locks are held",
       "fix": "Write on a helper thread with a deadline; kill the job and cancel I/O",
-      "commit": "b561422"
+      "commit": "93f368b"
     },
     {
       "id": "M6-09",
@@ -217,7 +217,7 @@
       "title": "Sign-out leaves the WebView2 profile",
       "technique": "Google session cookies survive sign-out inside the WebView2 user-data folder",
       "fix": "Destroy fallback, ClearBrowsingData, delete the profile with retries, DeleteLoginProfile returns Result",
-      "commit": "764bcd1"
+      "commit": "c633e84"
     },
     {
       "id": "M6-10",
@@ -229,7 +229,7 @@
       "title": "Cache names reveal tracks; video id not authenticated",
       "technique": "SHA256(videoId) filenames confirm cached tracks; swapped ciphertext files decrypt under another name",
       "fix": "HMAC-derived filenames and the video id in the GCM AAD, with migration",
-      "commit": "9f9b3c8"
+      "commit": "8570f4a"
     },
     {
       "id": "M6-11",
@@ -241,7 +241,7 @@
       "title": "Deleted history leaves residue",
       "technique": "Orphan track rows, Open_ entries and .corrupt/.bak database copies stay on disk",
       "fix": "Delete orphans and backups, secure_delete",
-      "commit": "9f9b3c8"
+      "commit": "8570f4a"
     },
     {
       "id": "M6-12",
@@ -253,7 +253,7 @@
       "title": "VACUUM INTO path built by string",
       "technique": "Quote injection and non-UTF-8 paths in the backup statement",
       "fix": "Bound parameter and u8string conversion",
-      "commit": "9f9b3c8"
+      "commit": "8570f4a"
     },
     {
       "id": "M6-13",
@@ -265,7 +265,7 @@
       "title": "Orphan files, non-atomic key file, eviction never runs",
       "technique": "Crash mid-write leaves .tmp/.ytmc files; torn key file; TrimDisk not called; BCryptGenRandom status unchecked",
       "fix": "Startup sweep, crash-safe writer, TrimDisk wired in, checked RNG",
-      "commit": "9f9b3c8"
+      "commit": "8570f4a"
     },
     {
       "id": "M6-14",
@@ -277,7 +277,7 @@
       "title": "Type-confused queue.json / settings.json crash",
       "technique": "A string where an array is expected throws at startup",
       "fix": "Type-checked loaders, quarantine and defaults",
-      "commit": "9f9b3c8"
+      "commit": "8570f4a"
     },
     {
       "id": "M6-15",
@@ -289,7 +289,7 @@
       "title": ".sts read before player-id validation",
       "technique": "Path built from an unvalidated player id",
       "fix": "IsValidPlayerId before any path is built",
-      "commit": "8c6120b"
+      "commit": "9f44291"
     },
     {
       "id": "M6-16",
@@ -301,7 +301,7 @@
       "title": "Skins loading native plugins",
       "technique": "A skin qmldir 'plugin' line makes the QML engine LoadLibrary a DLL (plugin-system code execution)",
       "fix": "Reject plugin/classname directives and binaries in skins; restricted plugin path",
-      "commit": "c384e7f"
+      "commit": "6060147"
     },
     {
       "id": "M6-17",
@@ -313,7 +313,7 @@
       "title": "Qt.openUrlExternally protocol abuse",
       "technique": "ms-msdt: (Follina), search-ms:, UNC file:// chains launched from content",
       "fix": "https allowlist handler for external URLs",
-      "commit": "c384e7f"
+      "commit": "6060147"
     },
     {
       "id": "M6-18",
@@ -325,7 +325,7 @@
       "title": "Skin consent not bound to content",
       "technique": "Swap files after consent to run new code silently",
       "fix": "Consent stores a SHA-256 of the skin folder",
-      "commit": "c384e7f"
+      "commit": "6060147"
     },
     {
       "id": "M6-19",
@@ -337,7 +337,7 @@
       "title": "Environment variables redirect code loading",
       "technique": "QT_PLUGIN_PATH, QML_IMPORT_PATH, WEBVIEW2_BROWSER_EXECUTABLE_FOLDER and friends",
       "fix": "HardenProcess clears QT_*, QML* and WEBVIEW2_* before start",
-      "commit": "6a99f17"
+      "commit": "ef12ed3"
     },
     {
       "id": "M6-20",
@@ -349,7 +349,7 @@
       "title": "Image decoder attack surface",
       "technique": "Exotic Qt image plugins (TIFF, TGA, ICO) parsing network data",
       "fix": "DecodeImage accepts jpeg/png/webp only; deploy only those plugins",
-      "commit": "c384e7f"
+      "commit": "6060147"
     },
     {
       "id": "M6-21",
@@ -361,7 +361,7 @@
       "title": "Service-worker requests bypass filtering; old WebView2",
       "technique": "Worker fetches skip AddWebResourceRequestedFilter; CVE-2026-125350 in old runtimes",
       "fix": "Filter with all request source kinds; require runtime 157.0.4341.46 or newer. Not yet exercised: this machine runs WebView2 149, below the minimum",
-      "commit": "a13f8d4"
+      "commit": "6440281"
     },
     {
       "id": "M6-22",
@@ -373,7 +373,7 @@
       "title": "Absolute-path qt.conf",
       "technique": "A shipped qt.conf pointing at a build folder lets a local user plant plugins",
       "fix": "Never ship an absolute-path qt.conf; documented for packaging",
-      "commit": "c384e7f"
+      "commit": "6060147"
     },
     {
       "id": "M6-23",
@@ -407,7 +407,7 @@
       "title": "Cache sources were never committed",
       "technique": "The .gitignore rule cache/ also matched engine/*/Cache on a case-insensitive filesystem, so that code escaped review and clean checkouts didn't build",
       "fix": "Rule anchored to /cache/; sources committed",
-      "commit": "beb7dcf"
+      "commit": "d08ca95"
     }
   ]
 }
