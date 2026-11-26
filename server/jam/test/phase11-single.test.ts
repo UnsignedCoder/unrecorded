@@ -113,7 +113,7 @@ test('11.5: draining refuses new sockets (503), reports unhealthy, and closes op
   assert.equal((await rest(server, 'GET', '/healthz')).status, 503);
   await assert.rejects(TestClient.Join(server, room.session_id, room.join_token), /503/);
   await drained;
-  assert.equal(host.Closed?.code, 1001);
-  assert.equal(guests[0]!.Closed?.code, 1001);
+  assert.equal((await host.WaitClosed()).code, 1001);
+  assert.equal((await guests[0]!.WaitClosed()).code, 1001);
   await teardown(server, [host, ...guests]);
 });
