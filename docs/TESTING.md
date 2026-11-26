@@ -83,7 +83,7 @@ flowchart LR
   exp --> data[data.js] --> board[index.html polls every 6 s]
 ```
 
-- `.	ools\devboardefresh.ps1` re-reads the last test run, git and docs.
+- `.\tools\devboard\refresh.ps1` re-reads the last test run, git and docs.
 - `-RunTests` runs every unit, app and QML test first.
 - `-Watch 20` keeps refreshing; an open board animates what changed (new lights, flipped statuses, counters).
 - Security findings live in `docs/security/findings.json`: add or update an entry whenever a finding is opened or fixed.
