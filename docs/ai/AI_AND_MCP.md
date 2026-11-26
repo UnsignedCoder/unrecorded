@@ -78,9 +78,20 @@ stateDiagram-v2
   - Titles are stored latest-wins, plus `first_seen`.
 - **Privacy:**
   - **Incognito plays and paused-recording periods are never written** (B2). A test proves no tool can return them.
-- **Backfill (M11):**
-  - One-time import of `FEmusic_history`, only before recording starts, into a separate `imported_history` table (timestamps are just buckets like "Today").
-  - Excluded from playtime and Liner Notes by default, and labelled.
+- **Backfill (M11), done (5.9.6, `HistoryBackfill`, ADR-0120):**
+  - One-time import of `FEmusic_history` into a separate `imported_history` table (timestamps are just buckets like "Today"). It sits beside recorded plays and never merges with them; `also_recorded` flags tracks that also have a recorded play.
+  - Excluded from playtime and Liner Notes, and labelled ("from YouTube Music" on the History page). **StatsService must not read `imported_history`** except as an explicitly labelled count.
+  - **The user starts it** (History page button, `ytm-cli history-import`); it never runs by itself. Pages one request at a time through `MusicApi` (RateLimiter), hard cap 20 pages, progress committed with each page (resumable), `done` is final and survives "delete all".
+
+```mermaid
+stateDiagram-v2
+    [*] --> NotStarted
+    NotStarted --> InProgress: user clicks Import; page 1 stored
+    InProgress --> InProgress: next continuation stored (one request each)
+    InProgress --> InProgress: cancel or crash, then resume from the stored token
+    InProgress --> Done: no continuation, or 20-page cap
+    Done --> Done: Run() refuses; Delete all keeps the marker
+```
 
 ### Storage: SQLite (ADR-0011, M7, M9)
 

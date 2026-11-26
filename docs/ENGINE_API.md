@@ -114,6 +114,18 @@ sequenceDiagram
 
 ## Changelog
 
+> **Version numbers on parallel branches:** `phase/13-assistant` (this section) and `phase/13-mcp` both add to the API at the same time. Each bumps the number on its own branch; the numbers are reconciled when they merge.
+
+### v6 (Phase 13 assistant branch: history import)
+
+Additions only. `engine/Public/History/HistoryBackfill.h`; see `docs/ai/AI_AND_MCP.md` §1 "Backfill" and ADR-0120.
+
+| Addition | What for |
+|---|---|
+| `HistoryImportStatus`, `Engine::GetHistoryImportStatus(done)` | Where the one-time YouTube Music history import stands (state, pages, rows, page cap hit, finished at). No continuation token crosses the API |
+| `Engine::ImportYouTubeHistory(done)` | Starts (or resumes) the import. User-triggered only; NotSignedIn without a session, InvalidState once done or while running |
+| `Engine::GetImportedHistory(limit, done)`, `Engine::DeleteImportedHistory(done)` | The imported rows (`ImportedHistoryEntry`: id, title, artists, album, section label, order) and their deletion. `ClearListeningHistory` deletes them too |
+
 ### v5 (Phase 9, update check)
 
 Additions only. `engine/Public/Update/UpdateChecker.h` (`SemVer`, `UpdateInfo`, `UpdateCheckResult`, `UpdateChecker`); see `docs/PLATFORM_WINDOWS.md` "Update check" and ADR-0081.
@@ -148,6 +160,7 @@ Additions only (no signature changes), for the settings page and error UX (plan 
 
 | Version | Date | Change |
 |---|---|---|
+| v6 (assistant branch) | 2026-11-26 | One-time YouTube Music history import (`ImportYouTubeHistory`, `GetHistoryImportStatus`, `GetImportedHistory`, `DeleteImportedHistory`). Parallel with the MCP branch's bump: to reconcile on merge |
 | v5 | 2026-11-26 | Update check (`CheckForUpdate`), version stamping, data-folder migration |
 | v4 | 2026-11-26 | Synced lyrics: `GetSyncedLyrics`, `SetLyricsOffset`, `SetLrclibEnabled`, `GetPlaybackPosition`, `EngineOptions::bLyricsLrclib`; `SetSubscribed` takes the optional subscribe-button `Params` (source compatible) |
 | v3 | 2026-11-26 | Settings/error UX and the Phase 7 pages, see above |

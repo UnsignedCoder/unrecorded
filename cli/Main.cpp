@@ -22,6 +22,8 @@
 #include "engine/Public/Core/ProcessHardening.h"
 #include "engine/Public/Core/Version.h"
 #include "engine/Public/DevTools/FixtureScrubber.h"
+#include "engine/Public/History/HistoryBackfill.h"
+#include "engine/Public/History/HistoryRecorder.h"
 #include "engine/Public/InnerTube/AccountManager.h"
 #include "engine/Public/InnerTube/ContextBootstrap.h"
 #include "engine/Public/InnerTube/InnerTubeClient.h"
@@ -146,6 +148,8 @@ namespace {
                     "  record-as android_music <endpoint> <json> <name>\n"
                     "                                  one request as another client, saved to local/fixtures/<name>.json\n"
                     "  scrub <in.json> <out.json>      scrub personal data from a recorded fixture\n"
+                    "  history-import [--status] [--db <file>] [--max-pages N]\n"
+                    "                                  one-time import of YouTube Music history (5.9.6)\n"
                     "  devices                         list audio output devices (* = default)\n"
                     "  play-file <file.m4a> [volume]   play a local MP4/AAC file through the engine\n"
                     "  resolve <videoId> [auto|normal|low]  resolve a playable stream (no audio)\n"
@@ -270,6 +274,49 @@ int main(int ArgCount, char** Args) {
             return Fail(Info.error());
         }
         std::printf("name:    %s\nhandle:  %s\npremium: %s\n", Info->Name.c_str(), Info->Handle.c_str(), Info->bIsPremium ? "true" : "false");
+        return 0;
+    }
+    if (Command == "history-import") {
+        // 5.9.6: the one-time FEmusic_history import. Defaults to the real listening.db (where it
+        // then counts as done for the app too); --db points it at a scratch file.
+        std::filesystem::path Db = Paths::GetDataDir() / "listening.db";
+        int MaxPages = HistoryBackfill::HardPageCap;
+        bool bStatusOnly = false;
+        for (std::size_t I = 2; I < Argv.size(); ++I) {
+            if (Argv[I] == "--status") {
+                bStatusOnly = true;
+            } else if (Argv[I] == "--db" && I + 1 < Argv.size()) {
+                Db = std::filesystem::path(std::string(Argv[++I]));
+            } else if (Argv[I] == "--max-pages" && I + 1 < Argv.size()) {
+                MaxPages = std::atoi(std::string(Argv[++I]).c_str());
+            } else {
+                PrintUsage();
+                return 2;
+            }
+        }
+        auto History = HistoryRecorder::Open(Db, BuildVersion);
+        if (!History) {
+            return Fail(History.error());
+        }
+        const auto Print = [](const BackfillProgress& P) {
+            const char* State = P.State == BackfillState::Done ? "done" : P.State == BackfillState::InProgress ? "in progress" : "not started";
+            std::printf("state: %s\npages: %d\nrows:  %d%s\n", State, P.PagesFetched, P.RowsImported, P.bHitPageCap ? "\n(stopped at the page cap)" : "");
+        };
+        if (bStatusOnly) {
+            Print((*History)->GetBackfillProgress());
+            return 0;
+        }
+        if (!Session.InnerTube.HasSession()) {
+            return Fail(Error{ErrorCode::NotSignedIn, "run ytm-cli login first"});
+        }
+        MusicApi Api(Session.InnerTube);
+        HistoryBackfill Backfill(**History, HistoryBackfill::FromMusicApi(Api), MaxPages);
+        const auto Done = Backfill.Run();
+        if (!Done) {
+            return Fail(Done.error());
+        }
+        Print(*Done);
+        std::printf("requests: %llu\n", static_cast<unsigned long long>(Session.InnerTube.GetRequestCount()));
         return 0;
     }
     if (Command == "browse" && Argv.size() >= 3) {

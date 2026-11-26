@@ -36,6 +36,7 @@ add_executable(ytm_engine_tests
         engine/Queue/QueueModelTests.cpp
         engine/Library/LibrarySyncTests.cpp
         engine/History/HistoryRecorderTests.cpp
+        engine/History/HistoryBackfillTests.cpp
         engine/Cache/ThumbnailTests.cpp
         engine/Stream/StreamSpikeTests.cpp
         engine/Stream/JsSandboxTests.cpp

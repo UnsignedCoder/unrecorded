@@ -142,6 +142,10 @@ namespace unsignedhx {
         QML_ELEMENT
         Q_PROPERTY(bool loading READ IsLoading NOTIFY loadingChanged)
         Q_PROPERTY(QString error READ GetError NOTIFY loadingChanged)
+        /** One-time YouTube Music history import (5.9.6): "unavailable", "notStarted", "running", "interrupted" or "done". */
+        Q_PROPERTY(QString importState READ GetImportState NOTIFY importChanged)
+        /** Rows the import brought in (kept apart from plays; never counted in stats). */
+        Q_PROPERTY(int importedCount READ GetImportedCount NOTIFY importChanged)
 
     public:
         using LoaderFn = std::function<void(int Limit, std::function<void(Result<std::vector<PlayRecord>>)> Done)>;
@@ -162,6 +166,13 @@ namespace unsignedhx {
         Q_INVOKABLE void clearAll();
         /** @brief Plays the history from row Index onward (newest to oldest, as listed). */
         Q_INVOKABLE void playAt(int Index);
+        /** @brief Starts (or resumes) the one-time YouTube Music history import; only ever on the user's click. */
+        Q_INVOKABLE void importFromYouTube();
+        /** @brief Reads the import's state again. */
+        Q_INVOKABLE void refreshImport();
+
+        QString GetImportState() const { return ImportState; }
+        int GetImportedCount() const { return ImportedCount; }
 
         /** @brief Shows records directly (tests). */
         void Show(const std::vector<PlayRecord>& Plays);
@@ -172,9 +183,19 @@ namespace unsignedhx {
         void loadingChanged();
         /** A delete finished (ok, message) for the toast. */
         void deleted(bool ok, const QString& message);
+        /** importState or importedCount changed. */
+        void importChanged();
+        /** The import finished or failed (message for the toast). */
+        void importFinished(bool ok, const QString& message);
 
     private:
         void Subscribe(EventBus& Bus);
+        /** Applies an engine status to importState/importedCount. */
+        void ApplyImportStatus(const HistoryImportStatus& Status);
+        /** Import state for QML. */
+        QString ImportState = QStringLiteral("unavailable");
+        /** Imported rows. */
+        int ImportedCount = 0;
         LoaderFn Loader;
         DeleterFn Deleter;
         Engine* EngineRef = nullptr;
