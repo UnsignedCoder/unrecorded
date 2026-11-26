@@ -127,9 +127,28 @@ flowchart LR
 
 Rules, as built:
 - **One row convention:** every model is a `VariantListModel`, whose rows are maps and whose keys are the roles, with the same keys as `Convert::ToVariant`. Delegates and skins read `model.title` and so on, and `get(i)` returns a whole row (to pass back to `playTracks`).
-- **Threading:** nothing touches a bridge property off the GUI thread. Every callback or event goes through `PostToGui`, a queued invocation that is dropped if the object is gone (tested).
+- **Threading:** nothing touches a bridge property off the GUI thread. Every callback or event goes through `PostToGui(Guard, work)`. The `QPointer` guard is created **on the GUI thread when the request is made** (captured as `Self` in the callback), the work is posted to the application object, and the guard is checked only on the GUI thread. The first version built the guard from `this` on the worker thread, which is undefined behaviour if the object was already deleted (a closed page, or an EventBus listener called from a publish snapshot just after unsubscribing). It was fixed in 6.3 and the regression is tested.
 - **Stale replies:** each load carries a generation number, so switching playlists mid-load never shows the old one (tested with out-of-order worker replies).
 - **Lifetime:** `main()` creates the Engine, sets `AppContext`, then creates and destroys QML inside a scope, so every bridge subscription is gone before the Engine shuts down.
 - **Tests:** `ytm_app_tests` (QtTest, offline, injected loaders): 8 cases, all passing.
 - **Live check (2026-11-26):** the app started signed out, the backend event reached QML ("fallback, signed out"), and home loaded 0.8 to 1.4 s after start (screenshot in `local/`). Five fresh-profile launches all loaded home and exited with code 0. The very first launch showed home still loading after 14 s and an empty log. It hadn't crashed (it was still running later; Info lines were simply still buffered), and the slow first load did not reproduce. The logger now flushes warnings too, so a real crash leaves its last warnings on disk; minidumps arrive with 9.9.
+
+## Artwork and palette (6.3)
+
+```mermaid
+flowchart LR
+    QML["Image { source: EngineBridge.artUrl(url, 226) }"] --> P["image://thumb provider<br/>(async response)"]
+    P --> E["Engine::GetThumbnail<br/>ThumbnailCache: host allowlist,<br/>disk + memory LRU"]
+    E --> D["DecodeImage on the worker<br/>≤4096 px, ≤64 MB decoded,<br/>scaled while decoding"]
+    D --> T["texture on the GUI thread"]
+    PX["PaletteExtractor { source: url }"] --> E
+    D --> PAL["ExtractPalette: 48 px, 4-bit buckets<br/>dominant · vibrant · muted · dark (7:1 for white text)"]
+```
+
+- **Provider:** `image://thumb/<sizePx>/<percent-encoded https URL>`. Only https is accepted, and the engine's ThumbnailCache enforces the image-host allowlist. Decoding runs on the worker thread, never on the GUI thread.
+- **Decompression bombs:** `DecodeImage` reads the header first and refuses anything over 4096 px per side, then decodes with a 64 MB allocation limit and scales during decode. Tested with a 5000 px PNG and with garbage bytes.
+- **Palette:** dominant is the largest colour bucket. Vibrant favours saturation (score S²·V·√share, buckets under 0.5 % ignored). Muted is low saturation. Dark keeps the dominant hue and darkens it until white text has at least 7:1 contrast (WCAG AAA), which Now Playing, lyrics and share cards rely on.
+- **Bug found by the test:** vibrant first excluded colours with value ≥ 0.98, which dropped the brightest saturated accents (the test's orange). Near-whites already fail the saturation test, so the cap was removed.
+- **Live check:** on Explore, album cards load artwork through the provider, and each card gets its own dark backdrop and vibrant swatch (`local/reference/app/6.3-artwork-palette.png`).
+- **Screenshot gotcha:** Qt Quick stops rendering while its window isn't exposed, so `PrintWindow` returns the last frame. Two apparent "home never loaded" runs were stale frames; the model log showed home applied 1.5 s after start. Bring the window to the foreground before capturing.
 

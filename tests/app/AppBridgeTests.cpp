@@ -1,6 +1,8 @@
+#include <QBuffer>
 #include <QSignalSpy>
 #include <QtTest>
 
+#include "app/Public/Bridge/Artwork.h"
 #include "app/Public/Bridge/BridgeSupport.h"
 #include "app/Public/Bridge/PlayerBridge.h"
 #include "app/Public/Models/PageModels.h"
@@ -160,10 +162,48 @@ private slots:
         QCOMPARE(Track.count(), 2);
     }
 
+    void PaletteFindsDominantVibrantAndAReadableDark() {
+        // 70% muddy blue, 20% saturated orange, 10% grey.
+        QImage Image(100, 100, QImage::Format_RGB32);
+        Image.fill(QColor(40, 60, 110));
+        for (int Y = 0; Y < 20; ++Y) { for (int X = 0; X < 100; ++X) { Image.setPixelColor(X, Y, QColor(250, 120, 20)); } }
+        for (int Y = 20; Y < 30; ++Y) { for (int X = 0; X < 100; ++X) { Image.setPixelColor(X, Y, QColor(128, 128, 128)); } }
+        const ArtPalette P = ExtractPalette(Image);
+        QVERIFY(P.bValid);
+        QVERIFY(P.Dominant.blue() > P.Dominant.red()); // the blue majority
+        QVERIFY(P.Vibrant.red() > 200 && P.Vibrant.blue() < 80); // the orange accent
+        QVERIFY(qAbs(P.Muted.red() - P.Muted.green()) < 10); // the grey
+        const double Contrast = 1.05 / (RelativeLuminance(P.Dark) + 0.05);
+        QVERIFY2(Contrast >= 7.0, qPrintable(QString::number(Contrast))); // white text on Dark is AAA
+        QCOMPARE(P.Dark.hue() / 10, P.Dominant.hue() / 10); // same hue family, just darker
+        QVERIFY(!ExtractPalette(QImage()).bValid);
+    }
+
+    void DecoderRefusesHugeAndBrokenImages() {
+        QVERIFY(DecodeImage(QByteArray("not an image"), {}).isNull());
+        QImage Big(5000, 10, QImage::Format_RGB32); // over the 4096 px cap
+        Big.fill(Qt::red);
+        QByteArray Png;
+        QBuffer Out(&Png);
+        Out.open(QIODevice::WriteOnly);
+        Big.save(&Out, "PNG");
+        QVERIFY(DecodeImage(Png, {}).isNull());
+        QImage Ok(400, 400, QImage::Format_RGB32);
+        Ok.fill(Qt::blue);
+        QByteArray OkPng;
+        QBuffer OkOut(&OkPng);
+        OkOut.open(QIODevice::WriteOnly);
+        Ok.save(&OkOut, "PNG");
+        QCOMPARE(DecodeImage(OkPng, QSize(100, 100)).size(), QSize(100, 100)); // scaled while decoding
+        QCOMPARE(ThumbnailImageProvider::SourceFor(QStringLiteral("https://i.ytimg.com/vi/x/a.jpg?b=1&c=2"), 226),
+                 QStringLiteral("image://thumb/226/https%3A%2F%2Fi.ytimg.com%2Fvi%2Fx%2Fa.jpg%3Fb%3D1%26c%3D2"));
+    }
+
     void PostToGuiIsDroppedForDeletedObjects() {
         auto* Target = new QObject();
         bool bRan = false;
-        std::thread Worker([&] { PostToGui(Target, [&] { bRan = true; }); });
+        const QPointer<QObject> Guard(Target); // made on the GUI thread, as the callers do
+        std::thread Worker([&, Guard] { PostToGui(Guard, [&] { bRan = true; }); });
         Worker.join();
         delete Target; // before the event loop runs
         QTest::qWait(50);

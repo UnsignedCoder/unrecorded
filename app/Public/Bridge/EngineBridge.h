@@ -101,6 +101,8 @@ namespace unsignedhx {
         Q_INVOKABLE void playRadio(const QString& VideoId);
         /** @brief Like / dislike / clear ("like", "dislike", "none"). */
         Q_INVOKABLE void rateTrack(const QString& VideoId, const QString& Rating);
+        /** @brief Image source for artwork through the cached provider (`image://thumb/...`). */
+        Q_INVOKABLE QString artUrl(const QString& Url, int SizePx = 226) const;
         /** @brief True if the track can play now (online, or downloaded): rows grey out otherwise. */
         Q_INVOKABLE bool isPlayable(const QString& VideoId) const;
 

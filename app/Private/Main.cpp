@@ -1,6 +1,7 @@
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 
+#include "app/Public/Bridge/Artwork.h"
 #include "app/Public/Bridge/BridgeSupport.h"
 #include "engine/Public/Core/LogCategories.h"
 #include "engine/Public/Core/Paths.h"
@@ -56,6 +57,7 @@ int main(int ArgCount, char* Args[]) {
                              QCoreApplication::exit(1);
                          },
                          Qt::QueuedConnection);
+        Qml.addImageProvider(QStringLiteral("thumb"), new ThumbnailImageProvider()); // owned by Qml
         Qml.loadFromModule("YtmDesktop", "Main");
         ExitCode = QGuiApplication::exec();
     }

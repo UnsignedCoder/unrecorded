@@ -13,8 +13,8 @@ PlayerBridge::PlayerBridge(Engine* InEngine, QObject* Parent) : QObject(Parent),
         return;
     }
     Apply(EngineRef->Playback().GetSnapshot());
-    Subscriptions.push_back(EngineRef->Events().Subscribe<Events::PlaybackChanged>([this](const Events::PlaybackChanged& E) {
-        PostToGui(this, [this, S = E.Snapshot] { Apply(S); });
+    Subscriptions.push_back(EngineRef->Events().Subscribe<Events::PlaybackChanged>([this, Self = QPointer<QObject>(this)](const Events::PlaybackChanged& E) {
+        PostToGui(Self, [this, S = E.Snapshot] { Apply(S); });
     }));
 }
 

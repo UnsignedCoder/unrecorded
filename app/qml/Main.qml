@@ -1,4 +1,4 @@
-import QtQuick
+﻿import QtQuick
 import QtQuick.Window
 import YtmDesktop
 
@@ -14,7 +14,7 @@ Window {
 
     ShelfPageModel {
         id: home
-        browseId: "FEmusic_home"
+        browseId: "FEmusic_explore"
     }
 
     Column {
@@ -41,7 +41,7 @@ Window {
             font.pixelSize: 14
         }
         Text {
-            text: home.loading ? qsTr("Loading home…") : home.error !== "" ? qsTr("Home failed: %1").arg(home.error)
+            text: home.loading ? qsTr("Loading homeâ€¦") : home.error !== "" ? qsTr("Home failed: %1").arg(home.error)
                                                        : qsTr("Home: %1 shelves").arg(home.count)
             color: "#c9d1d9"
             font.pixelSize: 14
@@ -85,18 +85,58 @@ Window {
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
                             x: 8
-                            text: "▶  " + tracks[index].title + " - " + tracks[index].artistsText
+                            text: "â–¶  " + tracks[index].title + " - " + tracks[index].artistsText
                             color: "#c9d1d9"
                             font.pixelSize: 13
                         }
                         TapHandler { onTapped: EngineBridge.playTracks(tracks, index, title) }
                     }
                 }
-                Text {
-                    visible: cards.length > 0
-                    text: cards.slice(0, 4).map(c => c.title).join("  ·  ")
-                    color: "#8b949e"
-                    font.pixelSize: 12
+                Row {
+                    spacing: 10
+                    Repeater {
+                        model: cards.slice(0, 6)
+                        delegate: Column {
+                            required property var modelData
+                            spacing: 4
+                            Rectangle {
+                                width: 120
+                                height: 120
+                                radius: 6
+                                color: palette.ready ? palette.dark : "#1c1c1c"
+                                clip: true
+                                // Artwork through image://thumb (engine cache + host allowlist).
+                                Image {
+                                    anchors.fill: parent
+                                    anchors.margins: 10
+                                    source: EngineBridge.artUrl(modelData.thumbnail, 226)
+                                    sourceSize: Qt.size(100, 100)
+                                    fillMode: Image.PreserveAspectCrop
+                                    asynchronous: true
+                                }
+                                PaletteExtractor {
+                                    id: palette
+                                    source: modelData.thumbnail
+                                }
+                                Rectangle {
+                                    anchors.right: parent.right
+                                    anchors.bottom: parent.bottom
+                                    width: 18
+                                    height: 18
+                                    radius: 9
+                                    color: palette.vibrant
+                                    border.color: "white"
+                                }
+                            }
+                            Text {
+                                width: 120
+                                elide: Text.ElideRight
+                                text: modelData.title
+                                color: "#8b949e"
+                                font.pixelSize: 12
+                            }
+                        }
+                    }
                 }
             }
         }

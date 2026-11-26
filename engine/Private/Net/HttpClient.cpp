@@ -193,6 +193,9 @@ Result<HttpResponse> HttpClient::Send(const HttpRequest& Request, const std::sto
         if (!bRetryable || Attempt >= Request.MaxRetries || Token.stop_requested()) {
             if (Outcome) {
                 YTM_LOG(LogNet, Debug, "{} -> {} ({} bytes)", DescribeForLog(Request.Method, Request.Url), Outcome->Status, Outcome->Body.size());
+            } else if (Outcome.error().Code == ErrorCode::Cancelled) {
+                // We cancelled it (page closed, track skipped, shutdown): expected, not a warning.
+                YTM_LOG(LogNet, Debug, "{} cancelled", DescribeForLog(Request.Method, Request.Url));
             } else {
                 YTM_LOG(LogNet, Warning, "{} failed: {}", DescribeForLog(Request.Method, Request.Url), Outcome.error().ToString());
             }

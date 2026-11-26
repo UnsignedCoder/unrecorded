@@ -1,9 +1,10 @@
-#include "app/Public/Models/PageModels.h"
+﻿#include "app/Public/Models/PageModels.h"
 
 #include <algorithm>
 #include <random>
 
 #include "app/Public/Bridge/BridgeSupport.h"
+#include "engine/Public/Core/LogCategories.h"
 #include "engine/Public/Library/LibraryCache.h"
 #include "engine/Public/Queue/QueueModel.h"
 
@@ -72,7 +73,7 @@ TrackListModel::LoaderFn TrackListModel::DefaultLoader() {
                     return;
                 }
                 Done(Loaded{{{"title", Q(R->Title)},
-                             {"subtitle", QStringLiteral("%1 • %2 • %3").arg(Q(R->Type), Convert::ArtistsText(R->Artists), Q(R->Year))},
+                             {"subtitle", QStringLiteral("%1 â€¢ %2 â€¢ %3").arg(Q(R->Type), Convert::ArtistsText(R->Artists), Q(R->Year))},
                              {"thumbnail", Q(R->ThumbnailUrl)},
                              {"description", Q(R->Description)},
                              {"playlistId", Q(R->AudioPlaylistId)},
@@ -88,7 +89,7 @@ TrackListModel::LoaderFn TrackListModel::DefaultLoader() {
                 return;
             }
             Done(Loaded{{{"title", Q(R->Title)},
-                         {"subtitle", QStringLiteral("%1 • %2 tracks").arg(Q(R->Author)).arg(R->TrackCount)},
+                         {"subtitle", QStringLiteral("%1 â€¢ %2 tracks").arg(Q(R->Author)).arg(R->TrackCount)},
                          {"thumbnail", Q(R->ThumbnailUrl)},
                          {"description", Q(R->Description)},
                          {"playlistId", Q(R->Id)},
@@ -106,8 +107,8 @@ void TrackListModel::reload() {
     bLoading = true;
     Error.clear();
     emit loadingChanged();
-    Loader(Kind, SourceId, [this, ThisLoad](Result<Loaded> R) {
-        PostToGui(this, [this, ThisLoad, R = std::move(R)]() mutable {
+    Loader(Kind, SourceId, [this, Self = QPointer<QObject>(this), ThisLoad](Result<Loaded> R) {
+        PostToGui(Self, [this, ThisLoad, R = std::move(R)]() mutable {
             if (ThisLoad != Generation) {
                 return; // a newer load superseded this one
             }
@@ -221,17 +222,20 @@ void ShelfPageModel::Load(const QString& Continuation) {
     bLoading = true;
     Error.clear();
     emit loadingChanged();
-    Loader(Key, ChipParams, Continuation, bSearch, [this, ThisLoad, bFirst = Continuation.isEmpty()](Result<Loaded> R) {
-        PostToGui(this, [this, ThisLoad, bFirst, R = std::move(R)]() mutable {
+    Loader(Key, ChipParams, Continuation, bSearch, [this, Self = QPointer<QObject>(this), ThisLoad, bFirst = Continuation.isEmpty()](Result<Loaded> R) {
+        PostToGui(Self, [this, ThisLoad, bFirst, R = std::move(R)]() mutable {
             if (ThisLoad != Generation) {
+                YTM_LOG(LogUI, Debug, "Shelf page reply {} dropped (current load is {})", ThisLoad, Generation);
                 return;
             }
             bLoading = false;
             if (!R) {
+                YTM_LOG(LogUI, Warning, "Shelf page '{}' failed: {}", S(bSearch ? Query : BrowseId), R.error().ToString());
                 Error = Q(R.error().Message);
                 emit loadingChanged();
                 return;
             }
+            YTM_LOG(LogUI, Debug, "Shelf page '{}': {} shelves applied", S(bSearch ? Query : BrowseId), R->Page.Shelves.size());
             QList<QVariantMap> Shelves;
             for (const Shelf& Row : R->Page.Shelves) {
                 Shelves.push_back(Convert::ToVariant(Row));
@@ -290,11 +294,11 @@ QueueListModel::QueueListModel(QueueModel* InQueue, EventBus* InBus, QObject* Pa
 }
 
 void QueueListModel::Subscribe(EventBus& Bus) {
-    Subscriptions.push_back(Bus.Subscribe<Events::QueueChanged>([this](const Events::QueueChanged&) { PostToGui(this, [this] { refresh(); }); }));
+    Subscriptions.push_back(Bus.Subscribe<Events::QueueChanged>([this, Self = QPointer<QObject>(this)](const Events::QueueChanged&) { PostToGui(Self, [this] { refresh(); }); }));
     // The current item moves on track changes; the revision does too, but be explicit.
-    Subscriptions.push_back(Bus.Subscribe<Events::PlaybackInstance>([this](const Events::PlaybackInstance& E) {
+    Subscriptions.push_back(Bus.Subscribe<Events::PlaybackInstance>([this, Self = QPointer<QObject>(this)](const Events::PlaybackInstance& E) {
         if (E.Event.Type == PlaybackInstanceEvent::Kind::Started) {
-            PostToGui(this, [this] { refresh(); });
+            PostToGui(Self, [this] { refresh(); });
         }
     }));
 }
@@ -414,8 +418,8 @@ LibraryModel::LibraryModel(QObject* Parent)
     : VariantListModel({"kind", "title", "subtitle", "browseId", "videoId", "playlistId", "thumbnail", "artists", "year", "explicit", "trackCount"}, Parent),
       EngineRef(AppContext::GetEngine()) {
     if (EngineRef) {
-        Subscriptions.push_back(EngineRef->Events().Subscribe<Events::LibraryUpdated>([this](const Events::LibraryUpdated&) {
-            PostToGui(this, [this] { Refresh(); });
+        Subscriptions.push_back(EngineRef->Events().Subscribe<Events::LibraryUpdated>([this, Self = QPointer<QObject>(this)](const Events::LibraryUpdated&) {
+            PostToGui(Self, [this] { Refresh(); });
         }));
     }
     Refresh();

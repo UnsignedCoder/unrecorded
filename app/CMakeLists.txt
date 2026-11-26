@@ -25,6 +25,7 @@ set(YTM_APP_BRIDGE_SOURCES
         Private/Bridge/BridgeSupport.cpp       Public/Bridge/BridgeSupport.h
         Private/Bridge/EngineBridge.cpp        Public/Bridge/EngineBridge.h
         Private/Bridge/PlayerBridge.cpp        Public/Bridge/PlayerBridge.h
+        Private/Bridge/Artwork.cpp             Public/Bridge/Artwork.h
         Private/Models/VariantListModel.cpp    Public/Models/VariantListModel.h
         Private/Models/PageModels.cpp          Public/Models/PageModels.h
 )

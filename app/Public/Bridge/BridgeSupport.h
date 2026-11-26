@@ -2,6 +2,7 @@
 #include <functional>
 #include <utility>
 
+#include <QCoreApplication>
 #include <QMetaObject>
 #include <QObject>
 #include <QPointer>
@@ -29,17 +30,21 @@ namespace unsignedhx {
     };
 
     /**
-     * @brief Runs Work on Target's (GUI) thread, later, and only if Target still exists.
+     * @brief Runs Work on the GUI thread, later, and only if the guarded object still exists.
      *
      * Every engine completion and event arrives on an engine worker thread. This is how
-     * they cross to the GUI thread (plan 6.2.2): a queued invocation, guarded by QPointer so
-     * a page closed mid-request is safe.
+     * they cross to the GUI thread (plan 6.2.2).
+     *
+     * The guard must be created **on the GUI thread, when the request is made** (capture
+     * `Self = QPointer<QObject>(this)` in the callback), never from `this` on the worker: by
+     * then the object may be gone, and building a QPointer from a dangling pointer is
+     * undefined behaviour. The work is posted to the application object (always alive) and
+     * the guard is checked only on the GUI thread, where deletion also happens.
      */
     template <typename F>
-    void PostToGui(QObject* Target, F&& Work) {
-        QPointer<QObject> Guard(Target);
+    void PostToGui(const QPointer<QObject>& Guard, F&& Work) {
         QMetaObject::invokeMethod(
-            Target,
+            QCoreApplication::instance(),
             [Guard, Work = std::forward<F>(Work)]() mutable {
                 if (Guard) {
                     Work();

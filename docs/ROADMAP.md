@@ -377,7 +377,7 @@ ytm-desktop/
   - [x] 6.2.1 QObject facades with Q_PROPERTY and signals.
   - [x] 6.2.2 Engine events marshalled to the GUI thread (queued connections).
   - [x] 6.2.3 `QAbstractListModel`s (TrackList, Shelf, Queue, SearchResults, Playlists) with `canFetchMore`/`fetchMore` for continuations.
-- [ ] 6.3 **ImageProvider:** async, backed by ThumbnailCache. **PaletteExtractor:** dominant and vibrant colours from artwork, used for backgrounds, the now-playing view, lyrics and share cards.
+- [x] 6.3 **ImageProvider:** async, backed by ThumbnailCache. **PaletteExtractor:** dominant and vibrant colours from artwork, used for backgrounds, the now-playing view, lyrics and share cards. (Done: `image://thumb` async provider with safe decode; `PaletteExtractor` dominant/vibrant/muted/dark (AAA contrast); tested + live-checked)
 - [ ] 6.4 **Design system (QML):**
   - [ ] 6.4.1 `Theme` singleton loaded from the theme JSON: colours, typography, spacing, radii, motion durations.
   - [ ] 6.4.2 Components: Button, IconButton, Slider (with buffered range), Chip, Card, TrackRow, ShelfCarousel, Grid, ContextMenu, Dialog, Toast, Tooltip, Skeleton loaders, TabBar.
