@@ -217,3 +217,24 @@ TEST(StreamResolver, LIVE_SPIKE_RangeReachabilityWithoutPoToken) {
         }
     }
 }
+
+// Seen live 2026-11-26: pings without c=WEB_REMIX are credited to YouTube's watch history,
+// not YouTube Music's. The /player baseUrls carry no client identity (ns=yt).
+TEST(StreamParsing, StatsPingsAreAttributedToTheResolvingClient) {
+    PlaybackTracking Tracking;
+    Tracking.PlaybackUrl = "https://s.youtube.com/api/stats/playback?ns=yt&el=detailpage&docid=abc";
+    Tracking.WatchtimeUrl = "https://s.youtube.com/api/stats/watchtime?ns=yt&docid=abc&c=WEB";
+    const PlaybackTracking Out = StreamParsing::AttributeTracking(Tracking, "WEB_REMIX", "1.20261124.13.00");
+    for (const std::string& Url : {Out.PlaybackUrl, Out.WatchtimeUrl}) {
+        EXPECT_EQ(StreamParsing::GetQueryParam(Url, "c"), "WEB_REMIX") << Url;
+        EXPECT_EQ(StreamParsing::GetQueryParam(Url, "cver"), "1.20261124.13.00");
+        EXPECT_EQ(StreamParsing::GetQueryParam(Url, "cplayer"), "UNIPLAYER");
+        EXPECT_EQ(StreamParsing::GetQueryParam(Url, "docid"), "abc") << "original parameters kept";
+    }
+    EXPECT_EQ(Out.WatchtimeUrl.find("c=WEB&"), std::string::npos) << "an existing c= is replaced, not duplicated";
+    const PlaybackTracking Empty = StreamParsing::AttributeTracking({}, "WEB_REMIX", "");
+    EXPECT_TRUE(Empty.PlaybackUrl.empty());
+    EXPECT_TRUE(Empty.WatchtimeUrl.empty());
+    const PlaybackTracking NoVersion = StreamParsing::AttributeTracking(Tracking, "ANDROID_VR", "");
+    EXPECT_TRUE(StreamParsing::GetQueryParam(NoVersion.PlaybackUrl, "cver").empty());
+}

@@ -174,3 +174,8 @@ This replaces the regex plan for 3.2.3 and 3.2.4.
 - Honest stubs: the codec preference and gapless are stored but not yet used by the engine (`// TODO` in Specs(): AAC-only decoding; the controller doesn't pre-queue into `Player::QueueNext`). The page says so.
 **Consequences:** adding a setting means adding a Spec (and a known key). A periodic library sync (default hourly, signed in only) now runs from the app; it goes through the engine's RateLimiter like F5.
 
+### ADR-0035: No PoToken minting; the native path stays Premium-only (2026-11-26, plan 3.3)
+**Context:** signed out, googlevideo cuts native streams after about a minute without a GVS PoToken (ADR-0017). Minting one means running Google's BotGuard challenge in our sandbox: a large, fast-moving, adversarial piece of JavaScript.
+**Decision:** don't build it. The Premium run showed a signed-in Premium session gets full-length 141/774 streams with no PoToken. Signed-out and free users use the fallback player, which plays full tracks with ads (the plan's ToS stance).
+**Consequences:** no BotGuard code to maintain or sandbox. If Google starts requiring PoTokens for Premium, the startup canary fails and the app falls back automatically; 3.3 is then reopened with the bgutils approach.
+

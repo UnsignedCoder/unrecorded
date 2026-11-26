@@ -201,3 +201,23 @@ flowchart LR
 ```
 
 First recording: player `b485e332`. Every sig and n output differs from its input (sig 104 -> 103 chars, n 16 -> 13), so the test really checks the transforms. Preprocessing takes 6.6 s.
+
+## Premium run: 2026-11-26 (3.0.2, 3.3 decided)
+
+```mermaid
+flowchart LR
+  signin[Signed in, Premium] --> player["/player via WEB_REMIX + cookies"]
+  player --> formats["adaptiveFormats: 141 AAC 258k, 774 Opus 270k, 140, 249-251"]
+  formats --> pick[FormatSelector picks 141: the engine decodes AAC]
+  pick --> full[Full 3:33 track played natively, no PoToken]
+```
+
+| Question | Result |
+|---|---|
+| Premium itags reachable? | Yes: **141** (AAC, 258 kbps, AUDIO_QUALITY_HIGH) and **774** (Opus, 270 kbps). The engine picks 141 because it decodes AAC (ADR-0014); 774 needs an Opus decoder, which isn't worth a new dependency for 12 kbps. |
+| SABR enforced? | No: plain `adaptiveFormats`, no SABR-only response. |
+| PoToken needed? | No. The canary's 75% range and a full native playback (3:33 of 3:33, `ytm-cli play --native`) both succeeded without one. |
+| Plays reported? | Stats pings sent without errors (4.9); see the M4 check in the roadmap for the history confirmation. |
+
+**Decision (ADR-0035):** no PoToken minting. Signed-out users already get the fallback player, which plays full tracks with ads; the native path stays Premium-only. If YouTube starts requiring a PoToken for Premium sessions, the canary fails, the app switches to the fallback player, and 3.3 is reopened.
+

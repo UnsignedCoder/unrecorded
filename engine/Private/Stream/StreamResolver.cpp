@@ -124,6 +124,21 @@ std::string SetQueryParam(std::string_view Url, std::string_view Name, std::stri
     return Out;
 }
 
+PlaybackTracking AttributeTracking(const PlaybackTracking& Tracking, const std::string_view ClientName, const std::string_view ClientVersion) {
+    PlaybackTracking Out = Tracking;
+    for (std::string* Ping : {&Out.PlaybackUrl, &Out.WatchtimeUrl}) {
+        if (Ping->empty()) {
+            continue;
+        }
+        *Ping = SetQueryParam(*Ping, "c", ClientName);
+        if (!ClientVersion.empty()) {
+            *Ping = SetQueryParam(*Ping, "cver", ClientVersion);
+        }
+        *Ping = SetQueryParam(*Ping, "cplayer", "UNIPLAYER");
+    }
+    return Out;
+}
+
 int ExtractSignatureTimestamp(std::string_view BaseJs) {
     // Linear scan instead of std::regex over 2.7 MB (std::regex is slow and recursive).
     for (const std::string_view Key : {std::string_view("signatureTimestamp:"), std::string_view("sts:")}) {
@@ -453,6 +468,16 @@ Result<ResolvedStream> StreamResolver::ResolveAs(const ClientProfile* Profile, c
     Out.LoudnessDb = Info.LoudnessDb;
     Out.ClientName = Profile ? Profile->ClientName : std::string("WEB_REMIX");
     Out.Tracking = Info.Tracking;
+    // The baseUrls carry no client identity (ns=yt); the web player adds it when it pings. Without
+    // c=WEB_REMIX a play is credited to plain YouTube: it lands in YouTube's watch history, not
+    // YouTube Music's (seen live 2026-11-26). Attribute pings to the client that resolved.
+    std::string ClientVersion = Profile ? Profile->ClientVersion : std::string();
+    if (!Profile) {
+        if (Result<InnerTubeConfig> Config = Client.GetConfig(); Config) {
+            ClientVersion = Config->ClientVersion;
+        }
+    }
+    Out.Tracking = StreamParsing::AttributeTracking(Out.Tracking, Out.ClientName, ClientVersion);
     Out.LengthSeconds = Info.LengthSeconds;
     YTM_LOG(LogStream, Info, "Resolved {} -> itag {} ({} bytes) via {}", VideoId, Out.Itag, Out.ContentLength, Out.ClientName);
     return Out;

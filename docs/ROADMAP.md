@@ -11,7 +11,7 @@
 | P2 Parsers | **Code complete** (models, nav, renderers, pages, MusicApi, browse CLI; synthetic-fixture tests); real-fixture validation + 2.1.2 schema + live mutation tests pending sign-in | merged to `main` |
 | P4 Audio | **Code complete**: MF AAC decode (ADR-0014), RangeFetcher, Player, gapless/crossfade, rate control, loudness, devices, exclusive mode, PlaybackReporter, `ytm-cli play`. Pending: M4 exit check with the Premium session (full tracks, plays in YTM history) | merged to `main` |
 | P5 Library/Queue/Cache | **Done except 5.9.6**: QueueModel, SyncService+LibraryCacheManager (schema), SearchEngine (0.29 ms/50k), AES-GCM cache (ADR-0015), ThumbnailCache, NetworkMonitor, HistoryRecorder (SQLite), **PlaybackController** (cache-first playback, prefetch of the next 2, offline skip, fallback retry, reporting). Pending: 5.9.6 history backfill (needs sign-in) | merged to `main` |
-| P3 Stream | **Native path works end to end**: sandboxed sig/n solver (ADR-0016), StreamResolver with client chain, URL lifecycle (proactive + 403 refresh), canary + backend policy, WebView2 FallbackBackend (live-verified), `ytm-cli resolve/canary/play`. Signed out, native streams are cut off after ~1 min (ADR-0017). Pending: Premium spike (3.0.2), 3.3 PoToken (if needed) | merged to `main` |
+| P3 Stream | **Native path works end to end**: sandboxed sig/n solver (ADR-0016), StreamResolver with client chain, URL lifecycle (proactive + 403 refresh), canary + backend policy, WebView2 FallbackBackend (live-verified), `ytm-cli resolve/canary/play`. Signed out, native streams are cut off after ~1 min (ADR-0017). **Premium verified 2026-11-26**: AAC 256 kbps (itag 141), full tracks, no PoToken (ADR-0035) | merged to `main` |
 | P6 Qt foundations | **Code complete (M6 exit criteria met 2026-11-26)**: engine API v2 + Qt bridge/models, artwork + palette, design system (20 components, own icons), shell with Snap Layouts + router, themes (4 built-ins, safe import, live editor), skins (consent, offline QML, hot reload), 42 UI tests. **M1 to M6 security pass done 2026-11-26** (35 findings, all closed except 2 planned for packaging) | merged to `main` |
 | P7 Pages + player UI | **In progress** | `phase/07-pages` |
 | P8–P13 | Not started | |
@@ -245,9 +245,9 @@ ytm-desktop/
 
 ## Phase 3: Stream resolver and fallback → M3 "Engine gets the audio" *(highest risk, so it starts with a spike)*
 
-- [x] 3.0 **Spike (time-boxed):** (signed-out run done; Premium itag/PoToken run waits for sign-in)
+- [x] 3.0 **Spike (time-boxed):** signed-out run and Premium run done (2026-11-26)
   - [x] 3.0.1 Find which client contexts (WEB_REMIX with cookies, plus alternates) return `adaptiveFormats` for this account today.
-  - [ ] 3.0.2 Check whether a PoToken is required, whether SABR is enforced, and whether the Premium itags (774 Opus ~256k, 141 AAC 256k) are reachable.
+  - [x] 3.0.2 Check whether a PoToken is required, whether SABR is enforced, and whether the Premium itags (774 Opus ~256k, 141 AAC 256k) are reachable. (Premium, 2026-11-26: 141 AAC 258 kbps and 774 Opus 270 kbps both offered, plain `adaptiveFormats` (no SABR-only), no PoToken needed: a full 3:33 track played natively to the end.)
   - [x] 3.0.3 Record the results in `docs/engine/STREAM_RESOLVER.md` and `DECISIONS.md`, and adjust 3.1 to 3.6 if needed.
 - [x] 3.1 **`/player` request:**
   - [x] 3.1.1 Send `playbackContext.contentPlaybackContext.signatureTimestamp` and use a client-strategy chain with ordered fallbacks. (Signed in: WEB_REMIX. Signed out: WEB_REMIX, then ANDROID_VR. See ADR-0017.)
@@ -259,10 +259,10 @@ ytm-desktop/
   - [x] 3.2.3 Extract the signature-decipher function and the **n-param** transform. Done with the AST-based yt-dlp-ejs 0.8.0 solver, hash-pinned and run inside the sandbox (ADR-0016), instead of regexes.
   - [x] 3.2.4 Cache the preprocessed player per player version (in the sandbox and on disk).
   - [x] 3.2.5 Tests against stored base.js fixtures with known input/output pairs. (`ytm-cli record-player` into gitignored `local/fixtures`; `CipherSolver.FIXTURE_*` re-solves every recorded player offline)
-- [ ] 3.3 **PoToken:**
-  - [ ] 3.3.1 Fetch the BotGuard challenge and run it in QuickJS with a minimal DOM shim (bgutils approach).
-  - [ ] 3.3.2 Mint the GVS PoToken bound to visitorData/dataSyncId and cache it with a TTL.
-  - [ ] 3.3.3 Feature flag, enabled only if the spike shows it's needed. (Signed out, 2026-11-26: **needed for full tracks**. Without it googlevideo serves only about the first minute, on WEB_REMIX and ANDROID_VR alike (ADR-0017). Premium reportedly needs none; decide after the Premium run.)
+- [x] 3.3 **PoToken:** decided: not built (ADR-0035)
+  - [x] 3.3.1 ~~Fetch the BotGuard challenge and run it in QuickJS with a minimal DOM shim (bgutils approach).~~ Not needed (ADR-0035).
+  - [x] 3.3.2 ~~Mint the GVS PoToken bound to visitorData/dataSyncId and cache it with a TTL.~~ Not needed (ADR-0035).
+  - [x] 3.3.3 Feature flag, enabled only if the spike shows it's needed. (Signed out, 2026-11-26: **needed for full tracks**. Without it googlevideo serves only about the first minute, on WEB_REMIX and ANDROID_VR alike (ADR-0017). Premium, 2026-11-26: **not needed**; signed-out users get the fallback player, which plays full tracks with ads. ADR-0035.)
 - [x] 3.4 **FormatSelector:** (AAC only, per ADR-0014: Auto 141→140, Normal 140, Low 139)
   - [x] 3.4.1 Quality setting: Auto (Premium 256k), High, Normal, Low, plus a codec preference (Opus or AAC).
   - [x] 3.4.2 Prefer audio-only formats.

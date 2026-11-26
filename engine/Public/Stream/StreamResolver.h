@@ -103,6 +103,16 @@ namespace unsignedhx {
         std::string GetQueryParam(std::string_view Url, std::string_view Name);
         /** @brief Returns Url with Name set to Value (replacing it, or appending it). */
         std::string SetQueryParam(std::string_view Url, std::string_view Name, std::string_view Value);
+        /**
+         * @brief Adds the client identity (`c`, `cver`, `cplayer=UNIPLAYER`) to both stats URLs.
+         *
+         * `/player` returns them without it (`ns=yt`) and the web player adds it when pinging;
+         * without `c=WEB_REMIX` a play is credited to YouTube, not YouTube Music history.
+         * @param Tracking The baseUrls from `/player`; empty URLs stay empty.
+         * @param ClientName Client that resolved the stream (e.g. WEB_REMIX).
+         * @param ClientVersion Its version; omitted from the URL when empty.
+         */
+        PlaybackTracking AttributeTracking(const PlaybackTracking& Tracking, std::string_view ClientName, std::string_view ClientVersion);
         /** @brief Reads `signatureTimestamp` from player base.js (0 if missing). */
         int ExtractSignatureTimestamp(std::string_view BaseJs);
         /** @brief Extracts PlayerInfo from a `/player` response. Never throws. */
