@@ -38,7 +38,9 @@ local/
 # ---------------------------------------------------------------------------
 logs/
 *.log
-cache/
+# Root-level runtime cache only. A bare `cache/` also matched engine/*/Cache and tests/engine/Cache
+# (case-insensitive on Windows), which kept the audio cache sources out of git.
+/cache/
 
 # ---------------------------------------------------------------------------
 # Node (Jam server, ui/web branch)
