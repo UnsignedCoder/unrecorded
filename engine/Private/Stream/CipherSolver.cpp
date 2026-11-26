@@ -135,6 +135,14 @@ bool CipherSolver::IsPrepared(const std::string& PlayerId) const {
     return !PlayerId.empty() && PlayerId == LoadedPlayerId;
 }
 
+void CipherSolver::DropPreparedLocked() {
+    if (!CacheDir.empty() && IsValidPlayerId(LoadedPlayerId)) {
+        std::error_code Ec;
+        std::filesystem::remove(CacheDir / (LoadedPlayerId + ".pp.js"), Ec);
+    }
+    LoadedPlayerId.clear();
+}
+
 Result<CipherSolver::Solutions> CipherSolver::Solve(const std::vector<std::string>& SigChallenges, const std::vector<std::string>& NChallenges) {
     std::scoped_lock Lock(Mutex);
     if (LoadedPlayerId.empty()) {
@@ -155,29 +163,46 @@ Result<CipherSolver::Solutions> CipherSolver::Solve(const std::vector<std::strin
     if (!Reply) {
         return std::unexpected(Reply.error());
     }
-    // The reply came out of the sandbox: parse it like any untrusted input.
+    // The reply came out of the sandbox, where the player's own code runs and can redefine
+    // anything (JSON, ytmSolve): parse it like hostile input. Every field is type-checked
+    // (nlohmann's value()/at() throw on surprises, and /EHsc + no catch = process exit), and
+    // every requested challenge must be answered, not just the right number of them.
+    const auto Malformed = [&](const std::string& Why) -> Result<Solutions> {
+        YTM_LOG(LogStream, Warning, "Solver reply rejected ({}); dropping prepared player {}", Why, LoadedPlayerId);
+        DropPreparedLocked(); // a poisoned or stale cache must not crash-loop us: re-preprocess next time
+        return MakeError(ErrorCode::ParseError, "malformed solver reply: " + Why);
+    };
     Result<nlohmann::json> Json = ParseJson(*Reply, JsonLimits{.MaxDepth = 8, .MaxBytes = 4 * 1024 * 1024});
-    if (!Json || !Json->contains("responses") || !(*Json)["responses"].is_array()) {
-        return MakeError(ErrorCode::ParseError, "malformed solver reply");
+    if (!Json || !Json->is_object()) {
+        return Malformed("not an object");
     }
-    const auto& Responses = (*Json)["responses"];
-    for (std::size_t I = 0; I < Responses.size() && I < Requests.size(); ++I) {
-        const auto& Response = Responses[I];
-        const std::string Type = Requests[I]["type"];
-        if (Response.value("type", "") != "result" || !Response.contains("data") || !Response["data"].is_object()) {
-            YTM_LOG(LogStream, Warning, "Solver failed {} challenge: {}", Type, Response.value("error", std::string("?")).substr(0, 300));
+    const auto ResponsesIt = Json->find("responses");
+    if (ResponsesIt == Json->end() || !ResponsesIt->is_array() || ResponsesIt->size() < Requests.size()) {
+        return Malformed("responses missing");
+    }
+    for (std::size_t I = 0; I < Requests.size(); ++I) {
+        const nlohmann::json& Response = (*ResponsesIt)[I];
+        const std::string Type = Requests[I]["type"].get<std::string>();
+        if (!Response.is_object()) {
+            return Malformed("response is not an object");
+        }
+        const auto TypeIt = Response.find("type");
+        const auto DataIt = Response.find("data");
+        if (TypeIt == Response.end() || !TypeIt->is_string() || TypeIt->get<std::string>() != "result" || DataIt == Response.end() ||
+            !DataIt->is_object()) {
+            const auto ErrorIt = Response.find("error");
+            YTM_LOG(LogStream, Warning, "Solver failed {} challenge: {}", Type,
+                    ErrorIt != Response.end() && ErrorIt->is_string() ? ErrorIt->get<std::string>().substr(0, 300) : std::string("?"));
             return MakeError(ErrorCode::ParseError, "solver could not solve " + Type);
         }
         auto& Target = Type == "sig" ? Out.Sig : Out.N;
-        for (const auto& [Input, Output] : Response["data"].items()) {
-            if (!Output.is_string()) {
-                return MakeError(ErrorCode::ParseError, "solver returned a non-string for " + Type);
+        for (const std::string& Challenge : Type == "sig" ? SigChallenges : NChallenges) {
+            const auto Answer = DataIt->find(Challenge);
+            if (Answer == DataIt->end() || !Answer->is_string()) {
+                return Malformed("a " + Type + " challenge was not answered");
             }
-            Target[Input] = Output.get<std::string>();
+            Target[Challenge] = Answer->get<std::string>();
         }
-    }
-    if (Out.Sig.size() != SigChallenges.size() || Out.N.size() != NChallenges.size()) {
-        return MakeError(ErrorCode::ParseError, "solver skipped challenges");
     }
     return Out;
 }

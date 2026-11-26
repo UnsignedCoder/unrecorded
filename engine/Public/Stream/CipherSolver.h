@@ -67,6 +67,8 @@ namespace unsignedhx {
         static std::filesystem::path DefaultSolverDir();
 
     private:
+        /** Forgets the prepared player, in memory and its on-disk cache (caller holds Mutex). */
+        void DropPreparedLocked();
         Result<void> LoadSolverLocked();
 
         /** The sandbox all JS runs in. */

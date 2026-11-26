@@ -49,6 +49,20 @@ namespace unsignedhx {
         /** @brief True if the running child is inside our job object. */
         Result<bool> IsChildInJob();
 
+        /** @brief What the running child's token and mitigations actually are (tests, diagnostics). */
+        struct Isolation {
+            /** Runs in an AppContainer. */
+            bool bAppContainer = false;
+            /** Capabilities granted to the container (0 = no network, no library/profile access). */
+            std::uint32_t CapabilityCount = 0;
+            /** Creating child processes is blocked. */
+            bool bChildProcessesBlocked = false;
+            /** Only Microsoft-signed DLLs can load. */
+            bool bMicrosoftSignedOnly = false;
+        };
+        /** @brief Reads the child's real isolation state, starting it if needed. */
+        Result<Isolation> Inspect();
+
         /** @brief Default location: ytm-jsbox.exe next to the running executable. */
         static std::filesystem::path DefaultExePath();
 

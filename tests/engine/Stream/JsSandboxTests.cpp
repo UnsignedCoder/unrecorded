@@ -56,6 +56,22 @@ TEST(JsSandbox, ChildReallyRunsAtLowIntegrityInsideTheJob) {
     EXPECT_TRUE(*InJob);
 }
 
+// M6 security pass: low integrity alone still allows reading the user's files, DPAPI and
+// sockets. The box must be an AppContainer with no capabilities, unable to spawn processes,
+// loading Microsoft-signed DLLs only. Checked on the real child, not assumed.
+TEST(JsSandbox, ChildIsACapabilitylessAppContainerWithMitigations) {
+    JsSandbox Box(BoxPath());
+    auto State = Box.Inspect();
+    ASSERT_TRUE(State) << State.error().ToString();
+    EXPECT_TRUE(State->bAppContainer);
+    EXPECT_EQ(State->CapabilityCount, 0u) << "no internetClient, no library/profile capability";
+    EXPECT_TRUE(State->bChildProcessesBlocked);
+    EXPECT_TRUE(State->bMicrosoftSignedOnly);
+    // And it still works.
+    ASSERT_TRUE(Box.Load("function twice(s){return s+s}"));
+    EXPECT_EQ(*Box.Call("twice", {"ab"}), "abab");
+}
+
 TEST(JsSandbox, ResetDropsLoadedCodeAndMissingBoxIsAnError) {
     JsSandbox Box(BoxPath());
     ASSERT_TRUE(Box.Load("function f(){return 1}"));

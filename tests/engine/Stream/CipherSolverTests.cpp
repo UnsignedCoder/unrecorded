@@ -117,3 +117,50 @@ TEST(CipherSolver, FIXTURE_RecordedPlayersSolveToRecordedOutputs) {
         std::printf("player %s: %zu sig + %zu n pairs match\n", PlayerId.c_str(), Sig.size(), N.size());
     }
 }
+
+// M6 security pass: player code runs in the same JS context as our glue and can redefine
+// ytmSolve/JSON. Hostile reply shapes must be errors, never a crash (nlohmann value()/at()
+// throw), and a poisoned prepared player (and its disk cache) must be dropped so a restart
+// doesn't crash-loop on it. Uses a recorded player (skips without one).
+TEST(CipherSolver, FIXTURE_HostileSolverRepliesAreErrorsNotCrashes) {
+    const std::filesystem::path Dir = YTM_LOCAL_FIXTURES_DIR;
+    std::filesystem::path JsPath;
+    std::error_code Ec;
+    for (const auto& Entry : std::filesystem::directory_iterator(Dir, Ec)) {
+        const std::string Name = Entry.path().filename().string();
+        if (Name.starts_with("base_") && Name.ends_with(".js")) {
+            JsPath = Entry.path();
+            break;
+        }
+    }
+    if (JsPath.empty()) {
+        GTEST_SKIP() << "no recorded player (run: ytm-cli record-player)";
+    }
+    const std::string Name = JsPath.filename().string();
+    const std::string PlayerId = Name.substr(5, Name.size() - 8);
+    std::ifstream JsFile(JsPath, std::ios::binary);
+    const std::string Js{std::istreambuf_iterator<char>(JsFile), std::istreambuf_iterator<char>()};
+    const auto BoxDir = JsSandbox::DefaultExePath().parent_path().parent_path() / "jsbox";
+    const auto Cache = std::filesystem::temp_directory_path() / "ytm-hostile-solver-cache";
+    std::filesystem::remove_all(Cache, Ec);
+    JsSandbox Box(BoxDir / "ytm-jsbox.exe");
+    CipherSolver Solver(Box, BoxDir / "ejs", Cache);
+    ASSERT_TRUE(Solver.PreparePlayer(PlayerId, Js));
+    ASSERT_TRUE(std::filesystem::exists(Cache / (PlayerId + ".pp.js")));
+
+    for (const char* Hostile : {
+             "ytmSolve = function(){ return '[1,2,3]' }",                                          // not an object
+             "ytmSolve = function(){ return JSON.stringify({responses: [1]}) }",                   // element not an object
+             "ytmSolve = function(){ return JSON.stringify({responses: [{type: 5, data: {}}]}) }", // type not a string
+             "ytmSolve = function(){ return JSON.stringify({responses: [{type: 'result', data: {other: 'x'}}]}) }", // wrong key
+             "ytmSolve = function(){ return JSON.stringify({responses: [{type: 'result', data: {abc: 7}}]}) }",    // non-string answer
+         }) {
+        ASSERT_TRUE(Solver.PreparePlayer(PlayerId, Js)); // re-prepare (each hostile reply drops it)
+        ASSERT_TRUE(Box.Load(Hostile));
+        auto Solved = Solver.Solve({}, {"abc"});
+        ASSERT_FALSE(Solved) << Hostile;
+        EXPECT_EQ(Solved.error().Code, ErrorCode::ParseError) << Hostile;
+    }
+    EXPECT_FALSE(Solver.IsPrepared(PlayerId));                              // dropped in memory...
+    EXPECT_FALSE(std::filesystem::exists(Cache / (PlayerId + ".pp.js")));    // ...and on disk
+}

@@ -418,10 +418,18 @@ Result<ResolvedStream> StreamResolver::ResolveAs(const ClientProfile* Profile, c
             return MakeError(ErrorCode::NeedsFallback, "cipher solver failed: " + Solved.error().Message);
         }
         if (!Sig.empty()) {
-            Url = StreamParsing::SetQueryParam(Url, SigParam, Solved->Sig.at(Sig));
+            const auto Answer = Solved->Sig.find(Sig);
+            if (Answer == Solved->Sig.end()) {
+                return MakeError(ErrorCode::NeedsFallback, "signature challenge unanswered");
+            }
+            Url = StreamParsing::SetQueryParam(Url, SigParam, Answer->second);
         }
         if (!N.empty()) {
-            Url = StreamParsing::SetQueryParam(Url, "n", Solved->N.at(N));
+            const auto Answer = Solved->N.find(N);
+            if (Answer == Solved->N.end()) {
+                return MakeError(ErrorCode::NeedsFallback, "n challenge unanswered");
+            }
+            Url = StreamParsing::SetQueryParam(Url, "n", Answer->second);
         }
     }
 
