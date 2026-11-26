@@ -12,7 +12,8 @@
 | P4 Audio | **Code complete**: MF AAC decode (ADR-0014), RangeFetcher, Player, gapless/crossfade, rate control, loudness, devices, exclusive mode, PlaybackReporter, `ytm-cli play`. Pending: M4 exit check with the Premium session (full tracks, plays in YTM history) | `phase/04-audio` |
 | P5 Library/Queue/Cache | **Done except 5.9.6**: QueueModel, SyncService+LibraryCacheManager (schema), SearchEngine (0.29 ms/50k), AES-GCM cache (ADR-0015), ThumbnailCache, NetworkMonitor, HistoryRecorder (SQLite), **PlaybackController** (cache-first playback, prefetch of the next 2, offline skip, fallback retry, reporting). Pending: 5.9.6 history backfill (needs sign-in) | `phase/05-library` |
 | P3 Stream | **Native path works end to end**: sandboxed sig/n solver (ADR-0016), StreamResolver with client chain, URL lifecycle (proactive + 403 refresh), canary + backend policy, WebView2 FallbackBackend (live-verified), `ytm-cli resolve/canary/play`. Signed out, native streams are cut off after ~1 min (ADR-0017). Pending: Premium spike (3.0.2), 3.3 PoToken (if needed) | `phase/05-library` |
-| P6–P13 | Not started | |
+| P6 Qt foundations | **Code complete (M6 exit criteria met 2026-11-26)**: engine API v2 + Qt bridge/models, artwork + palette, design system (20 components, own icons), shell with Snap Layouts + router, themes (4 built-ins, safe import, live editor), skins (consent, offline QML, hot reload), 42 UI tests. Pending: milestone security pass before merging to main | `phase/05-library` |
+| P7–P13 | Not started | |
 
 ```mermaid
 flowchart LR
@@ -395,9 +396,10 @@ ytm-desktop/
   - [x] 6.7.2 A documented skin API (which bridge objects and components are exposed).
   - [x] 6.7.3 Hot reload: QFileSystemWatcher â†’ `clearComponentCache` â†’ reload.
   - [x] 6.7.4 Security: skins are code, so warn on install, and a `QQmlNetworkAccessManagerFactory` blocks all network access from skins.
-- [ ] 6.8 **Tests:** Qt Quick Test for the components; screenshots of the shell checked.
+- [x] 6.8 **Tests:** Qt Quick Test for the components; screenshots of the shell checked. (`ytm_qml_tests`: 21 Quick Tests for components, router, window chrome; `ytm_app_tests`: 21 QtTest cases for bridges/models/theme/skins; shell screenshots for 6.2 to 6.7 in `local/reference/app/`, checked by pixel sampling where it mattered)
 
 **Exit M6:** navigation works, themes switch live, editing a skin QML file hot-reloads, and the engine API v1 is tagged `engine-api-v1`.
+> Met 2026-11-26: navigation (router tests + live clicks), live theme switch (pixel-verified), skin hot reload (pixel-verified), `engine-api-v1` tagged (API now v2, changelog in ENGINE_API.md).
 
 ---
 
