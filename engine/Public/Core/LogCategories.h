@@ -24,3 +24,4 @@ YTM_DECLARE_LOG_CATEGORY(LogLyrics);      ///< Lyrics providers and sync
 YTM_DECLARE_LOG_CATEGORY(LogJam);         ///< The Jam client
 YTM_DECLARE_LOG_CATEGORY(LogFallback);    ///< WebView2 fallback player and login window
 YTM_DECLARE_LOG_CATEGORY(LogUI);          ///< UI adapters (Qt bridge / web bridge)
+YTM_DECLARE_LOG_CATEGORY(LogPlatform);    ///< Windows integration: SMTC, tray, taskbar, hotkeys, links, Discord
