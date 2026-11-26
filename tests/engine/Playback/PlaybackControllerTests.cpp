@@ -143,6 +143,53 @@ TEST(PlaybackController, RetriesOnTheFallbackOnlyWhereItCanHelp) {
     EXPECT_EQ(C.GetSnapshot().Source, "native");
 }
 
+// Sign-out destroys the fallback: the controller must stop it, unhook, and ask for a new one later.
+TEST(PlaybackController, DetachFallbackStopsUnhooksAndReacquires) {
+    QueueModel Queue;
+    Queue.SetQueue(Tracks({"aaaaaaaaaaa", "bbbbbbbbbbb"}), 0, {});
+    FakeBackend Native("native");
+    auto First = std::make_unique<FakeBackend>("fallback");
+    FakeBackend Second("fallback");
+    std::atomic<int> Acquired{0};
+    std::atomic<IPlaybackBackend*> Current{First.get()};
+    std::vector<InstanceEndReason> Ended;
+    std::mutex EndedMutex;
+    PlaybackController C(Queue, {.Native = &Native,
+                                 .GetFallback = [&]() -> IPlaybackBackend* { ++Acquired; return Current.load(); },
+                                 .Choice = BackendChoice::Fallback,
+                                 .OnInstance = [&](const PlaybackInstanceEvent& E) {
+                                     if (E.Type == PlaybackInstanceEvent::Kind::Ended) {
+                                         std::scoped_lock Lock(EndedMutex);
+                                         Ended.push_back(E.Reason);
+                                     }
+                                 }});
+    C.PlayCurrent();
+    C.WaitIdle();
+    ASSERT_EQ(C.GetSnapshot().State, PlayerState::Playing);
+    ASSERT_EQ(C.GetSnapshot().Source, "fallback");
+
+    C.DetachFallback();
+    EXPECT_EQ(First->GetState(), PlayerState::Idle);
+    {
+        std::scoped_lock Lock(EndedMutex);
+        ASSERT_EQ(Ended.size(), 1u);
+        EXPECT_EQ(Ended[0], InstanceEndReason::Stopped);
+    }
+    First->FinishTrack(); // callback removed: must not advance the queue
+    C.WaitIdle();
+    EXPECT_EQ(Queue.GetCurrentIndex(), 0u);
+    First.reset(); // the owner may now destroy it
+
+    Current.store(&Second);
+    C.PlayCurrent();
+    C.WaitIdle();
+    EXPECT_EQ(Second.GetLoads(), (std::vector<std::string>{"aaaaaaaaaaa"}));
+    Second.FinishTrack(); // the new fallback is hooked
+    C.WaitIdle();
+    EXPECT_EQ(C.GetSnapshot().Current->Song.VideoId, "bbbbbbbbbbb");
+    EXPECT_GE(Acquired.load(), 2);
+}
+
 TEST(PlaybackController, OfflinePlaysCachedTracksAndSkipsTheRest) {
     auto Cache = TempCache("ytm-controller-offline");
     ASSERT_TRUE(Cache);

@@ -86,8 +86,12 @@ struct Engine::Impl {
     // --- Playback ---
     QueueModel Queue;
     std::unique_ptr<NativeBackend> Native;
+    /** Created on first use (GetFallback); destroyed by SignOut. Guarded by FallbackMutex. */
     std::unique_ptr<FallbackBackend> Fallback;
+    /** Guards Fallback and bFallbackBlocked. */
     std::mutex FallbackMutex;
+    /** True while SignOut wipes the WebView2 profile: GetFallback returns nullptr. */
+    bool bFallbackBlocked = false;
     PlaybackReporter Reporter{[this](const std::string& Url) { return InnerTube.SendStatsPing(Url); }};
 
     // --- State ---
@@ -98,6 +102,8 @@ struct Engine::Impl {
     std::shared_ptr<const LibrarySnapshot> SearchSnapshot = std::make_shared<LibrarySnapshot>();
     std::shared_ptr<const SearchEngine> Search = std::make_shared<SearchEngine>(SearchSnapshot->Playlists);
     std::atomic<std::uint64_t> LastQueueRevision{0};
+    /** Serialises SignIn and SignOut around LoginThread. */
+    std::mutex LoginMutex;
     std::jthread LoginThread;
 
     std::unique_ptr<PlaybackController> Controller;
@@ -120,6 +126,9 @@ struct Engine::Impl {
             return nullptr;
         }
         std::scoped_lock Lock(FallbackMutex);
+        if (bFallbackBlocked) {
+            return nullptr; // sign-out is wiping the profile
+        }
         if (!Fallback) {
             auto Created = std::make_unique<FallbackBackend>(FallbackOptions{.ProfileDirectory = Paths::GetLocalDir() / "webview2-login"});
             if (Result<void> Started = Created->Start(); !Started) {
@@ -347,12 +356,16 @@ BackendDecision Engine::GetBackendDecision() const {
 
 void Engine::SignIn(Completion<AccountInfo> Done) {
     Impl& I = *Pimpl;
+    std::scoped_lock LoginLock(I.LoginMutex);
     if (I.LoginThread.joinable()) {
         I.LoginThread.join(); // a previous window already closed
     }
     // The login window needs its own STA thread with a message loop; never the GUI thread.
     I.LoginThread = std::jthread([&I, Done = std::move(Done)](std::stop_token Token) {
-        Result<CookieJar> Jar = RunInteractiveLogin(LoginOptions{.ProfileDirectory = Paths::GetLocalDir() / "webview2-login"});
+        Result<CookieJar> Jar = RunInteractiveLogin(LoginOptions{.ProfileDirectory = Paths::GetLocalDir() / "webview2-login", .StopToken = Token});
+        if (Jar && Token.stop_requested()) {
+            Jar = MakeError(ErrorCode::Cancelled, "sign-out requested while signing in"); // never resurrect the session
+        }
         if (!Jar) {
             if (Done) { Done(std::unexpected(Jar.error())); }
             return;
@@ -377,13 +390,43 @@ void Engine::SignIn(Completion<AccountInfo> Done) {
 void Engine::SignOut(Completion<void> Done) {
     Impl& I = *Pimpl;
     I.Run<void>(std::move(Done), [&I](const std::stop_token& Token) -> Result<void> {
+        // 1. Close an open sign-in window first, so it can't save a session after we clear it.
+        {
+            std::scoped_lock LoginLock(I.LoginMutex);
+            if (I.LoginThread.joinable()) {
+                I.LoginThread.request_stop();
+                I.LoginThread.join();
+            }
+        }
         if (Result<void> Cleared = I.Credentials.Clear(); !Cleared) {
             return Cleared;
         }
-        DeleteLoginProfile(Paths::GetLocalDir() / "webview2-login");
         I.InnerTube.SetCookies(CookieJar{});
         I.Bootstrap.Invalidate();
+
+        // 2. Tear down the fallback player: it has the Google session in its WebView2 profile
+        //    and would keep the folder locked. Nothing may re-create it until the wipe is done.
+        std::unique_ptr<FallbackBackend> Retired;
+        {
+            std::scoped_lock Lock(I.FallbackMutex);
+            I.bFallbackBlocked = true;
+            Retired = std::move(I.Fallback);
+        }
+        I.Controller->DetachFallback();
+        Retired.reset(); // joins its STA thread; the controller no longer points at it
+
+        // 3. Clear the profile's browsing data and delete the folder (docs/engine/AUTH.md, Sign-out).
+        Result<void> Wiped = DeleteLoginProfile(Paths::GetLocalDir() / "webview2-login");
+        {
+            std::scoped_lock Lock(I.FallbackMutex);
+            I.bFallbackBlocked = false;
+        }
         I.DecideBackend(Token);
+        if (!Wiped) {
+            // Signed out in every other respect; the caller must still learn the cookies may survive on disk.
+            YTM_LOG(LogAuth, Warning, "Signed out, but the WebView2 profile could not be deleted: {}", Wiped.error().ToString());
+            return MakeError(ErrorCode::IoError, "signed out, but the browser profile could not be deleted: " + Wiped.error().Message);
+        }
         return {};
     });
 }

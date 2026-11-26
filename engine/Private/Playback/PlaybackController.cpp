@@ -1,6 +1,7 @@
 #include "engine/Public/Playback/PlaybackController.h"
 
 #include <algorithm>
+#include <future>
 
 #include "engine/Public/Cache/AudioCacheManager.h"
 #include "engine/Public/Core/LogCategories.h"
@@ -136,6 +137,26 @@ void PlaybackController::SetVolume(const float Linear) {
 
 void PlaybackController::SetBackendChoice(const BackendChoice Choice) {
     Post([this, Choice] { Deps.Choice = Choice; });
+}
+
+void PlaybackController::DetachFallback() {
+    std::promise<void> Done;
+    std::future<void> Finished = Done.get_future();
+    Post([this, &Done] {
+        if (FallbackHooked) {
+            if (Active == FallbackHooked) {
+                CloseInstance(InstanceEndReason::Stopped);
+                EndReporting();
+                Active->Stop();
+                Active = nullptr;
+                Publish();
+            }
+            FallbackHooked->SetStateCallback(nullptr);
+            FallbackHooked = nullptr;
+        }
+        Done.set_value();
+    });
+    Finished.wait();
 }
 
 // --- Queries ---

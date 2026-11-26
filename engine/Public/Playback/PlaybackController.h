@@ -157,6 +157,18 @@ namespace unsignedhx {
         /** @brief Switches the backend used for the next load (startup decision finished, canary changed). */
         void SetBackendChoice(BackendChoice Choice);
 
+        /**
+         * @brief Lets go of the fallback backend so its owner can destroy it (sign-out).
+         *
+         * Runs on the worker after every queued command: if the fallback is playing, its play
+         * instance closes as Stopped and it is stopped; its state callback is removed and the
+         * controller forgets the pointer. The next AcquireFallback asks GetFallback again.
+         *
+         * @warning Blocks until done. Never call it from the controller's own callbacks
+         *          (OnInstance, change callback): that is the worker thread and would deadlock.
+         */
+        void DetachFallback();
+
         // --- Queries (thread-safe) ---
         /** @brief Current snapshot. */
         PlaybackSnapshot GetSnapshot() const;

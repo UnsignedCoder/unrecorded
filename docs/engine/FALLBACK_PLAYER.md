@@ -82,6 +82,8 @@ A fresh profile is redirected to `consent.youtube.com`, which a hidden window ca
 
 The fallback uses the login window's profile folder (`<local>/webview2-login`), so it plays with the session the user signed in with. WebView2 refuses to open one profile twice with different options, so both build their environment from `WebView2Shared::MakeOptions()`. The only relaxed setting is autoplay without a user gesture, because the hidden window is never clicked.
 
+The profile is **not** split into an ephemeral fallback profile: the fallback exists to play as the signed-in user (free accounts, native breakage), and a separate profile would play signed out (ADR-0021). Instead, sign-out tears the fallback down: `Engine::SignOut` blocks `GetFallback`, calls `PlaybackController::DetachFallback()` (stops it if active, removes its state callback), destroys the `FallbackBackend` (its STA thread joins), then `DeleteLoginProfile` clears and deletes the folder (docs/engine/AUTH.md, Sign-out). The next signed-out play creates a fresh fallback on an empty profile.
+
 ## Limits
 
 - No rate control: `SupportsRateControl()` is false, so the Jam runs hard-seek-only on this backend (10.6.7).

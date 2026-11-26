@@ -247,8 +247,11 @@ int main(int ArgCount, char** Args) {
         if (const Result<void> Cleared = Session.Credentials.Clear(); !Cleared) {
             return Fail(Cleared.error());
         }
-        DeleteLoginProfile(Paths::GetLocalDir() / "webview2-login");
         Session.Bootstrap.Invalidate();
+        if (const Result<void> Wiped = DeleteLoginProfile(Paths::GetLocalDir() / "webview2-login"); !Wiped) {
+            std::printf("Signed out: stored session deleted, but the WebView2 login profile is still on disk.\n");
+            return Fail(Wiped.error());
+        }
         std::printf("Signed out: stored session and login profile deleted.\n");
         return 0;
     }

@@ -77,7 +77,39 @@ flowchart LR
 
 - Log under `LogAuth`, but never the cookie values, the hash input or the `Authorization` header.
 - Tests use synthetic cookies. Real captures stay in `local/`.
-- Sign-out deletes `cookies.bin` and clears the WebView2 profile cookies.
+- Sign-out deletes `cookies.bin` **and wipes the WebView2 profile** (below). A failed wipe is returned to the caller as `IoError` and logged as a Warning, never ignored.
+
+## Sign-out (M6 security pass)
+
+The WebView2 profile `<local>/webview2-login` holds Google's own session cookies (SID, HSID, `__Secure-*`), which outlive `cookies.bin`. The login window and the fallback player share it (ADR-0021), so both must be gone before it can be wiped.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant UI
+    participant E as Engine::SignOut (pool thread)
+    participant LW as Login thread
+    participant PC as PlaybackController
+    participant FB as FallbackBackend (STA)
+    participant W as Wipe thread (STA, hidden WebView2)
+    UI->>E: SignOut
+    E->>LW: request_stop (WM_CLOSE) + join
+    E->>E: CredentialStore.Clear, drop cookies, invalidate context
+    E->>E: block GetFallback, take the FallbackBackend
+    E->>PC: DetachFallback (stop it, unhook callback)
+    E->>FB: destroy (closes WebView2, joins thread)
+    E->>W: DeleteLoginProfile
+    W->>W: WebView2Runtime::CheckInstalled
+    W->>W: Profile2.ClearBrowsingDataAll
+    W->>W: Controller.Close, wait BrowserProcessExited (15 s cap)
+    E->>E: RemoveProfileDirectory (20 x 250 ms retries)
+    E->>E: unblock fallback, DecideBackend (signed out)
+    E-->>UI: ok, or IoError "profile could not be deleted"
+```
+
+- A sign-in that completes after sign-out was requested is discarded (`Cancelled`), so it can't resurrect the session.
+- Below the minimum WebView2 version the clear step is skipped (logged) and only the folder is deleted; deleting the folder removes the data either way.
+- `ytm-cli logout` runs the same `DeleteLoginProfile` and exits non-zero if the folder survives.
 
 ## Open questions / to fill in during implementation
 

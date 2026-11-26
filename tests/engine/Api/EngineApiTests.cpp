@@ -50,6 +50,24 @@ TEST(EngineApi, StartsSignedOutAndPublishesTheStartupEvents) {
     EXPECT_EQ(EngineApiVersion, 2);
 }
 
+// M6: sign-out must not leave the Google session in the WebView2 profile on disk.
+TEST(EngineApi, SignOutDeletesTheWebView2Profile) {
+    auto Created = Engine::Create(Headless());
+    ASSERT_TRUE(Created) << Created.error().ToString();
+    const auto Profile = Paths::GetLocalDir() / "webview2-login";
+    std::filesystem::create_directories(Profile / "EBWebView" / "Default");
+    std::ofstream(Profile / "EBWebView" / "Default" / "Cookies") << "planted";
+
+    std::promise<Result<void>> Outcome;
+    (*Created)->SignOut([&](Result<void> R) { Outcome.set_value(std::move(R)); });
+    auto Future = Outcome.get_future();
+    ASSERT_EQ(Future.wait_for(60s), std::future_status::ready);
+    const Result<void> R = Future.get();
+    EXPECT_TRUE(R) << R.error().ToString();
+    EXPECT_FALSE(std::filesystem::exists(Profile));
+    EXPECT_FALSE((*Created)->IsSignedIn());
+}
+
 TEST(EngineApi, QueueSurvivesARestart) {
     const std::vector<Track> Tracks = {Track{.VideoId = "dQw4w9WgXcQ", .Title = "A"}, Track{.VideoId = "kJQP7kiw5Fk", .Title = "B"}};
     {
