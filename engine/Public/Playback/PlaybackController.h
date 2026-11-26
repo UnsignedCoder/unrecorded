@@ -180,6 +180,15 @@ namespace unsignedhx {
         void SetBackendChoice(BackendChoice Choice);
         /** @brief Output device of the native backend (empty = system default); switches mid-track. v3. */
         void SetOutputDevice(std::string DeviceId);
+        /**
+         * @brief "AI sessions don't train my recommendations" (AI_AND_MCP M12, plan 13.6). v6.
+         *
+         * Off (the default): plays of queue items whose Source starts with `ai:` are not reported
+         * to YouTube Music (no playback/watchtime pings), so they don't feed recommendations. They
+         * are still recorded locally. On: reported like any other play.
+         * @note The WebView2 fallback player reports for itself; that path can't be suppressed.
+         */
+        void SetReportAiPlays(bool bReport) { bReportAiPlays.store(bReport); }
 
         /**
          * @brief Lets go of the fallback backend so its owner can destroy it (sign-out).
@@ -288,6 +297,8 @@ namespace unsignedhx {
         std::function<void(const PlaybackSnapshot&)> OnChange;
         /** True while the native backend is the active, loaded one (set under Mutex, read lock-free). */
         std::atomic<bool> bLiveNative{false};
+        /** Report AI-queued plays to YouTube Music (SetReportAiPlays); false by default. */
+        std::atomic<bool> bReportAiPlays{false};
         /** Last published position in ms, for GetLivePosition when the native clock isn't live. */
         std::atomic<long long> LivePositionMs{0};
         /** Newest load request; bumped under Mutex (PublishPending, Stop), read anywhere. */

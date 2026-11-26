@@ -220,6 +220,69 @@ bool QueueModel::Remove(const std::size_t Index) {
     return true;
 }
 
+Result<std::vector<std::uint64_t>> QueueModel::InsertUpcoming(const std::vector<Track>& Tracks, const std::size_t UpcomingOffset, const std::string& Source,
+                                                               const std::uint64_t ExpectedRevision) {
+    std::scoped_lock Lock(Mutex);
+    if (Revision != ExpectedRevision) {
+        return MakeError(ErrorCode::InvalidState, "the queue changed since it was read");
+    }
+    const std::size_t First = Items.empty() ? 0 : Current + 1;
+    if (First + UpcomingOffset > Items.size()) {
+        return MakeError(ErrorCode::InvalidArgument, "position is past the end of the queue");
+    }
+    std::vector<std::uint64_t> Added;
+    std::size_t Insert = First + UpcomingOffset;
+    for (const Track& T : Tracks) {
+        const QueueItem Item{T, NextId(), true, Source};
+        Items.insert(Items.begin() + static_cast<std::ptrdiff_t>(Insert++), Item);
+        OriginalOrder.push_back(Item.ItemId);
+        Added.push_back(Item.ItemId);
+    }
+    Touch();
+    return Added;
+}
+
+Result<void> QueueModel::ReplaceUpcoming(const std::vector<Track>& Tracks, const std::string& Source, const std::uint64_t ExpectedRevision) {
+    std::scoped_lock Lock(Mutex);
+    if (Revision != ExpectedRevision) {
+        return MakeError(ErrorCode::InvalidState, "the queue changed since it was read");
+    }
+    std::vector<QueueItem> Kept;
+    if (!Items.empty()) {
+        Kept.push_back(Items[Current]);
+    }
+    for (const Track& T : Tracks) {
+        Kept.push_back({T, NextId(), true, Source});
+    }
+    Items = std::move(Kept);
+    Current = 0;
+    OriginalOrder.clear();
+    for (const QueueItem& I : Items) {
+        OriginalOrder.push_back(I.ItemId);
+    }
+    Touch();
+    return {};
+}
+
+std::size_t QueueModel::RemoveItems(const std::vector<std::uint64_t>& ItemIds) {
+    std::scoped_lock Lock(Mutex);
+    if (Items.empty()) {
+        return 0;
+    }
+    const std::uint64_t CurrentId = Items[Current].ItemId;
+    const std::unordered_set<std::uint64_t> Doomed(ItemIds.begin(), ItemIds.end());
+    const std::size_t Before = Items.size();
+    // Never the item that is playing: undo must not cut the music the user is hearing.
+    std::erase_if(Items, [&](const QueueItem& I) { return I.ItemId != CurrentId && Doomed.contains(I.ItemId); });
+    std::erase_if(OriginalOrder, [&](const std::uint64_t Id) { return Id != CurrentId && Doomed.contains(Id); });
+    Current = static_cast<std::size_t>(std::ranges::find_if(Items, [&](const QueueItem& I) { return I.ItemId == CurrentId; }) - Items.begin());
+    const std::size_t Removed = Before - Items.size();
+    if (Removed > 0) {
+        Touch();
+    }
+    return Removed;
+}
+
 void QueueModel::ClearUpcoming() {
     std::scoped_lock Lock(Mutex);
     if (Items.empty()) {

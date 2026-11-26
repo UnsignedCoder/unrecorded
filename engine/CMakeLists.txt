@@ -63,6 +63,9 @@ add_library(ytm_engine STATIC
         Private/Mcp/ConsentGate.cpp
         Private/Mcp/OutputSanitizer.cpp
         Private/Mcp/McpServer.cpp
+        Private/Mcp/AiActivityLog.cpp
+        Private/Mcp/MusicTools.cpp
+        Private/Mcp/EngineToolHost.cpp
         # --- Queue ---
         Private/Queue/QueueModel.cpp
         # --- Library ---

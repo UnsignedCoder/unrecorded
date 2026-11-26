@@ -441,7 +441,11 @@ void PlaybackController::LoadAndPlay(std::optional<QueueItem> Item, int SkipsLef
     // 4. Report native plays (YouTube's own player reports for itself on the fallback). A cached
     //    play resolved nothing, so it asks /player for the stats URLs alone; the music is
     //    already playing while that one request runs.
-    if (Deps.Reporter && !bFromCache) {
+    // AI-queued plays stay out of YouTube's recommendation signals unless the user opted in (M12).
+    const bool bSuppressReport = Item->Source.starts_with("ai:") && !bReportAiPlays.load();
+    if (bSuppressReport) {
+        YTM_LOG(LogAudio, Info, "{}: AI-queued play not reported (recommendations setting)", VideoId);
+    } else if (Deps.Reporter && !bFromCache) {
         if (const PlaybackTracking* Tracking = Active->GetTracking()) {
             Deps.Reporter->Begin(*Tracking, std::chrono::seconds(Item->Song.DurationSeconds));
             bReporting = true;

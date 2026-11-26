@@ -2,7 +2,7 @@
 
 > **When to read this:** adding or changing a command or event that a UI uses, or syncing the `ui/web` branch after an API change.
 
-**Status:** **v1 frozen 2026-11-26, now v5** (`EngineApiVersion = 5`, tag `engine-api-v1`). Headers: `engine/Public/Api/EngineApi.h` and `engine/Public/Api/Events.h`, plus the model, queue and playback types they use. Implementation: `engine/Private/Api/Engine.cpp`.
+**Status:** **v1 frozen 2026-11-26, now v6** (`EngineApiVersion = 6`, tag `engine-api-v1`). Headers: `engine/Public/Api/EngineApi.h` and `engine/Public/Api/Events.h`, plus the model, queue and playback types they use. Implementation: `engine/Private/Api/Engine.cpp`.
 
 ## Contract shape
 
@@ -62,7 +62,7 @@ sequenceDiagram
 ## Rules
 
 - Public headers live in `engine/Public/Api/` (`EngineApi.h`, `Events.h`), next to `engine/Public/Model/Models.h`. The repo uses `Public/`/`Private/` feature folders, not `include/ytm/`. **No Qt types**, so the same contract serves Qt and `ui/web`.
-- Commands never block the caller. **Results come back through a `Completion<T>` callback** (`std::function<void(Result<T>)>`), called on an engine worker thread. Ongoing state comes as events. This is the answer to the old open question: a callback maps one-to-one to a JSON-RPC response (request id → completion), and the Qt bridge queues it to the GUI thread.
+- Commands never block the caller. **Results come back through a `Completion<T>` callback** (`std::function<void(Result<T>)>`), called on an engine worker thread. Ongoing state comes as events. This is the answer to the old open question: a callback maps one-to-one to a JSON-RPC response (request id â†’ completion), and the Qt bridge queues it to the GUI thread.
 - `PlaybackController` commands (`Play`, `Seek`, ...) are fire-and-forget. Their effect shows up as `PlaybackChanged`.
 - Models extend the doc's track schema (`video_id, title, artists[], album{}, duration_seconds, duration_label, explicit, thumbnail_url, set_video_id`) with `like_status, is_available, feedback_tokens`.
 - Secrets (cookies, tokens) never cross this boundary.
@@ -99,8 +99,8 @@ sequenceDiagram
 | `NetworkChanged` | bOnline | NetworkMonitor flips |
 | `LibraryUpdated` | snapshot | warm start, then each sync that changed something (`library-updated`) |
 | `LibrarySyncProgress` | stage, done, total, finished, error | during SyncLibrary |
-| `PlaybackInstance`/Started | instance_id, item (track + source), backend source, media_ms | A new play instance begins (each replay or repeat-one gets a new id). **Implemented for v1** (AI_AND_MCP §5) |
-| `PlaybackInstanceProgress` | instance_id, rendered_media_ms_delta | Media time actually rendered to the device (crossfade overlap counted per track; ±2% rate = media time) |
+| `PlaybackInstance`/Started | instance_id, item (track + source), backend source, media_ms | A new play instance begins (each replay or repeat-one gets a new id). **Implemented for v1** (AI_AND_MCP Â§5) |
+| `PlaybackInstanceProgress` | instance_id, rendered_media_ms_delta | Media time actually rendered to the device (crossfade overlap counted per track; Â±2% rate = media time) |
 | `PlaybackInstancePaused` / `Resumed` | instance_id, reason (user, device_lost, suspend) | Counting stops or resumes |
 | `PlaybackInstanceSeeked` | instance_id, from_ms, to_ms, by_user | Jam hard seeks have by_user = false |
 | `PlaybackInstanceEnded` | instance_id, reason (completed, skipped, replaced, stopped, error) | The instance closes |
@@ -113,6 +113,19 @@ sequenceDiagram
 - [ ] 12.4 Versioning and changelog kept current
 
 ## Changelog
+
+### v6 (Phase 13, MCP and listening stats)
+
+Additions only. **Reconcile note:** the Jam client branch (Phase 10) may also have claimed v6; whichever merges second renumbers to v7 and keeps both rows.
+
+| Addition | What for |
+|---|---|
+| `Engine::Music()` | Blocking `MusicApi&` for in-engine services on TaskPool workers with their own stop tokens (the MCP tool host, so `notifications/cancelled` aborts the InnerTube request). Still behind the account RateLimiter. Not for UI adapters |
+| `Engine::GetListeningDbPath()` | Where `listening.db` is, for `StatsService`'s own read-only connection |
+| `PlaybackController::SetReportAiPlays(bool)` | "AI sessions don't train my recommendations" (M12): off by default, plays of `ai:*` queue items send no playback/watchtime pings (native path; the WebView2 fallback reports for itself) |
+| `QueueModel::InsertUpcoming(tracks, offset, source, expectedRevision)`, `ReplaceUpcoming(...)`, `RemoveItems(ids)` | Revision-checked, atomic AI writes and their undo (M3). `RemoveItems` never removes the playing item |
+| `engine/Public/Stats/StatsService.h` | Local stats (13.1): summary, top artists/tracks, discovery, streaks, personality, known ids |
+| `engine/Public/Mcp/*` | `ToolRegistry`, `ConsentGate`, `McpSession`, `MusicToolset` + `IMusicToolHost`/`EngineToolHost`, `AiActivityLog`, `OutputSanitizer`, `McpPipeServer`, `McpPairingStore`, `McpService`, `McpClientConfig` (see `docs/ai/AI_AND_MCP.md`) |
 
 ### v5 (Phase 9, update check)
 
@@ -130,10 +143,10 @@ Additions only. The lyrics types live in `engine/Public/Lyrics/Lyrics.h` (`Docum
 
 | Addition | What for |
 |---|---|
-| `Engine::GetSyncedLyrics(videoId, Completion<std::optional<Lyrics::Document>>)` | The best lyrics: cache, else one `next` plus YTM timed → LRCLIB → YTM plain (rate-limited). nullopt = no provider has any (remembered a day); an error = every provider failed (not cached). `OffsetMs` carries the stored nudge |
-| `Engine::SetLyricsOffset(videoId, offsetMs)` | Persist the user's nudge (50 ms steps, ±10 s, positive = lyrics later) on a worker. The UI also sets `Document::OffsetMs` on the copy it holds |
+| `Engine::GetSyncedLyrics(videoId, Completion<std::optional<Lyrics::Document>>)` | The best lyrics: cache, else one `next` plus YTM timed â†’ LRCLIB â†’ YTM plain (rate-limited). nullopt = no provider has any (remembered a day); an error = every provider failed (not cached). `OffsetMs` carries the stored nudge |
+| `Engine::SetLyricsOffset(videoId, offsetMs)` | Persist the user's nudge (50 ms steps, Â±10 s, positive = lyrics later) on a worker. The UI also sets `Document::OffsetMs` on the copy it holds |
 | `Engine::SetLrclibEnabled(bool)` + `EngineOptions::bLyricsLrclib` | The `lyrics.lrclib` setting (default on). Off: nothing is sent to lrclib.net |
-| `Engine::GetPlaybackPosition()` → `PlaybackController::GetLivePosition()` | Lock-free position from the native Player's sample clock (atomics), cheap enough for every display frame; the last published position on the fallback or while loading. The ~1 Hz snapshot tick is unchanged |
+| `Engine::GetPlaybackPosition()` â†’ `PlaybackController::GetLivePosition()` | Lock-free position from the native Player's sample clock (atomics), cheap enough for every display frame; the last published position on the fallback or while loading. The ~1 Hz snapshot tick is unchanged |
 | `MusicApi::GetTimedLyrics(browseId, durationMs)`, `ClientProfiles::AndroidMusic()` | Timed lyrics as the ANDROID_MUSIC client, no cookies (ADR-0041) |
 | `HttpRequest::bFollowRedirects` | Per-request redirect switch (off for host-pinned LRCLIB) |
 
@@ -148,6 +161,7 @@ Additions only (no signature changes), for the settings page and error UX (plan 
 
 | Version | Date | Change |
 |---|---|---|
+| v6 | 2026-11-26 | MCP and stats (Phase 13): `Music()`, `GetListeningDbPath()`, `SetReportAiPlays`, revision-checked queue writes, `Stats/` and `Mcp/` headers. May collide with the Jam client's v6: reconcile on merge |
 | v5 | 2026-11-26 | Update check (`CheckForUpdate`), version stamping, data-folder migration |
 | v4 | 2026-11-26 | Synced lyrics: `GetSyncedLyrics`, `SetLyricsOffset`, `SetLrclibEnabled`, `GetPlaybackPosition`, `EngineOptions::bLyricsLrclib`; `SetSubscribed` takes the optional subscribe-button `Params` (source compatible) |
 | v3 | 2026-11-26 | Settings/error UX and the Phase 7 pages, see above |
@@ -173,7 +187,7 @@ flowchart LR
 | `DownloadTracks(ids)`, `RemoveDownloads(ids, done)`, `IsDownloadPending(id)` | Offline downloads through `OfflineDownloader` (`engine/Public/Cache/OfflineDownloader.h`): sequential, pins tracks that are already cached instead of re-fetching, needs a signed-in session (ADR-0017). Unpinning keeps the file as evictable cache |
 | `Events::DownloadProgressChanged{DownloadProgress}` | Done / total / failed per batch, `bFinished` when the queue drains |
 | `AudioCacheManager::IsPinned(id)` | Fast pinned check for row badges |
-| `Shelf::MoreBrowseParams` | "See all" on artist shelves needs browse params (discography `MPAD…`, live performances) |
+| `Shelf::MoreBrowseParams` | "See all" on artist shelves needs browse params (discography `MPADâ€¦`, live performances) |
 | `Playlist::AuthorId`, `Year`, `DurationLabel` | Playlist header; editorial playlists name their curator in a facepile, which is now read when `straplineTextOne` is missing |
 | `Album::MoreShelves` | Carousels under the track list ("Releases for you", other versions) |
 | `Artist::MonthlyListenersText` | "635M monthly audience" in the artist header |
@@ -197,7 +211,7 @@ Additions only. The output device id is the same one `EngineOptions::OutputDevic
 | Addition | What for |
 |---|---|
 | `Engine::ListOutputDevices(done)` | Device enumeration on a worker (WASAPI does COM calls) |
-| `Engine::SetOutputDevice(id)` → `PlaybackController::SetOutputDevice` → `IPlaybackBackend::SetOutputDevice` → `Player::SetOutputDevice` | Switch the output mid-track: the device is reopened with the same format, the ring, decoder and clock are untouched. Empty id = system default (follows Windows). The fallback ignores it |
+| `Engine::SetOutputDevice(id)` â†’ `PlaybackController::SetOutputDevice` â†’ `IPlaybackBackend::SetOutputDevice` â†’ `Player::SetOutputDevice` | Switch the output mid-track: the device is reopened with the same format, the ring, decoder and clock are untouched. Empty id = system default (follows Windows). The fallback ignores it |
 | `PlaybackSnapshot::BufferedRanges` + `IPlaybackBackend::GetBufferedRanges()` | Seek bar buffered indicator: merged `[start, end)` fractions of the track. Native maps the `RangeFetcher`'s fetched byte ranges linearly; cached plays report `[0, 1]`; the fallback reports nothing |
 | `Engine::GetRelated(videoId, done)` | Now Playing "Related": watch-next's related browse id, then that shelf page (two rate-limited requests; an empty page if the track has none) |
 | `Engine::CreatePlaylist(title, description, privacy, videoIds, done)` | "Save queue as playlist" in one request (MusicApi already took the ids) |

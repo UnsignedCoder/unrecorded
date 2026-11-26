@@ -785,6 +785,10 @@ void Engine::SetCrossfadeSeconds(const int Seconds) {
     Pimpl->Native->GetPlayer().SetCrossfade(std::chrono::seconds{std::clamp(Seconds, 0, 12)});
 }
 
+MusicApi& Engine::Music() { return Pimpl->Api; }
+
+std::filesystem::path Engine::GetListeningDbPath() const { return Paths::GetDataDir() / "listening.db"; }
+
 // --- Offline downloads ---
 
 void Engine::DownloadTracks(const std::vector<std::string>& VideoIds) {
