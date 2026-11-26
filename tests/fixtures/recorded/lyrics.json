@@ -1,0 +1,35 @@
+{
+ "contents": {
+  "sectionListRenderer": {
+   "contents": [
+    {
+     "musicDescriptionShelfRenderer": {
+      "description": {
+       "runs": [
+        {
+         "text": "Synthetic lyric line 1 for the fixture\nSynthetic lyric line 2 for the fixture\nSynthetic lyric line 3 for the fixture\nSynthetic lyric line 4 for the fixture\nSynthetic lyric line 5 for the fixture\nSynthetic lyric line 6 for the fixture\nSynthetic lyric line 7 for the fixture\nSynthetic lyric line 8 for the fixture"
+        }
+       ]
+      },
+      "footer": {
+       "runs": [
+        {
+         "text": "Source: Musixmatch"
+        }
+       ]
+      },
+      "maxCollapsedLines": 0,
+      "maxExpandedLines": 0,
+      "onShowCommands": [
+       {
+        "logLyricEventCommand": {
+         "serializedLyricInfo": "Eg10XzZBRU9WbjRrNjJxGAIiCTI4ODQ0NDk0NQ=="
+        }
+       }
+      ]
+     }
+    }
+   ]
+  }
+ }
+}

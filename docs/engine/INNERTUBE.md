@@ -2,7 +2,7 @@
 
 > **When to read this:** adding or changing an InnerTube request, a parser or a mutation, recording fixtures, or chasing a `LogParserDrift` warning.
 
-**Status:** Planned (Phase 1). Recon lands in Phase 0 (0.3), parsers and mutations in Phase 2.
+**Status:** Read parsers (2.3) and mutations (2.4) implemented, fixture-tested and live-verified against the Premium account on 2026-11-26.
 
 ## Request path
 
@@ -75,7 +75,18 @@ Once a day the engine fetches the music.youtube.com HTML and parses `ytcfg.set({
 
 Shared renderer helpers: `musicResponsiveListItemRenderer`, `musicTwoRowItemRenderer`, `musicShelfRenderer`, `musicCarouselShelfRenderer`, thumbnails, runs and navigation endpoints.
 
-**Mutations** (each with a self-reverting live test): like/dislike/remove-like, playlist create/delete, edit playlist add/remove/move by `setVideoId`, album add/remove via feedback tokens, artist subscribe/unsubscribe, remove from history.
+**Mutations** (each with a self-reverting live test, `LiveMutations.*`, see `docs/TESTING.md`):
+
+| Task | MusicApi call | Endpoint and body | How the state is read back |
+|---|---|---|---|
+| 2.4.1 like / dislike / remove-like | `RateTrack(videoId, Like/Dislike/Indifferent)` | `like/like`, `like/dislike`, `like/removelike` with `target.videoId` | `next` → `playerOverlays…likeButtonRenderer.likeStatus` (`WatchNext::CurrentLike`) |
+| 2.4.2 playlist create / delete | `CreatePlaylist`, `DeletePlaylist` | `playlist/create` (`title, description, privacyStatus`), `playlist/delete` | `browse VL…` (the deleted one no longer has a track shelf) |
+| 2.4.3 add / move / remove | `EditPlaylist` | `browse/edit_playlist`: `ACTION_ADD_VIDEO`, `ACTION_MOVE_VIDEO_BEFORE` (`setVideoId`, `movedSetVideoIdSuccessor`), `ACTION_REMOVE_VIDEO` (`setVideoId`, `removedVideoId`) | `Track::SetVideoId` order on the playlist page |
+| 2.4.4 album in library | `RatePlaylist(audioPlaylistId, Like/Indifferent)` | `like/like` / `like/removelike` with `target.playlistId` = the album's `OLAK5uy_…`. Not a feedback token: the album header's "Save to library" `toggleButtonRenderer` carries this `likeEndpoint` | `Album::bInLibrary` (the toggle's `isToggled`) |
+| 2.4.5 subscribe | `SetSubscribed(channelId, bool, token, params)` | `subscription/subscribe` with `channelIds` and the button's `params`; `subscription/unsubscribe`. The channel is the subscribe button's `channelId`, which differs from the artist page id | `Artist::bSubscribed`, a moment later |
+| 2.4.6 remove from history | `SendFeedback({token})` | `feedback` with the row's `REMOVE_FROM_HISTORY` menu token (`Track::FeedbackHistoryRemoveToken`) | the history page, after a lag of seconds |
+
+**Recorded fixtures:** every read parser has a real, scrubbed and shrunk capture in `tests/fixtures/recorded/` (`RecordedFixtures.*`) and a `LIVE_` smoke test (`LiveParsers.*`). Observations from the 2026-11-26 recording: a bare `next` (no playlist or radio) returns just the track; the library songs tab starts with a "Shuffle all" row (no video) and the playlists grid with the "New playlist" tile (no browse id); the whole history of a young account fits one page with no continuation.
 
 ## Fixtures workflow
 
