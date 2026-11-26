@@ -3,10 +3,10 @@ import QtQuick
 import QtQuick.Layouts
 import YtmDesktop
 
-// Now Playing (7.2): large artwork on a background tinted from the artwork's palette, the
-// track with links, like/dislike, seek and transport; tabs Up next (the queue), Lyrics
-// (synced lyrics arrive in Phase 8) and Related (watch-next related shelves, loaded only
-// when the tab is shown).
+// Now Playing (7.2): large artwork on a background tinted from the artwork's palette and the
+// track with links; tabs Up next (the queue), Lyrics and Related (watch-next related shelves,
+// loaded only when the tab is shown). Seek, transport and like stay in the player bar below,
+// which is always visible, so they are not repeated here.
 Rectangle {
     id: root
     color: Theme.background
@@ -79,7 +79,7 @@ Rectangle {
             Item { Layout.fillHeight: true }
             Artwork {
                 id: art
-                readonly property real side: Math.max(160, Math.min(left.width, root.height - 300, 560))
+                readonly property real side: Math.max(160, Math.min(left.width, root.height - 200, 560))
                 Layout.preferredWidth: side
                 Layout.preferredHeight: side
                 Layout.alignment: Qt.AlignHCenter
@@ -102,50 +102,6 @@ Rectangle {
                 Layout.preferredHeight: implicitHeight
                 track: PlayerBridge.track
                 pixelSize: Theme.font.body
-            }
-            SeekBar {
-                Layout.preferredWidth: art.side
-                Layout.alignment: Qt.AlignHCenter
-            }
-            Item {
-                Layout.preferredWidth: art.side
-                Layout.preferredHeight: transport.height
-                Layout.alignment: Qt.AlignHCenter
-                Label {
-                    anchors.left: parent.left
-                    anchors.verticalCenter: parent.verticalCenter
-                    role: "caption"
-                    secondary: true
-                    text: PlayerUi.formatTime(PlayerBridge.position)
-                }
-                IconButton {
-                    anchors.right: transport.left
-                    anchors.rightMargin: Theme.spacing.m
-                    anchors.verticalCenter: parent.verticalCenter
-                    visible: art.side >= 360
-                    iconName: PlayerBridge.like === "dislike" ? "thumb-down-filled" : "thumb-down"
-                    active: PlayerBridge.like === "dislike"
-                    toolTip: qsTr("Dislike")
-                    onClicked: PlayerBridge.toggleDislike()
-                }
-                TransportControls { id: transport; anchors.centerIn: parent }
-                IconButton {
-                    anchors.left: transport.right
-                    anchors.leftMargin: Theme.spacing.m
-                    anchors.verticalCenter: parent.verticalCenter
-                    visible: art.side >= 360
-                    iconName: PlayerBridge.like === "like" ? "thumb-up-filled" : "thumb-up"
-                    active: PlayerBridge.like === "like"
-                    toolTip: qsTr("Like")
-                    onClicked: PlayerBridge.toggleLike()
-                }
-                Label {
-                    anchors.right: parent.right
-                    anchors.verticalCenter: parent.verticalCenter
-                    role: "caption"
-                    secondary: true
-                    text: PlayerUi.formatTime(PlayerBridge.duration)
-                }
             }
             Item { Layout.fillHeight: true }
         }
