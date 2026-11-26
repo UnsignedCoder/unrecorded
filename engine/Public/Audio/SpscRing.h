@@ -2,6 +2,7 @@
 #include <atomic>
 #include <bit>
 #include <cstddef>
+#include <cstdint>
 #include <vector>
 
 // C4324 "structure was padded": intended. The indexes sit on separate cache lines so the decode
@@ -44,6 +45,7 @@ namespace unsignedhx {
         std::size_t Read(float* Out, const std::size_t Count) {
             if (FlushRequested.load(std::memory_order_acquire)) {
                 ReadIndex.store(WriteIndex.load(std::memory_order_acquire), std::memory_order_release);
+                Flushes.fetch_add(1, std::memory_order_relaxed);
                 FlushRequested.store(false, std::memory_order_release);
             }
             const std::size_t R = ReadIndex.load(std::memory_order_relaxed);
@@ -63,6 +65,8 @@ namespace unsignedhx {
         bool IsFlushPending() const { return FlushRequested.load(std::memory_order_acquire); }
         /** @brief Samples currently buffered (approximate from other threads). */
         std::size_t Size() const { return WriteIndex.load(std::memory_order_acquire) - ReadIndex.load(std::memory_order_acquire); }
+        /** @brief Number of flushes performed so far (consumer uses it to reset downstream state such as resampler history). */
+        std::uint64_t GetFlushCount() const { return Flushes.load(std::memory_order_relaxed); }
         /** @brief Total capacity in samples. */
         std::size_t Capacity() const { return Buffer.size(); }
 
@@ -72,6 +76,7 @@ namespace unsignedhx {
         alignas(64) std::atomic<std::size_t> WriteIndex{0};
         alignas(64) std::atomic<std::size_t> ReadIndex{0};
         alignas(64) std::atomic<bool> FlushRequested{false};
+        std::atomic<std::uint64_t> Flushes{0};
     };
 } // namespace unsignedhx
 

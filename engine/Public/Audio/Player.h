@@ -10,6 +10,7 @@
 
 #include "engine/Public/Audio/AudioDecoder.h"
 #include "engine/Public/Audio/SpscRing.h"
+#include "engine/Public/Audio/VariableRateResampler.h"
 #include "engine/Public/Core/Result.h"
 
 namespace unsignedhx {
@@ -71,6 +72,21 @@ namespace unsignedhx {
         /** @brief Stops and unloads. */
         void Stop();
 
+        /**
+         * @brief Playback rate for drift correction (The Jam, doc §10.2: ±2%). Clamped to [0.5, 2.0].
+         * Applied in the audio callback, so it takes effect within one device period.
+         * Pitch follows the rate, which is inaudible at ±2%.
+         */
+        void SetPlaybackRate(double Rate);
+        double GetPlaybackRate() const { return PlaybackRate.load(); }
+
+        /**
+         * @brief Loudness normalisation from the track's `loudnessDb` (YTM's "stable volume").
+         * Positive values (louder than reference) are attenuated to match; quiet tracks are
+         * boosted at most +6 dB. Pass 0 to disable for this track.
+         */
+        void SetTrackLoudnessDb(float LoudnessDb);
+
         /** @brief 0..1 linear slider value; a perceptual (cubic) curve is applied. */
         void SetVolume(float Linear);
         float GetVolume() const { return Volume.load(); }
@@ -101,6 +117,11 @@ namespace unsignedhx {
         std::atomic<bool> bOutputRunning{false};
         std::atomic<float> Volume{1.0f};
         std::atomic<float> Gain{1.0f};
+        std::atomic<float> NormalisationGain{1.0f};
+        std::atomic<double> PlaybackRate{1.0};
+        /** Callback-thread only (created in Load before the device starts). */
+        std::unique_ptr<VariableRateResampler> Resampler;
+        std::uint64_t SeenFlushes = 0;
         std::atomic<std::uint64_t> FramesSinceBase{0};
         std::atomic<long long> BasePositionMs{0};
         std::atomic<long long> DurationMs{0};

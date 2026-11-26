@@ -18,6 +18,7 @@ add_executable(ytm_engine_tests
         engine/Audio/DecoderTests.cpp
         engine/Audio/PlayerTests.cpp
         engine/Audio/RangeFetcherTests.cpp
+        engine/Audio/ResamplerTests.cpp
 )
 target_link_libraries(ytm_engine_tests PRIVATE ytm_engine GTest::gtest GTest::gtest_main)
 if (WIN32)

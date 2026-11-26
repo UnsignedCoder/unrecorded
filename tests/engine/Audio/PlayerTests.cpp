@@ -81,6 +81,23 @@ TEST(Player, SeekMovesTheClockAccurately) {
     EXPECT_LE(Pos, 3350);
 }
 
+TEST(Player, PlaybackRateSpeedsUpTheMediaClock) {
+    // Two players side by side: rate 1.02 must gain ~2% of media time over rate 1.0.
+    Player Normal(PlayerOptions{.bNullOutput = true});
+    Player Fast(PlayerOptions{.bNullOutput = true});
+    ASSERT_TRUE(Normal.Load(Decoder(5.0)));
+    ASSERT_TRUE(Fast.Load(Decoder(5.0)));
+    Fast.SetPlaybackRate(1.02);
+    Normal.Play();
+    Fast.Play();
+    std::this_thread::sleep_for(2500ms);
+    const double N = static_cast<double>(Normal.GetPosition().count());
+    const double F = static_cast<double>(Fast.GetPosition().count());
+    ASSERT_GT(N, 1500.0);
+    EXPECT_NEAR(F / N, 1.02, 0.006) << "normal " << N << "ms, fast " << F << "ms";
+    EXPECT_EQ(Fast.GetUnderrunCount(), 0u);
+}
+
 TEST(Player, SeekAfterEndRestartsAndVolumeIsClamped) {
     Player P(PlayerOptions{.bNullOutput = true});
     ASSERT_TRUE(P.Load(Decoder(1.5)));

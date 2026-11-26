@@ -5,11 +5,15 @@
 #include <vector>
 
 #include "engine/Private/Audio/MiniaudioConfig.h"
+#include "engine/Public/Audio/VariableRateResampler.h"
 #include "engine/Public/Core/LogCategories.h"
 
 namespace unsignedhx {
 
 namespace {
+    /** Resampler block size: callbacks larger than this are processed in several blocks. */
+    constexpr std::size_t ResamplerBlockFrames = 2048;
+
     struct DeviceBundle {
         ma_context Context{};
         ma_device Device{};
@@ -73,31 +77,61 @@ std::chrono::milliseconds Player::GetPosition() const {
     return std::chrono::milliseconds{BasePositionMs.load() + static_cast<long long>(Frames * 1000 / (Rate ? Rate : 1))};
 }
 
+void Player::SetPlaybackRate(const double Rate) {
+    PlaybackRate.store(std::clamp(Rate, 0.5, 2.0));
+}
+
+void Player::SetTrackLoudnessDb(const float LoudnessDb) {
+    // Attenuate loud tracks fully; boost quiet ones at most +6 dB to avoid clipping.
+    const float GainDb = std::clamp(-LoudnessDb, -20.0f, 6.0f);
+    NormalisationGain.store(std::pow(10.0f, GainDb / 20.0f));
+}
+
 void Player::RenderAudio(float* Out, const std::uint32_t FrameCount) {
     const std::uint32_t Ch = Channels.load(std::memory_order_relaxed);
     const std::size_t Samples = static_cast<std::size_t>(FrameCount) * Ch;
     SpscRing* R = Ring.get();
-    if (!R || !bOutputRunning.load(std::memory_order_acquire)) {
-        if (R) {
-            R->Read(Out, 0); // still honour flush requests while paused
-        }
+    if (!R) {
         std::fill(Out, Out + Samples, 0.0f);
         return;
     }
-    const std::size_t Got = R->Read(Out, Samples);
-    const float G = Gain.load(std::memory_order_relaxed);
+    R->Read(Out, 0); // performs any pending flush (seek) first
+    if (const std::uint64_t Flushes = R->GetFlushCount(); Flushes != SeenFlushes) {
+        SeenFlushes = Flushes;
+        Resampler->Reset(); // drop pre-seek history so no stale audio leaks out
+    }
+    if (!bOutputRunning.load(std::memory_order_acquire)) {
+        std::fill(Out, Out + Samples, 0.0f);
+        return;
+    }
+
+    // Always through the resampler: transparent at 1.0, ±2% for Jam drift correction.
+    const double Rate = PlaybackRate.load(std::memory_order_relaxed);
+    const auto Pull = [R, Ch](float* Dst, const std::size_t MaxFrames) { return R->Read(Dst, MaxFrames * Ch) / Ch; };
+    std::size_t Produced = 0;
+    while (Produced < FrameCount) {
+        const std::size_t Block = std::min<std::size_t>(FrameCount - Produced, ResamplerBlockFrames);
+        const std::size_t Got = Resampler->Process(Pull, Out + Produced * Ch, Block, Rate);
+        // The position clock counts media time (source frames consumed), not wall time.
+        FramesSinceBase.fetch_add(Resampler->GetConsumedFrames(), std::memory_order_release);
+        Produced += Got;
+        if (Got < Block) {
+            break;
+        }
+    }
+
+    const float G = Gain.load(std::memory_order_relaxed) * NormalisationGain.load(std::memory_order_relaxed);
     if (G != 1.0f) {
-        for (std::size_t I = 0; I < Got; ++I) {
+        for (std::size_t I = 0; I < Produced * Ch; ++I) {
             Out[I] *= G;
         }
     }
-    if (Got < Samples) {
-        std::fill(Out + Got, Out + Samples, 0.0f);
+    if (Produced < FrameCount) {
+        std::fill(Out + Produced * Ch, Out + Samples, 0.0f);
         if (!bDecodeFinished.load(std::memory_order_acquire)) {
             Underruns.fetch_add(1, std::memory_order_relaxed);
         }
     }
-    FramesSinceBase.fetch_add(Got / Ch, std::memory_order_release);
 }
 
 void Player::StartDevice(const PcmFormat& Format) {
@@ -160,6 +194,8 @@ Result<void> Player::Load(std::unique_ptr<IAudioDecoder> InDecoder) {
     }
     Channels.store(Format.Channels);
     SampleRate.store(Format.SampleRate);
+    Resampler = std::make_unique<VariableRateResampler>(Format.Channels, ResamplerBlockFrames);
+    SeenFlushes = 0;
     DurationMs.store(Decoder->GetDuration().count());
     BasePositionMs.store(0);
     FramesSinceBase.store(0);
