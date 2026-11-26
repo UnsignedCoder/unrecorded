@@ -59,7 +59,9 @@ TEST(CookieJar, ParsesNetscapeFileAndFiltersDomainsAndExpiry) {
         "# Netscape HTTP Cookie File\n"
         ".youtube.com\tTRUE\t/\tTRUE\t2000000000\tSAPISID\tsapi\n"
         "#HttpOnly_.youtube.com\tTRUE\t/\tTRUE\t2000000000\tSID\tsid\r\n"
-        ".google.com\tTRUE\t/\tTRUE\t0\t__Secure-3PAPISID\tthree\n"
+        ".youtube.com\tTRUE\t/\tTRUE\t0\t__Secure-3PAPISID\tthree\n"
+        ".google.com\tTRUE\t/\tTRUE\t2000000000\tLSID\taccount-master\n"
+        ".google.com\tTRUE\t/\tTRUE\t2000000000\tSAPISID\tgoogle-side\n"
         ".youtube.com\tTRUE\t/\tTRUE\t1000\tOLD\texpired\n"
         ".evil-youtube.com\tTRUE\t/\tTRUE\t2000000000\tSTEAL\tx\n"
         ".example.com\tTRUE\t/\tTRUE\t2000000000\tOTHER\ty\n";
@@ -71,6 +73,8 @@ TEST(CookieJar, ParsesNetscapeFileAndFiltersDomainsAndExpiry) {
     EXPECT_FALSE(Jar->Get("OLD")) << "expired";
     EXPECT_FALSE(Jar->Get("STEAL")) << "lookalike domain rejected";
     EXPECT_FALSE(Jar->Get("OTHER"));
+    EXPECT_FALSE(Jar->Get("LSID")) << "Google-account cookies never go to YouTube";
+    EXPECT_EQ(Jar->Get("SAPISID"), "sapi") << "a .google.com cookie can't overwrite YouTube's";
     EXPECT_TRUE(Jar->HasSignedInSession());
 }
 
