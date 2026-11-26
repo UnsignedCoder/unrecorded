@@ -56,6 +56,8 @@ add_library(ytm_engine STATIC
         Private/Audio/RangeFetcher.cpp
         # --- History ---
         Private/History/HistoryRecorder.cpp
+        # --- Stats (13.1) ---
+        Private/Stats/StatsService.cpp
         # --- Queue ---
         Private/Queue/QueueModel.cpp
         # --- Library ---
