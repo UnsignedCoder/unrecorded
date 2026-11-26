@@ -53,6 +53,7 @@ qt_add_qml_module(ytm_ui
             Private/Shell/WindowChrome.cpp         Public/Shell/WindowChrome.h
             Private/Shell/UiStallWatchdog.cpp      Public/Shell/UiStallWatchdog.h
             Private/Shell/ExternalUrlGuard.cpp     Public/Shell/ExternalUrlGuard.h
+            Private/Platform/WindowsIntegration.cpp Public/Platform/WindowsIntegration.h
         QML_FILES
             qml/Main.qml
             qml/design/Artwork.qml
@@ -180,7 +181,27 @@ qt_add_qml_module(ytm_ui
 # The repo root for our "app/Public/..." includes, plus every Public/ folder that holds a
 # QML_ELEMENT header: qmltyperegistrar's generated code includes those by bare file name.
 target_include_directories(ytm_ui PUBLIC ${PROJECT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/Public/Bridge ${CMAKE_CURRENT_SOURCE_DIR}/Public/Models
-        ${CMAKE_CURRENT_SOURCE_DIR}/Public/Design ${CMAKE_CURRENT_SOURCE_DIR}/Public/Shell)
+        ${CMAKE_CURRENT_SOURCE_DIR}/Public/Design ${CMAKE_CURRENT_SOURCE_DIR}/Public/Shell ${CMAKE_CURRENT_SOURCE_DIR}/Public/Platform)
+# Phase 9 Windows integration: portable logic (unit-tested) plus the Win32/WinRT pieces (ADR-0045).
+target_sources(ytm_ui PRIVATE
+        Private/Platform/LinkRouter.cpp        Public/Platform/LinkRouter.h
+        Private/Platform/LaunchArguments.cpp   Public/Platform/LaunchArguments.h
+        Private/Platform/HotkeyChord.cpp       Public/Platform/HotkeyChord.h
+        Private/Platform/DiscordFrame.cpp      Public/Platform/DiscordFrame.h
+        Private/Platform/MediaSessionState.cpp Public/Platform/MediaSessionState.h)
+if (WIN32)
+    target_sources(ytm_ui PRIVATE
+            Private/Platform/Win/MessageWindow.cpp     Public/Platform/Win/MessageWindow.h
+            Private/Platform/Win/SingleInstance.cpp    Public/Platform/Win/SingleInstance.h
+            Private/Platform/Win/ShellRegistration.cpp Public/Platform/Win/ShellRegistration.h
+            Private/Platform/Win/SmtcSession.cpp       Public/Platform/Win/SmtcSession.h
+            Private/Platform/Win/TrayIcon.cpp          Public/Platform/Win/TrayIcon.h
+            Private/Platform/Win/GlobalHotkeys.cpp     Public/Platform/Win/GlobalHotkeys.h
+            Private/Platform/Win/TaskbarButton.cpp     Public/Platform/Win/TaskbarButton.h
+            Private/Platform/Win/DiscordPresence.cpp   Public/Platform/Win/DiscordPresence.h)
+    # C++/WinRT headers from the Windows SDK are large; /bigobj for the one file that uses them.
+    set_source_files_properties(Private/Platform/Win/SmtcSession.cpp PROPERTIES COMPILE_OPTIONS "/bigobj")
+endif ()
 target_link_libraries(ytm_ui PUBLIC ytm_engine Qt6::Quick Qt6::Network)
 if (MSVC)
     target_compile_options(ytm_ui PRIVATE /wd4702)
@@ -259,6 +280,24 @@ if (Qt6Test_FOUND AND YTM_BUILD_TESTS)
     ytm_remove_banned_plugins(ytm_page_tests)
     add_test(NAME ytm_page_tests COMMAND ytm_page_tests)
     set_tests_properties(ytm_page_tests PROPERTIES ENVIRONMENT "YTM_DESKTOP_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-home")
+
+    # Phase 9 Windows integration: link parsing, argument validation, hotkeys, Discord frames,
+    # SMTC state mapping, the registry writer (scratch key) and single-instance forwarding.
+    qt_add_executable(ytm_platform_tests ${PROJECT_SOURCE_DIR}/tests/app/PlatformTests.cpp
+            ${PROJECT_SOURCE_DIR}/tests/app/SmtcProbe.cpp ${PROJECT_SOURCE_DIR}/tests/app/SmtcProbe.h)
+    set_source_files_properties(${PROJECT_SOURCE_DIR}/tests/app/SmtcProbe.cpp TARGET_DIRECTORY ytm_platform_tests PROPERTIES COMPILE_OPTIONS "/bigobj")
+    target_link_libraries(ytm_platform_tests PRIVATE ytm_ui Qt6::Test)
+    add_dependencies(ytm_platform_tests ytm_shell_tests) # windeployqt runs one at a time
+    if (MSVC)
+        target_compile_options(ytm_platform_tests PRIVATE /wd4702)
+    endif ()
+    add_custom_command(TARGET ytm_platform_tests POST_BUILD
+            COMMAND "${YTM_WINDEPLOYQT}" --no-translations --no-system-d3d-compiler --no-opengl-sw --no-compiler-runtime --no-quick-import ${YTM_DEPLOY_EXCLUDES}
+                    $<IF:$<CONFIG:Debug>,--debug,--release> "$<TARGET_FILE:ytm_platform_tests>"
+            VERBATIM)
+    ytm_remove_banned_plugins(ytm_platform_tests)
+    add_test(NAME ytm_platform_tests COMMAND ytm_platform_tests)
+    set_tests_properties(ytm_platform_tests PROPERTIES ENVIRONMENT "YTM_DESKTOP_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-home")
 
     # Shell pieces that need a real window (WindowChrome's native filter).
     qt_add_executable(ytm_shell_tests ${PROJECT_SOURCE_DIR}/tests/app/ShellTests.cpp)

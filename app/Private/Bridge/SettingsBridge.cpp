@@ -6,6 +6,8 @@
 #include <QUrl>
 
 #include "app/Public/Bridge/BridgeSupport.h"
+#include "app/Public/Platform/DiscordFrame.h"
+#include "app/Public/Platform/HotkeyChord.h"
 #include "engine/Public/Audio/Player.h"
 #include "engine/Public/Core/LogCategories.h"
 #include "engine/Public/Core/Paths.h"
@@ -82,6 +84,20 @@ const std::vector<SettingsBridge::Spec>& SettingsBridge::Specs() {
         {"jam.server_url", K::String, QString()},
         // ADR-0038: a playlist page's search with no match goes on to a YouTube Music search by itself.
         {"search.playlistFallbackToGlobal", K::Bool, false},
+        // Phase 9 Windows integration (WindowsIntegration applies these live). Everything off by
+        // default except keeping the PC awake while audio plays.
+        {"windows.close_to_tray", K::Bool, false},
+        {"windows.autostart", K::Bool, false},
+        {"windows.prevent_sleep", K::Bool, true},
+        {"windows.track_toasts", K::Bool, false},
+        {"windows.link_protocol", K::Bool, false},
+        {"discord.enabled", K::Bool, false},
+        {"discord.client_id", K::String, QString()}, // the user's own Discord application id (ADR-0048)
+        {"hotkeys.play_pause", K::String, QString()},
+        {"hotkeys.next", K::String, QString()},
+        {"hotkeys.previous", K::String, QString()},
+        {"hotkeys.like", K::String, QString()},
+        {"hotkeys.show_hide", K::String, QString()},
     };
     return All;
 }
@@ -238,6 +254,21 @@ QString SettingsBridge::setValue(const QString& Key, const QVariant& Value) {
                 if (const QString Why = ValidateJamServerUrl(Text.trimmed()); !Why.isEmpty()) {
                     return Why;
                 }
+                Clean = Text.trimmed();
+                break;
+            }
+            if (Key.startsWith(QLatin1String("hotkeys.")) && !Text.trimmed().isEmpty()) {
+                Result<HotkeyChord> Chord = HotkeyChord::Parse(Text);
+                if (!Chord) {
+                    return Q(Chord.error().Message);
+                }
+                Clean = Chord->ToString(); // canonical form
+                break;
+            }
+            if (Key == QLatin1String("discord.client_id") && !Text.isEmpty() && !DiscordFrame::IsValidClientId(Text.trimmed())) {
+                return tr("A Discord application id is 17 to 20 digits");
+            }
+            if (Key == QLatin1String("discord.client_id")) {
                 Clean = Text.trimmed();
                 break;
             }

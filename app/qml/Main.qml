@@ -11,7 +11,8 @@ Window {
     height: 820
     minimumWidth: 900
     minimumHeight: 600
-    visible: true
+    // Autostart with close-to-tray starts in the tray (9.6).
+    visible: !Desktop.startHidden
     color: Theme.background
     title: qsTr("YTM Desktop")
 
@@ -22,6 +23,14 @@ Window {
         if (start === "explore" || start === "library")
             appRouter.current = { page: start, props: {} }
         PlayerUi.router = appRouter // player surfaces link artists/albums through it
+        if (Desktop.startMinimized)
+            root.showMinimized()
+    }
+    // Links (9.5): pasted, from a second launch or unrecorded:// open a page here.
+    Connections {
+        target: Desktop
+        function onOpenRoute(page, props) { appRouter.go(page, props) }
+        function onToast(message) { toasts.show(message) }
     }
 
     WindowChrome {
@@ -41,7 +50,8 @@ Window {
         chrome: windowChrome
         // A playlist or album page turns the title-bar search into its in-page search (ADR-0038).
         scope: content.item && ("searchScopeName" in content.item) ? content.item : null
-        onSearchSubmitted: (query) => appRouter.go("search", { query: query })
+        // A pasted music.youtube.com / unrecorded:// link opens its page instead of searching (9.5).
+        onSearchSubmitted: (query) => { if (!Desktop.openLink(query)) appRouter.go("search", { query: query }) }
     }
 
     // Skinnable slots (6.7): the built-in component, or the active skin's replacement.

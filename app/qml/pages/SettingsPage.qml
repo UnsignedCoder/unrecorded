@@ -90,6 +90,60 @@ Flickable {
         }
     }
 
+
+    // A global shortcut (9.2): click, press the keys; Esc cancels. Conflicts show as such.
+    component HotkeyRow: Row2 {
+        id: hotkeyRow
+        property string action
+        readonly property string status: Desktop.revision >= 0 ? Desktop.hotkeyStatus(action) : "off"
+        readonly property string chord: page.setting("hotkeys." + action) || ""
+        note: status === "conflict" ? qsTr("Another program already uses this shortcut. Pick a different one.")
+              : status === "invalid" ? qsTr("That isn't a valid shortcut.")
+              : status === "active" ? qsTr("Works everywhere in Windows.") : ""
+        Row {
+            spacing: Theme.spacing.s
+            Rectangle {
+                width: 200
+                height: 36
+                radius: Theme.radius.s
+                color: Theme.surfaceRaised
+                border.width: capture.activeFocus || hotkeyRow.status === "conflict" ? 2 : 1
+                border.color: capture.activeFocus ? Theme.accent : hotkeyRow.status === "conflict" ? Theme.danger : Theme.divider
+                Label {
+                    anchors.centerIn: parent
+                    secondary: !capture.activeFocus && hotkeyRow.chord === ""
+                    text: capture.activeFocus ? qsTr("Press a shortcut…") : (hotkeyRow.chord !== "" ? hotkeyRow.chord : qsTr("Not set"))
+                }
+                Item {
+                    id: capture
+                    anchors.fill: parent
+                    activeFocusOnTab: true
+                    Accessible.role: Accessible.Button
+                    Accessible.name: qsTr("Shortcut for %1").arg(hotkeyRow.title)
+                    Keys.onPressed: (event) => {
+                        event.accepted = true
+                        if (event.key === Qt.Key_Escape) { capture.focus = false; return }
+                        if ([Qt.Key_Control, Qt.Key_Shift, Qt.Key_Alt, Qt.Key_Meta, Qt.Key_AltGr].indexOf(event.key) >= 0)
+                            return // wait for the actual key
+                        const result = Desktop.chordFromKey(event.key, event.modifiers)
+                        if (result.error !== "")
+                            EngineBridge.showToast(result.error)
+                        else
+                            page.save("hotkeys." + hotkeyRow.action, result.chord)
+                        capture.focus = false
+                    }
+                }
+                MouseArea { anchors.fill: parent; onClicked: capture.forceActiveFocus() }
+            }
+            Button {
+                variant: "text"
+                text: qsTr("Clear")
+                enabled: hotkeyRow.chord !== ""
+                onClicked: page.save("hotkeys." + hotkeyRow.action, "")
+            }
+        }
+    }
+
     Column {
         id: column
         x: Theme.spacing.xl
@@ -340,6 +394,103 @@ Flickable {
                         text: qsTr("Save")
                         enabled: !jamField.error && jamField.text.trim() !== (page.setting("jam.server_url") || "")
                         onClicked: if (page.save("jam.server_url", jamField.text.trim())) EngineBridge.showToast(qsTr("Jam server saved"))
+                    }
+                }
+            }
+        }
+
+        // --- 9.1 to 9.6 Windows integration ---
+        Section {
+            title: qsTr("Windows")
+            Toggle {
+                width: parent.width
+                text: qsTr("Closing the window keeps Unrecorded running in the notification area")
+                checked: page.setting("windows.close_to_tray") === true
+                onToggled: page.save("windows.close_to_tray", checked)
+            }
+            Toggle {
+                width: parent.width
+                text: qsTr("Start with Windows") + (page.setting("windows.close_to_tray") === true ? qsTr(" (in the notification area)") : qsTr(" (minimised)"))
+                checked: page.setting("windows.autostart") === true
+                onToggled: page.save("windows.autostart", checked)
+            }
+            Toggle {
+                width: parent.width
+                text: qsTr("Keep the PC awake while music plays (the screen can still turn off)")
+                checked: page.setting("windows.prevent_sleep") === true
+                onToggled: page.save("windows.prevent_sleep", checked)
+            }
+            Toggle {
+                width: parent.width
+                text: qsTr("Show a notification when the song changes (while the window isn't in front)")
+                checked: page.setting("windows.track_toasts") === true
+                onToggled: page.save("windows.track_toasts", checked)
+            }
+            Row2 {
+                title: qsTr("Open unrecorded:// links with this app")
+                note: Desktop.protocolElsewhere ? qsTr("Registered for another copy of Unrecorded.")
+                      : Desktop.protocolRegistered ? qsTr("Registered for your Windows account only.")
+                      : qsTr("Off. Pasting a music.youtube.com link into the search box always works.")
+                Row {
+                    spacing: Theme.spacing.s
+                    Button {
+                        visible: Desktop.protocolRegistered
+                        variant: "text"
+                        text: qsTr("Remove")
+                        onClicked: Desktop.unregisterProtocol()
+                    }
+                    Toggle {
+                        checked: page.setting("windows.link_protocol") === true
+                        onToggled: page.save("windows.link_protocol", checked)
+                        Accessible.name: qsTr("Open unrecorded:// links with this app")
+                    }
+                }
+            }
+            Label { role: "title"; text: qsTr("Global shortcuts") }
+            Label {
+                width: parent.width
+                wrapMode: Text.Wrap
+                role: "caption"
+                secondary: true
+                text: qsTr("They work while another program is in front. The keyboard's media keys always work and need no setup.")
+            }
+            HotkeyRow { action: "play_pause"; title: qsTr("Play / pause") }
+            HotkeyRow { action: "next"; title: qsTr("Next song") }
+            HotkeyRow { action: "previous"; title: qsTr("Previous song") }
+            HotkeyRow { action: "like"; title: qsTr("Like / unlike") }
+            HotkeyRow { action: "show_hide"; title: qsTr("Show / hide Unrecorded") }
+            Label { role: "title"; text: qsTr("Discord") }
+            Toggle {
+                width: parent.width
+                text: qsTr("Show what I'm listening to on Discord (title, artist and time only)")
+                checked: page.setting("discord.enabled") === true
+                onToggled: page.save("discord.enabled", checked)
+            }
+            Row2 {
+                title: qsTr("Discord application id")
+                note: {
+                    const st = Desktop.revision >= 0 ? Desktop.discordStatus : "off"
+                    if (discordField.error) return qsTr("A Discord application id is 17 to 20 digits.")
+                    if (st === "connected") return qsTr("Connected to Discord.")
+                    if (st === "notRunning") return qsTr("Discord isn't running (or refused the id). Retrying every 15 s.")
+                    if (st === "needsClientId") return qsTr("Create an application at discord.com/developers and paste its id here.")
+                    return qsTr("Needed for Rich Presence: create one at discord.com/developers.")
+                }
+                Row {
+                    spacing: Theme.spacing.s
+                    TextField {
+                        id: discordField
+                        width: 220
+                        placeholderText: qsTr("e.g. 123456789012345678")
+                        text: page.setting("discord.client_id") || ""
+                        error: text.trim() !== "" && !/^[0-9]{17,20}$/.test(text.trim())
+                        onAccepted: if (!error) page.save("discord.client_id", text.trim())
+                    }
+                    Button {
+                        variant: "tonal"
+                        text: qsTr("Save")
+                        enabled: !discordField.error && discordField.text.trim() !== (page.setting("discord.client_id") || "")
+                        onClicked: page.save("discord.client_id", discordField.text.trim())
                     }
                 }
             }

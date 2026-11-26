@@ -7,6 +7,8 @@
 #include "app/Public/Bridge/SettingsBridge.h"
 #include "app/Public/Design/SkinManager.h"
 #include "app/Public/Design/ThemeManager.h"
+#include "app/Public/Platform/LaunchArguments.h"
+#include "app/Public/Platform/WindowsIntegration.h"
 #include "app/Public/Shell/ExternalUrlGuard.h"
 #include "engine/Public/Core/LogCategories.h"
 #include "app/Public/Shell/UiStallWatchdog.h"
@@ -15,6 +17,15 @@
 #include "engine/Public/Core/ProcessHardening.h"
 #include "engine/Public/Core/Settings.h"
 #include "engine/Public/Core/Version.h"
+
+#include <QQuickWindow>
+
+#ifdef Q_OS_WIN
+#include <windows.h>
+#include <shellapi.h>
+
+#include "app/Public/Platform/Win/SingleInstance.h"
+#endif
 
 // The UI lives in the static QML module "YtmDesktop" (ytm_ui); static plugins are imported explicitly.
 Q_IMPORT_QML_PLUGIN(YtmDesktopPlugin)
@@ -34,30 +45,79 @@ namespace {
             case QtFatalMsg: YTM_LOG(LogUI, Critical, "{}", Text); break;
         }
     }
+
+    /** argv[1..] as UTF-16 (CommandLineToArgvW; main's char** is in the ANSI code page). */
+    QStringList OwnArguments() {
+        QStringList Out;
+#ifdef Q_OS_WIN
+        int Count = 0;
+        LPWSTR* Words = CommandLineToArgvW(GetCommandLineW(), &Count);
+        for (int I = 1; Words && I < Count; ++I) {
+            Out << QString::fromWCharArray(Words[I]);
+        }
+        LocalFree(Words);
+#endif
+        return Out;
+    }
 } // namespace
 
 /**
  * Application entry point.
  *
- * Startup order matters: paths first (everything else writes to disk), then logging,
- * then Qt. Later phases insert Settings, the engine and the warm-start library load
+ * Startup order matters: paths first (everything else writes to disk), then the
+ * single-instance check (a second launch forwards its link and exits), then logging, then Qt. Later phases insert Settings, the engine and the warm-start library load
  * between logging and the QML load.
  */
 int main(int ArgCount, char* Args[]) {
     HardenProcess();
 
-    if (const Result<void> PathsReady = Paths::Initialise(); PathsReady) {
+    const Result<void> PathsReady = Paths::Initialise();
+
+    // Our own arguments (9.5): a closed grammar; anything unexpected is ignored as a whole.
+    LaunchArguments Launch;
+    std::string LaunchProblem; // logged once the log file is open
+    if (Result<LaunchArguments> Parsed = LaunchArguments::Parse(OwnArguments()); Parsed) {
+        Launch = *Parsed;
+    } else {
+        LaunchProblem = Parsed.error().Message;
+    }
+#ifdef Q_OS_WIN
+    // One instance per user session: a second launch hands its link to the first and exits.
+    // Scoped to the data folder too, so a test run with its own YTM_DESKTOP_HOME doesn't hand
+    // its links to the user's everyday instance (and vice versa).
+    const std::wstring InstanceId = L"Unrecorded." + std::to_wstring(qHash(QString::fromStdWString(Paths::GetDataDir().wstring()).toLower()));
+    std::unique_ptr<SingleInstance> Primary;
+    if (Result<SingleInstance::Role> Role = SingleInstance::Claim(InstanceId, Primary); Role && *Role == SingleInstance::Role::Secondary) {
+        const QByteArray Payload = WindowsIntegration::EncodeForward(Launch);
+        if (Result<void> Sent = SingleInstance::Forward(InstanceId, Payload.toStdString()); !Sent) {
+            YTM_LOG(LogPlatform, Warning, "Couldn't reach the running instance: {}", Sent.error().ToString());
+        }
+        return 0;
+    } else if (!Role) {
+        YTM_LOG(LogPlatform, Warning, "Single-instance check failed, starting anyway: {}", Role.error().ToString());
+    }
+#endif
+    // Logging starts only in the instance that stays: a second launch must not reopen (and
+    // truncate) the running instance's log file.
+    if (PathsReady) {
         Logger::GetLogger().EnableFileOutput(Paths::GetLogsDir());
         CrashReporter::Install(Paths::GetLogsDir()); // crash-<time>.txt with a symbolized stack (9.9)
     } else {
         YTM_LOG(LogCore, Error, "{}", PathsReady.error().ToString());
     }
     YTM_LOG(LogCore, Info, "ytm-desktop {} starting", EngineVersion);
+    if (!LaunchProblem.empty()) {
+        YTM_LOG(LogPlatform, Warning, "Ignoring the command line: {}", LaunchProblem);
+    }
+    if (!Launch.Url.isEmpty() || Launch.bAutostart) {
+        YTM_LOG(LogPlatform, Info, "Launched with {}", Launch.bAutostart ? "--autostart" : "--url");
+    }
+    WindowsIntegration::SetLaunchArguments(Launch);
 
     // Qt only ever sees the program name. Qt parses its own switches out of argv
     // (-platformpluginpath, -platform, -qmljsdebugger, ...), and once a URL/protocol handler
     // exists an attacker-shaped link could smuggle them in (the CVE-2019-1636 pattern).
-    // Our own arguments are parsed separately (Phase 9).
+    // Our own arguments are parsed separately (LaunchArguments, above).
     (void)ArgCount;
     int QtArgCount = 1;
     char* QtArgs[] = {Args[0], nullptr};
@@ -120,7 +180,25 @@ int main(int ArgCount, char* Args[]) {
         Skins->RestoreSaved(); // only skins the user trusted, with unchanged content
         Qml.addImageProvider(QStringLiteral("thumb"), new ThumbnailImageProvider()); // owned by Qml
         Qml.loadFromModule("YtmDesktop", "Main");
+        // Phase 9: SMTC, tray, taskbar, hotkeys, links, Discord, all on the main window.
+        auto* Desktop = Qml.singletonInstance<WindowsIntegration*>("YtmDesktop", "Desktop");
+        auto* MainWindow = Qml.rootObjects().isEmpty() ? nullptr : qobject_cast<QQuickWindow*>(Qml.rootObjects().first());
+        if (Desktop && MainWindow) {
+            Desktop->Attach(MainWindow);
+#ifdef Q_OS_WIN
+            if (Primary) {
+                // The listener thread hands messages over; ReceiveForwarded posts to the GUI thread.
+                if (Result<void> Listening = Primary->Listen([Desktop](std::string Message) { Desktop->ReceiveForwarded(QByteArray::fromStdString(Message)); });
+                    !Listening) {
+                    YTM_LOG(LogPlatform, Warning, "Second launches can't reach us: {}", Listening.error().ToString());
+                }
+            }
+#endif
+        }
         ExitCode = QGuiApplication::exec();
+#ifdef Q_OS_WIN
+        Primary.reset(); // stop the listener before the integration goes away with QML
+#endif
     }
     AppContext::SetEngine(nullptr);
     Core->reset();
