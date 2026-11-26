@@ -89,11 +89,40 @@ namespace {
         return {};
     }
 
-    /** Text after the first " • " separator ("19 songs • 1 hour" -> "1 hour"). */
-    std::string AfterFirstDot(const std::string& Text) {
+    /** Track count and duration from a header's second subtitle. */
+    struct CountAndDuration {
+        /** Leading number of the count part ("427 tracks" -> 427). */
+        int Count = 0;
+        /** Everything after the count ("23 hours"). */
+        std::string Duration;
+    };
+
+    /**
+     * "19 songs • 1 hour", or "2.8k views • 427 tracks • 23 hours" on public playlists: the
+     * view count is skipped (it used to be read as the track count), the first remaining part
+     * is the count and the rest is the duration.
+     */
+    CountAndDuration ParseSecondSubtitle(const std::string& Text) {
         const std::string Dot = " \xE2\x80\xA2 ";
-        const std::size_t At = Text.find(Dot);
-        return At == std::string::npos ? std::string() : Text.substr(At + Dot.size());
+        std::vector<std::string> Parts;
+        for (std::size_t Start = 0;;) {
+            const std::size_t At = Text.find(Dot, Start);
+            Parts.push_back(Text.substr(Start, At == std::string::npos ? std::string::npos : At - Start));
+            if (At == std::string::npos) {
+                break;
+            }
+            Start = At + Dot.size();
+        }
+        std::erase_if(Parts, [](const std::string& Part) { return Part.empty() || Part.find("view") != std::string::npos; });
+        CountAndDuration Out;
+        if (Parts.empty()) {
+            return Out;
+        }
+        Out.Count = LeadingNumber(Parts.front());
+        for (std::size_t I = 1; I < Parts.size(); ++I) {
+            Out.Duration += (Out.Duration.empty() ? std::string() : Dot) + Parts[I];
+        }
+        return Out;
     }
 
     /** A four-digit year run anywhere in a runs array. */
@@ -247,10 +276,11 @@ Result<Playlist> ParsePlaylist(const json& Response, const std::string& Playlist
             Out.Author = Nav::String(*Header, {"facepile", "avatarStackViewModel", "text", "content"});
         }
         Out.Year = YearIn(Nav::Find(*Header, {"subtitle", "runs"}));
-        Out.DurationLabel = AfterFirstDot(Nav::Text(Nav::Find(*Header, {"secondSubtitle"})));
+        const CountAndDuration Counts = ParseSecondSubtitle(Nav::Text(Nav::Find(*Header, {"secondSubtitle"})));
+        Out.DurationLabel = Counts.Duration;
         Out.Description = Nav::Text(Nav::Find(*Header, {"description", "musicDescriptionShelfRenderer", "description"}));
         Out.ThumbnailUrl = Nav::BestThumbnail(Nav::Find(*Header, {"thumbnail"}));
-        Out.TrackCount = LeadingNumber(Nav::Text(Nav::Find(*Header, {"secondSubtitle"})));
+        Out.TrackCount = Counts.Count;
         const std::string Sub = Nav::Text(Nav::Find(*Header, {"subtitle"}));
         Out.Privacy = Sub.find("Private") != std::string::npos ? "PRIVATE" : Sub.find("Unlisted") != std::string::npos ? "UNLISTED" : "PUBLIC";
     } else {
@@ -293,8 +323,9 @@ Result<Album> ParseAlbum(const json& Response, const std::string& BrowseId) {
     Out.ThumbnailUrl = Nav::BestThumbnail(Nav::Find(*Header, {"thumbnail"}));
     Out.Description = Nav::Text(Nav::Find(*Header, {"description", "musicDescriptionShelfRenderer", "description"}));
     const std::string Second = Nav::Text(Nav::Find(*Header, {"secondSubtitle"}));
-    Out.TrackCount = LeadingNumber(Second);
-    if (const size_t Dot = Second.find(" • "); Dot != std::string::npos) { Out.DurationLabel = Second.substr(Dot + 5); }
+    const CountAndDuration Counts = ParseSecondSubtitle(Second);
+    Out.TrackCount = Counts.Count;
+    Out.DurationLabel = Counts.Duration;
     Out.AudioPlaylistId = FindWatchPlaylistId(*Header);
     Out.bExplicit = Nav::Find(*Header, {"subtitleBadge"}) != nullptr;
 

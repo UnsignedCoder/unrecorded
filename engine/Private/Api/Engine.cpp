@@ -467,6 +467,14 @@ void Engine::GetPlaylist(const std::string& PlaylistId, Completion<Playlist> Don
     Pimpl->Run<Playlist>(std::move(Done), [this, PlaylistId](const std::stop_token& T) { return Pimpl->Api.GetPlaylist(PlaylistId, 5000, T); });
 }
 
+void Engine::GetPlaylistFirstPage(const std::string& PlaylistId, Completion<Playlist> Done) {
+    Pimpl->Run<Playlist>(std::move(Done), [this, PlaylistId](const std::stop_token& T) { return Pimpl->Api.GetPlaylistFirstPage(PlaylistId, T); });
+}
+
+void Engine::GetPlaylistContinuation(const std::string& ContinuationToken, Completion<Playlist> Done) {
+    Pimpl->Run<Playlist>(std::move(Done), [this, ContinuationToken](const std::stop_token& T) { return Pimpl->Api.GetPlaylistContinuation(ContinuationToken, T); });
+}
+
 void Engine::GetAlbum(const std::string& BrowseId, Completion<Album> Done) {
     Pimpl->Run<Album>(std::move(Done), [this, BrowseId](const std::stop_token& T) { return Pimpl->Api.GetAlbum(BrowseId, T); });
 }

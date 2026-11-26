@@ -240,8 +240,21 @@ std::string ContinuationToken(const json& Renderer) {
     // Newer form: the last content item is a continuationItemRenderer.
     for (const char* Key : {"contents", "items"}) {
         if (const json* Items = Nav::Find(Renderer, {Key}); Items && Items->is_array() && !Items->empty()) {
-            if (std::string Token = Nav::String(Items->back(), {"continuationItemRenderer", "continuationEndpoint", "continuationCommand", "token"}); !Token.empty()) {
+            const json* Endpoint = Nav::Find(Items->back(), {"continuationItemRenderer", "continuationEndpoint"});
+            if (!Endpoint) {
+                continue;
+            }
+            if (std::string Token = Nav::String(*Endpoint, {"continuationCommand", "token"}); !Token.empty()) {
                 return Token;
+            }
+            // Since 2026-11 playlist shelves wrap it in a commandExecutorCommand next to a
+            // "Reload for updates" popup: the token is in whichever command is a continuationCommand.
+            if (const json* Commands = Nav::Find(*Endpoint, {"commandExecutorCommand", "commands"}); Commands && Commands->is_array()) {
+                for (const auto& Command : *Commands) {
+                    if (std::string Token = Nav::String(Command, {"continuationCommand", "token"}); !Token.empty()) {
+                        return Token;
+                    }
+                }
             }
         }
     }

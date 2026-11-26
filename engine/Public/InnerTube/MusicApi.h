@@ -49,6 +49,16 @@ namespace unsignedhx {
          * @param PlaylistId With or without the "VL" prefix ("LM" = liked songs).
          */
         Result<Playlist> GetPlaylist(const std::string& PlaylistId, int MaxTracks = 5000, const std::stop_token& Token = {});
+        /**
+         * @brief Header plus the first batch of tracks (about 100), with the token for the rest.
+         * @param PlaylistId With or without the "VL" prefix ("LM" = liked songs).
+         */
+        Result<Playlist> GetPlaylistFirstPage(const std::string& PlaylistId, const std::stop_token& Token = {});
+        /**
+         * @brief The next batch of a playlist's tracks: only Tracks and ContinuationToken are set
+         *        (empty token = that was the last batch). One request.
+         */
+        Result<Playlist> GetPlaylistContinuation(const std::string& ContinuationToken, const std::stop_token& Token = {});
         Result<Album> GetAlbum(const std::string& BrowseId, const std::stop_token& Token = {});
         Result<Artist> GetArtist(const std::string& ChannelId, const std::stop_token& Token = {});
         /**

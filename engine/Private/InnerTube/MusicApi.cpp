@@ -62,26 +62,47 @@ Result<ShelfPage> MusicApi::GetContinuation(const std::string& ContinuationToken
     return Pages::ParseContinuation(*Response);
 }
 
-Result<Playlist> MusicApi::GetPlaylist(const std::string& PlaylistId, const int MaxTracks, const std::stop_token& Token) {
+Result<Playlist> MusicApi::GetPlaylistFirstPage(const std::string& PlaylistId, const std::stop_token& Token) {
     const std::string BrowseId = PlaylistId.starts_with("VL") ? PlaylistId : "VL" + PlaylistId;
     Result<json> Response = Client.Post("browse", {{"browseId", BrowseId}}, Token);
     if (!Response) {
         return std::unexpected(Response.error());
     }
-    Result<Playlist> Out = Pages::ParsePlaylist(*Response, BrowseId);
+    return Pages::ParsePlaylist(*Response, BrowseId);
+}
+
+Result<Playlist> MusicApi::GetPlaylistContinuation(const std::string& ContinuationToken, const std::stop_token& Token) {
+    Result<ShelfPage> More = GetContinuation(ContinuationToken, Token);
+    if (!More) {
+        return std::unexpected(More.error());
+    }
+    Playlist Out;
+    if (More->Shelves.empty()) {
+        return Out; // nothing more: an empty batch with no token ends the list
+    }
+    Out.Tracks = std::move(More->Shelves.front().Tracks);
+    Out.ContinuationToken = More->ContinuationToken.empty() ? More->Shelves.front().ContinuationToken : More->ContinuationToken;
+    if (Out.ContinuationToken == ContinuationToken) {
+        Out.ContinuationToken.clear(); // a token that points at itself would loop forever
+    }
+    return Out;
+}
+
+Result<Playlist> MusicApi::GetPlaylist(const std::string& PlaylistId, const int MaxTracks, const std::stop_token& Token) {
+    Result<Playlist> Out = GetPlaylistFirstPage(PlaylistId, Token);
     if (!Out) {
         return Out;
     }
-    // Follow continuations (each one is rate-limited by the client).
+    // Follow continuations one after another (each one is rate-limited by the client).
     while (!Out->ContinuationToken.empty() && static_cast<int>(Out->Tracks.size()) < MaxTracks && !Token.stop_requested()) {
-        Result<ShelfPage> More = GetContinuation(Out->ContinuationToken, Token);
-        if (!More || More->Shelves.empty()) {
+        Result<Playlist> More = GetPlaylistContinuation(Out->ContinuationToken, Token);
+        if (!More || More->Tracks.empty()) {
             break;
         }
-        for (Track& T : More->Shelves.front().Tracks) {
+        for (Track& T : More->Tracks) {
             Out->Tracks.push_back(std::move(T));
         }
-        Out->ContinuationToken = More->ContinuationToken.empty() ? More->Shelves.front().ContinuationToken : More->ContinuationToken;
+        Out->ContinuationToken = std::move(More->ContinuationToken);
     }
     if (static_cast<int>(Out->Tracks.size()) > MaxTracks) {
         Out->Tracks.resize(static_cast<std::size_t>(MaxTracks));

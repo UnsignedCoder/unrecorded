@@ -129,6 +129,17 @@ namespace unsignedhx {
         /** @brief Next page of a shelf page (opaque token from ShelfPage). */
         void BrowseContinuation(const std::string& ContinuationToken, Completion<ShelfPage> Done);
         void GetPlaylist(const std::string& PlaylistId, Completion<Playlist> Done);
+        /**
+         * @brief Header and the first batch of tracks (about 100) in one request, with
+         *        `ContinuationToken` set when there are more. v3 (plan 7.7: full playlists).
+         */
+        void GetPlaylistFirstPage(const std::string& PlaylistId, Completion<Playlist> Done);
+        /**
+         * @brief The next batch of a playlist's tracks (only `Tracks` and `ContinuationToken`
+         *        are set; an empty token means it was the last batch). One rate-limited request:
+         *        callers chain them one after another, never in parallel. v3.
+         */
+        void GetPlaylistContinuation(const std::string& ContinuationToken, Completion<Playlist> Done);
         void GetAlbum(const std::string& BrowseId, Completion<Album> Done);
         void GetArtist(const std::string& ChannelId, Completion<Artist> Done);
         /** @brief Charts for a country ("ZZ" = global); the picker options come back in ShelfPage::Countries. v3. */

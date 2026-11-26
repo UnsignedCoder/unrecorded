@@ -109,6 +109,39 @@ TEST(PagesV3, EditorialPlaylistCuratorYearAndDuration) {
     EXPECT_EQ(P->TrackCount, 55);
 }
 
+// Recorded signed in on 2026-11-26 (a 427-track playlist): the header leads with a view count,
+// and the shelf's continuation token sits in a commandExecutorCommand next to a "Reload for
+// updates" popup. Both used to be misread: the count as 28 ("2.8k views") and no token at all,
+// so only the first 100 tracks ever loaded.
+TEST(PagesV3, PublicPlaylistSkipsViewsAndFindsTheWrappedContinuation) {
+    const json Header = {{"musicEditablePlaylistDetailHeaderRenderer",
+                          {{"header", {{"musicResponsiveHeaderRenderer",
+                                        {{"title", Runs({"Mood Swings"})},
+                                         {"subtitle", Runs({"Playlist", " \xE2\x80\xA2 ", "Unlisted", " \xE2\x80\xA2 ", "2026"})},
+                                         {"secondSubtitle", Runs({"2.8k views", " \xE2\x80\xA2 ", "427 tracks", " \xE2\x80\xA2 ", "23 hours"})}}}}}}}};
+    const json More = {{"continuationItemRenderer",
+                        {{"trigger", "CONTINUATION_TRIGGER_ON_ITEM_PRESCAN_VISIBLE"},
+                         {"continuationEndpoint",
+                          {{"commandExecutorCommand",
+                            {{"commands", json::array({{{"playlistVotingRefreshPopupCommand", {{"command", json::object()}}}},
+                                                       {{"continuationCommand", {{"request", "CONTINUATION_REQUEST_TYPE_BROWSE"}, {"token", "NEXT100"}}}}})}}}}}}}};
+    const json Response = {{"contents", {{"twoColumnBrowseResultsRenderer",
+        {{"tabs", json::array({{{"tabRenderer", {{"content", {{"sectionListRenderer", {{"contents", json::array({Header})}}}}}}}}})},
+         {"secondaryContents", {{"sectionListRenderer", {{"contents", json::array({{{"musicPlaylistShelfRenderer", {{"contents", json::array({More})}}}}})}}}}}}}}}};
+    const auto P = Pages::ParsePlaylist(Response, "VLPLmood");
+    ASSERT_TRUE(P) << P.error().ToString();
+    EXPECT_EQ(P->TrackCount, 427);
+    EXPECT_EQ(P->DurationLabel, "23 hours");
+    EXPECT_EQ(P->Privacy, "UNLISTED");
+    EXPECT_EQ(P->ContinuationToken, "NEXT100");
+
+    // The same wrapped token at the end of a continuation batch chains to the next one.
+    const json Batch = {{"onResponseReceivedActions", json::array({{{"appendContinuationItemsAction", {{"continuationItems", json::array({More})}}}}})}};
+    const auto B = Pages::ParseContinuation(Batch);
+    ASSERT_TRUE(B);
+    EXPECT_EQ(B->ContinuationToken, "NEXT100");
+}
+
 TEST(PagesV3, AlbumKeepsTheCarouselsUnderItsTracks) {
     const json Header = {{"musicResponsiveHeaderRenderer", {{"title", Runs({"Album"})}, {"subtitle", Runs({"Album", " \xE2\x80\xA2 ", "2022"})}}}};
     const json Response = {{"contents", {{"twoColumnBrowseResultsRenderer",
