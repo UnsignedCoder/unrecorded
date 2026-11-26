@@ -152,6 +152,12 @@ bool WindowChrome::nativeEventFilter(const QByteArray& EventType, void* Message,
     if (reinterpret_cast<quintptr>(Msg->hwnd) != NativeHandle) {
         return false;
     }
+    // Qt calls native filters twice for queued messages: from the window procedure (with a
+    // result) and first from QEventDispatcherWin32::processEvents with Result == nullptr.
+    // WM_NCMOUSEMOVE / WM_NCLBUTTON* over the maximise button are queued, so writing *Result
+    // there was an access violation (crash-20261126-155527: hovering the maximise button).
+    qintptr Ignored = 0;
+    qintptr* Out = Result ? Result : &Ignored;
     if (Msg->message == WM_NCDESTROY) {
         NativeHandle = 0; // the HWND is gone; any later message is for someone else
         return false;
@@ -173,7 +179,7 @@ bool WindowChrome::nativeEventFilter(const QByteArray& EventType, void* Message,
                 Params->rgrc[0].top += FrameY;
                 Params->rgrc[0].bottom -= FrameY;
             }
-            *Result = 0;
+            *Out = 0;
             return true;
         }
         case WM_NCHITTEST: {
@@ -183,7 +189,7 @@ bool WindowChrome::nativeEventFilter(const QByteArray& EventType, void* Message,
             const Hit H = HitTest(QPointF(Cursor.x / Scale, Cursor.y / Scale), IsZoomed(Msg->hwnd) != FALSE);
             static constexpr LRESULT Codes[] = {HTCLIENT, HTCAPTION, HTMAXBUTTON, HTLEFT,   HTRIGHT,      HTTOP,
                                                 HTBOTTOM, HTTOPLEFT, HTTOPRIGHT,  HTBOTTOMLEFT, HTBOTTOMRIGHT};
-            *Result = Codes[static_cast<int>(H)];
+            *Out = Codes[static_cast<int>(H)];
             if (H != Hit::MaxButton) {
                 SetMaximizeState(false, false);
             }
@@ -198,7 +204,7 @@ bool WindowChrome::nativeEventFilter(const QByteArray& EventType, void* Message,
                     TrackMouseEvent(&Track);
                 }
                 SetMaximizeState(true, bMaximizePressed);
-                *Result = 0;
+                *Out = 0;
                 return true;
             }
             SetMaximizeState(false, false);
@@ -209,7 +215,7 @@ bool WindowChrome::nativeEventFilter(const QByteArray& EventType, void* Message,
         case WM_NCLBUTTONDOWN:
             if (Msg->wParam == HTMAXBUTTON) {
                 SetMaximizeState(true, true);
-                *Result = 0;
+                *Out = 0;
                 return true;
             }
             return false;
@@ -220,7 +226,7 @@ bool WindowChrome::nativeEventFilter(const QByteArray& EventType, void* Message,
                 if (bWasPressed) {
                     toggleMaximize();
                 }
-                *Result = 0;
+                *Out = 0;
                 return true;
             }
             return false;
