@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <deque>
@@ -101,7 +102,9 @@ namespace unsignedhx {
      * @brief Ties the queue, the two backends, the audio cache, prefetch and play reporting together.
      *
      * Every operation runs on one owned worker thread, in order. Public methods only queue a
-     * command, so the GUI thread never blocks. Per track:
+     * command, so the GUI thread never blocks. Play requests (PlayCurrent, PlayIndex, Next,
+     * Previous) also move the queue and publish the requested item as Loading before they
+     * return, and only the newest request is loaded (ADR-0039). Per track:
      * 1. **Cached?** Play it from the encrypted cache through the native backend (works offline, 5.7.2).
      * 2. **Offline and not cached?** Skip it and try the next playable track (5.7.3).
      * 3. Otherwise use the startup choice (native or fallback, `BackendDecision`). A native
@@ -188,7 +191,11 @@ namespace unsignedhx {
         // --- Queries (thread-safe) ---
         /** @brief Current snapshot. */
         PlaybackSnapshot GetSnapshot() const;
-        /** @brief Called on the worker thread after every change and on each tick. */
+        /**
+         * @brief Called after every change and on each tick: on the worker thread, except the
+         *        "now loading" snapshot of PlayCurrent/PlayIndex/Next/Previous, which is delivered on
+         *        the caller's thread before the call returns. Deliveries never overlap or reorder.
+         */
         void SetChangeCallback(std::function<void(const PlaybackSnapshot&)> Callback);
         /** @brief True if the track can play now: online, or cached (offline UX, 5.7.3). */
         bool IsPlayable(const std::string& VideoId) const;
@@ -201,8 +208,22 @@ namespace unsignedhx {
         void WaitForCommands();
         void WorkerLoop(std::stop_token Token);
         void PrefetchLoop(std::stop_token Token);
-        /** Worker: loads Item (with fallbacks) and plays it; skips unplayable items. */
-        void LoadAndPlay(std::optional<QueueItem> Item, int SkipsLeft);
+        /**
+         * Any thread: starts a new load request for Item (already the queue's current item).
+         * Publishes it as Loading at once, then queues the load; a newer request supersedes it.
+         */
+        void BeginLoad(std::optional<QueueItem> Item, int SkipsLeft);
+        /**
+         * Any thread: new load generation; the snapshot shows Item as Loading (or idle without
+         * one) and the change callback runs on the calling thread.
+         * @return The new generation.
+         */
+        std::uint64_t PublishPending(const std::optional<QueueItem>& Item);
+        /**
+         * Worker: loads Item (with fallbacks) and plays it; skips unplayable items. Gives up
+         * quietly once Generation is no longer the newest request.
+         */
+        void LoadAndPlay(std::optional<QueueItem> Item, int SkipsLeft, std::uint64_t Generation);
         /** Worker: called when the active backend reports Ended. */
         void OnTrackEnded();
         /** Worker: refresh the snapshot and notify. */
@@ -251,6 +272,14 @@ namespace unsignedhx {
         bool bBusy = false;
         PlaybackSnapshot Snapshot;
         std::function<void(const PlaybackSnapshot&)> OnChange;
+        /** Newest load request; bumped under Mutex (PublishPending, Stop), read anywhere. */
+        std::atomic<std::uint64_t> LoadGeneration{0};
+        /** Generation the worker last started loading (worker thread only). */
+        std::uint64_t CurrentGeneration = 0;
+        /** A requested item is shown as Loading until its load finishes (guarded by Mutex). */
+        bool bPendingLoad = false;
+        /** Serialises snapshot delivery: the pending publish runs on the caller's thread, the rest on the worker. */
+        std::recursive_mutex PublishOrder;
 
         // --- Prefetch (guarded by Mutex) ---
         std::vector<std::string> PrefetchPlan;

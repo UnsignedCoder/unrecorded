@@ -58,31 +58,76 @@ PlaybackController::~PlaybackController() {
 
 // --- Commands ---
 
+void PlaybackController::BeginLoad(std::optional<QueueItem> Item, const int SkipsLeft) {
+    // The queue moves and the snapshot shows the new item (Loading) right now, on the caller's
+    // thread; only the newest request is loaded (ADR-0039). Without this, five quick "next"
+    // presses resolved five streams in a row and the player bar lagged seconds behind.
+    const std::uint64_t Generation = PublishPending(Item);
+    Post([this, Generation, Item = std::move(Item), SkipsLeft]() mutable {
+        if (Generation != LoadGeneration.load()) {
+            return; // superseded by a newer play/next/previous before we got to it
+        }
+        LoadAndPlay(std::move(Item), SkipsLeft, Generation);
+    });
+}
+
+std::uint64_t PlaybackController::PublishPending(const std::optional<QueueItem>& Item) {
+    std::scoped_lock Order(PublishOrder);
+    std::function<void(const PlaybackSnapshot&)> Callback;
+    PlaybackSnapshot Copy;
+    std::uint64_t Generation = 0;
+    {
+        std::scoped_lock Lock(Mutex);
+        // Bumped under Mutex so the worker's "is my load still current?" checks are exact.
+        Generation = ++LoadGeneration;
+        bPendingLoad = Item.has_value();
+        Snapshot.Current = Item;
+        Snapshot.State = Item ? PlayerState::Loading : PlayerState::Idle;
+        Snapshot.Position = std::chrono::milliseconds{0};
+        Snapshot.Duration = Item ? std::chrono::milliseconds{std::chrono::seconds{Item->Song.DurationSeconds}} : std::chrono::milliseconds{0};
+        Snapshot.BufferedRanges.clear();
+        Snapshot.bAd = false;
+        Callback = OnChange;
+        Copy = Snapshot;
+    }
+    if (Callback) {
+        Callback(Copy);
+    }
+    return Generation;
+}
+
 void PlaybackController::PlayCurrent() {
-    Post([this] { LoadAndPlay(Queue.GetCurrent(), static_cast<int>(Queue.GetItems().size())); });
+    BeginLoad(Queue.GetCurrent(), static_cast<int>(Queue.GetItems().size()));
 }
 
 void PlaybackController::PlayIndex(const std::size_t Index) {
-    Post([this, Index] {
-        if (Queue.JumpTo(Index)) {
-            LoadAndPlay(Queue.GetCurrent(), static_cast<int>(Queue.GetItems().size()));
-        }
-    });
+    if (Queue.JumpTo(Index)) {
+        BeginLoad(Queue.GetCurrent(), static_cast<int>(Queue.GetItems().size()));
+    }
 }
 
 void PlaybackController::Next() {
-    Post([this] { LoadAndPlay(Queue.Next(), static_cast<int>(Queue.GetItems().size())); });
+    BeginLoad(Queue.Next(), static_cast<int>(Queue.GetItems().size()));
 }
 
 void PlaybackController::Previous() {
-    Post([this] {
-        if (Active && Active->GetPosition() > std::chrono::seconds(3)) {
-            Active->Seek(std::chrono::milliseconds{0});
-            Publish();
-            return;
-        }
-        LoadAndPlay(Queue.Previous(), 0);
-    });
+    // "Restart or go back" uses the last published position (at most a tick old), so the
+    // decision, and the UI's answer to it, happen at once.
+    bool bRestart = false;
+    {
+        std::scoped_lock Lock(Mutex);
+        bRestart = !bPendingLoad && Snapshot.Current && Snapshot.Position > std::chrono::seconds(3);
+    }
+    if (bRestart) {
+        Post([this] {
+            if (Active) {
+                Active->Seek(std::chrono::milliseconds{0});
+                Publish();
+            }
+        });
+        return;
+    }
+    BeginLoad(Queue.Previous(), 0);
 }
 
 void PlaybackController::TogglePause() {
@@ -115,6 +160,12 @@ void PlaybackController::Seek(const std::chrono::milliseconds Position) {
 }
 
 void PlaybackController::Stop() {
+    {
+        // Cancels a load that is still queued or resolving.
+        std::scoped_lock Lock(Mutex);
+        ++LoadGeneration;
+        bPendingLoad = false;
+    }
     Post([this] {
         CloseInstance(InstanceEndReason::Stopped);
         EndReporting();
@@ -263,7 +314,8 @@ void PlaybackController::EndReporting() {
     bReporting = false;
 }
 
-void PlaybackController::LoadAndPlay(std::optional<QueueItem> Item, int SkipsLeft) {
+void PlaybackController::LoadAndPlay(std::optional<QueueItem> Item, int SkipsLeft, const std::uint64_t Generation) {
+    CurrentGeneration = Generation;
     CloseInstance(PendingCloseReason);
     PendingCloseReason = InstanceEndReason::Skipped;
     EndReporting();
@@ -276,10 +328,22 @@ void PlaybackController::LoadAndPlay(std::optional<QueueItem> Item, int SkipsLef
     if (!Item) {
         {
             std::scoped_lock Lock(Mutex);
-            Snapshot.Current.reset();
+            if (Generation == LoadGeneration.load()) {
+                bPendingLoad = false;
+                Snapshot.Current.reset();
+            }
         }
         Publish();
         return;
+    }
+    {
+        // Skipping past unplayable tracks: show each one as it is tried.
+        std::scoped_lock Lock(Mutex);
+        if (Generation == LoadGeneration.load()) {
+            bPendingLoad = true;
+            Snapshot.Current = Item;
+            Snapshot.Duration = std::chrono::seconds{Item->Song.DurationSeconds};
+        }
     }
     const std::string& VideoId = Item->Song.VideoId;
     Result<void> Loaded = MakeError(ErrorCode::Unknown, "not loaded");
@@ -323,10 +387,22 @@ void PlaybackController::LoadAndPlay(std::optional<QueueItem> Item, int SkipsLef
             }
         }
     }
+    if (Generation != LoadGeneration.load()) {
+        // The user moved on while this stream resolved: don't start it, the newer request is queued.
+        if (Active) {
+            Active->Stop();
+            Active = nullptr;
+        }
+        bFromCache = false;
+        return;
+    }
     if (!Active) {
         YTM_LOG(LogAudio, Warning, "{} skipped: {}", VideoId, Loaded.error().ToString());
         {
             std::scoped_lock Lock(Mutex);
+            if (SkipsLeft <= 0 && Generation == LoadGeneration.load()) {
+                bPendingLoad = false; // nothing more to try: the snapshot shows the real (idle) state
+            }
             Snapshot.LastError = Item->Song.Title + ": " + Loaded.error().Message;
             Snapshot.LastErrorCode = Loaded.error().Code;
             Snapshot.LastErrorVideoId = VideoId;
@@ -342,7 +418,7 @@ void PlaybackController::LoadAndPlay(std::optional<QueueItem> Item, int SkipsLef
         }
         // Skip to the next playable track, but never loop forever over an unplayable queue.
         if (SkipsLeft > 0) {
-            LoadAndPlay(Queue.Next(), SkipsLeft - 1);
+            LoadAndPlay(Queue.Next(), SkipsLeft - 1, Generation);
         } else {
             Publish();
         }
@@ -370,10 +446,15 @@ void PlaybackController::LoadAndPlay(std::optional<QueueItem> Item, int SkipsLef
     }
     {
         std::scoped_lock Lock(Mutex);
-        Snapshot.Current = std::move(Item);
-        Snapshot.LastError.clear();
-        Snapshot.LastErrorCode = ErrorCode::None;
-        Snapshot.LastErrorVideoId.clear();
+        // A request that arrived since the check above keeps its pending item on screen; its
+        // queued command stops this track in a moment.
+        if (Generation == LoadGeneration.load()) {
+            bPendingLoad = false;
+            Snapshot.Current = std::move(Item);
+            Snapshot.LastError.clear();
+            Snapshot.LastErrorCode = ErrorCode::None;
+            Snapshot.LastErrorVideoId.clear();
+        }
     }
     Publish();
     PlanPrefetch();
@@ -385,8 +466,13 @@ void PlaybackController::OnTrackEnded() {
     }
     bEndHandled = true;
     TrackInstance();
+    if (CurrentGeneration != LoadGeneration.load()) {
+        return; // the user already asked for something else; that request is queued
+    }
     PendingCloseReason = InstanceEndReason::Completed;
-    LoadAndPlay(Queue.Next(), static_cast<int>(Queue.GetItems().size()));
+    std::optional<QueueItem> Item = Queue.Next();
+    const std::uint64_t Generation = PublishPending(Item);
+    LoadAndPlay(std::move(Item), static_cast<int>(Queue.GetItems().size()), Generation);
 }
 
 void PlaybackController::EmitInstance(PlaybackInstanceEvent Event) {
@@ -445,17 +531,28 @@ void PlaybackController::Tick() {
 }
 
 void PlaybackController::Publish() {
+    std::scoped_lock Order(PublishOrder); // snapshots reach the callback in the order they were taken
     std::function<void(const PlaybackSnapshot&)> Callback;
     PlaybackSnapshot Copy;
     {
         std::scoped_lock Lock(Mutex);
-        Snapshot.State = Active ? Active->GetState() : PlayerState::Idle;
-        Snapshot.Position = Active ? Active->GetPosition() : std::chrono::milliseconds{0};
-        Snapshot.Duration = Active ? Active->GetDuration() : std::chrono::milliseconds{0};
-        Snapshot.Source = !Active ? "" : bFromCache ? "cache" : Active->GetName();
-        Snapshot.bAd = Active && Active->IsPlayingAd();
         Snapshot.bOnline = IsOnlineNow();
-        Snapshot.BufferedRanges = Active ? Active->GetBufferedRanges() : std::vector<std::pair<double, double>>{};
+        if (bPendingLoad) {
+            // A requested item is loading: it stays on screen as Loading (its duration from the
+            // queue item), whatever the previous track's backend still reports.
+            Snapshot.State = PlayerState::Loading;
+            Snapshot.Position = std::chrono::milliseconds{0};
+            Snapshot.Source.clear();
+            Snapshot.bAd = false;
+            Snapshot.BufferedRanges.clear();
+        } else {
+            Snapshot.State = Active ? Active->GetState() : PlayerState::Idle;
+            Snapshot.Position = Active ? Active->GetPosition() : std::chrono::milliseconds{0};
+            Snapshot.Duration = Active ? Active->GetDuration() : std::chrono::milliseconds{0};
+            Snapshot.Source = !Active ? "" : bFromCache ? "cache" : Active->GetName();
+            Snapshot.bAd = Active && Active->IsPlayingAd();
+            Snapshot.BufferedRanges = Active ? Active->GetBufferedRanges() : std::vector<std::pair<double, double>>{};
+        }
         Callback = OnChange;
         Copy = Snapshot;
     }

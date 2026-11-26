@@ -89,7 +89,22 @@ flowchart TD
 
 - **One worker thread** runs every command in order. A 1 s tick feeds the reporter, re-plans prefetch when the queue revision changes, and publishes `PlaybackSnapshot` (current item, state, position, source `native`/`fallback`/`cache`, ad flag, online flag, last error).
 - **Prefetch** runs on its own thread. A queue edit cancels a download that is no longer wanted. A track that failed is not retried this session. It is disabled when signed out, because a whole-track download can't succeed past the ~1 minute cut-off (ADR-0017).
-- **Previous** restarts the track after 3 s, like every player.
+- **Previous** restarts the track after 3 s, like every player. The 3 s test uses the last published position (at most one tick old), so the decision is made on the caller's thread.
+- **Load requests answer at once, and only the newest one loads (ADR-0039).** `PlayCurrent`, `PlayIndex`, `Next` and `Previous` move the queue on the caller's thread, bump a load generation and publish the new item as `Loading` (title, art and the queue item's duration) before they return. The worker then loads only the newest generation: queued older requests are dropped, a stream that finishes resolving after a newer request is not started, and the skip-unplayable loop stops as soon as the user asks for something else. `Stop` cancels a queued load. While a load is pending, ticks and backend callbacks don't overwrite the snapshot with the previous track. Snapshot deliveries are serialised (`PublishOrder`), so the UI never sees them out of order even though the pending one comes from the caller's thread.
+
+```mermaid
+sequenceDiagram
+    participant UI as GUI thread
+    participant C as PlaybackController
+    participant W as worker
+    UI->>C: Next() x4 (fast)
+    C-->>UI: snapshot: track 5, Loading (each call, same frame)
+    Note over W: still resolving track 1
+    W->>W: track 1 resolved, generation is stale: not started
+    W->>W: commands for tracks 2-4: stale, skipped
+    W->>W: resolve + play track 5
+    W-->>UI: snapshot: track 5, Playing
+```
 - **Safety:** backend callbacks only queue work; the destructor joins both threads and detaches the callbacks.
-- **Tests:** a scripted fake backend plus the real encrypted cache in a temp folder: advance on Ended, fallback retry rules, offline cache-only playback, prefetch ahead with no retry of failures, Previous. 300 repeated runs, 0 failures. `ytm-cli play` runs on it (live: native playback while prefetch was attempted).
+- **Tests:** a scripted fake backend plus the real encrypted cache in a temp folder: advance on Ended, fallback retry rules, offline cache-only playback, prefetch ahead with no retry of failures, Previous. The fake backend can hold a load open (a slow resolve) to test the pending snapshot, rapid nexts resolving only the last track, and Stop cancelling a queued load. 300 repeated runs, 0 failures. `ytm-cli play` runs on it (live: native playback while prefetch was attempted).
 - **Known gap:** the first track of a session is not cached (only tracks that were "upcoming" get prefetched), and cached plays have no loudness (it isn't stored in the inventory yet) and no stats ping (no fresh tracking URLs offline).
