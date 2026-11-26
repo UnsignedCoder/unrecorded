@@ -43,6 +43,11 @@
 - QtNetwork is never used for untrusted traffic; the engine's curl client is.
 **Consequences:** Phase 3's JsRuntime becomes an IPC helper process (`ytm-jsbox.exe`) instead of in-process. Full details are in `docs/DEPENDENCIES.md`.
 
+### ADR-0015: Chunked AES-256-GCM cache format (`.ytmc` v1) + encrypted inventory (2026-11-26)
+**Context:** the plan said `[12B nonce][ciphertext][16B tag]` per file. That isn't random-access: a seek would need the whole file decrypted (plaintext in memory) or written somewhere (forbidden).
+**Decision:** 64 KiB plaintext chunks, each sealed separately. Nonce = per-file random 8-byte prefix + chunk index. AAD = header + index + is-last flag, which blocks reorder, cross-file transplant and truncation. A file-size check blocks extension. Key: random 256-bit, DPAPI-protected (`cache_key.bin`). The inventory (video ids, play times, pins) is itself AES-GCM sealed (`inventory.bin`), so the cache reveals nothing about listening history. All crypto goes through CNG.
+**Consequences:** seeks decrypt only the chunks they touch, with the same intent-barrier stance as before (DISCLAIMER). Verified by the NIST vector plus tamper/truncation/extension/swap/transplant tests.
+
 ### ADR-0014: Decode with Windows Media Foundation (AAC), not FFmpeg (2026-11-26)
 **Context:** the plan called for a minimal FFmpeg build (WebM/Opus + MP4/AAC). FFmpeg is the largest third-party C attack surface in the design (2026 demuxer CVEs in the components we'd use), and vcpkg's port can't select individual demuxers or decoders. YouTube Music serves **AAC in MP4 to every client** (itag 140 at 128k; **itag 141 at 256k for Premium**), and Media Foundation decodes that natively on every supported Windows, patched by Windows Update.
 **Decision:** Phase 4 decodes MP4/AAC with Media Foundation (`IMFSourceReader` over our own `IMFByteStream`, which wraps the range fetcher or the encrypted cache). FormatSelector prefers 141, then 140. Opus/WebM (251/774) is not used. FFmpeg is dropped from the dependency plan. miniaudio stays for output (WASAPI, device changes), with `MA_NO_DECODING`/`MA_NO_ENCODING`.

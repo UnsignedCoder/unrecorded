@@ -15,6 +15,10 @@ add_library(ytm_engine STATIC
         Private/Core/ProcessHardening.cpp
         # --- Crypto ---
         Private/Crypto/Hash.cpp
+        Private/Crypto/AesGcm.cpp
+        # --- Cache ---
+        Private/Cache/EncryptedFile.cpp
+        Private/Cache/AudioCacheManager.cpp
         # --- Net ---
         Private/Net/HttpClient.cpp
         # --- Auth ---
