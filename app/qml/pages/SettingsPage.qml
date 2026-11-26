@@ -384,7 +384,7 @@ Flickable {
             }
             Row2 {
                 title: qsTr("Jam server")
-                note: jamField.error ? AppSettings.validateJamServerUrl(jamField.text.trim()) : qsTr("Listen together (Phase 10). https:// or wss:// only; stored, not contacted yet.")
+                note: jamField.error ? AppSettings.validateJamServerUrl(jamField.text.trim()) : qsTr("Listen together. There is no default server: enter the one you and your friends use (https:// or wss://; ws:// only for localhost).")
                 Row {
                     spacing: Theme.spacing.s
                     TextField {

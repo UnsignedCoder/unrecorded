@@ -94,6 +94,7 @@ Window {
             case "artist": return artistPage
             case "themes": return themesPage
             case "settings": return settingsPage
+            case "jam": return jamPage
             }
             return homePage
         }
@@ -138,6 +139,12 @@ Window {
     Component { id: libraryPage; LibraryPage { router: appRouter } }
     Component { id: themesPage; ThemesPage {} }
     Component { id: settingsPage; SettingsPage { router: appRouter } }
+    Component { id: jamPage; JamPage { router: appRouter; joinToken: appRouter.current.props.joinToken || "" } }
+    // Jam notices ("You're the DJ now", rate limits, the Jam ended) show on any page.
+    Connections {
+        target: Jam
+        function onToast(message) { toasts.show(message) }
+    }
     Component {
         id: artistPage
         ArtistPage { router: appRouter; channelId: appRouter.current.props.channelId || ""; onToast: (t) => toasts.show(t) }

@@ -11,6 +11,7 @@
 #include "engine/Public/Audio/Player.h"
 #include "engine/Public/Core/LogCategories.h"
 #include "engine/Public/Core/Paths.h"
+#include "engine/Public/Jam/JamLink.h"
 #include "engine/Public/Core/Settings.h"
 #include "engine/Public/Core/Version.h"
 
@@ -130,7 +131,10 @@ QString SettingsBridge::ValidateJamServerUrl(const QString& Url) {
     if (!Parsed.isValid()) {
         return tr("That isn't a valid URL");
     }
-    if (Parsed.scheme() != QLatin1String("https") && Parsed.scheme() != QLatin1String("wss")) {
+    // Plain http/ws only for a server on this PC (development and tests, ADR-0072).
+    const bool bLoopback = Parsed.host() == QLatin1String("localhost") || Parsed.host() == QLatin1String("127.0.0.1") || Parsed.host() == QLatin1String("::1");
+    const bool bPlainOk = bLoopback && (Parsed.scheme() == QLatin1String("http") || Parsed.scheme() == QLatin1String("ws"));
+    if (Parsed.scheme() != QLatin1String("https") && Parsed.scheme() != QLatin1String("wss") && !bPlainOk) {
         return tr("Use an https:// or wss:// address");
     }
     if (Parsed.host().isEmpty()) {
@@ -141,6 +145,10 @@ QString SettingsBridge::ValidateJamServerUrl(const QString& Url) {
     }
     if (Parsed.hasFragment()) {
         return tr("The URL can't have a # part");
+    }
+    // The engine's own check is what the Jam client applies when it connects (no query, safe path).
+    if (Result<JamServerAddress> Engine = JamLink::ParseServerUrl(S(Url)); !Engine) {
+        return Q(Engine.error().Message);
     }
     return {};
 }

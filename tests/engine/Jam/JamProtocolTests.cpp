@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <fstream>
 #include <string>
 
@@ -78,6 +79,12 @@ TEST(JamProtocol, HostileServerFramesAreRejected) {
     EXPECT_FALSE(JamProtocol::ParseServerFrame(std::string(100, '[') + std::string(100, ']')));
     EXPECT_FALSE(JamProtocol::ParseServerFrame("{not json"));
     EXPECT_FALSE(JamProtocol::ParseServerFrame(R"({"type":"ack","seq":-1,"ts":0,"payload":{"re_seq":1}})"));
+    // valijson runs `pattern` through std::regex: a huge string in an id field must fail fast, not
+    // recurse per character (M10-41). The frame cap bounds it at 1 MiB; the patterns are bounded.
+    const auto Start = std::chrono::steady_clock::now();
+    EXPECT_FALSE(JamProtocol::ParseServerFrame(Frame(std::string(600'000, 'a'), 1, {{"re_seq", 1}}).dump()));
+    EXPECT_FALSE(JamProtocol::ParseServerFrame(Frame("state_delta", 1, {{"op", "queue_remove"}, {"item_id", "q" + std::string(900'000, '1')}}).dump()));
+    EXPECT_LT(std::chrono::steady_clock::now() - Start, std::chrono::seconds(5));
     // Images off the allowlist shape (too short) and a participant with a bad id.
     EXPECT_FALSE(JamProtocol::ParseServerFrame(Frame("participant_joined", 1, {{"participant", {{"participant_id", "x"}, {"display_name", "A"}, {"joined_at_ms", 1}}}}).dump()));
 }

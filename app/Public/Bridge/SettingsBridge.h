@@ -33,7 +33,7 @@ namespace unsignedhx {
      * Saving re-reads the file first (Load, Set, Save), because ThemeManager and SkinManager
      * write the same file: nobody's keys get clobbered. All of them run on the GUI thread.
      *
-     * @note The Jam server URL is only stored (Phase 10 uses it). It must be https:// or wss://.
+     * @note The Jam server URL (`jam.server_url`, no default) is what JamBridge connects to: https:// or wss://, ws:// only for localhost.
      * @see docs/ui/QT_UI.md (Settings), ADR-0033
      */
     class SettingsBridge : public QObject {

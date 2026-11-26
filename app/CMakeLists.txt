@@ -39,6 +39,7 @@ qt_add_qml_module(ytm_ui
             Private/Bridge/Artwork.cpp             Public/Bridge/Artwork.h
             Private/Bridge/ActionBridge.cpp        Public/Bridge/ActionBridge.h
             Private/Bridge/SettingsBridge.cpp      Public/Bridge/SettingsBridge.h
+            Private/Bridge/JamBridge.cpp           Public/Bridge/JamBridge.h
             Private/Models/VariantListModel.cpp    Public/Models/VariantListModel.h
             Private/Models/PageModels.cpp          Public/Models/PageModels.h
             Private/Models/SearchModels.cpp        Public/Models/SearchModels.h
@@ -132,6 +133,10 @@ qt_add_qml_module(ytm_ui
             qml/lyrics/LyricsView.qml
             qml/lyrics/ShareCard.qml
             qml/lyrics/SharePanel.qml
+            qml/jam/JamPage.qml
+            qml/jam/JamPill.qml
+            qml/jam/JamChatDrawer.qml
+            qml/jam/JamReactionLayer.qml
         RESOURCES
             qml/design/icons/add.svg
             qml/design/icons/copy.svg
