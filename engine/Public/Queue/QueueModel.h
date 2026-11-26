@@ -68,6 +68,31 @@ namespace unsignedhx {
         bool Remove(std::size_t Index);
         /** @brief Removes everything except the current item. */
         void ClearUpcoming();
+
+        // --- Revision-checked writes for AI tools (AI_AND_MCP M3, API v6) ---
+
+        /**
+         * @brief Inserts Tracks among the upcoming items, atomically checking the revision first,
+         *        so a stale AI view can't clobber the user's edits.
+         * @param Tracks Tracks to insert, in order.
+         * @param UpcomingOffset 0 = right after the current item, up to the number of upcoming items (= the end).
+         * @param Source Queue source, `ai:<client id>`.
+         * @param ExpectedRevision The revision the caller read.
+         * @return The new items' ids (for undo), InvalidState if the revision moved, InvalidArgument if out of bounds.
+         */
+        Result<std::vector<std::uint64_t>> InsertUpcoming(const std::vector<Track>& Tracks, std::size_t UpcomingOffset, const std::string& Source,
+                                                          std::uint64_t ExpectedRevision);
+        /**
+         * @brief Replaces every upcoming item with Tracks (the current item keeps playing), if the
+         *        revision still matches.
+         * @return InvalidState if the revision moved.
+         */
+        Result<void> ReplaceUpcoming(const std::vector<Track>& Tracks, const std::string& Source, std::uint64_t ExpectedRevision);
+        /**
+         * @brief Removes the items with these ids (undo of an AI add). The current item is never removed.
+         * @return How many were removed.
+         */
+        std::size_t RemoveItems(const std::vector<std::uint64_t>& ItemIds);
         bool JumpTo(std::size_t Index);
 
         /** @brief Advances (repeat aware). nullopt at the end with repeat Off. */

@@ -57,6 +57,16 @@ add_library(ytm_engine STATIC
         # --- History ---
         Private/History/HistoryRecorder.cpp
         Private/History/HistoryBackfill.cpp
+        # --- Stats (13.1) ---
+        Private/Stats/StatsService.cpp
+        # --- MCP (13.2-13.5) ---
+        Private/Mcp/ToolRegistry.cpp
+        Private/Mcp/ConsentGate.cpp
+        Private/Mcp/OutputSanitizer.cpp
+        Private/Mcp/McpServer.cpp
+        Private/Mcp/AiActivityLog.cpp
+        Private/Mcp/MusicTools.cpp
+        Private/Mcp/EngineToolHost.cpp
         # --- Queue ---
         Private/Queue/QueueModel.cpp
         # --- Library ---

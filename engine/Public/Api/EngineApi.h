@@ -27,7 +27,7 @@ namespace unsignedhx {
     class ThumbnailCache;
 
     /** @brief Engine API level. Bumped on every change to this header or Events.h (ENGINE_API.md changelog). */
-    inline constexpr int EngineApiVersion = 6;
+    inline constexpr int EngineApiVersion = 7;
 
     /** @brief Completion of an async command. Runs on an engine worker thread, never the caller's. */
     template <typename T>
@@ -317,6 +317,18 @@ namespace unsignedhx {
         void SetLoudnessNormalization(bool bEnabled);
         /** @brief Crossfade length in seconds (clamped to 0..12). */
         void SetCrossfadeSeconds(int Seconds);
+
+        // --- In-engine services (v6, Phase 13) ---
+        /**
+         * @brief The InnerTube music API, for in-engine services that run on TaskPool workers with
+         *        their own stop tokens (the MCP tool host, so `notifications/cancelled` aborts the
+         *        request). Every call still goes through the account RateLimiter.
+         * @warning Blocking. Never call it on the GUI thread. Not for UI adapters: they use the
+         *          Completion commands above.
+         */
+        MusicApi& Music();
+        /** @brief Where `listening.db` lives (StatsService opens its own read-only connection to it). v6. */
+        std::filesystem::path GetListeningDbPath() const;
 
     private:
         Engine();

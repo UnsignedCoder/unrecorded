@@ -50,6 +50,7 @@ Related targets from other phases:
 | 2026-11-26 | phase/05 | RelWithDebInfo | dev box (Win 11) | n/a | n/a | n/a | n/a | **SearchEngine: 0.29 ms/query over 50k tracks** (budget 5 ms; debug 6.95 ms). First version was 83 ms (debug): per-candidate hash-map vectors replaced by flat score arrays + partial sort |
 | 2026-11-26 | phase/08 (lyrics UI) | Debug | dev box (Win 11, 60 Hz) | n/a | n/a | n/a | n/a | **Lyrics view:** `LyricsModel::tick` 1.35 µs per frame; full-screen view while playing 60 fps (mean frame 16.6 ms, max 27 to 35 ms, no frame over 35 ms in 4 s); 66-line document to first frame 154 ms. See "Lyrics view" below |
 | 2026-11-26 | phase/07 | Release + Debug | dev box (Win 11, loaded) | n/a | n/a | n/a | n/a | **UI responsiveness:** Play → bar 1296 → 162 ms (release), next 385 → 83 ms; 0 GUI stalls in release before and after. See "UI responsiveness" above |
+| 2026-11-26 | phase/13 | Release | dev box (Win 11, loaded) | n/a | n/a | n/a | n/a | **StatsService:** year summary over 100k plays 44 ms (36 ms excluding AI plays), budget 200 ms; first version 657 ms. See "Listening stats" below |
 
 ## UI responsiveness (2026-11-26, ADR-0039)
 
@@ -162,3 +163,28 @@ sequenceDiagram
 | Release | **pending** | The dev box stopped exposing windows during this session (locked session: Qt reported "window was never exposed", frames stop). Re-measure on an unlocked desktop at the 9.7.5 profiling pass: run `out\dist\Unrecorded\ytm-desktop.exe` with an empty `YTM_DESKTOP_HOME` and read the log line. |
 
 **Found while measuring:** with no frames rendering (locked session, display off) the overlay stayed on its last frame forever. A wall-clock `Timer` (duration + 1 s) now ends it regardless of rendering.
+
+## Listening stats (2026-11-26, plan 13.1, ADR-0111)
+
+```mermaid
+flowchart LR
+    R[("daily_rollups<br/>(day, video_id)")] -->|"one range scan"| A["C++ aggregate:<br/>per track, per day, totals"]
+    TA[("track_artists + artists")] -->|"one scan"| C["credits map"]
+    P[("plays")] -->|"one table scan<br/>(hours, or everything<br/>when AI plays are excluded)"| A
+    A --> S["summary: top lists, new tracks/artists,<br/>streaks, most-played day, personality"]
+    C --> S
+```
+
+**Budget:** a full-year `StatsService::GetSummary` over 100k plays in **< 200 ms** (the AI_AND_MCP §1 budget for Liner Notes), with and without "exclude AI plays". Checked by `StatsService.PerfBudgetYearSummaryOver100kPlays` (release builds assert 200 ms; debug asserts 1 s).
+
+**Data set:** 100,000 plays of 5,000 tracks by 800 artists, spread uniformly over 365 days and 24 hours (≈ 95k rollup rows: the worst case for rollups, since almost no two plays share a day and track).
+
+| Version | Build | Rollups path | Excluding AI plays | Notes |
+|---|---|---|---|---|
+| v1: six SQL queries (CTE over rollups, joins, `GROUP BY`, `MIN(day)` firsts) | Debug | 5726 ms | 12355 ms | Each query re-scanned and re-joined the rollups |
+| v1 | Release | 657 ms | 1422 ms | |
+| v2: one rollup scan, credits map, "heard before" via the rollups' (day, video) key, C++ aggregation | Debug | 794 ms | 1692 ms | |
+| v2 | Release | 412 ms | 835 ms | 360 ms of it was the hour histogram walking the `started_at` index (one B-tree seek per row) |
+| **v3: `plays NOT INDEXED` for ranges over 31 days; the AI-excluding path is one plays pass that also yields the hours** | **Release** | **44 ms** | **36 ms** | Shipped. Table scan 20 ms vs index walk 360 ms for the same 100k rows |
+
+Machine: dev box (Win 11), under load from parallel builds. The 31-day threshold keeps the index for short ranges (`today`, `last_7_days`), where it reads a few hundred rows.

@@ -40,6 +40,9 @@ add_executable(ytm_engine_tests
         engine/Assistant/SseParserTests.cpp
         engine/Assistant/AssistantPartsTests.cpp
         engine/Assistant/AssistantSessionTests.cpp
+        engine/Stats/StatsServiceTests.cpp
+        engine/Mcp/McpCoreTests.cpp
+        engine/Mcp/MusicToolsTests.cpp
         engine/Cache/ThumbnailTests.cpp
         engine/Stream/StreamSpikeTests.cpp
         engine/Stream/JsSandboxTests.cpp
