@@ -10,6 +10,7 @@
 #include "engine/Public/Auth/CookieJar.h"
 #include "engine/Public/Core/RateLimiter.h"
 #include "engine/Public/Core/Result.h"
+#include "engine/Public/InnerTube/ClientProfile.h"
 #include "engine/Public/InnerTube/ContextBootstrap.h"
 
 namespace unsignedhx {
@@ -54,6 +55,15 @@ namespace unsignedhx {
          * @return Parsed response JSON, or a mapped error (AuthExpired, Forbidden, BotCheck, NotFound, RateLimited, HttpError).
          */
         Result<nlohmann::json> Post(std::string_view Endpoint, nlohmann::json Body, const std::stop_token& Token = {});
+
+        /**
+         * @brief Calls an endpoint as a different InnerTube client (stream strategy chain, 3.1.1).
+         *
+         * Rate-limited like Post. hl/gl/visitorData come from the current config; client
+         * identity, User-Agent and host come from Profile. Cookies are only sent if the
+         * profile supports them.
+         */
+        Result<nlohmann::json> PostAs(const ClientProfile& Profile, std::string_view Endpoint, nlohmann::json Body, const std::stop_token& Token = {});
 
         /** @brief Current config (fetching if needed). Exposed for AccountManager and the stream resolver. */
         Result<InnerTubeConfig> GetConfig(bool bForceRefresh = false);

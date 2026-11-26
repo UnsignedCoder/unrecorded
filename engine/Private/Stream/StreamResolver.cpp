@@ -1,5 +1,7 @@
 #include "engine/Public/Stream/StreamResolver.h"
 
+#include "engine/Public/InnerTube/ClientProfile.h"
+
 #include <algorithm>
 #include <charconv>
 #include <fstream>
@@ -293,25 +295,63 @@ Result<int> StreamResolver::EnsurePlayer(const std::string& PlayerId, const std:
     return Sts;
 }
 
+std::vector<const ClientProfile*> StreamResolver::GetStrategyChain() const {
+    // nullptr = the default WEB_REMIX client (with the account session when signed in).
+    // Signed in (Premium): WEB_REMIX only; it is the client that carries the account, and
+    // Premium URLs need no GVS PoToken. Signed out: WEB_REMIX first, ANDROID_VR as a backstop
+    // for answers with no usable format (SABR-only, unplayable). Neither gets full-length
+    // signed-out streams: googlevideo 403s past ~1 minute without a PoToken (ADR-0017).
+    if (Client.HasSession()) {
+        return {nullptr};
+    }
+    return {nullptr, &ClientProfiles::AndroidVr()};
+}
+
 Result<ResolvedStream> StreamResolver::Resolve(const std::string& VideoId, const AudioQuality Quality) {
     static const std::regex VideoIdPattern("^[A-Za-z0-9_-]{11}$");
     if (!std::regex_match(VideoId, VideoIdPattern)) {
         return MakeError(ErrorCode::InvalidArgument, "bad video id");
     }
-    Result<InnerTubeConfig> Config = Client.GetConfig();
-    if (!Config) {
-        return std::unexpected(Config.error());
+    Error Last{ErrorCode::Unknown, "no client strategy"};
+    for (const ClientProfile* Profile : GetStrategyChain()) {
+        Result<ResolvedStream> Stream = ResolveAs(Profile, VideoId, Quality);
+        if (Stream) {
+            return Stream;
+        }
+        Last = Stream.error();
+        // Errors that no other client would change: stop the chain.
+        switch (Last.Code) {
+            case ErrorCode::InvalidArgument:
+            case ErrorCode::NotFound:
+            case ErrorCode::RegionRestricted:
+            case ErrorCode::Cancelled:
+            case ErrorCode::NetworkUnavailable:
+            case ErrorCode::RateLimited:
+                return std::unexpected(Last);
+            default:
+                YTM_LOG(LogStream, Info, "{}: {} failed ({}); trying the next client", VideoId, Profile ? Profile->ClientName : std::string("WEB_REMIX"),
+                        Last.ToString());
+                break;
+        }
     }
-    Result<int> Sts = EnsurePlayer(Config->PlayerId, Config->PlayerJsUrl);
-    if (!Sts) {
-        return std::unexpected(Sts.error());
+    return std::unexpected(Last);
+}
+
+Result<ResolvedStream> StreamResolver::ResolveAs(const ClientProfile* Profile, const std::string& VideoId, const AudioQuality Quality) {
+    const bool bNeedsJs = !Profile || Profile->bRequiresJsPlayer;
+    nlohmann::json Request = {{"videoId", VideoId}, {"racyCheckOk", true}, {"contentCheckOk", true}};
+    if (bNeedsJs) {
+        Result<InnerTubeConfig> Config = Client.GetConfig();
+        if (!Config) {
+            return std::unexpected(Config.error());
+        }
+        Result<int> Sts = EnsurePlayer(Config->PlayerId, Config->PlayerJsUrl);
+        if (!Sts) {
+            return std::unexpected(Sts.error());
+        }
+        Request["playbackContext"] = {{"contentPlaybackContext", {{"signatureTimestamp", *Sts}, {"html5Preference", "HTML5_PREF_WANTS"}}}};
     }
-    const nlohmann::json Request = {
-        {"videoId", VideoId},
-        {"racyCheckOk", true},
-        {"contentCheckOk", true},
-        {"playbackContext", {{"contentPlaybackContext", {{"signatureTimestamp", *Sts}, {"html5Preference", "HTML5_PREF_WANTS"}}}}}};
-    Result<nlohmann::json> Response = Client.Post("player", Request);
+    Result<nlohmann::json> Response = Profile ? Client.PostAs(*Profile, "player", std::move(Request)) : Client.Post("player", std::move(Request));
     if (!Response) {
         return std::unexpected(Response.error());
     }
@@ -334,6 +374,9 @@ Result<ResolvedStream> StreamResolver::Resolve(const std::string& VideoId, const
     std::string Sig;
     std::string SigParam = "signature";
     if (Url.empty()) {
+        if (!bNeedsJs) {
+            return MakeError(ErrorCode::ParseError, "ciphered URL from a client without player JS");
+        }
         const auto Cipher = StreamParsing::ParseQuery(Format->SignatureCipher);
         const auto UrlIt = Cipher.find("url");
         const auto SIt = Cipher.find("s");
@@ -351,7 +394,8 @@ Result<ResolvedStream> StreamResolver::Resolve(const std::string& VideoId, const
     if (!std::regex_search(Url, HostPattern)) {
         return MakeError(ErrorCode::ParseError, "stream URL is not on googlevideo.com");
     }
-    const std::string N = StreamParsing::GetQueryParam(Url, "n");
+    // Clients without the player JS hand out URLs that are usable as given.
+    const std::string N = bNeedsJs ? StreamParsing::GetQueryParam(Url, "n") : std::string();
     std::vector<std::string> SigChallenges;
     std::vector<std::string> NChallenges;
     if (!Sig.empty()) {
@@ -360,16 +404,18 @@ Result<ResolvedStream> StreamResolver::Resolve(const std::string& VideoId, const
     if (!N.empty()) {
         NChallenges.push_back(N);
     }
-    Result<CipherSolver::Solutions> Solved = Solver.Solve(SigChallenges, NChallenges);
-    if (!Solved) {
-        YTM_LOG(LogStream, Error, "{}: challenge solving failed: {}", VideoId, Solved.error().ToString());
-        return MakeError(ErrorCode::NeedsFallback, "cipher solver failed: " + Solved.error().Message);
-    }
-    if (!Sig.empty()) {
-        Url = StreamParsing::SetQueryParam(Url, SigParam, Solved->Sig.at(Sig));
-    }
-    if (!N.empty()) {
-        Url = StreamParsing::SetQueryParam(Url, "n", Solved->N.at(N));
+    if (!SigChallenges.empty() || !NChallenges.empty()) {
+        Result<CipherSolver::Solutions> Solved = Solver.Solve(SigChallenges, NChallenges);
+        if (!Solved) {
+            YTM_LOG(LogStream, Error, "{}: challenge solving failed: {}", VideoId, Solved.error().ToString());
+            return MakeError(ErrorCode::NeedsFallback, "cipher solver failed: " + Solved.error().Message);
+        }
+        if (!Sig.empty()) {
+            Url = StreamParsing::SetQueryParam(Url, SigParam, Solved->Sig.at(Sig));
+        }
+        if (!N.empty()) {
+            Url = StreamParsing::SetQueryParam(Url, "n", Solved->N.at(N));
+        }
     }
 
     ResolvedStream Out;
@@ -384,7 +430,8 @@ Result<ResolvedStream> StreamResolver::Resolve(const std::string& VideoId, const
     const std::string Expire = StreamParsing::GetQueryParam(Out.Url, "expire");
     std::from_chars(Expire.data(), Expire.data() + Expire.size(), Out.ExpiresAtUnix);
     Out.LoudnessDb = Info.LoudnessDb;
-    YTM_LOG(LogStream, Info, "Resolved {} -> itag {} ({} bytes)", VideoId, Out.Itag, Out.ContentLength);
+    Out.ClientName = Profile ? Profile->ClientName : std::string("WEB_REMIX");
+    YTM_LOG(LogStream, Info, "Resolved {} -> itag {} ({} bytes) via {}", VideoId, Out.Itag, Out.ContentLength, Out.ClientName);
     return Out;
 }
 

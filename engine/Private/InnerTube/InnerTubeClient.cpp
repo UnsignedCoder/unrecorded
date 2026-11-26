@@ -113,6 +113,58 @@ Result<nlohmann::json> InnerTubeClient::Post(const std::string_view Endpoint, nl
     return Outcome;
 }
 
+Result<nlohmann::json> InnerTubeClient::PostAs(const ClientProfile& Profile, const std::string_view Endpoint, nlohmann::json Body,
+                                               const std::stop_token& Token) {
+    if (!Limiter.Acquire(Token)) {
+        return MakeError(ErrorCode::Cancelled, "cancelled while rate-limited");
+    }
+    Result<InnerTubeConfig> Config = GetConfig();
+    if (!Config) {
+        return std::unexpected(Config.error());
+    }
+    nlohmann::json ClientFields = {
+        {"clientName", Profile.ClientName}, {"clientVersion", Profile.ClientVersion}, {"hl", Config->Hl},
+        {"gl", Config->Gl},                 {"userAgent", Profile.UserAgent},         {"utcOffsetMinutes", LocalUtcOffsetMinutes()},
+    };
+    ClientFields.update(Profile.ExtraClientFields);
+    if (!Config->VisitorData.empty()) {
+        ClientFields["visitorData"] = Config->VisitorData;
+    }
+    nlohmann::json Payload = Body.is_object() ? std::move(Body) : nlohmann::json::object();
+    Payload["context"] = {{"client", std::move(ClientFields)}, {"user", {{"lockedSafetyMode", false}}}};
+
+    HttpRequest Request;
+    Request.Method = HttpMethod::Post;
+    Request.Url = std::format("https://{}/youtubei/v1/{}?prettyPrint=false", Profile.Host, Endpoint);
+    Request.Body = Payload.dump();
+    Request.Headers["Content-Type"] = "application/json";
+    Request.Headers["User-Agent"] = Profile.UserAgent;
+    Request.Headers["X-Youtube-Client-Name"] = std::to_string(Profile.ClientNameId);
+    Request.Headers["X-Youtube-Client-Version"] = Profile.ClientVersion;
+    if (!Config->VisitorData.empty()) {
+        Request.Headers["X-Goog-Visitor-Id"] = Config->VisitorData;
+    }
+    if (Profile.bSupportsCookies) {
+        std::scoped_lock Lock(CookieMutex);
+        if (Cookies.HasSignedInSession()) {
+            const std::string ProfileOrigin = "https://" + Profile.Host;
+            Request.Headers["Cookie"] = Cookies.ToHeader();
+            Request.Headers["Authorization"] = SapisidHash::BuildAuthorization(Cookies, ProfileOrigin, NowUnix());
+            Request.Headers["X-Goog-AuthUser"] = Config->SessionIndex;
+        }
+    }
+
+    Result<HttpResponse> Response = Http.Send(Request, Token);
+    if (!Response) {
+        return std::unexpected(Response.error());
+    }
+    if (const ErrorCode Code = MapStatus(Response->Status, Response->Body); Code != ErrorCode::None) {
+        YTM_LOG(LogInnerTube, Warning, "{} as {} failed with HTTP {} ({})", Endpoint, Profile.ClientName, Response->Status, ErrorCodeToString(Code));
+        return MakeError(Code, std::format("InnerTube {} ({}) failed", Endpoint, Profile.ClientName), static_cast<int>(Response->Status));
+    }
+    return ParseJson(Response->Body);
+}
+
 Result<nlohmann::json> InnerTubeClient::PostOnce(const std::string_view Endpoint, const nlohmann::json& Body, const InnerTubeConfig& Config,
                                                  const std::stop_token& Token) {
     nlohmann::json Payload = Body.is_object() ? Body : nlohmann::json::object();

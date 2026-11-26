@@ -86,3 +86,14 @@ This replaces the regex plan for 3.2.3 and 3.2.4.
 - A player change that breaks the solver is fixed by re-vendoring a newer ejs release (new folder, new hashes, new review), not by editing our own regexes.
 - Third-party solver code runs, but only behind the low-integrity, job-confined, host-API-free boundary.
 - The solver's output is parsed as untrusted JSON.
+
+### ADR-0017: Signed-out streams are cut off after ~1 minute; the native engine stays Premium-only (2026-11-26)
+**Context:** the first signed-out spike fetched the first 64 KB of two tracks and concluded that no PoToken was needed. Playing a whole track through `ytm-cli play` showed that conclusion was wrong. A probe across offsets (`LIVE_SPIKE_RangeReachabilityWithoutPoToken`) found that googlevideo serves only about the **first 65 to 80 seconds** of audio (around 1 to 1.3 MB of itag 140) and returns HTTP 403 for every later range, even after a fresh resolve. Enforcement is **bucketed per resolve**: some resolves (URLs with a different `fexp`) serve the whole file. `ANDROID_VR`, listed publicly (yt-dlp PO Token Guide, edited 2026-07-12) as needing no GVS PoToken, was cut off at the same point here. Sending the client's own User-Agent made no difference. The same guide states that **YouTube Premium subscribers need no GVS PoToken on any client.**
+**Decision:**
+- The native path stays **Premium-only**, as already planned (1.7.2). Signed-out and free users get the fallback player. Full signed-out native playback would need BotGuard PoToken minting (3.3), which stays deferred until the Premium spike shows it is needed.
+- Client-strategy chain (3.1.1): signed in, `WEB_REMIX` only, since it carries the account and the account must never go through a client that doesn't use it. Signed out, `WEB_REMIX` then `ANDROID_VR` (backstop for SABR-only or unplayable answers). `ClientProfile.bSupportsCookies = false` means the session is never sent.
+- The stream canary (3.7) probes a range three quarters into the file as well as the head, so an early cut-off can't pass as healthy again.
+**Consequences:**
+- Signed-out LIVE tests only exercise the first minute (the play test seeks to 40 s).
+- `ytm-cli play` warns when signed out.
+- Media Foundation reads the end of the file while opening, so a signed-out stream can fail to open altogether when the cut-off lands before the tail.

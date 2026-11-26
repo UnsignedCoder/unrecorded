@@ -15,6 +15,7 @@ namespace unsignedhx {
     class HttpClient;
     class InnerTubeClient;
     class CipherSolver;
+    struct ClientProfile;
 
     /** @brief User-facing audio quality setting (plan 3.4.1). */
     enum class AudioQuality {
@@ -72,6 +73,8 @@ namespace unsignedhx {
         std::int64_t ExpiresAtUnix = 0;
         /** Loudness of the track relative to YouTube's target (for normalisation). */
         std::optional<double> LoudnessDb;
+        /** InnerTube client that produced the URL (WEB_REMIX, ANDROID_VR, ...). */
+        std::string ClientName;
     };
 
     /** @brief Pure helpers for googlevideo URLs and `/player` JSON (unit-tested offline). */
@@ -105,6 +108,8 @@ namespace unsignedhx {
     /**
      * @brief Turns a videoId into a playable audio URL (plan 3.1, 3.2.1, 3.4, 3.5.1, 3.6).
      *
+     * Tries each client of GetStrategyChain() in turn (stopping early on errors no other client
+     * would change, like RegionRestricted). Per WEB_REMIX attempt:
      * 1. Make sure the cipher solver has the current player: base.js is downloaded once per
      *    player id (the preprocessed form is cached by CipherSolver), and its
      *    signatureTimestamp is cached next to it.
@@ -127,7 +132,15 @@ namespace unsignedhx {
         /** @brief Resolves a playable stream for VideoId. */
         Result<ResolvedStream> Resolve(const std::string& VideoId, AudioQuality Quality = AudioQuality::Auto);
 
+        /**
+         * @brief Clients tried in order (plan 3.1.1). nullptr = default WEB_REMIX.
+         * @note Signed in: WEB_REMIX only. Signed out: WEB_REMIX, then ANDROID_VR (ADR-0017).
+         */
+        std::vector<const ClientProfile*> GetStrategyChain() const;
+
     private:
+        /** One attempt through one client (nullptr = WEB_REMIX). */
+        Result<ResolvedStream> ResolveAs(const ClientProfile* Profile, const std::string& VideoId, AudioQuality Quality);
         Result<int> EnsurePlayer(const std::string& PlayerId, const std::string& PlayerJsUrl);
 
         /** base.js download. */

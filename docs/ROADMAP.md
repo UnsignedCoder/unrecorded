@@ -11,7 +11,8 @@
 | P2 Parsers | **Code complete** (models, nav, renderers, pages, MusicApi, browse CLI; synthetic-fixture tests); real-fixture validation + 2.1.2 schema + live mutation tests pending sign-in | `phase/02-parsers` |
 | P4 Audio | **Core complete**: MF AAC decode (ADR-0014), RangeFetcher, Player, gapless/crossfade, rate control, loudness, devices. Pending: 4.3.4 exclusive mode, 4.9 PlaybackReporter, 4.10 live play (need streams) | `phase/04-audio` |
 | P5 Library/Queue/Cache | **Core complete**: QueueModel, SyncService+LibraryCacheManager (schema), SearchEngine (0.29 ms/50k), AES-GCM cache (ADR-0015), ThumbnailCache, NetworkMonitor, HistoryRecorder (SQLite). Pending: 5.6 AoT prefetch wiring + 5.7.2/5.7.3 offline UX (need playback controller/UI), 5.9.4 ATV/OMV canonicalisation, 5.9.6 backfill (need sign-in) | `phase/05-library` |
-| P3, P6–P13 | Not started | |
+| P3 Stream | **Native path works end to end**: sandboxed sig/n solver (ADR-0016), StreamResolver with client chain, URL lifecycle (proactive + 403 refresh), canary, `ytm-cli resolve/canary/play`. Signed out, streams are cut off after ~1 min (ADR-0017). Pending: Premium spike, 3.2.5 fixtures, 3.3 PoToken (if needed), 3.8 fallback | `phase/05-library` |
+| P6–P13 | Not started | |
 
 ```mermaid
 flowchart LR
@@ -247,7 +248,7 @@ ytm-desktop/
   - [ ] 3.0.2 Check whether a PoToken is required, whether SABR is enforced, and whether the Premium itags (774 Opus ~256k, 141 AAC 256k) are reachable.
   - [x] 3.0.3 Record the results in `docs/engine/STREAM_RESOLVER.md` and `DECISIONS.md`, and adjust 3.1 to 3.6 if needed.
 - [ ] 3.1 **`/player` request:**
-  - [ ] 3.1.1 Send `playbackContext.contentPlaybackContext.signatureTimestamp` and use a client-strategy chain with ordered fallbacks. (signatureTimestamp is done; the chain waits for the Premium spike.)
+  - [x] 3.1.1 Send `playbackContext.contentPlaybackContext.signatureTimestamp` and use a client-strategy chain with ordered fallbacks. (Signed in: WEB_REMIX. Signed out: WEB_REMIX, then ANDROID_VR. See ADR-0017.)
   - [x] 3.1.2 Parse `playabilityStatus`: OK, UNPLAYABLE (region), LOGIN_REQUIRED, AGE_CHECK.
   - [ ] 3.1.3 Parse `streamingData.adaptiveFormats`, `playerConfig.audioConfig.loudnessDb` and `playbackTracking`. (Formats and loudness are done; `playbackTracking` comes with 4.9.)
 - [ ] 3.2 **Player JS + QuickJS:**
@@ -259,17 +260,17 @@ ytm-desktop/
 - [ ] 3.3 **PoToken:**
   - [ ] 3.3.1 Fetch the BotGuard challenge and run it in QuickJS with a minimal DOM shim (bgutils approach).
   - [ ] 3.3.2 Mint the GVS PoToken bound to visitorData/dataSyncId and cache it with a TTL.
-  - [ ] 3.3.3 Feature flag, enabled only if the spike shows it's needed. (Signed out, 2026-11-26: **not needed**; ranged GETs return 200 with MP4 bytes. Re-check with the Premium session.)
+  - [ ] 3.3.3 Feature flag, enabled only if the spike shows it's needed. (Signed out, 2026-11-26: **needed for full tracks**. Without it googlevideo serves only about the first minute, on WEB_REMIX and ANDROID_VR alike (ADR-0017). Premium reportedly needs none; decide after the Premium run.)
 - [x] 3.4 **FormatSelector:** (AAC only, per ADR-0014: Auto 141→140, Normal 140, Low 139)
   - [x] 3.4.1 Quality setting: Auto (Premium 256k), High, Normal, Low, plus a codec preference (Opus or AAC).
   - [x] 3.4.2 Prefer audio-only formats.
 - [ ] 3.5 **URL lifecycle:**
   - [x] 3.5.1 Parse `expire`.
-  - [ ] 3.5.2 Re-resolve proactively before expiry.
+  - [x] 3.5.2 Re-resolve proactively before expiry. (`StreamUrlLifecycle`, 5 min margin)
   - [x] 3.5.3 Fetch in ranged chunks of â‰¤10MB (`&range=`) to avoid throttling.
-  - [ ] 3.5.4 On 403, re-resolve and resume from the byte offset.
+  - [x] 3.5.4 On 403, re-resolve and resume from the byte offset. (`OpenStream` wires the RangeFetcher UrlRefresher; same-range retry is unit-tested)
 - [x] 3.6 **SABR detection:** if only SABR streaming is offered, return `NeedsFallback`.
-- [ ] 3.7 **Health canary:** `ytm-cli resolve <id>` plus a startup self-test on a known track. On failure, switch to the fallback, show a non-blocking banner and log under `LogStream`.
+- [ ] 3.7 **Health canary:** `ytm-cli resolve <id>` plus a startup self-test on a known track. On failure, switch to the fallback, show a non-blocking banner and log under `LogStream`. (`RunStreamCanary` with a head + deep-range probe, `ytm-cli resolve`/`canary` done; the app-startup hookup, fallback switch and banner come with 3.8 and P6.)
 - [ ] 3.8 **FallbackBackend (Windows):**
   - [ ] 3.8.1 Hidden WebView2 with a strict navigation and request allowlist (`music.youtube.com`, `*.googlevideo.com`, `*.gstatic.com`, `*.google.com`, `*.ggpht.com`, `*.ytimg.com`).
   - [ ] 3.8.2 Injected controller script: load(videoId), play, pause, seek, volume, plus state events through `postMessage`.
@@ -306,7 +307,7 @@ ytm-desktop/
 - [x] 4.7 **RateController:** variable-ratio resampling, Â±2% (for Jam drift correction).
 - [x] 4.8 **Jitter buffer:** pre-roll size is configurable (2s in Jam mode, per doc Â§10.3).
 - [ ] 4.9 **PlaybackReporter:** hit the `playbackTracking` videostats and watchtime URLs so YTM history and recommendations keep learning from what the user plays.
-- [ ] 4.10 **CLI:** `ytm-cli play <idâ€¦>` with a keyboard UI.
+- [x] 4.10 **CLI:** `ytm-cli play <idâ€¦>` with a keyboard UI. (Live-verified signed out within the first minute; full tracks need the Premium session, see ADR-0017.)
 - [x] 4.11 **Tests:**
   - [x] 4.11.1 Decoder against fixture files.
   - [x] 4.11.2 Seek accuracy within 20ms.

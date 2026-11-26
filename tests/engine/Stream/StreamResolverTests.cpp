@@ -1,4 +1,6 @@
-#include <gtest/gtest.h>
+﻿#include <gtest/gtest.h>
+
+#include <format>
 
 #include <nlohmann/json.hpp>
 
@@ -113,4 +115,50 @@ TEST(StreamResolver, LIVE_ResolvesAndStreamAnswers) {
         EXPECT_EQ(Head->Body.substr(4, 4), "ftyp");
     }
     EXPECT_EQ(Resolver.Resolve("not-an-id").error().Code, ErrorCode::InvalidArgument);
+}
+
+// Spike (3.3): how far into a stream will googlevideo serve bytes without a PoToken?
+// Probes 64 KB windows at increasing offsets of a track longer than 4 MB and prints the status.
+TEST(StreamResolver, LIVE_SPIKE_RangeReachabilityWithoutPoToken) {
+    HttpClient Http(DefaultUserAgent);
+    ContextBootstrap Bootstrap(Http, std::filesystem::temp_directory_path() / "ytm-resolver-context.json", std::chrono::seconds(0));
+    InnerTubeClient Client(Http, Bootstrap);
+    const auto BoxDir = JsSandbox::DefaultExePath().parent_path().parent_path() / "jsbox";
+    JsSandbox Box(BoxDir / "ytm-jsbox.exe");
+    const auto Cache = std::filesystem::temp_directory_path() / "ytm-resolver-cache";
+    CipherSolver Solver(Box, BoxDir / "ejs", Cache);
+    StreamResolver Resolver(Http, Client, Solver, Cache);
+
+    for (const char* VideoId : {"dQw4w9WgXcQ", "kJQP7kiw5Fk"}) {
+        auto Stream = Resolver.Resolve(VideoId);
+        ASSERT_TRUE(Stream) << Stream.error().ToString();
+        std::printf("[%s] %llu bytes via %s\n", VideoId, static_cast<unsigned long long>(Stream->ContentLength), Stream->ClientName.c_str());
+        {
+            // Parameter names, plus values of the short flag-like ones (no signatures/ids).
+            std::string Keys;
+            const auto Query = StreamParsing::ParseQuery(Stream->Url.substr(Stream->Url.find('?') + 1));
+            for (const auto& [K, V] : Query) {
+                Keys += K;
+                if (V.size() <= 12 && K != "n" && K != "sig" && K != "signature" && K != "ip" && K != "id") {
+                    Keys += "=" + V;
+                }
+                Keys += " ";
+            }
+            std::printf("  params: %s\n", Keys.c_str());
+        }
+        for (const std::uint64_t Offset : {0ull, 524288ull, 1048576ull, 1310720ull, 1572864ull, 1835008ull, 2097152ull, 2621440ull, 3145728ull}) {
+            if (Offset + 65536 > Stream->ContentLength) {
+                continue;
+            }
+            auto R = Http.Send(HttpRequest{.Url = std::format("{}&range={}-{}", Stream->Url, Offset, Offset + 65535), .MaxResponseBytes = 1024 * 1024});
+            std::printf("  offset %8llu: %s\n", static_cast<unsigned long long>(Offset),
+                        R ? std::format("HTTP {} ({} bytes)", R->Status, R->Body.size()).c_str() : R.error().ToString().c_str());
+        }
+        if (Stream->ClientName == "ANDROID_VR") {
+            HttpRequest WithUa{.Url = std::format("{}&range={}-{}", Stream->Url, 2097152, 2097152 + 65535), .MaxResponseBytes = 1024 * 1024};
+            WithUa.Headers["User-Agent"] = ClientProfiles::AndroidVr().UserAgent;
+            auto R = Http.Send(WithUa);
+            std::printf("  offset  2097152 with client UA: %s\n", R ? std::format("HTTP {}", R->Status).c_str() : R.error().ToString().c_str());
+        }
+    }
 }

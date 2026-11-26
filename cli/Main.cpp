@@ -30,6 +30,12 @@
 
 using nlohmann::json;
 #include "engine/Public/Net/HttpClient.h"
+#include "engine/Public/Stream/CipherSolver.h"
+#include "engine/Public/Stream/JsSandbox.h"
+#include "engine/Public/Stream/StreamResolver.h"
+#include "engine/Public/Stream/StreamSource.h"
+
+#include <conio.h>
 
 using namespace unsignedhx;
 
@@ -52,6 +58,39 @@ namespace {
             }
         }
     };
+
+    /** The native stream stack (sandbox + solver + resolver), built only by the commands that need it. */
+    struct StreamStack {
+        /** Out-of-process JS sandbox next to the executable. */
+        JsSandbox Sandbox{JsSandbox::DefaultExePath()};
+        /** sig/n solver; preprocessed players cached under cache/player. */
+        CipherSolver Solver{Sandbox, CipherSolver::DefaultSolverDir(), Paths::GetCacheDir() / "player"};
+        /** videoId -> stream URL. */
+        StreamResolver Resolver;
+
+        explicit StreamStack(CliSession& Session) : Resolver(Session.Http, Session.InnerTube, Solver, Paths::GetCacheDir() / "player") {}
+    };
+
+    /** @brief Parses "normal" / "low"; anything else is Auto. */
+    AudioQuality ParseQuality(std::string_view Text) {
+        if (Text == "normal") {
+            return AudioQuality::Normal;
+        }
+        if (Text == "low") {
+            return AudioQuality::Low;
+        }
+        return AudioQuality::Auto;
+    }
+
+    /** @brief Host part of a URL. The full stream URL is bound to this client, so it is not printed. */
+    std::string HostOf(const std::string& Url) {
+        const std::size_t Start = Url.find("://");
+        if (Start == std::string::npos) {
+            return {};
+        }
+        const std::size_t End = Url.find('/', Start + 3);
+        return Url.substr(Start + 3, End == std::string::npos ? std::string::npos : End - Start - 3);
+    }
 
     int Fail(const Error& Err) {
         std::fprintf(stderr, "error: %s\n", Err.ToString().c_str());
@@ -92,7 +131,11 @@ namespace {
                     "  record <endpoint> <json> <name> save a raw response to local/fixtures/<name>.json\n"
                     "  scrub <in.json> <out.json>      scrub personal data from a recorded fixture\n"
                     "  devices                         list audio output devices (* = default)\n"
-                    "  play-file <file.m4a> [volume]   play a local MP4/AAC file through the engine\n");
+                    "  play-file <file.m4a> [volume]   play a local MP4/AAC file through the engine\n"
+                    "  resolve <videoId> [auto|normal|low]  resolve a playable stream (no audio)\n"
+                    "  canary [videoId]                stream health check: resolve + fetch the first 64 KB\n"
+                    "  play <videoId...>               stream tracks natively; keys: space pause,\n"
+                    "                                  left/right seek 10 s, n next, q quit\n");
     }
 } // namespace
 
@@ -249,6 +292,107 @@ int main(int ArgCount, char** Args) {
         }
         PrintUsage();
         return 1;
+    }
+    if (Command == "resolve" && Argv.size() >= 3) {
+        StreamStack Stack(Session);
+        const auto Started = std::chrono::steady_clock::now();
+        const Result<ResolvedStream> Stream = Stack.Resolver.Resolve(std::string(Argv[2]), ParseQuality(Argv.size() >= 4 ? Argv[3] : ""));
+        if (!Stream) {
+            return Fail(Stream.error());
+        }
+        const auto Took = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - Started);
+        const auto Now = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+        const std::string Loudness = Stream->LoudnessDb ? std::format("{:.2f} dB", *Stream->LoudnessDb) : std::string("n/a");
+        std::printf("itag:     %d (%s)\nbytes:    %llu\nexpires:  in %lld min\nloudness: %s\nhost:     %s\nresolved: %lld ms\n", Stream->Itag,
+                    Stream->MimeType.c_str(), static_cast<unsigned long long>(Stream->ContentLength),
+                    static_cast<long long>(Stream->ExpiresAtUnix ? (Stream->ExpiresAtUnix - Now) / 60 : 0), Loudness.c_str(), HostOf(Stream->Url).c_str(),
+                    static_cast<long long>(Took.count()));
+        return 0;
+    }
+    if (Command == "canary") {
+        StreamStack Stack(Session);
+        const Result<CanaryReport> Report = RunStreamCanary(Stack.Resolver, Session.Http, Argv.size() >= 3 ? std::string(Argv[2]) : std::string(CanaryVideoId));
+        if (!Report) {
+            std::printf("canary: FAIL (%s) -> the app would switch to the fallback player\n", Report.error().ToString().c_str());
+            return 2;
+        }
+        std::printf("canary: OK (itag %d, resolve %lld ms, first bytes %lld ms)\n", Report->Stream.Itag, static_cast<long long>(Report->ResolveTime.count()),
+                    static_cast<long long>(Report->FirstBytesTime.count()));
+        return 0;
+    }
+    if (Command == "play" && Argv.size() >= 3) {
+        StreamStack Stack(Session);
+        if (!Session.InnerTube.HasSession()) {
+            std::printf("note: signed out. YouTube serves only about the first minute of each track without a\n"
+                        "      PoToken; sign in with Premium for full playback (ADR-0017).\n");
+        }
+        Player P;
+        std::size_t FirstId = 2;
+        if (Argv[2] == "--volume" && Argv.size() >= 5) {
+            P.SetVolume(std::stof(std::string(Argv[3])));
+            FirstId = 4;
+        }
+        for (std::size_t I = FirstId; I < Argv.size(); ++I) {
+            const std::string VideoId(Argv[I]);
+            std::printf("[%zu/%zu] %s: resolving...\n", I - FirstId + 1, Argv.size() - FirstId, VideoId.c_str());
+            Result<OpenedStream> Opened = OpenStream(Stack.Resolver, Session.Http, VideoId);
+            if (!Opened) {
+                std::fprintf(stderr, "  skipped: %s\n", Opened.error().ToString().c_str());
+                continue;
+            }
+            auto Decoder = CreateMediaFoundationDecoder(Opened->Source);
+            if (!Decoder) {
+                std::fprintf(stderr, "  skipped: %s\n", Decoder.error().ToString().c_str());
+                continue;
+            }
+            P.SetTrackLoudnessDb(Opened->Stream.LoudnessDb ? static_cast<float>(*Opened->Stream.LoudnessDb) : 0.0f);
+            if (const Result<void> Loaded = P.Load(std::move(*Decoder)); !Loaded) {
+                std::fprintf(stderr, "  skipped: %s\n", Loaded.error().ToString().c_str());
+                continue;
+            }
+            P.Play();
+            const long long DurationS = P.GetDuration().count() / 1000;
+            std::printf("  itag %d, %lld s\n", Opened->Stream.Itag, DurationS);
+            bool bNext = false;
+            while (!bNext) {
+                const PlayerState S = P.GetState();
+                if (S == PlayerState::Ended || S == PlayerState::Error) {
+                    break;
+                }
+                while (_kbhit()) {
+                    const int Key = _getch();
+                    const auto Position = P.GetPosition();
+                    if (Key == 0 || Key == 224) {
+                        const int Arrow = _getch();
+                        if (Arrow == 75) {
+                            P.Seek(std::max(Position - std::chrono::milliseconds{10'000}, std::chrono::milliseconds{0}));
+                        } else if (Arrow == 77) {
+                            P.Seek(Position + std::chrono::milliseconds{10'000});
+                        }
+                    } else if (Key == ' ') {
+                        if (P.GetState() == PlayerState::Paused) {
+                            P.Play();
+                        } else {
+                            P.Pause();
+                        }
+                    } else if (Key == 'n') {
+                        bNext = true;
+                    } else if (Key == 'q') {
+                        P.Stop();
+                        std::printf("\n");
+                        return 0;
+                    }
+                }
+                const long long Pos = P.GetPosition().count() / 1000;
+                std::printf("\r  %02lld:%02lld / %02lld:%02lld  %-9s", Pos / 60, Pos % 60, DurationS / 60, DurationS % 60, PlayerStateName(P.GetState()));
+                std::fflush(stdout);
+                std::this_thread::sleep_for(std::chrono::milliseconds{100});
+            }
+            std::printf("\n  %s (underruns: %llu, range requests: %llu)\n", PlayerStateName(P.GetState()),
+                        static_cast<unsigned long long>(P.GetUnderrunCount()), static_cast<unsigned long long>(Opened->Source->GetRequestCount()));
+            P.Stop();
+        }
+        return 0;
     }
     if ((Command == "raw" && Argv.size() == 4) || (Command == "record" && Argv.size() == 5)) {
         Result<nlohmann::json> Body = ParseJson(Argv[3]);

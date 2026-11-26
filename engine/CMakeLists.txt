@@ -22,6 +22,7 @@ add_library(ytm_engine STATIC
         Private/Cache/ThumbnailCache.cpp
         Private/Stream/CipherSolver.cpp
         Private/Stream/StreamResolver.cpp
+        Private/Stream/StreamSource.cpp
         # --- Net ---
         Private/Net/HttpClient.cpp
         # --- Auth ---

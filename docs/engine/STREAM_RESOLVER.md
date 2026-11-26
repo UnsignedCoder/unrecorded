@@ -148,7 +148,7 @@ flowchart LR
     H -- yes --> R[ResolvedStream<br/>url, itag, clen, expire, loudnessDb]
 ```
 
-**Live result (signed out, 2026-11-26):** two tracks resolved to itag 140, and a ranged GET of the first 64 KB returned HTTP 200 with an `ftyp` MP4 header. **No PoToken was needed.** The Premium run (itag 141, account-bound URLs) waits for sign-in.
+**Live result (signed out, 2026-11-26):** two tracks resolved to itag 140, and a ranged GET of the first 64 KB returned HTTP 200 with an `ftyp` MP4 header. ~~No PoToken was needed.~~ **Corrected the same day, see below: signed out, only about the first minute is served.** The Premium run (itag 141, account-bound URLs) waits for sign-in.
 
 Safety:
 - The video id is validated (11 characters from `[A-Za-z0-9_-]`).
@@ -156,3 +156,36 @@ Safety:
 - Resolved URLs must be on `*.googlevideo.com`.
 - The solver output is parsed as untrusted JSON.
 
+## Signed-out cut-off, client chain, URL lifecycle, canary (3.1.1, 3.5.2, 3.5.4, 3.7; 2026-11-26)
+
+```mermaid
+flowchart LR
+    R[Resolve videoId] --> Q{signed in?}
+    Q -- yes --> W1[WEB_REMIX + account]
+    Q -- no --> W2[WEB_REMIX] -- no usable format --> A[ANDROID_VR<br/>no cookies, no player JS]
+    W1 & W2 & A --> S[ResolvedStream]
+    S --> O[OpenStream: RangeFetcher]
+    O -- every chunk --> L{"expire - now < 5 min?"}
+    L -- yes --> RR[re-resolve, same itag + length]
+    L -- no --> G[ranged GET]
+    G -- 403/410 --> RR
+    RR --> G
+```
+
+**The cut-off (measured, ADR-0017).** Probing 64 KB windows of signed-out itag-140 URLs:
+
+| Track | Size | Served | First 403 |
+|---|---|---|---|
+| `dQw4w9WgXcQ` (213 s) | 3.45 MB | 0 to 524 288 | 1 048 576 (≈65 s) |
+| `kJQP7kiw5Fk` (282 s) | 4.56 MB | 0 to 1 048 576 | 1 310 720 (≈81 s) |
+
+The same result came through `ANDROID_VR`, and with the client's User-Agent. Some resolves serve everything (the URLs carry a different `fexp`), so a test that passes once proves nothing: the canary checks every time. Premium needs no PoToken (public PO Token Guide), so this is confirmed or ruled out by the Premium run.
+
+**URL lifecycle** (`StreamUrlLifecycle`, `OpenStream`):
+- *Proactive (3.5.2):* before each range request, if the URL expires within the margin (5 min by default), re-resolve first. If that fails, the old URL is kept, and the 403 path is the second line of defence.
+- *Reactive (3.5.4):* RangeFetcher's UrlRefresher forces a re-resolve on 403/410 and retries **the same byte range**, so the decoder never sees a gap. This is unit-tested with a fake server that rejects the old URL mid-file.
+- A refresh is accepted only with the same itag and content length. Byte offsets into another encoding would decode garbage.
+
+**Canary (3.7):** `RunStreamCanary` resolves `dQw4w9WgXcQ`, fetches the first 64 KB (it must be `ftyp`) and a 64 KB window at 75%. Any failure returns an error, and the caller switches to the fallback player and shows the banner. From the CLI, `ytm-cli canary` exits 0 on OK and 2 on FAIL. Measured warm: resolve 1.4 s, first bytes 0.15 s.
+
+**CLI (3.7, 4.10):** `ytm-cli resolve <id> [auto|normal|low]` prints the itag, size, expiry, loudness and host (never the full URL). `ytm-cli play [--volume v] <id...>` streams natively; keys are space (pause), left/right (seek 10 s), n (next) and q (quit). The CLI ships `ytm-jsbox.exe` and `ejs/` next to itself, the same layout the installer uses. Measured cold-to-audio: **2.6 s** (LIVE test, null output).
