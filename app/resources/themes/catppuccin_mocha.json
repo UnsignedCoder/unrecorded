@@ -1,0 +1,10 @@
+{
+  "name": "Catppuccin Mocha",
+  "author": "built-in (palette: Catppuccin, MIT)",
+  "colors": {
+    "background": "#1e1e2e", "surface": "#181825", "surfaceRaised": "#313244", "overlay": "#cc11111b",
+    "textPrimary": "#cdd6f4", "textSecondary": "#a6adc8", "textDisabled": "#6c7086",
+    "accent": "#cba6f7", "accentText": "#1e1e2e", "divider": "#26cdd6f4", "hover": "#14cdd6f4",
+    "pressed": "#24cdd6f4", "focus": "#89b4fa", "danger": "#f38ba8", "success": "#a6e3a1"
+  }
+}

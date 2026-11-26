@@ -35,6 +35,7 @@ qt_add_qml_module(ytm_ui
             Private/Models/VariantListModel.cpp    Public/Models/VariantListModel.h
             Private/Models/PageModels.cpp          Public/Models/PageModels.h
             Private/Design/Theme.cpp               Public/Design/Theme.h
+            Private/Design/ThemeManager.cpp        Public/Design/ThemeManager.h
             Private/Shell/WindowChrome.cpp         Public/Shell/WindowChrome.h
         QML_FILES
             qml/Main.qml
@@ -46,6 +47,7 @@ qt_add_qml_module(ytm_ui
             qml/design/ContextMenu.qml
             qml/design/Dialog.qml
             qml/design/FocusRing.qml
+            qml/design/HexField.qml
             qml/design/Icon.qml
             qml/design/IconButton.qml
             qml/design/Label.qml
@@ -62,6 +64,7 @@ qt_add_qml_module(ytm_ui
             qml/pages/LibraryPage.qml
             qml/pages/PlaceholderPage.qml
             qml/pages/ShelfPage.qml
+            qml/pages/ThemesPage.qml
             qml/pages/TrackListPage.qml
             qml/shell/Banner.qml
             qml/shell/NavItem.qml
@@ -113,6 +116,9 @@ qt_add_qml_module(ytm_ui
             qml/design/icons/window-maximize.svg
             qml/design/icons/window-minimize.svg
             qml/design/icons/window-restore.svg
+            resources/themes/amoled.json
+            resources/themes/catppuccin_mocha.json
+            resources/themes/nord.json
 )
 # The repo root for our "app/Public/..." includes, plus every Public/ folder that holds a
 # QML_ELEMENT header: qmltyperegistrar's generated code includes those by bare file name.

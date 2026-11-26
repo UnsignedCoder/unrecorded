@@ -62,6 +62,7 @@ Window {
             case "playlist": return trackListPage
             case "album": return trackListPage
             case "artist": return artistPage
+            case "themes": return themesPage
             }
             return homePage
         }
@@ -92,6 +93,7 @@ Window {
         }
     }
     Component { id: libraryPage; LibraryPage { router: appRouter } }
+    Component { id: themesPage; ThemesPage {} }
     Component {
         id: artistPage
         PlaceholderPage { title: appRouter.current.props.title || qsTr("Artist"); note: qsTr("Artist pages arrive with Phase 7.8.") }

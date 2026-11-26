@@ -4,6 +4,8 @@
 #include <QQmlEngine>
 #include <QRegularExpression>
 
+#include "engine/Public/Core/LogCategories.h"
+
 namespace unsignedhx {
 
 namespace {
@@ -35,6 +37,10 @@ namespace {
 
 Theme::Theme(QObject* Parent) : QObject(Parent) {
     Reset();
+}
+
+std::unique_ptr<Theme> Theme::MakeStandalone() {
+    return std::unique_ptr<Theme>(new Theme());
 }
 
 Theme& Theme::Instance() {

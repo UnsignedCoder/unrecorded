@@ -1,4 +1,6 @@
 #pragma once
+#include <memory>
+
 #include <QColor>
 #include <QJsonObject>
 #include <QObject>
@@ -55,8 +57,14 @@ namespace unsignedhx {
         Q_PROPERTY(QString name READ GetName NOTIFY changed)
 
     public:
-        explicit Theme(QObject* Parent = nullptr);
+        /**
+         * QML uses create() (the shared Instance()). The constructor is private on purpose: with a
+         * public default constructor QML builds its own separate instance and ignores create(),
+         * so ThemeManager would restyle an object nobody draws with (found live in 6.6).
+         */
         static Theme* create(QQmlEngine* QmlEngine, QJSEngine* JsEngine);
+        /** @brief An independent Theme (tests, previews, import validation). */
+        static std::unique_ptr<Theme> MakeStandalone();
         /** @brief The process-wide instance (QML's singleton is this one). */
         static Theme& Instance();
 
@@ -99,6 +107,7 @@ namespace unsignedhx {
         void changed();
 
     private:
+        explicit Theme(QObject* Parent = nullptr);
         QColor Colour(const char* Key) const { return Colours.value(QString::fromLatin1(Key)); }
 
         QString Name;

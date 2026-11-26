@@ -4,6 +4,7 @@
 
 #include "app/Public/Bridge/Artwork.h"
 #include "app/Public/Bridge/BridgeSupport.h"
+#include "app/Public/Design/ThemeManager.h"
 #include "engine/Public/Core/LogCategories.h"
 #include "engine/Public/Core/Paths.h"
 #include "engine/Public/Core/ProcessHardening.h"
@@ -77,6 +78,7 @@ int main(int ArgCount, char* Args[]) {
                              QCoreApplication::exit(1);
                          },
                          Qt::QueuedConnection);
+        ThemeManager::create(&Qml, nullptr); // restores the saved theme before the first frame
         Qml.addImageProvider(QStringLiteral("thumb"), new ThumbnailImageProvider()); // owned by Qml
         Qml.loadFromModule("YtmDesktop", "Main");
         ExitCode = QGuiApplication::exec();

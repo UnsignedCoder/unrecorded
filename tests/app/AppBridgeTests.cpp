@@ -1,4 +1,7 @@
 #include <QBuffer>
+#include <QDir>
+#include <QFile>
+#include <QTemporaryDir>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSignalSpy>
@@ -8,6 +11,7 @@
 #include "app/Public/Bridge/BridgeSupport.h"
 #include "app/Public/Bridge/PlayerBridge.h"
 #include "app/Public/Design/Theme.h"
+#include "app/Public/Design/ThemeManager.h"
 #include "app/Public/Models/PageModels.h"
 #include "engine/Public/Library/LibraryCache.h"
 #include "engine/Public/Queue/QueueModel.h"
@@ -203,7 +207,8 @@ private slots:
     }
 
     void ThemeAcceptsOnlyAllowlistedWellFormedTokens() {
-        Theme T;
+        const auto TOwner = Theme::MakeStandalone();
+        Theme& T = *TOwner;
         const QColor DefaultAccent = T.GetAccent();
         const QStringList Problems = T.Load(QJsonDocument::fromJson(QByteArray(
             "{ \"name\": \"Nord\", \"colors\": {\"accent\": \"#88C0D0\", \"background\": \"#2e3440\", \"surface\": \"red\", \"evil\": \"#000\", \"textPrimary\": \"url(https://x)\", \"divider\": \"#2688C0D0\"}, \"fontFamily\": \"../../fonts/x.ttf\", \"spacing\": {\"m\": 14, \"l\": 9999, \"hack\": 1}, \"motion\": {\"normal\": \"fast\"}, \"script\": \"Qt.openUrlExternally('x')\" }")).object());
@@ -222,6 +227,97 @@ private slots:
         QCOMPARE(Out.value("colors").toObject().value("accent").toString(), QStringLiteral("#88c0d0"));
         T.Reset();
         QCOMPARE(T.GetAccent(), DefaultAccent);
+    }
+
+    void ThemeManagerBuiltinsApplyAndPersist() {
+        QTemporaryDir Dir;
+        const std::filesystem::path Themes = Dir.filePath("themes").toStdWString();
+        const std::filesystem::path SettingsFile = Dir.filePath("settings.json").toStdWString();
+        const auto TOwner = Theme::MakeStandalone();
+        Theme& T = *TOwner;
+        {
+            ThemeManager M(T, Themes, SettingsFile);
+            QCOMPARE(M.GetThemes().size(), 4); // Default Dark, AMOLED, Nord, Catppuccin Mocha
+            QVERIFY(M.apply(QStringLiteral("builtin:nord")));
+            QCOMPARE(T.GetAccent(), QColor("#88c0d0"));
+            QCOMPARE(T.GetName(), QStringLiteral("Nord"));
+            QVERIFY(!M.apply(QStringLiteral("builtin:../../etc")));
+            QVERIFY(!M.remove(QStringLiteral("builtin:nord"))); // built-ins can't be deleted
+        }
+        const auto FreshOwner = Theme::MakeStandalone();
+        Theme& Fresh = *FreshOwner;
+        ThemeManager Restarted(Fresh, Themes, SettingsFile);
+        Restarted.RestoreSaved();
+        QCOMPARE(Restarted.GetCurrentId(), QStringLiteral("builtin:nord"));
+        QCOMPARE(Fresh.GetAccent(), QColor("#88c0d0"));
+    }
+
+    void ThemeImportStoresOnlyValidatedTokens() {
+        QTemporaryDir Dir;
+        const std::filesystem::path Themes = Dir.filePath("themes").toStdWString();
+        const auto TOwner = Theme::MakeStandalone();
+        Theme& T = *TOwner;
+        ThemeManager M(T, Themes, {});
+        QFile Evil(Dir.filePath("evil.ytmtheme"));
+        QVERIFY(Evil.open(QIODevice::WriteOnly));
+        // A plain string literal: moc can't tokenise raw strings whose content contains )"
+        Evil.write("{\"name\": \"../../Windows/System32/evil\", "
+                   "\"colors\": {\"accent\": \"#123456\", \"textPrimary\": \"url(https://x/y)\"}, "
+                   "\"script\": \"Qt.openUrlExternally('https://evil')\", \"fontFamily\": \"C:/fonts/bad.ttf\"}");
+        Evil.close();
+        const QString Id = M.importTheme(QUrl::fromLocalFile(Dir.filePath("evil.ytmtheme")));
+        QCOMPARE(Id, QStringLiteral("user:windows-system32-evil")); // the name is slugged, never a path
+        QCOMPARE(T.GetAccent(), QColor("#123456"));
+        QCOMPARE(M.GetProblems().size(), 3); // textPrimary, script, fontFamily rejected and reported
+        // What's on disk is the re-serialised, allowlisted theme only.
+        QFile Stored(QString::fromStdWString((Themes / "windows-system32-evil.ytmtheme").wstring()));
+        QVERIFY(Stored.open(QIODevice::ReadOnly));
+        const QByteArray Saved = Stored.readAll();
+        QVERIFY(!Saved.contains("script"));
+        QVERIFY(!Saved.contains("url("));
+        QVERIFY(!Saved.contains("bad.ttf"));
+        Stored.close(); // Windows won't delete an open file
+        QVERIFY(QDir(QString::fromStdWString(Themes.wstring())).entryList(QDir::Files).size() == 1); // nothing escaped the folder
+        QCOMPARE(M.GetThemes().size(), 5);
+        QVERIFY(M.remove(Id));
+        QCOMPARE(M.GetThemes().size(), 4);
+        QCOMPARE(M.GetCurrentId(), QStringLiteral("builtin:default")); // deleting the current theme falls back
+    }
+
+    void ThemeImportRefusesOversizedAndNonJsonFiles() {
+        QTemporaryDir Dir;
+        const auto TOwner = Theme::MakeStandalone();
+        Theme& T = *TOwner;
+        ThemeManager M(T, Dir.filePath("themes").toStdWString(), {});
+        QFile Big(Dir.filePath("big.ytmtheme"));
+        QVERIFY(Big.open(QIODevice::WriteOnly));
+        Big.write(QByteArray(70 * 1024, ' ') + "{}");
+        Big.close();
+        QVERIFY(M.importTheme(QUrl::fromLocalFile(Dir.filePath("big.ytmtheme"))).isEmpty());
+        QFile Junk(Dir.filePath("junk.ytmtheme"));
+        QVERIFY(Junk.open(QIODevice::WriteOnly));
+        Junk.write("<theme/>");
+        Junk.close();
+        QVERIFY(M.importTheme(QUrl::fromLocalFile(Dir.filePath("junk.ytmtheme"))).isEmpty());
+        QVERIFY(M.importTheme(QUrl(QStringLiteral("https://example.com/x.ytmtheme"))).isEmpty()); // no remote imports
+        QCOMPARE(ThemeManager::Slug(QStringLiteral("  My Theme!!  ")), QStringLiteral("my-theme"));
+        QCOMPARE(ThemeManager::Slug(QStringLiteral("...")), QStringLiteral("theme"));
+    }
+
+    void ThemeLiveEditValidates() {
+        QTemporaryDir Dir;
+        const auto TOwner = Theme::MakeStandalone();
+        Theme& T = *TOwner;
+        ThemeManager M(T, Dir.filePath("themes").toStdWString(), {});
+        QVERIFY(M.setColor(QStringLiteral("accent"), QStringLiteral("#00ff00")));
+        QCOMPARE(T.GetAccent(), QColor("#00ff00"));
+        QCOMPARE(M.GetCurrentId(), QStringLiteral("edited"));
+        QVERIFY(!M.setColor(QStringLiteral("accent"), QStringLiteral("green")));
+        QVERIFY(!M.setColor(QStringLiteral("notAToken"), QStringLiteral("#000")));
+        QCOMPARE(T.GetAccent(), QColor("#00ff00")); // rejected edits change nothing
+        const QString Saved = M.saveAs(QStringLiteral("Green"));
+        QCOMPARE(Saved, QStringLiteral("user:green"));
+        QCOMPARE(M.colorOf(QStringLiteral("accent")), QStringLiteral("#00ff00"));
     }
 
     void PostToGuiIsDroppedForDeletedObjects() {

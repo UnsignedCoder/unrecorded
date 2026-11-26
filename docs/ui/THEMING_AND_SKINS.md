@@ -85,3 +85,22 @@ sequenceDiagram
 - `skin.json` manifest schema and versioning against the skin API.
 - Can a skin import arbitrary QML modules, or only an allowlisted set?
 - What else a skin could reach besides the network (file access through `XMLHttpRequest` on `file://`, `Qt.openUrlExternally`) and how to block it.
+
+## Themes as built (6.6, 2026-11-26)
+
+```mermaid
+flowchart LR
+    F[".ytmtheme (untrusted)"] -->|"≤64 KB, JSON object, local file only"| V["standalone Theme.Load<br/>allowlist: hex colours, ranged numbers,<br/>plain font name; rest reported"]
+    V -->|"re-serialised validated tokens only"| D["themes/&lt;slug&gt;.ytmtheme"]
+    D --> M["ThemeManager.apply(id)"]
+    B["built-ins (qrc): Default Dark · AMOLED · Nord · Catppuccin Mocha"] --> M
+    M --> T["Theme (the one QML singleton)"]
+    M --> S["settings.json ui.theme"]
+    E["Appearance page: live colour editor"] -->|setColor| T
+```
+
+- **ThemeManager** (C++ QML singleton): `themes`, `currentId`, `problems`; `apply`, `importTheme`, `setColor`, `saveAs`, `remove`, `exportCurrent`, `colorTokens`, `colorOf`. The saved theme is restored before QML loads, so the first frame already has the right colours.
+- **Import security:** only local files of 64 KB or less that parse as a JSON object. The theme is validated by a standalone `Theme`, and **only the re-serialised allowlisted tokens are written to disk**: unknown keys, `url(...)`, scripts and font paths never survive (tested with a malicious file). File names come from a slug of the theme name (`../../Windows/System32/evil` → `windows-system32-evil.ytmtheme`). User theme ids must equal their slug, so no id can reach outside the folder. Built-ins can't be deleted.
+- **Bug found live:** `Theme` had a public default constructor, so QML built its own instance and never called `create()`. ThemeManager changed a Theme nobody drew with: the page said "Nord, in use" while the window stayed Default Dark. The constructor is now private (QML must use `create()`), with `Theme::MakeStandalone()` for tests and validation.
+- **Verified live:** started with `ui.theme = builtin:nord` (restored), opened Appearance, clicked Catppuccin Mocha: the background pixel became #1e1e2e and settings.json was updated. Built-in palettes: Nord (Arctic Ice Studio, MIT) and Catppuccin (MIT) are credited in their files.
+

@@ -386,10 +386,10 @@ ytm-desktop/
   - [x] 6.5.1 Frameless window with a custom title bar that supports Windows Snap Layouts (`WM_NCHITTEST` on the maximize button). (`WindowChrome`: HTMAXBUTTON for Snap Layouts, live-probed)
   - [x] 6.5.2 Sidebar nav, top search bar, StackView router with back/forward history (including mouse buttons 4/5). (`Router.qml` + Loader; `tst_router.qml`)
   - [x] 6.5.3 Player bar slot and offline banner. (offline + fallback banners; PlayerBar slot, completed in 7.1)
-- [ ] 6.6 **ThemeManager:**
-  - [ ] 6.6.1 Built-ins: Default Dark, AMOLED, Nord, Catppuccin Mocha.
-  - [ ] 6.6.2 Import `.ytmtheme` with **allowlisted tokens only** (doc Â§5.3 security rule).
-  - [ ] 6.6.3 In-app theme editor with live preview.
+- [x] 6.6 **ThemeManager:**
+  - [x] 6.6.1 Built-ins: Default Dark, AMOLED, Nord, Catppuccin Mocha.
+  - [x] 6.6.2 Import `.ytmtheme` with **allowlisted tokens only** (doc Â§5.3 security rule).
+  - [x] 6.6.3 In-app theme editor with live preview.
 - [ ] 6.7 **SkinManager:**
   - [ ] 6.7.1 Skin folders in `%APPDATA%\ytm-desktop\skins\<name>\` (`skin.json` manifest plus QML), overriding the default skin component by component.
   - [ ] 6.7.2 A documented skin API (which bridge objects and components are exposed).
