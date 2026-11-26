@@ -1,0 +1,77 @@
+import QtQuick
+import YtmDesktop
+
+// Context menu for one track (plan 7.11). Set `track` (a plain track map) and popup(). Opened by
+// MenuHost through ItemMenus.openTrack(); `router` (optional) enables the "Go to" entries and
+// `playlistPicker` (optional) the "Add to playlist" entry.
+ContextMenu {
+    id: menu
+    property var track: ({})
+    property var router: null
+    property var playlistPicker: null
+
+    readonly property string videoId: track.videoId || ""
+    readonly property var firstArtist: (track.artists || []).find(a => a && a.id) || null
+    readonly property bool liked: track.like === "like"
+    readonly property bool downloaded: Actions.downloadsRevision >= 0 && Actions.isDownloaded(videoId)
+    readonly property bool unavailable: track.available === false || (PlayerBridge.unavailableRevision >= 0 && PlayerBridge.isUnavailable(videoId))
+
+    MenuItem {
+        text: qsTr("Play next")
+        iconName: "play-next"
+        enabled: !menu.unavailable
+        onTriggered: Actions.queueTracks([menu.track], true)
+    }
+    MenuItem {
+        text: qsTr("Add to queue")
+        iconName: "queue"
+        enabled: !menu.unavailable
+        onTriggered: Actions.queueTracks([menu.track], false)
+    }
+    MenuItem {
+        text: qsTr("Start radio")
+        iconName: "radio"
+        onTriggered: EngineBridge.playRadio(menu.videoId)
+    }
+    MenuItem {
+        text: qsTr("Add to playlist…")
+        iconName: "playlist-add"
+        visible: menu.playlistPicker !== null
+        onTriggered: menu.playlistPicker.openFor([menu.videoId], menu.track.title || "")
+    }
+    MenuSeparator {}
+    MenuItem {
+        text: menu.liked ? qsTr("Remove from liked songs") : qsTr("Like")
+        iconName: menu.liked ? "thumb-up-filled" : "thumb-up"
+        enabled: EngineBridge.signedIn
+        onTriggered: {
+            EngineBridge.rateTrack(menu.videoId, menu.liked ? "none" : "like")
+            EngineBridge.showToast(menu.liked ? qsTr("Removed from liked songs") : qsTr("Added to liked songs"))
+        }
+    }
+    MenuItem {
+        text: menu.downloaded ? qsTr("Remove download") : qsTr("Download")
+        iconName: menu.downloaded ? "downloaded" : "download"
+        enabled: menu.downloaded || (EngineBridge.signedIn && !menu.unavailable)
+        onTriggered: Actions.setDownloaded(menu.track, !menu.downloaded)
+    }
+    MenuSeparator {}
+    MenuItem {
+        text: qsTr("Go to album")
+        iconName: "album"
+        visible: menu.router !== null && (menu.track.albumId || "") !== ""
+        onTriggered: menu.router.go("album", { browseId: menu.track.albumId, title: menu.track.albumName || "" })
+    }
+    MenuItem {
+        text: qsTr("Go to artist")
+        iconName: "person"
+        visible: menu.router !== null && menu.firstArtist !== null
+        onTriggered: menu.router.go("artist", { channelId: menu.firstArtist.id, title: menu.firstArtist.name || "" })
+    }
+    MenuItem {
+        text: qsTr("Copy link")
+        iconName: "link"
+        enabled: Actions.shareUrl("song", menu.videoId) !== ""
+        onTriggered: Actions.copyShareLink("song", menu.videoId)
+    }
+}

@@ -4,12 +4,14 @@
 
 #include "app/Public/Bridge/Artwork.h"
 #include "app/Public/Bridge/BridgeSupport.h"
+#include "app/Public/Bridge/SettingsBridge.h"
 #include "app/Public/Design/SkinManager.h"
 #include "app/Public/Design/ThemeManager.h"
 #include "app/Public/Shell/ExternalUrlGuard.h"
 #include "engine/Public/Core/LogCategories.h"
 #include "engine/Public/Core/Paths.h"
 #include "engine/Public/Core/ProcessHardening.h"
+#include "engine/Public/Core/Settings.h"
 #include "engine/Public/Core/Version.h"
 
 // The UI lives in the static QML module "YtmDesktop" (ytm_ui); static plugins are imported explicitly.
@@ -63,7 +65,16 @@ int main(int ArgCount, char* Args[]) {
 
     // The engine first: QML's singletons and models read it through AppContext. It starts its
     // network work (account, backend choice) in the background, so this returns quickly.
-    Result<std::unique_ptr<Engine>> Core = Engine::Create();
+    // Settings page values that only apply at startup (quality, device, exclusive, cache size),
+    // plus per-category log levels (7.12). A corrupt file is quarantined by Load: defaults then.
+    EngineOptions Options;
+    {
+        Settings Store;
+        (void)Store.Load(Paths::GetSettingsFile());
+        SettingsBridge::ApplyToEngineOptions(Store, Options);
+        SettingsBridge::ApplyLogLevels(Store);
+    }
+    Result<std::unique_ptr<Engine>> Core = Engine::Create(Options);
     if (!Core) {
         YTM_LOG(LogCore, Critical, "Engine failed to start: {}", Core.error().ToString());
         return 1;
@@ -79,6 +90,7 @@ int main(int ArgCount, char* Args[]) {
         // Declared before Qml so it outlives every QML object.
         ExternalUrlGuard UrlGuard;
         UrlGuard.AllowLocalFolder(SkinsDir); // "Open skins folder"
+        UrlGuard.AllowLocalFolder(QString::fromStdWString(Paths::GetLogsDir().wstring())); // Settings > "Open logs folder"
         YTM_LOG(LogUI, Info, "External URL guard covers {} schemes", UrlGuard.Install());
 
         // Scoped so QML (and every bridge subscription) is gone before the engine shuts down.

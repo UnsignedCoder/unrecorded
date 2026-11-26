@@ -28,6 +28,17 @@ void PlayerBridge::Apply(const PlaybackSnapshot& NewSnapshot) {
     const std::uint64_t NewItem = NewSnapshot.Current ? NewSnapshot.Current->ItemId : 0;
     const bool bTrackChanged = NewItem != CurrentItemId || NewSnapshot.Current.has_value() != Snapshot.Current.has_value();
     const bool bPositionChanged = NewSnapshot.Position != Snapshot.Position;
+    const bool bNewError = !NewSnapshot.LastError.empty()
+                           && (NewSnapshot.LastError != Snapshot.LastError || NewSnapshot.LastErrorVideoId != Snapshot.LastErrorVideoId);
+    // Region-unavailable tracks: skipped ones never surface as LastError (the next track clears it).
+    QStringList NewlyUnavailable;
+    for (const std::string& Id : NewSnapshot.UnavailableVideoIds) {
+        const QString QId = Q(Id);
+        if (!Unavailable.contains(QId)) {
+            Unavailable.insert(QId);
+            NewlyUnavailable.push_back(QId);
+        }
+    }
     Snapshot = NewSnapshot;
     if (bTrackChanged) {
         CurrentItemId = NewItem;
@@ -35,6 +46,18 @@ void PlayerBridge::Apply(const PlaybackSnapshot& NewSnapshot) {
         emit trackChanged();
     }
     emit changed();
+    if (!NewlyUnavailable.isEmpty()) {
+        ++UnavailableRevision;
+        emit unavailableChanged();
+    }
+    if (bNewError && Snapshot.LastErrorCode == ErrorCode::WebViewOutdated) {
+        emit webViewOutdated(Q(Snapshot.LastError));
+    } else if (bNewError) {
+        const bool bRegion = Snapshot.LastErrorCode == ErrorCode::Unplayable || Snapshot.LastErrorCode == ErrorCode::RegionRestricted;
+        emit playbackError(bRegion ? tr("Not available in your region: %1").arg(Q(Snapshot.LastError)) : Q(Snapshot.LastError), bRegion);
+    } else if (!NewlyUnavailable.isEmpty()) {
+        emit playbackError(tr("Skipped %n song(s) that aren't available in your region", nullptr, static_cast<int>(NewlyUnavailable.size())), true);
+    }
     if (bPositionChanged) {
         emit positionChanged();
     }

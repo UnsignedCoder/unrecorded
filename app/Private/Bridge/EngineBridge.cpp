@@ -4,6 +4,7 @@
 
 #include "app/Public/Bridge/Artwork.h"
 #include "app/Public/Bridge/BridgeSupport.h"
+#include "engine/Public/Auth/WebView2Runtime.h"
 #include "engine/Public/Core/Paths.h"
 #include "engine/Public/Core/Version.h"
 
@@ -97,7 +98,13 @@ void EngineBridge::signIn() {
         return;
     }
     EngineRef->SignIn([this, Self = QPointer<QObject>(this)](Result<AccountInfo> R) {
-        PostToGui(Self, [this, bOk = R.has_value(), Message = R ? R->Name : R.error().Message] { emit signInFinished(bOk, Q(Message)); });
+        PostToGui(Self, [this, bOk = R.has_value(), Code = R ? ErrorCode::None : R.error().Code, Message = R ? R->Name : R.error().Message] {
+            if (bOk) {
+                emit signInFinished(true, Q(Message));
+            } else {
+                ReportSignInFailure(Code, Q(Message));
+            }
+        });
     });
 }
 
@@ -171,6 +178,21 @@ void EngineBridge::rateTrack(const QString& VideoId, const QString& Rating) {
             PostToGui(Self, [this, M = R.error().Message] { emit toast(QStringLiteral("Couldn't update the rating: %1").arg(Q(M))); });
         }
     });
+}
+
+QString EngineBridge::GetWebViewMinimumVersion() const {
+    return QString::fromStdWString(std::wstring(WebView2Runtime::MinimumVersion));
+}
+
+void EngineBridge::ReportSignInFailure(const ErrorCode Code, const QString& Message) {
+    if (Code == ErrorCode::WebViewOutdated) {
+        emit webViewOutdated(GetWebViewMinimumVersion(), Message);
+        return;
+    }
+    if (Code == ErrorCode::Cancelled) {
+        return; // the user closed the window: not an error worth a toast
+    }
+    emit signInFinished(false, Message);
 }
 
 QString EngineBridge::artUrl(const QString& Url, const int SizePx) const {

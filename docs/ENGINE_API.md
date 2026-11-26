@@ -2,7 +2,7 @@
 
 > **When to read this:** adding or changing a command or event that a UI uses, or syncing the `ui/web` branch after an API change.
 
-**Status:** **v1 frozen 2026-11-26, now v2** (`EngineApiVersion = 2`, tag `engine-api-v1`). Headers: `engine/Public/Api/EngineApi.h` and `engine/Public/Api/Events.h`, plus the model, queue and playback types they use. Implementation: `engine/Private/Api/Engine.cpp`.
+**Status:** **v1 frozen 2026-11-26, now v3 in progress** (`EngineApiVersion = 3`, tag `engine-api-v1`). Headers: `engine/Public/Api/EngineApi.h` and `engine/Public/Api/Events.h`, plus the model, queue and playback types they use. Implementation: `engine/Private/Api/Engine.cpp`.
 
 ## Contract shape
 
@@ -82,7 +82,8 @@ sequenceDiagram
 | Mutations | `RateTrack`, `CreatePlaylist`, `DeletePlaylist`, `EditPlaylist(PlaylistEdit[])`, `SetSubscribed` |
 | Lyrics | `GetLyrics(videoId)`: plain YTM lyrics in v1; synced providers arrive with Phase 8 as v2 |
 | Images | `GetThumbnail(url, sizePx)` (allowlisted image hosts, disk + memory cache) |
-| Settings | Not in v1: settings live in the app layer (`Settings` JSON) until P7.12 needs engine-side keys |
+| Settings | The app owns `settings.json` (SettingsBridge). v3 adds `EngineOptions::OutputDeviceId / bNormalizeLoudness / CrossfadeSeconds` (read at startup) and live `SetLoudnessNormalization`, `SetCrossfadeSeconds`, `SetAudioCacheLimit` |
+| Offline (v3) | `GetAudioCacheInfo()` (size, folder, downloads; no file names), `ClearAudioCache(done)` (downloads kept), `SetDownloaded(videoId, bool, done)` (fetches first if needed; NotSignedIn signed out), `IsDownloaded(videoId)` |
 | Jam | Not in v1 (Phase 10 adds it as v2) |
 
 ## Event catalogue
@@ -112,8 +113,17 @@ sequenceDiagram
 
 ## Changelog
 
+### v3 (in progress)
+
+Additions only (no signature changes), for the settings page and error UX (plan 7.12, 7.14):
+- `EngineOptions`: `OutputDeviceId`, `bNormalizeLoudness`, `CrossfadeSeconds`.
+- `AudioCacheInfo` + `Engine::GetAudioCacheInfo`, `SetAudioCacheLimit`, `ClearAudioCache`, `SetDownloaded`, `IsDownloaded`, `SetLoudnessNormalization`, `SetCrossfadeSeconds`.
+- `PlaybackSnapshot`: `LastErrorCode`, `LastErrorVideoId`, `UnavailableVideoIds` (tracks refused as Unplayable/RegionRestricted this session, capped at 256; skipped tracks never surface as `LastError`, so this is how the UI learns of them).
+- `Logger::GetCategoryLevel` (the per-category log level picker).
+
 | Version | Date | Change |
 |---|---|---|
+| v3 | 2026-11-26 | In progress: see above |
 | v2 | 2026-11-26 | `Browse(browseId, params, done)` overload; `Card::BrowseParams` (mood/genre pages). Fixes the parser leaking params into `Card::Subtitle` |
 | v1 | 2026-11-26 | Initial freeze: Engine facade (account, browse, search, library, playback, queue, mutations, plain lyrics, thumbnails) and the events above |
 

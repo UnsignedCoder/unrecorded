@@ -3,6 +3,7 @@
 //
 
 #pragma once
+#include <optional>
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
@@ -139,6 +140,12 @@ namespace unsignedhx {
          * @return False if no category with that name is registered.
          */
         bool SetCategoryEnabled(std::string_view CategoryName, bool bEnabled);
+
+        /**
+         * @brief A category's current minimum level, for the settings UI.
+         * @return nullopt if no category with that name is registered.
+         */
+        std::optional<LogLevel> GetCategoryLevel(std::string_view CategoryName) const;
 
         /** @brief Names of every registered category, for the settings UI. */
         std::vector<std::string> GetCategoryNames() const;

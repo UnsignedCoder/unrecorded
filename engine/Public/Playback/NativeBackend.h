@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include <memory>
 #include <mutex>
 
@@ -46,6 +47,11 @@ namespace unsignedhx {
         /** @brief The underlying player (gapless queueing, rate control, crossfade). */
         Player& GetPlayer() { return Output; }
 
+        /** @brief Turns loudness normalisation on or off from the next Load (settings, 7.12.2). Thread-safe. */
+        void SetNormalization(bool bEnabled) { bNormalize.store(bEnabled); }
+        /** @brief True if loudness normalisation is on. */
+        bool IsNormalizing() const { return bNormalize.load(); }
+
         /** @brief The stream of the last successful Load (tracking URLs for PlaybackReporter). */
         const ResolvedStream& GetCurrentStream() const { return CurrentStream; }
 
@@ -62,5 +68,7 @@ namespace unsignedhx {
         ResolvedStream CurrentStream;
         /** False after LoadSource (a cached play has no fresh tracking URLs). */
         bool bTrackingValid = false;
+        /** Apply the per-track loudness gain (set from the settings thread, read on Load). */
+        std::atomic<bool> bNormalize{true};
     };
 } // namespace unsignedhx

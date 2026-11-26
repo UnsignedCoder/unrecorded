@@ -1,5 +1,6 @@
 #pragma once
 #include <QObject>
+#include <QSet>
 #include <QString>
 #include <QTimer>
 #include <QVariantMap>
@@ -47,6 +48,8 @@ namespace unsignedhx {
         Q_PROPERTY(QString lastError READ GetLastError NOTIFY changed)
         /** 0..1. */
         Q_PROPERTY(double volume READ GetVolume WRITE setVolume NOTIFY volumeChanged)
+        /** Bumped when a track joins the region-unavailable set (bindings that call isUnavailable() read it). 7.14. */
+        Q_PROPERTY(int unavailableRevision READ GetUnavailableRevision NOTIFY unavailableChanged)
 
     public:
         explicit PlayerBridge(Engine* InEngine, QObject* Parent = nullptr);
@@ -62,6 +65,10 @@ namespace unsignedhx {
         bool IsAd() const { return Snapshot.bAd; }
         QString GetLastError() const;
         double GetVolume() const { return Volume; }
+        int GetUnavailableRevision() const { return UnavailableRevision; }
+
+        /** @brief True if the engine reported VideoId as Unplayable / RegionRestricted this session. */
+        Q_INVOKABLE bool isUnavailable(const QString& VideoId) const { return Unavailable.contains(VideoId); }
 
         Q_INVOKABLE void togglePause();
         Q_INVOKABLE void next();
@@ -78,6 +85,11 @@ namespace unsignedhx {
         void trackChanged();
         void positionChanged();
         void volumeChanged();
+        void unavailableChanged();
+        /** A playback failure worth a toast: a new LastError, or a track skipped as unavailable. */
+        void playbackError(const QString& message, bool regionUnavailable);
+        /** The fallback player refused an outdated WebView2 runtime. */
+        void webViewOutdated(const QString& detail);
 
     private:
         void Poll();
@@ -86,6 +98,9 @@ namespace unsignedhx {
         PlaybackSnapshot Snapshot;
         QVariantMap TrackMap;
         std::uint64_t CurrentItemId = 0;
+        /** Videos the engine refused as unplayable in this region (mirrors the snapshot's list). */
+        QSet<QString> Unavailable;
+        int UnavailableRevision = 0;
         double Volume = 1.0;
         QTimer PositionTimer;
         std::vector<EventSubscription> Subscriptions;

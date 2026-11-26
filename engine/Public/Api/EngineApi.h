@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "engine/Public/Api/Events.h"
+#include "engine/Public/Cache/AudioCacheManager.h"
 #include "engine/Public/Core/EventBus.h"
 #include "engine/Public/Core/Result.h"
 #include "engine/Public/InnerTube/MusicApi.h"
@@ -23,7 +24,7 @@ namespace unsignedhx {
     class ThumbnailCache;
 
     /** @brief Engine API level. Bumped on every change to this header or Events.h (ENGINE_API.md changelog). */
-    inline constexpr int EngineApiVersion = 2;
+    inline constexpr int EngineApiVersion = 3;
 
     /** @brief Completion of an async command. Runs on an engine worker thread, never the caller's. */
     template <typename T>
@@ -55,6 +56,26 @@ namespace unsignedhx {
         bool bRunCanary = true;
         /** Allow the WebView2 fallback player (off in headless tests). */
         bool bAllowFallback = true;
+        /** v3: output device id from ListOutputDevices() (empty = system default). */
+        std::string OutputDeviceId;
+        /** v3: apply YouTube's per-track loudness gain (4.6). SetLoudnessNormalization() changes it live. */
+        bool bNormalizeLoudness = true;
+        /** v3: crossfade length, 0..12 s (4.5). SetCrossfadeSeconds() changes it live. */
+        int CrossfadeSeconds = 0;
+    };
+
+    /** @brief The audio cache as the settings page shows it (v3). No file names or keys. */
+    struct AudioCacheInfo {
+        /** Cache folder (UTF-8), shown read-only. */
+        std::string Directory;
+        /** Plaintext bytes of every cached track, downloads included. */
+        std::uint64_t TotalBytes = 0;
+        /** Tracks in the cache. */
+        std::size_t TrackCount = 0;
+        /** Offline downloads (pinned rows), most recent first. */
+        std::vector<CacheEntry> Downloads;
+        /** False if the cache failed to open (the rest is empty). */
+        bool bAvailable = false;
     };
 
     /**
@@ -146,6 +167,27 @@ namespace unsignedhx {
         // --- Images ---
         /** @brief Thumbnail bytes at a size (allowlisted image hosts only). */
         void GetThumbnail(const std::string& Url, int SizePx, Completion<std::string> Done);
+
+        // --- Settings and offline (v3) ---
+        /** @brief Cache size, folder and the offline downloads (a locked copy of the inventory, cheap). */
+        AudioCacheInfo GetAudioCacheInfo() const;
+        /** @brief Changes the size limit for unpinned tracks and evicts down to it (on a worker). */
+        void SetAudioCacheLimit(std::uint64_t MaxBytes);
+        /** @brief Deletes every cached track that isn't an offline download. */
+        void ClearAudioCache(Completion<void> Done);
+        /**
+         * @brief Makes a track an offline download (fetching it first if it isn't cached) or releases one.
+         * @param VideoId 11-character video id.
+         * @param bDownloaded True to pin, false to unpin (the file stays as ordinary, evictable cache).
+         * @param Done NotSignedIn if a download needs a session; InvalidState without a cache.
+         */
+        void SetDownloaded(const std::string& VideoId, bool bDownloaded, Completion<void> Done);
+        /** @brief True if VideoId is an offline download. */
+        bool IsDownloaded(const std::string& VideoId) const;
+        /** @brief Loudness normalisation on or off, from the next track on. */
+        void SetLoudnessNormalization(bool bEnabled);
+        /** @brief Crossfade length in seconds (clamped to 0..12). */
+        void SetCrossfadeSeconds(int Seconds);
 
     private:
         Engine();

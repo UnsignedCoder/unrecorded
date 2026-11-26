@@ -320,6 +320,17 @@ void PlaybackController::LoadAndPlay(std::optional<QueueItem> Item, int SkipsLef
         {
             std::scoped_lock Lock(Mutex);
             Snapshot.LastError = Item->Song.Title + ": " + Loaded.error().Message;
+            Snapshot.LastErrorCode = Loaded.error().Code;
+            Snapshot.LastErrorVideoId = VideoId;
+            const ErrorCode Code = Loaded.error().Code;
+            std::vector<std::string>& Unavailable = Snapshot.UnavailableVideoIds;
+            if ((Code == ErrorCode::Unplayable || Code == ErrorCode::RegionRestricted)
+                && std::find(Unavailable.begin(), Unavailable.end(), VideoId) == Unavailable.end()) {
+                if (Unavailable.size() >= PlaybackSnapshot::MaxUnavailableIds) {
+                    Unavailable.erase(Unavailable.begin());
+                }
+                Unavailable.push_back(VideoId);
+            }
         }
         // Skip to the next playable track, but never loop forever over an unplayable queue.
         if (SkipsLeft > 0) {
@@ -353,6 +364,8 @@ void PlaybackController::LoadAndPlay(std::optional<QueueItem> Item, int SkipsLef
         std::scoped_lock Lock(Mutex);
         Snapshot.Current = std::move(Item);
         Snapshot.LastError.clear();
+        Snapshot.LastErrorCode = ErrorCode::None;
+        Snapshot.LastErrorVideoId.clear();
     }
     Publish();
     PlanPrefetch();

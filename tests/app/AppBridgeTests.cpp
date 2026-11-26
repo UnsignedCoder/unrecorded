@@ -15,7 +15,10 @@
 #include <QImageReader>
 #include <QQmlEngine>
 
+#include "app/Public/Bridge/ActionBridge.h"
 #include "app/Public/Bridge/Artwork.h"
+#include "app/Public/Bridge/EngineBridge.h"
+#include "app/Public/Bridge/SettingsBridge.h"
 #include "app/Public/Bridge/BridgeSupport.h"
 #include "app/Public/Bridge/PlayerBridge.h"
 #include "app/Public/Design/Theme.h"
@@ -23,6 +26,7 @@
 #include "app/Public/Design/ThemeManager.h"
 #include "app/Public/Models/PageModels.h"
 #include "app/Public/Shell/ExternalUrlGuard.h"
+#include "engine/Public/Core/Logger.h"
 #include "engine/Public/Core/Settings.h"
 #include "engine/Public/Library/LibraryCache.h"
 #include "engine/Public/Queue/QueueModel.h"
@@ -696,6 +700,207 @@ private slots:
             static const QRegularExpression Absolute(QStringLiteral("=\\s*([A-Za-z]:|[\\\\/])"));
             QVERIFY2(!QString::fromUtf8(Conf.readAll()).contains(Absolute), "qt.conf must use relative paths only");
         }
+    }
+
+    // --- 7.11 context menus ---
+
+    void ShareLinksAreBuiltOnlyFromWellFormedIds() {
+        QCOMPARE(ActionBridge::ShareUrlFor("song", "dQw4w9WgXcQ"), QStringLiteral("https://music.youtube.com/watch?v=dQw4w9WgXcQ"));
+        QCOMPARE(ActionBridge::ShareUrlFor("video", "dQw4w9WgXcQ"), QStringLiteral("https://music.youtube.com/watch?v=dQw4w9WgXcQ"));
+        QCOMPARE(ActionBridge::ShareUrlFor("playlist", "VLPLabc_DEF-123"), QStringLiteral("https://music.youtube.com/playlist?list=PLabc_DEF-123"));
+        QCOMPARE(ActionBridge::ShareUrlFor("album", "MPREb_abc123"), QStringLiteral("https://music.youtube.com/browse/MPREb_abc123"));
+        QCOMPARE(ActionBridge::ShareUrlFor("artist", "UCabcdefghijklmnopqrstuv"), QStringLiteral("https://music.youtube.com/channel/UCabcdefghijklmnopqrstuv"));
+        // Anything that could smuggle a different URL, path or scheme yields nothing.
+        const char* Bad[][2] = {
+            {"song", "dQw4w9WgXc"},             // 10 chars
+            {"song", "dQw4w9WgXcQQ"},           // 12 chars
+            {"song", "dQw4w9WgX&Q"},            // query injection
+            {"song", "../../evil"},
+            {"playlist", "PL1?x=https://evil"},
+            {"playlist", "PL1 2"},
+            {"album", "UCnotanalbum"},          // wrong prefix for the kind
+            {"artist", "MPREb_notachannel"},
+            {"artist", "UC/../../watch"},
+            {"mood", "FEmusic_moods"},          // no share page for this kind
+            {"song", ""},
+        };
+        for (const auto& Case : Bad) {
+            QVERIFY2(ActionBridge::ShareUrlFor(Case[0], Case[1]).isEmpty(), Case[1]);
+        }
+        QVERIFY(!ActionBridge::IsValidVideoId(QStringLiteral("dQw4w9WgXcé"))); // non-ASCII
+        QVERIFY(ActionBridge::IsValidPlaylistId(QStringLiteral("LM")));
+    }
+
+    void ActionsWithoutAnEngineValidateAndToast() {
+        ActionBridge Actions(nullptr);
+        QSignalSpy Toasts(&Actions, &ActionBridge::toast);
+        QVERIFY(!Actions.copyShareLink("song", "not-an-id"));
+        QCOMPARE(Toasts.count(), 1);
+        QVERIFY(Actions.copyShareLink("song", "dQw4w9WgXcQ")); // guiless runner: no clipboard, still confirms
+        QCOMPARE(Toasts.last().first().toString(), QStringLiteral("Link copied"));
+        Actions.queueTracks({QVariantMap{{"videoId", "bad"}}}, true);
+        QCOMPARE(Toasts.last().first().toString(), QStringLiteral("Nothing to add to the queue"));
+        QVERIFY(!Actions.isDownloaded("dQw4w9WgXcQ"));
+        QVERIFY(Actions.GetEditablePlaylists().isEmpty());
+        QSignalSpy Playlists(&Actions, &ActionBridge::playlistsChanged);
+        Actions.SetPlaylistsForTests({QVariantMap{{"playlistId", "PL1"}, {"title", "Mine"}}});
+        QCOMPARE(Playlists.count(), 1);
+        QCOMPARE(Actions.GetEditablePlaylists().size(), 1);
+    }
+
+    // --- 7.12 settings ---
+
+    void SettingsValidateEveryKeyBeforeSaving() {
+        QTemporaryDir Dir;
+        const std::filesystem::path File = Dir.filePath("settings.json").toStdWString();
+        {
+            Settings Seed; // another writer's key must survive our saves
+            QVERIFY(Seed.Load(File));
+            Seed.Set<std::string>("ui.theme", "builtin:nord");
+            QVERIFY(Seed.Save());
+        }
+        SettingsBridge Bridge(File, nullptr);
+        QSignalSpy Changed(&Bridge, &SettingsBridge::changed);
+        QCOMPARE(Bridge.value("playback.quality").toString(), QStringLiteral("auto"));
+        QCOMPARE(Bridge.value("playback.normalize").toBool(), true);
+        QCOMPARE(Bridge.value("cache.max_mb").toInt(), 2048);
+
+        QVERIFY(!Bridge.setValue("playback.volume_boost", 3).isEmpty());          // not allowlisted
+        QVERIFY(!Bridge.setValue("playback.quality", "lossless").isEmpty());      // not a choice
+        QVERIFY(!Bridge.setValue("playback.normalize", "yes").isEmpty());         // wrong type
+        QVERIFY(!Bridge.setValue("playback.crossfade_seconds", 13).isEmpty());    // out of range
+        QVERIFY(!Bridge.setValue("playback.crossfade_seconds", 2.5).isEmpty());   // not whole
+        QVERIFY(!Bridge.setValue("library.sync_interval_minutes", 7).isEmpty());  // not a choice
+        QVERIFY(!Bridge.setValue("playback.output_device", "C:\\evil").isEmpty());
+        QVERIFY(!Bridge.setValue("jam.server_url", "http://jam.example.org").isEmpty());
+        QCOMPARE(Changed.count(), 0);
+
+        QVERIFY(Bridge.setValue("playback.quality", "low").isEmpty());
+        QVERIFY(Bridge.setValue("playback.crossfade_seconds", 6.0).isEmpty()); // QML numbers are doubles
+        QVERIFY(Bridge.setValue("playback.exclusive", true).isEmpty());
+        QVERIFY(Bridge.setValue("playback.output_device", "0a1B").isEmpty());
+        QVERIFY(Bridge.setValue("jam.server_url", "  wss://jam.example.org/room  ").isEmpty());
+        QVERIFY(Bridge.setValue("cache.max_mb", 512).isEmpty());
+        QCOMPARE(Changed.count(), 6);
+        QVERIFY(Bridge.needsRestart("playback.quality"));
+        QVERIFY(!Bridge.needsRestart("playback.crossfade_seconds"));
+        QVERIFY(Bridge.choices("startup.page").contains("library"));
+
+        Settings Saved;
+        QVERIFY(Saved.Load(File));
+        QCOMPARE(Saved.Get<std::string>("ui.theme", ""), std::string("builtin:nord"));
+        QCOMPARE(Saved.Get<std::string>("playback.quality", ""), std::string("low"));
+        QCOMPARE(Saved.Get<int>("playback.crossfade_seconds", 0), 6);
+        QCOMPARE(Saved.Get<std::string>("jam.server_url", ""), std::string("wss://jam.example.org/room"));
+
+        EngineOptions Options;
+        SettingsBridge::ApplyToEngineOptions(Saved, Options);
+        QCOMPARE(Options.Quality, AudioQuality::Low);
+        QVERIFY(Options.bExclusiveAudio);
+        QCOMPARE(Options.CrossfadeSeconds, 6);
+        QCOMPARE(Options.OutputDeviceId, std::string("0a1B"));
+        QCOMPARE(Options.AudioCacheBytes, 512ull * 1024 * 1024);
+
+        SettingsBridge Reloaded(File, nullptr); // a restart sees the same values
+        QCOMPARE(Reloaded.value("playback.quality").toString(), QStringLiteral("low"));
+        QCOMPARE(Reloaded.value("cache.max_mb").toInt(), 512);
+    }
+
+    void HandEditedOutOfRangeSettingsReadAsDefaults() {
+        QTemporaryDir Dir;
+        const QString Path = Dir.filePath("settings.json");
+        QFile F(Path);
+        QVERIFY(F.open(QIODevice::WriteOnly));
+        F.write(R"({"schema_version":1,"playback":{"quality":"ultra","crossfade_seconds":99,"output_device":"zz:x"},"cache":{"max_mb":1}})");
+        F.close();
+        SettingsBridge Bridge(Path.toStdWString(), nullptr);
+        QCOMPARE(Bridge.value("playback.quality").toString(), QStringLiteral("auto"));
+        QCOMPARE(Bridge.value("playback.crossfade_seconds").toInt(), 0);
+        Settings Store;
+        QVERIFY(Store.Load(Path.toStdWString()));
+        EngineOptions Options;
+        SettingsBridge::ApplyToEngineOptions(Store, Options);
+        QCOMPARE(Options.Quality, AudioQuality::Auto);
+        QCOMPARE(Options.CrossfadeSeconds, 12); // clamped
+        QVERIFY(Options.OutputDeviceId.empty()); // not hex: system default
+        QCOMPARE(Options.AudioCacheBytes, 256ull * 1024 * 1024); // clamped to the minimum
+    }
+
+    void JamServerUrlMustBeSecureAndCredentialFree() {
+        QVERIFY(SettingsBridge::ValidateJamServerUrl("").isEmpty());
+        QVERIFY(SettingsBridge::ValidateJamServerUrl("wss://jam.example.org").isEmpty());
+        QVERIFY(SettingsBridge::ValidateJamServerUrl("https://jam.example.org:8443/v1").isEmpty());
+        for (const char* Bad : {"http://jam.example.org", "ws://jam.example.org", "file:///C:/x", "javascript:alert(1)", "wss://", "wss://user:pw@jam.example.org",
+                                "wss://jam.example.org/#x", "wss://jam example.org", "jam.example.org", R"(\\server\share)"}) {
+            QVERIFY2(!SettingsBridge::ValidateJamServerUrl(Bad).isEmpty(), Bad);
+        }
+        QVERIFY(!SettingsBridge::ValidateJamServerUrl(QStringLiteral("wss://a.org/") + QString(3000, 'a')).isEmpty());
+    }
+
+    void LogLevelsAreValidatedAppliedAndRestored() {
+        QTemporaryDir Dir;
+        const std::filesystem::path File = Dir.filePath("settings.json").toStdWString();
+        SettingsBridge Bridge(File, nullptr);
+        QVERIFY(!Bridge.setLogLevel("LogNoSuchThing", "debug").isEmpty());
+        QVERIFY(!Bridge.setLogLevel("LogCache", "loud").isEmpty());
+        QVERIFY(Bridge.setLogLevel("LogCache", "debug").isEmpty());
+        QCOMPARE(Logger::GetLogger().GetCategoryLevel("LogCache"), LogLevel::Debug);
+        bool bListed = false;
+        for (const QVariant& Row : Bridge.logCategories()) {
+            if (Row.toMap().value("name") == "LogCache") {
+                bListed = Row.toMap().value("level") == "debug";
+            }
+        }
+        QVERIFY(bListed);
+        Logger::GetLogger().SetCategoryLevel("LogCache", LogLevel::Info);
+        Settings Store;
+        QVERIFY(Store.Load(File));
+        SettingsBridge::ApplyLogLevels(Store); // what main() does at startup
+        QCOMPARE(Logger::GetLogger().GetCategoryLevel("LogCache"), LogLevel::Debug);
+        Logger::GetLogger().SetCategoryLevel("LogCache", LogLevel::Info);
+    }
+
+    // --- 7.14 error UX ---
+
+    void PlayerBridgeReportsRegionUnavailableTracksAndErrors() {
+        PlayerBridge Player(nullptr);
+        QSignalSpy Errors(&Player, &PlayerBridge::playbackError);
+        QSignalSpy WebView(&Player, &PlayerBridge::webViewOutdated);
+        PlaybackSnapshot S;
+        S.UnavailableVideoIds = {"regionlock0"}; // skipped: no LastError
+        Player.Apply(S);
+        QVERIFY(Player.isUnavailable("regionlock0"));
+        QCOMPARE(Player.GetUnavailableRevision(), 1);
+        QCOMPARE(Errors.count(), 1);
+        QVERIFY(Errors.last().at(1).toBool());
+        Player.Apply(S); // same snapshot again: no repeat toast
+        QCOMPARE(Errors.count(), 1);
+        S.LastError = "Song: network down";
+        S.LastErrorCode = ErrorCode::NetworkUnavailable;
+        S.LastErrorVideoId = "aaaaaaaaaaa";
+        Player.Apply(S);
+        QCOMPARE(Errors.count(), 2);
+        QVERIFY(!Errors.last().at(1).toBool());
+        S.LastError = "Song: WebView2 too old";
+        S.LastErrorCode = ErrorCode::WebViewOutdated;
+        Player.Apply(S);
+        QCOMPARE(WebView.count(), 1);
+        QCOMPARE(Errors.count(), 2);
+    }
+
+    void SignInFailuresAreRoutedByCode() {
+        EngineBridge Bridge(nullptr);
+        QSignalSpy Outdated(&Bridge, &EngineBridge::webViewOutdated);
+        QSignalSpy Finished(&Bridge, &EngineBridge::signInFinished);
+        Bridge.ReportSignInFailure(ErrorCode::WebViewOutdated, "runtime 120.0 is older than 157.0.4341.46");
+        QCOMPARE(Outdated.count(), 1);
+        QCOMPARE(Outdated.last().first().toString(), QStringLiteral("157.0.4341.46"));
+        QCOMPARE(Bridge.GetWebViewMinimumVersion(), QStringLiteral("157.0.4341.46"));
+        Bridge.ReportSignInFailure(ErrorCode::Cancelled, "closed");
+        QCOMPARE(Finished.count(), 0); // closing the window isn't an error
+        Bridge.ReportSignInFailure(ErrorCode::NetworkUnavailable, "offline");
+        QCOMPARE(Finished.count(), 1);
+        QVERIFY(!Finished.last().first().toBool());
     }
 
     void PostToGuiIsDroppedForDeletedObjects() {

@@ -19,6 +19,9 @@ endif ()
 
 qt_standard_project_setup(REQUIRES 6.12)
 
+# QML singletons in the module (plan 7.11: the context-menu entry point).
+set_source_files_properties(qml/design/ItemMenus.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+
 # The UI is one static QML module ("YtmDesktop"): C++ bridges/models/theme plus the QML design
 # system and pages. The app links it; the QtTest and Qt Quick Test runners link the same one.
 qt_add_library(ytm_ui STATIC)
@@ -32,6 +35,8 @@ qt_add_qml_module(ytm_ui
             Private/Bridge/EngineBridge.cpp        Public/Bridge/EngineBridge.h
             Private/Bridge/PlayerBridge.cpp        Public/Bridge/PlayerBridge.h
             Private/Bridge/Artwork.cpp             Public/Bridge/Artwork.h
+            Private/Bridge/ActionBridge.cpp        Public/Bridge/ActionBridge.h
+            Private/Bridge/SettingsBridge.cpp      Public/Bridge/SettingsBridge.h
             Private/Models/VariantListModel.cpp    Public/Models/VariantListModel.h
             Private/Models/PageModels.cpp          Public/Models/PageModels.h
             Private/Design/Theme.cpp               Public/Design/Theme.h
@@ -45,26 +50,36 @@ qt_add_qml_module(ytm_ui
             qml/design/Button.qml
             qml/design/Card.qml
             qml/design/CardGrid.qml
+            qml/design/CardMenu.qml
             qml/design/Chip.qml
             qml/design/ContextMenu.qml
             qml/design/Dialog.qml
+            qml/design/ErrorState.qml
             qml/design/FocusRing.qml
             qml/design/HexField.qml
             qml/design/Icon.qml
             qml/design/IconButton.qml
+            qml/design/ItemMenus.qml
             qml/design/Label.qml
+            qml/design/MenuHost.qml
             qml/design/MenuItem.qml
             qml/design/MenuSeparator.qml
+            qml/design/PlaylistPicker.qml
             qml/design/SearchField.qml
+            qml/design/Select.qml
             qml/design/ShelfCarousel.qml
             qml/design/Skeleton.qml
             qml/design/Slider.qml
             qml/design/TabBar.qml
+            qml/design/TextField.qml
             qml/design/ToastHost.qml
+            qml/design/Toggle.qml
             qml/design/ToolTip.qml
+            qml/design/TrackMenu.qml
             qml/design/TrackRow.qml
             qml/pages/LibraryPage.qml
             qml/pages/PlaceholderPage.qml
+            qml/pages/SettingsPage.qml
             qml/pages/ShelfPage.qml
             qml/pages/ThemesPage.qml
             qml/pages/TrackListPage.qml
@@ -77,6 +92,7 @@ qt_add_qml_module(ytm_ui
             qml/shell/WindowButton.qml
         RESOURCES
             qml/design/icons/add.svg
+            qml/design/icons/album.svg
             qml/design/icons/arrow-back.svg
             qml/design/icons/arrow-forward.svg
             qml/design/icons/check.svg
@@ -89,15 +105,20 @@ qt_add_qml_module(ytm_ui
             qml/design/icons/downloaded.svg
             qml/design/icons/explicit.svg
             qml/design/icons/explore.svg
+            qml/design/icons/folder.svg
             qml/design/icons/history.svg
             qml/design/icons/home.svg
             qml/design/icons/library.svg
+            qml/design/icons/link.svg
             qml/design/icons/lyrics.svg
             qml/design/icons/mini-player.svg
             qml/design/icons/more.svg
             qml/design/icons/offline.svg
             qml/design/icons/pause.svg
+            qml/design/icons/person.svg
+            qml/design/icons/play-next.svg
             qml/design/icons/play.svg
+            qml/design/icons/playlist-add.svg
             qml/design/icons/queue.svg
             qml/design/icons/radio.svg
             qml/design/icons/repeat-one.svg
@@ -114,6 +135,7 @@ qt_add_qml_module(ytm_ui
             qml/design/icons/thumb-up.svg
             qml/design/icons/volume-mute.svg
             qml/design/icons/volume.svg
+            qml/design/icons/warning.svg
             qml/design/icons/window-close.svg
             qml/design/icons/window-maximize.svg
             qml/design/icons/window-minimize.svg

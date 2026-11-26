@@ -291,8 +291,11 @@ Result<std::unique_ptr<Engine>> Engine::Create(const EngineOptions& Options) {
     }
     I.LoadQueue();
 
-    I.Native = std::make_unique<NativeBackend>(I.Resolver, I.Http, PlayerOptions{.bNullOutput = Options.bNullAudio, .bExclusive = Options.bExclusiveAudio},
-                                               Options.Quality);
+    I.Native = std::make_unique<NativeBackend>(
+        I.Resolver, I.Http, PlayerOptions{.bNullOutput = Options.bNullAudio, .DeviceId = Options.OutputDeviceId, .bExclusive = Options.bExclusiveAudio},
+        Options.Quality);
+    I.Native->SetNormalization(Options.bNormalizeLoudness);
+    I.Native->GetPlayer().SetCrossfade(std::chrono::seconds{std::clamp(Options.CrossfadeSeconds, 0, 12)});
     const bool bSignedIn = I.InnerTube.HasSession();
     I.Decision = bSignedIn || !Options.bAllowFallback ? BackendDecision{BackendChoice::Native, "starting", false}
                                                       : BackendDecision{BackendChoice::Fallback, "signed out", false};
@@ -555,6 +558,95 @@ void Engine::EditPlaylist(const std::string& PlaylistId, const std::vector<Playl
 
 void Engine::SetSubscribed(const std::string& ChannelId, const bool bSubscribe, Completion<void> Done) {
     Pimpl->Run<void>(std::move(Done), [this, ChannelId, bSubscribe](const std::stop_token& T) { return Pimpl->Api.SetSubscribed(ChannelId, bSubscribe, T); });
+}
+
+// --- Settings and offline (v3) ---
+
+AudioCacheInfo Engine::GetAudioCacheInfo() const {
+    AudioCacheInfo Info;
+    const AudioCacheManager* Cache = Pimpl->AudioCache.get();
+    if (!Cache) {
+        return Info;
+    }
+    Info.bAvailable = true;
+    const std::u8string Dir = (Paths::GetCacheDir() / "audio").u8string();
+    Info.Directory.assign(Dir.begin(), Dir.end());
+    Info.TotalBytes = Cache->GetTotalBytes();
+    std::vector<CacheEntry> Rows = Cache->GetInventory();
+    Info.TrackCount = Rows.size();
+    for (CacheEntry& Row : Rows) {
+        if (Row.bPinned) {
+            Info.Downloads.push_back(std::move(Row));
+        }
+    }
+    std::ranges::sort(Info.Downloads, [](const CacheEntry& A, const CacheEntry& B) { return A.LastPlayedUnix > B.LastPlayedUnix; });
+    return Info;
+}
+
+void Engine::SetAudioCacheLimit(const std::uint64_t MaxBytes) {
+    Impl& I = *Pimpl;
+    // Eviction deletes files: never on the caller's (GUI) thread.
+    I.Pool.Submit([&I, MaxBytes](std::stop_token) {
+        if (I.AudioCache) {
+            I.AudioCache->SetMaxBytes(MaxBytes);
+        }
+    });
+}
+
+void Engine::ClearAudioCache(Completion<void> Done) {
+    Impl& I = *Pimpl;
+    I.Run<void>(std::move(Done), [&I](const std::stop_token&) -> Result<void> {
+        if (!I.AudioCache) {
+            return MakeError(ErrorCode::InvalidState, "the audio cache isn't available");
+        }
+        return I.AudioCache->Clear(/*bIncludePinned*/ false);
+    });
+}
+
+void Engine::SetDownloaded(const std::string& VideoId, const bool bDownloaded, Completion<void> Done) {
+    Impl& I = *Pimpl;
+    I.Run<void>(std::move(Done), [&I, VideoId, bDownloaded](const std::stop_token& Token) -> Result<void> {
+        if (!I.AudioCache) {
+            return MakeError(ErrorCode::InvalidState, "the audio cache isn't available");
+        }
+        if (!bDownloaded) {
+            return I.AudioCache->IsCached(VideoId) ? I.AudioCache->SetPinned(VideoId, false) : Result<void>{};
+        }
+        if (!I.AudioCache->IsCached(VideoId)) {
+            // Signed out, streams stop after about a minute (ADR-0017): a download would be truncated.
+            if (!I.InnerTube.HasSession()) {
+                return MakeError(ErrorCode::NotSignedIn, "sign in to download");
+            }
+            Result<DownloadedTrack> Fetched = DownloadStream(I.Resolver, I.Http, VideoId, Token);
+            if (!Fetched) {
+                return std::unexpected(Fetched.error());
+            }
+            if (Result<void> Stored = I.AudioCache->Store(VideoId, Fetched->Bytes, Fetched->Itag); !Stored) {
+                return Stored;
+            }
+        }
+        return I.AudioCache->SetPinned(VideoId, true);
+    });
+}
+
+bool Engine::IsDownloaded(const std::string& VideoId) const {
+    if (!Pimpl->AudioCache) {
+        return false;
+    }
+    for (const CacheEntry& Row : Pimpl->AudioCache->GetInventory()) {
+        if (Row.VideoId == VideoId) {
+            return Row.bPinned;
+        }
+    }
+    return false;
+}
+
+void Engine::SetLoudnessNormalization(const bool bEnabled) {
+    Pimpl->Native->SetNormalization(bEnabled);
+}
+
+void Engine::SetCrossfadeSeconds(const int Seconds) {
+    Pimpl->Native->GetPlayer().SetCrossfade(std::chrono::seconds{std::clamp(Seconds, 0, 12)});
 }
 
 // --- Lyrics / images ---

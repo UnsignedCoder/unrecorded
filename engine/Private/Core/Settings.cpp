@@ -26,6 +26,22 @@ namespace {
         {"ui.theme", [](const nlohmann::json& N) { return N.is_string(); }},
         {"ui.skin", [](const nlohmann::json& N) { return N.is_string(); }},
         {"ui.skins.trusted", IsStringArray},
+        // Settings page (7.12). Walking each path also forces "playback", "cache", ... to be objects,
+        // which Set() relies on (nlohmann throws when it indexes into a scalar).
+        {"playback.quality", [](const nlohmann::json& N) { return N.is_string(); }},
+        {"playback.codec", [](const nlohmann::json& N) { return N.is_string(); }},
+        {"playback.normalize", [](const nlohmann::json& N) { return N.is_boolean(); }},
+        {"playback.crossfade_seconds", [](const nlohmann::json& N) { return N.is_number_integer(); }},
+        {"playback.gapless", [](const nlohmann::json& N) { return N.is_boolean(); }},
+        {"playback.output_device", [](const nlohmann::json& N) { return N.is_string(); }},
+        {"playback.exclusive", [](const nlohmann::json& N) { return N.is_boolean(); }},
+        {"cache.max_mb", [](const nlohmann::json& N) { return N.is_number_integer(); }},
+        {"library.sync_interval_minutes", [](const nlohmann::json& N) { return N.is_number_integer(); }},
+        {"startup.page", [](const nlohmann::json& N) { return N.is_string(); }},
+        {"jam.server_url", [](const nlohmann::json& N) { return N.is_string(); }},
+        {"logs.levels", [](const nlohmann::json& N) {
+             return N.is_object() && std::ranges::all_of(N, [](const nlohmann::json& E) { return E.is_string(); });
+         }},
     };
 
     /**

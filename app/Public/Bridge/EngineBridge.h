@@ -5,6 +5,7 @@
 #include <QtQml/qqmlregistration.h>
 
 #include "engine/Public/Core/EventBus.h"
+#include "engine/Public/Core/Result.h"
 
 class QQmlEngine;
 class QJSEngine;
@@ -59,6 +60,8 @@ namespace unsignedhx {
         Q_PROPERTY(QString syncStatus READ GetSyncStatus NOTIFY syncChanged)
         /** Library snapshot changes bump this (models re-read). */
         Q_PROPERTY(int libraryRevision READ GetLibraryRevision NOTIFY libraryChanged)
+        /** Oldest Edge WebView2 runtime sign-in and the fallback player accept (7.14: the "update WebView2" message). */
+        Q_PROPERTY(QString webViewMinimumVersion READ GetWebViewMinimumVersion CONSTANT)
 
     public:
         /** @param InEngine The engine, or null (no-engine mode). */
@@ -83,6 +86,7 @@ namespace unsignedhx {
         bool IsSyncing() const { return bSyncing; }
         QString GetSyncStatus() const { return SyncStatus; }
         int GetLibraryRevision() const { return LibraryRevision; }
+        QString GetWebViewMinimumVersion() const;
 
         /** @brief Opens the Google sign-in window. `signInFinished(ok, message)` follows. */
         Q_INVOKABLE void signIn();
@@ -106,6 +110,12 @@ namespace unsignedhx {
         /** @brief True if the track can play now (online, or downloaded): rows grey out otherwise. */
         Q_INVOKABLE bool isPlayable(const QString& VideoId) const;
 
+        // --- Error UX (7.14) ---
+        /** @brief Shows a message in the shell's toast area (pages and skins use this instead of their own popups). */
+        Q_INVOKABLE void showToast(const QString& Message) { emit toast(Message); }
+        /** @brief Routes a sign-in failure: WebViewOutdated → webViewOutdated(), anything else → signInFinished(false). Public for tests. */
+        void ReportSignInFailure(ErrorCode Code, const QString& Message);
+
     signals:
         void accountChanged();
         void backendChanged();
@@ -113,6 +123,8 @@ namespace unsignedhx {
         void syncChanged();
         void libraryChanged();
         void signInFinished(bool ok, const QString& message);
+        /** Sign-in (or the fallback player) refused an outdated WebView2 runtime; `requiredVersion` is the minimum. */
+        void webViewOutdated(const QString& requiredVersion, const QString& detail);
         /** A non-blocking message for the toast area (errors from commands). */
         void toast(const QString& message);
 

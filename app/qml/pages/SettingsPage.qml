@@ -1,0 +1,449 @@
+import QtQuick
+import YtmDesktop
+
+// Settings (plan 7.12). Every control is bound to one AppSettings key (settings.json through the
+// engine's Settings store); AppSettings validates, saves and applies it. Keys marked "after a
+// restart" are read by main() into EngineOptions at startup.
+Flickable {
+    id: page
+    property var router: null
+
+    clip: true
+    contentHeight: column.implicitHeight + Theme.spacing.xxl * 2
+    boundsBehavior: Flickable.StopAtBounds
+
+    Component.onCompleted: {
+        AppSettings.refreshOutputDevices()
+        AppSettings.refreshCache()
+        Actions.refreshDownloads()
+    }
+
+    /** Saves a value and toasts the reason if it was refused. */
+    function save(key, value) {
+        const problem = AppSettings.setValue(key, value)
+        if (problem !== "")
+            EngineBridge.showToast(problem)
+        else if (AppSettings.needsRestart(key))
+            EngineBridge.showToast(qsTr("Saved. Takes effect after a restart."))
+        return problem === ""
+    }
+    function setting(key) { return AppSettings.revision >= 0 ? AppSettings.value(key) : undefined }
+    function formatBytes(bytes) {
+        const n = Number(bytes || 0)
+        if (n >= 1024 * 1024 * 1024) return qsTr("%1 GB").arg((n / (1024 * 1024 * 1024)).toFixed(1))
+        if (n >= 1024 * 1024) return qsTr("%1 MB").arg(Math.round(n / (1024 * 1024)))
+        return qsTr("%1 KB").arg(Math.round(n / 1024))
+    }
+
+    // One titled section card.
+    component Section: Column {
+        property string title
+        default property alias content: body.data
+        width: column.width
+        spacing: Theme.spacing.m
+        Label { role: "headline"; text: parent.title }
+        Rectangle {
+            width: parent.width
+            height: body.implicitHeight + Theme.spacing.l * 2
+            radius: Theme.radius.l
+            color: Theme.surface
+            Column {
+                id: body
+                x: Theme.spacing.l
+                y: Theme.spacing.l
+                width: parent.width - Theme.spacing.l * 2
+                spacing: Theme.spacing.m
+            }
+        }
+    }
+    // A label + note on the left, a control on the right.
+    component Row2: Item {
+        id: row2
+        property string title
+        property string note: ""
+        property bool restart: false
+        default property alias control: slot.data
+        width: parent ? parent.width : 400
+        height: Math.max(texts.implicitHeight, slot.childrenRect.height)
+        Column {
+            id: texts
+            anchors.left: parent.left
+            anchors.right: slot.left
+            anchors.rightMargin: Theme.spacing.l
+            anchors.verticalCenter: parent.verticalCenter
+            Label { width: parent.width; text: row2.title }
+            Label {
+                width: parent.width
+                visible: text !== ""
+                role: "caption"
+                secondary: true
+                wrapMode: Text.Wrap
+                text: row2.note + (row2.restart ? (row2.note !== "" ? " " : "") + qsTr("Applies after a restart.") : "")
+            }
+        }
+        Item {
+            id: slot
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            width: childrenRect.width
+            height: childrenRect.height
+        }
+    }
+
+    Column {
+        id: column
+        x: Theme.spacing.xl
+        y: Theme.spacing.l
+        width: Math.min(page.width - Theme.spacing.xl * 2, 880)
+        spacing: Theme.spacing.xl
+
+        Label { role: "display"; text: qsTr("Settings") }
+
+        // --- 7.12.1 Account ---
+        Section {
+            title: qsTr("Account")
+            Item {
+                width: parent.width
+                height: 72
+                Artwork {
+                    id: avatar
+                    width: 64
+                    height: 64
+                    anchors.verticalCenter: parent.verticalCenter
+                    round: true
+                    url: EngineBridge.signedIn ? EngineBridge.accountPhoto : ""
+                    sizePx: 128
+                }
+                Column {
+                    anchors.left: avatar.right
+                    anchors.leftMargin: Theme.spacing.l
+                    anchors.right: accountButtons.left
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 2
+                    Row {
+                        spacing: Theme.spacing.s
+                        Label {
+                            role: "title"
+                            text: EngineBridge.signedIn ? (EngineBridge.accountName || qsTr("Signed in")) : qsTr("Not signed in")
+                        }
+                        Rectangle {
+                            visible: EngineBridge.signedIn && EngineBridge.premium
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: badge.implicitWidth + Theme.spacing.m
+                            height: badge.implicitHeight + 4
+                            radius: height / 2
+                            color: Theme.accent
+                            Label { id: badge; anchors.centerIn: parent; role: "caption"; color: Theme.accentText; text: qsTr("Premium") }
+                        }
+                    }
+                    Label { visible: EngineBridge.signedIn && text !== ""; secondary: true; text: EngineBridge.accountHandle }
+                    Label {
+                        secondary: true
+                        role: "caption"
+                        width: parent.width
+                        wrapMode: Text.Wrap
+                        text: EngineBridge.signedIn
+                              ? (EngineBridge.backend === "native" ? qsTr("Playing natively.") : qsTr("Using YouTube's own player: %1").arg(EngineBridge.backendReason))
+                              : qsTr("Sign in with your Google account to play full songs, see your library and edit playlists.")
+                    }
+                }
+                Row {
+                    id: accountButtons
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: Theme.spacing.s
+                    Button { visible: !EngineBridge.signedIn; text: qsTr("Sign in"); iconName: "person"; onClicked: EngineBridge.signIn() }
+                    Button { visible: EngineBridge.signedIn; variant: "tonal"; text: qsTr("Sign out"); onClicked: signOutConfirm.open() }
+                }
+            }
+        }
+
+        // --- 7.12.2 Playback ---
+        Section {
+            title: qsTr("Playback")
+            Row2 {
+                title: qsTr("Audio quality")
+                restart: true
+                Select {
+                    model: [{ value: "auto", label: qsTr("Best available (256k with Premium)") }, { value: "normal", label: qsTr("Normal (128k)") }, { value: "low", label: qsTr("Data saver (48k)") }]
+                    selectedValue: page.setting("playback.quality")
+                    onPicked: (v) => page.save("playback.quality", v)
+                }
+            }
+            Row2 {
+                title: qsTr("Preferred codec")
+                note: qsTr("The native player decodes AAC today; Opus is used once supported.")
+                restart: true
+                Select {
+                    model: [{ value: "auto", label: qsTr("Automatic") }, { value: "aac", label: qsTr("AAC") }, { value: "opus", label: qsTr("Opus") }]
+                    selectedValue: page.setting("playback.codec")
+                    onPicked: (v) => page.save("playback.codec", v)
+                }
+            }
+            Toggle {
+                width: parent.width
+                text: qsTr("Loudness normalisation (stable volume)")
+                checked: page.setting("playback.normalize") === true
+                onToggled: page.save("playback.normalize", checked)
+            }
+            Toggle {
+                width: parent.width
+                text: qsTr("Gapless playback")
+                checked: page.setting("playback.gapless") === true
+                onToggled: page.save("playback.gapless", checked)
+            }
+            Row2 {
+                title: qsTr("Crossfade")
+                note: Number(page.setting("playback.crossfade_seconds")) === 0 ? qsTr("Off") : qsTr("%1 s").arg(page.setting("playback.crossfade_seconds"))
+                Slider {
+                    width: 260
+                    from: 0
+                    to: 12
+                    stepSize: 1
+                    value: Number(page.setting("playback.crossfade_seconds") || 0)
+                    onValueChanged: if (Math.round(value) !== Number(page.setting("playback.crossfade_seconds") || 0)) page.save("playback.crossfade_seconds", Math.round(value))
+                    Accessible.name: qsTr("Crossfade seconds")
+                }
+            }
+            Row2 {
+                title: qsTr("Output device")
+                restart: true
+                Select {
+                    width: 320
+                    model: AppSettings.outputDevices.map(d => ({ value: d.id, label: d.name }))
+                    selectedValue: page.setting("playback.output_device")
+                    onPicked: (v) => page.save("playback.output_device", v)
+                }
+            }
+            Toggle {
+                width: parent.width
+                text: qsTr("Exclusive mode (bit-exact; other apps go silent) · after a restart")
+                checked: page.setting("playback.exclusive") === true
+                onToggled: page.save("playback.exclusive", checked)
+            }
+        }
+
+        // --- 7.12.3 Cache and downloads ---
+        Section {
+            title: qsTr("Storage")
+            Row2 {
+                title: qsTr("Cache size limit")
+                note: AppSettings.cacheInfo.available
+                      ? qsTr("%1 used by %2 songs (%3 downloads, never evicted).").arg(page.formatBytes(AppSettings.cacheInfo.totalBytes))
+                            .arg(AppSettings.cacheInfo.trackCount).arg(AppSettings.cacheInfo.downloadCount)
+                      : qsTr("The audio cache isn't available.")
+                Select {
+                    model: [256, 512, 1024, 2048, 5120, 10240, 20480, 51200].map(mb => ({ value: mb, label: mb >= 1024 ? qsTr("%1 GB").arg(mb / 1024) : qsTr("%1 MB").arg(mb) }))
+                    selectedValue: page.setting("cache.max_mb")
+                    onPicked: (v) => page.save("cache.max_mb", v)
+                }
+            }
+            Row2 {
+                title: qsTr("Location")
+                note: AppSettings.cacheInfo.directory || ""
+                Button {
+                    variant: "tonal"
+                    text: qsTr("Clear cache")
+                    enabled: AppSettings.cacheInfo.available === true
+                    onClicked: clearConfirm.open()
+                }
+            }
+            Label { role: "title"; text: qsTr("Downloads (%1)").arg(Actions.downloads.length) }
+            Label {
+                visible: Actions.downloads.length === 0
+                secondary: true
+                role: "caption"
+                text: qsTr("Use “Download” in a song's menu to keep it for offline listening.")
+            }
+            Repeater {
+                model: Actions.downloads
+                delegate: Item {
+                    required property var modelData
+                    width: parent.width
+                    height: 48
+                    Artwork { id: dlArt; width: 40; height: 40; anchors.verticalCenter: parent.verticalCenter; url: parent.modelData.thumbnail || ""; sizePx: 120; radius: Theme.radius.s }
+                    Column {
+                        anchors.left: dlArt.right
+                        anchors.leftMargin: Theme.spacing.m
+                        anchors.right: unpin.left
+                        anchors.verticalCenter: parent.verticalCenter
+                        Label { width: parent.width; text: parent.parent.modelData.title }
+                        Label {
+                            width: parent.width
+                            role: "caption"
+                            secondary: true
+                            text: [parent.parent.modelData.artistsText || "", page.formatBytes(parent.parent.modelData.bytes)].filter(s => s !== "").join(" · ")
+                        }
+                    }
+                    Button {
+                        id: unpin
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        variant: "text"
+                        text: qsTr("Remove")
+                        onClicked: Actions.setDownloaded({ videoId: parent.modelData.videoId, title: parent.modelData.title }, false)
+                    }
+                }
+            }
+        }
+
+        // --- 7.12.4 Library, startup, appearance, Jam ---
+        Section {
+            title: qsTr("General")
+            Row2 {
+                title: qsTr("Sync the library")
+                note: qsTr("Only while signed in. F5 syncs now.")
+                Select {
+                    model: [{ value: 0, label: qsTr("Manually") }, { value: 15, label: qsTr("Every 15 minutes") }, { value: 30, label: qsTr("Every 30 minutes") },
+                            { value: 60, label: qsTr("Every hour") }, { value: 180, label: qsTr("Every 3 hours") }, { value: 360, label: qsTr("Every 6 hours") },
+                            { value: 1440, label: qsTr("Once a day") }]
+                    selectedValue: page.setting("library.sync_interval_minutes")
+                    onPicked: (v) => page.save("library.sync_interval_minutes", v)
+                }
+            }
+            Row2 {
+                title: qsTr("Start on")
+                Select {
+                    model: [{ value: "home", label: qsTr("Home") }, { value: "explore", label: qsTr("Explore") }, { value: "library", label: qsTr("Library") }]
+                    selectedValue: page.setting("startup.page")
+                    onPicked: (v) => page.save("startup.page", v)
+                }
+            }
+            Row2 {
+                title: qsTr("Themes and skins")
+                note: qsTr("Current theme: %1").arg(Theme.name)
+                Button { variant: "tonal"; text: qsTr("Open Appearance"); onClicked: if (page.router) page.router.go("themes", {}) }
+            }
+            Row2 {
+                title: qsTr("Jam server")
+                note: jamField.error ? AppSettings.validateJamServerUrl(jamField.text.trim()) : qsTr("Listen together (Phase 10). https:// or wss:// only; stored, not contacted yet.")
+                Row {
+                    spacing: Theme.spacing.s
+                    TextField {
+                        id: jamField
+                        width: 300
+                        placeholderText: qsTr("wss://jam.example.org")
+                        text: page.setting("jam.server_url") || ""
+                        error: AppSettings.validateJamServerUrl(text.trim()) !== ""
+                        onAccepted: if (!error) page.save("jam.server_url", text.trim())
+                    }
+                    Button {
+                        variant: "tonal"
+                        text: qsTr("Save")
+                        enabled: !jamField.error && jamField.text.trim() !== (page.setting("jam.server_url") || "")
+                        onClicked: if (page.save("jam.server_url", jamField.text.trim())) EngineBridge.showToast(qsTr("Jam server saved"))
+                    }
+                }
+            }
+        }
+
+        Section {
+            title: qsTr("Keyboard shortcuts")
+            Repeater {
+                model: [
+                    { keys: qsTr("Space"), what: qsTr("Play / pause") },
+                    { keys: qsTr("Alt+Left, Alt+Right, mouse back/forward"), what: qsTr("Back / forward") },
+                    { keys: qsTr("Ctrl+L, Ctrl+F, /"), what: qsTr("Search") },
+                    { keys: qsTr("F5"), what: qsTr("Sync the library") },
+                    { keys: qsTr("Enter"), what: qsTr("Play the focused song / open the focused item") },
+                    { keys: qsTr("Menu key, right-click"), what: qsTr("Song and card actions") },
+                    { keys: qsTr("Esc"), what: qsTr("Close a menu or dialog, clear the search") },
+                ]
+                delegate: Item {
+                    required property var modelData
+                    width: parent.width
+                    height: 28
+                    Label { anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter; text: parent.modelData.what }
+                    Label { anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; secondary: true; text: parent.modelData.keys }
+                }
+            }
+        }
+
+        Section {
+            title: qsTr("Logs")
+            Row2 {
+                title: qsTr("Log folder")
+                note: AppSettings.logsDirectory
+                Button { variant: "tonal"; iconName: "folder"; text: qsTr("Open"); onClicked: if (!AppSettings.openLogsFolder()) EngineBridge.showToast(qsTr("Couldn't open the logs folder")) }
+            }
+            Label { role: "caption"; secondary: true; text: qsTr("Detail per area. Logs never contain cookies or tokens.") }
+            Flow {
+                width: parent.width
+                spacing: Theme.spacing.m
+                Repeater {
+                    model: AppSettings.revision >= 0 ? AppSettings.logCategories() : []
+                    delegate: Row {
+                        required property var modelData
+                        spacing: Theme.spacing.s
+                        width: 270
+                        Label { width: 100; anchors.verticalCenter: parent.verticalCenter; text: String(parent.modelData.name).replace(/^Log/, "") }
+                        Select {
+                            width: 160
+                            model: ["trace", "debug", "info", "warning", "error", "critical"].map(l => ({ value: l, label: l.charAt(0).toUpperCase() + l.slice(1) }))
+                            selectedValue: parent.modelData.level
+                            onPicked: (v) => {
+                                const problem = AppSettings.setLogLevel(parent.modelData.name, v)
+                                if (problem !== "") EngineBridge.showToast(problem)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Section {
+            title: qsTr("About")
+            Label { text: qsTr("Unrecorded %1 · engine API v%2").arg(AppSettings.appVersion).arg(EngineBridge.apiVersion) }
+            Label {
+                width: parent.width
+                wrapMode: Text.Wrap
+                secondary: true
+                text: qsTr("Licensed under the PolyForm Noncommercial License 1.0.0. Not affiliated with or endorsed by YouTube or Google.")
+            }
+            Label { role: "title"; text: qsTr("Third-party software") }
+            // From docs/DEPENDENCIES.md: what ships in the app (test-only and build tools left out).
+            Repeater {
+                model: [
+                    { name: "Qt 6.12.1", license: "LGPL-3.0" },
+                    { name: "FFmpeg 9.1 (decoders only)", license: "LGPL-2.1-or-later" },
+                    { name: "libcurl 8.23.0", license: "curl" },
+                    { name: "nghttp2 1.71.0", license: "MIT" },
+                    { name: "brotli 1.2.1", license: "MIT" },
+                    { name: "zlib 1.4", license: "Zlib" },
+                    { name: "nlohmann/json 3.12.0", license: "MIT" },
+                    { name: "valijson 1.1.4", license: "BSD-2-Clause" },
+                    { name: "SQLite 3.54.1", license: qsTr("Public domain") },
+                    { name: "quickjs-ng 0.18.0+", license: "MIT" },
+                    { name: "yt-dlp-ejs 0.8.0 (meriyah, astring)", license: "Unlicense (ISC, MIT)" },
+                    { name: "miniaudio 0.11.25", license: qsTr("Public domain / MIT-0") },
+                    { name: "Microsoft Edge WebView2 SDK 1.0.4370.26", license: "BSD-3-Clause" },
+                    { name: "Windows Implementation Libraries (WIL)", license: "MIT" },
+                ]
+                delegate: Item {
+                    required property var modelData
+                    width: parent.width
+                    height: 24
+                    Label { anchors.left: parent.left; text: parent.modelData.name }
+                    Label { anchors.right: parent.right; secondary: true; text: parent.modelData.license }
+                }
+            }
+        }
+    }
+
+    Dialog {
+        id: signOutConfirm
+        title: qsTr("Sign out?")
+        acceptText: qsTr("Sign out")
+        destructive: true
+        Label { width: 420; wrapMode: Text.Wrap; text: qsTr("This deletes the stored session from this PC. Downloads stay, but full songs need you to sign in again.") }
+        onAccepted: EngineBridge.signOut()
+    }
+    Dialog {
+        id: clearConfirm
+        title: qsTr("Clear the audio cache?")
+        acceptText: qsTr("Clear")
+        destructive: true
+        Label { width: 420; wrapMode: Text.Wrap; text: qsTr("Songs you played are deleted from this PC. Your downloads are kept.") }
+        onAccepted: AppSettings.clearCache()
+    }
+}

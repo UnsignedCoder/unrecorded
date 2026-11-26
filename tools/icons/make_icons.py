@@ -55,6 +55,14 @@ ICONS = {
     "lyrics": f'<path {STROKE} d="M4 6.5h10M4 11h10M4 15.5h6"/><circle {STROKE} cx="17.5" cy="16.5" r="2.5"/><path {STROKE} d="M20 16.5V7.5l-2-1"/>',
     "radio": f'<circle {FILL} cx="12" cy="12" r="2.2"/><path {STROKE} d="M8.2 8.2a5.4 5.4 0 0 0 0 7.6M15.8 8.2a5.4 5.4 0 0 1 0 7.6M5.4 5.4a9.3 9.3 0 0 0 0 13.2M18.6 5.4a9.3 9.3 0 0 1 0 13.2"/>',
     "share": f'<path {STROKE} d="M12 15V4M7.5 8.5 12 4l4.5 4.5M5 13v6h14v-6"/>',
+    # --- Context menus, settings, errors (7.11/7.12/7.14) ---
+    "playlist-add": f'<path {STROKE} d="M4 6.5h11M4 11h11M4 15.5h7M17.5 13.5v7M14 17h7"/>',
+    "play-next": f'<path {STROKE} d="M4 17h9M4 12.5h9"/><path {FILL} d="M4 4.8v4.4a.6.6 0 0 0 .9.5l3.4-2.2a.6.6 0 0 0 0-1L4.9 4.3a.6.6 0 0 0-.9.5z"/><path {STROKE} d="M11 7h9M17.5 14v6M14.5 17h6"/>',
+    "album": f'<circle {STROKE} cx="12" cy="12" r="8.5"/><circle {STROKE} cx="12" cy="12" r="2.5"/>',
+    "person": f'<circle {STROKE} cx="12" cy="8.5" r="3.8"/><path {STROKE} d="M4.5 20a7.5 7.5 0 0 1 15 0"/>',
+    "link": f'<path {STROKE} d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
+    "warning": f'<path {STROKE} d="M12 4 2.8 19.5h18.4z"/><path {STROKE} d="M12 10v4.2"/><circle {FILL} cx="12" cy="17" r="1.1"/>',
+    "folder": f'<path {STROKE} d="M3.5 7.5A1.5 1.5 0 0 1 5 6h4l2 2h8a1.5 1.5 0 0 1 1.5 1.5v8A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z"/>',
     "offline": f'<path {STROKE} d="M2.5 9a14 14 0 0 1 5-3.2M21.5 9A14 14 0 0 0 11 5.1M5.5 12.5a9 9 0 0 1 3.4-2.2M18.5 12.5a9 9 0 0 0-4-2.4M9 16a4.6 4.6 0 0 1 4.2-1.2M3 3l18 18"/><circle {FILL} cx="12" cy="19" r="1.4"/>',
     "explicit": f'<rect {FILL} x="3.5" y="3.5" width="17" height="17" rx="3"/><path fill="none" stroke="#000" stroke-width="2.2" stroke-linecap="round" d="M14.5 8h-5v8h5M9.5 12h4.2"/>',
     # --- Window chrome ---

@@ -429,14 +429,14 @@ For each page, first check the matching YTM page in the browser for **informatio
   - [ ] 7.9.2 Filter chips (Songs, Videos, Albums, Artists, Playlists, Community playlists).
   - [ ] 7.9.3 **Library / YouTube Music scope toggle** (doc Â§4.2 dual mode).
 - [ ] 7.10 **History page.**
-- [ ] 7.11 **Context menus everywhere:** play next, add to queue, add to playlist, start radio, go to album/artist, like, download, share link (copies the music.youtube.com URL).
-- [ ] 7.12 **Settings:**
-  - [ ] 7.12.1 Account and switcher, sign out.
-  - [ ] 7.12.2 Playback: quality, codec, normalisation, crossfade, gapless, output device, exclusive mode.
-  - [ ] 7.12.3 Cache: size, location, clear, offline downloads list.
-  - [ ] 7.12.4 Sync interval, themes/skins, hotkeys, startup behaviour, Jam server URL, logs (open folder, verbosity per category), about.
+- [x] 7.11 **Context menus everywhere:** play next, add to queue, add to playlist, start radio, go to album/artist, like, download, share link (copies the music.youtube.com URL).
+- [x] 7.12 **Settings:**
+  - [x] 7.12.1 Account and switcher, sign out. (Name, avatar, Premium badge, sign in/out. The engine holds one session, so the switcher is sign out + sign in until multi-account lands.)
+  - [x] 7.12.2 Playback: quality, codec, normalisation, crossfade, gapless, output device, exclusive mode. (Codec and gapless are stored; the engine uses them once it decodes Opus and pre-queues the next track: TODOs in `SettingsBridge::Specs()`.)
+  - [x] 7.12.3 Cache: size, location, clear, offline downloads list.
+  - [x] 7.12.4 Sync interval, themes/skins, hotkeys, startup behaviour, Jam server URL, logs (open folder, verbosity per category), about.
 - [ ] 7.13 **Mini player:** a separate always-on-top compact window.
-- [ ] 7.14 **Error UX:** toasts, retry affordances, the fallback-mode banner, the region-unavailable state.
+- [x] 7.14 **Error UX:** toasts, retry affordances, the fallback-mode banner, the region-unavailable state.
 
 **Exit M7:** a full listening session (browse → play → queue edits → like → add to playlist → search in a playlist → settings) runs with no CLI. Screenshots of every page are in `local/` for review.
 

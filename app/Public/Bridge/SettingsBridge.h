@@ -1,0 +1,153 @@
+#pragma once
+#include <filesystem>
+#include <vector>
+
+#include <QObject>
+#include <QString>
+#include <QTimer>
+#include <QVariant>
+#include <QVariantList>
+#include <QVariantMap>
+#include <QtQml/qqmlregistration.h>
+
+#include "engine/Public/Core/EventBus.h"
+
+class QQmlEngine;
+class QJSEngine;
+
+namespace unsignedhx {
+    class Engine;
+    class Settings;
+    struct EngineOptions;
+
+    /**
+     * @brief The settings page's model (plan 7.12), as a QML singleton (`AppSettings`).
+     *
+     * Every control binds to one key of the engine's Settings store (`settings.json`). Keys are
+     * allowlisted with a type, range or choice list (Specs()), so QML and skins can't write
+     * arbitrary values: setValue() validates, saves, then applies the change live where the
+     * engine supports it (normalisation, crossfade, cache limit, log levels, sync interval). The
+     * rest (quality, codec, output device, exclusive mode) is read by main() into EngineOptions
+     * at the next start, and `needsRestart(key)` says so.
+     *
+     * Saving re-reads the file first (Load, Set, Save), because ThemeManager and SkinManager
+     * write the same file: nobody's keys get clobbered. All of them run on the GUI thread.
+     *
+     * @note The Jam server URL is only stored (Phase 10 uses it). It must be https:// or wss://.
+     * @see docs/ui/QT_UI.md (Settings), ADR-0033
+     */
+    class SettingsBridge : public QObject {
+        Q_OBJECT
+        QML_NAMED_ELEMENT(AppSettings)
+        QML_SINGLETON
+
+        /** Bumped on every saved change (bindings that call value() read it). */
+        Q_PROPERTY(int revision READ GetRevision NOTIFY changed)
+        /** Output devices: [{id, name, isDefault}], with a "System default" row first. */
+        Q_PROPERTY(QVariantList outputDevices READ GetOutputDevices NOTIFY outputDevicesChanged)
+        /** {available, directory, totalBytes, trackCount, downloadCount, limitBytes}. */
+        Q_PROPERTY(QVariantMap cacheInfo READ GetCacheInfo NOTIFY cacheChanged)
+        /** Folder holding the logs. */
+        Q_PROPERTY(QString logsDirectory READ GetLogsDirectory CONSTANT)
+        /** App version (CMake project version). */
+        Q_PROPERTY(QString appVersion READ GetAppVersion CONSTANT)
+
+    public:
+        /** @brief One allowlisted key. */
+        struct Spec {
+            /** Value type. */
+            enum class Kind { Bool, Int, String };
+            /** Dotted key. */
+            const char* Key;
+            Kind Type;
+            /** Default (and type witness). */
+            QVariant Default;
+            /** Int range (inclusive). */
+            int Min = 0;
+            int Max = 0;
+            /** Allowed values for choice keys (strings, or ints as text); empty = free within the range/validator. */
+            QStringList Choices;
+            /** Takes effect at the next start. */
+            bool bRestart = false;
+        };
+
+        /**
+         * @param InSettingsFile settings.json (empty = memory only: tests).
+         * @param InEngine The engine, or null.
+         */
+        SettingsBridge(std::filesystem::path InSettingsFile, Engine* InEngine, QObject* Parent = nullptr);
+        ~SettingsBridge() override;
+
+        /** QML singleton factory: Paths::GetSettingsFile() and the AppContext engine. */
+        static SettingsBridge* create(QQmlEngine* QmlEngine, QJSEngine* JsEngine);
+
+        /** @brief Every allowlisted key (logs.levels.* is checked separately against the Logger's categories). */
+        static const std::vector<Spec>& Specs();
+        /** @brief "" if Url is empty or an https:// / wss:// URL with a host and no credentials; else why not. */
+        static QString ValidateJamServerUrl(const QString& Url);
+        /** @brief Reads the startup-time keys (quality, device, exclusive, cache size, normalisation, crossfade) into Options. */
+        static void ApplyToEngineOptions(const Settings& Store, EngineOptions& Options);
+        /** @brief Applies saved per-category log levels (unknown categories and levels are ignored). */
+        static void ApplyLogLevels(const Settings& Store);
+
+        int GetRevision() const { return Revision; }
+        QVariantList GetOutputDevices() const { return OutputDevices; }
+        QVariantMap GetCacheInfo() const { return CacheInfo; }
+        QString GetLogsDirectory() const;
+        QString GetAppVersion() const;
+
+        /** @brief The stored value of Key, or its default (invalid QVariant for unknown keys). */
+        Q_INVOKABLE QVariant value(const QString& Key) const;
+        /**
+         * @brief Validates, saves and applies a value.
+         * @return "" on success, else a message for the UI (nothing is saved).
+         */
+        Q_INVOKABLE QString setValue(const QString& Key, const QVariant& Value);
+        /** @brief The choices of a choice key, as strings (empty for free keys). */
+        Q_INVOKABLE QStringList choices(const QString& Key) const;
+        /** @brief True if the key takes effect at the next start. */
+        Q_INVOKABLE bool needsRestart(const QString& Key) const;
+        /** @brief ValidateJamServerUrl() for QML (live field validation). */
+        Q_INVOKABLE QString validateJamServerUrl(const QString& Url) const { return ValidateJamServerUrl(Url); }
+
+        /** @brief [{name, level}] for every log category, level as "trace" ... "critical". */
+        Q_INVOKABLE QVariantList logCategories() const;
+        /** @brief Sets and saves one category's level. @return "" or why not. */
+        Q_INVOKABLE QString setLogLevel(const QString& Category, const QString& Level);
+        /** @brief Opens the logs folder in Explorer (only that folder; ExternalUrlGuard allows exactly it). */
+        Q_INVOKABLE bool openLogsFolder() const;
+
+        /** @brief Enumerates output devices on a worker thread; outputDevicesChanged follows. */
+        Q_INVOKABLE void refreshOutputDevices();
+        /** @brief Re-reads the cache size and counts. */
+        Q_INVOKABLE void refreshCache();
+        /** @brief Deletes cached tracks that aren't downloads; toast + cacheChanged follow. */
+        Q_INVOKABLE void clearCache();
+
+    signals:
+        void changed();
+        void outputDevicesChanged();
+        void cacheChanged();
+        /** A confirmation or error for the toast area. */
+        void toast(const QString& message);
+
+    private:
+        /** The spec for Key, or null. */
+        static const Spec* Find(const QString& Key);
+        /** Load, set, save. False (logged) if the save failed. */
+        bool Persist(const QString& Key, const QVariant& Value);
+        /** Pushes a live-applicable key to the engine. */
+        void ApplyLive(const QString& Key, const QVariant& Value);
+        /** (Re)starts the library sync timer from library.sync_interval_minutes. */
+        void RestartSyncTimer();
+
+        std::filesystem::path SettingsFile;
+        Engine* EngineRef = nullptr;
+        /** Current values of the allowlisted keys plus logs.levels.* (what value() returns). */
+        QVariantMap Values;
+        QVariantList OutputDevices;
+        QVariantMap CacheInfo;
+        int Revision = 0;
+        QTimer SyncTimer;
+    };
+} // namespace unsignedhx
