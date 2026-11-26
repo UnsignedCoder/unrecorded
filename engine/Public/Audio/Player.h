@@ -7,6 +7,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "engine/Public/Audio/AudioDecoder.h"
 #include "engine/Public/Audio/SpscRing.h"
@@ -27,10 +28,22 @@ namespace unsignedhx {
 
     const char* PlayerStateName(PlayerState State);
 
+    /** @brief An audio output device. */
+    struct OutputDevice {
+        std::string Id;      ///< Opaque, stable for the session (hex of the backend device id)
+        std::string Name;    ///< Friendly name ("Speakers (Realtek...)")
+        bool bIsDefault = false;
+    };
+
+    /** @brief Enumerates playback devices (WASAPI). Empty on failure. */
+    std::vector<OutputDevice> ListOutputDevices();
+
     /** @brief Output options. */
     struct PlayerOptions {
         /** Use miniaudio's null backend (no audio device): tests and CI. */
         bool bNullOutput = false;
+        /** Device Id from ListOutputDevices(); empty = system default (follows default-device changes). */
+        std::string DeviceId;
         /** Ring buffer size (the jitter buffer). 2s matches the Jam doc §10.3. */
         std::chrono::milliseconds BufferLength{2000};
     };

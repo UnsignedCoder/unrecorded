@@ -25,6 +25,57 @@ namespace {
     }
 } // namespace
 
+namespace {
+    std::string DeviceIdToHex(const ma_device_id& Id) {
+        static constexpr char Digits[] = "0123456789abcdef";
+        const auto* Bytes = reinterpret_cast<const unsigned char*>(&Id);
+        std::string Hex;
+        Hex.reserve(sizeof(Id) * 2);
+        for (std::size_t I = 0; I < sizeof(Id); ++I) {
+            Hex += Digits[Bytes[I] >> 4];
+            Hex += Digits[Bytes[I] & 0x0F];
+        }
+        // Trim trailing zero bytes (ids are zero-padded strings).
+        while (Hex.size() >= 2 && Hex.ends_with("00")) {
+            Hex.resize(Hex.size() - 2);
+        }
+        return Hex;
+    }
+
+    /** Finds a device by hex id; fills Out and returns true if present. */
+    bool FindDeviceId(ma_context& Context, const std::string& Hex, ma_device_id& Out) {
+        ma_device_info* Infos = nullptr;
+        ma_uint32 Count = 0;
+        if (ma_context_get_devices(&Context, &Infos, &Count, nullptr, nullptr) != MA_SUCCESS) {
+            return false;
+        }
+        for (ma_uint32 I = 0; I < Count; ++I) {
+            if (DeviceIdToHex(Infos[I].id) == Hex) {
+                Out = Infos[I].id;
+                return true;
+            }
+        }
+        return false;
+    }
+} // namespace
+
+std::vector<OutputDevice> ListOutputDevices() {
+    std::vector<OutputDevice> Devices;
+    ma_context Context;
+    if (ma_context_init(nullptr, 0, nullptr, &Context) != MA_SUCCESS) {
+        return Devices;
+    }
+    ma_device_info* Infos = nullptr;
+    ma_uint32 Count = 0;
+    if (ma_context_get_devices(&Context, &Infos, &Count, nullptr, nullptr) == MA_SUCCESS) {
+        for (ma_uint32 I = 0; I < Count; ++I) {
+            Devices.push_back({DeviceIdToHex(Infos[I].id), Infos[I].name, Infos[I].isDefault != 0});
+        }
+    }
+    ma_context_uninit(&Context);
+    return Devices;
+}
+
 const char* PlayerStateName(const PlayerState State) {
     switch (State) {
         case PlayerState::Idle:      return "Idle";
@@ -164,7 +215,21 @@ void Player::StartDevice(const PcmFormat& Format) {
             Result = ma_device_init(&Bundle->Context, &Config, &Bundle->Device);
         }
     } else {
-        Result = ma_device_init(nullptr, &Config, &Bundle->Device);
+        Result = ma_context_init(nullptr, 0, nullptr, &Bundle->Context);
+        if (Result == MA_SUCCESS) {
+            Bundle->bHasContext = true;
+            ma_device_id Chosen{};
+            if (!Options.DeviceId.empty()) {
+                if (FindDeviceId(Bundle->Context, Options.DeviceId, Chosen)) {
+                    Config.playback.pDeviceID = &Chosen;
+                } else {
+                    YTM_LOG(LogAudio, Warning, "Preferred output device not found; using the system default");
+                }
+            }
+            // No explicit device = default device with WASAPI automatic stream routing, so
+            // output follows Windows default-device changes (e.g. plugging in headphones).
+            Result = ma_device_init(&Bundle->Context, &Config, &Bundle->Device);
+        }
     }
     if (Result != MA_SUCCESS || ma_device_start(&Bundle->Device) != MA_SUCCESS) {
         YTM_LOG(LogAudio, Error, "Audio device failed to start ({})", static_cast<int>(Result));

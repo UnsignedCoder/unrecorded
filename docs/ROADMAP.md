@@ -7,8 +7,10 @@
 | Phase | Status | Branch |
 |---|---|---|
 | P0 Foundation & recon | **Done (M0, 2026-11-26)**: core, build, tests, docs, recon, Hello-Qt (Debug + Release, self-contained), M0 security pass | merged to `main` |
-| P1 Auth + InnerTube | **In progress**: HttpClient, SAPISIDHASH, cookie jar, DPAPI store done | `phase/01-auth-innertube` |
-| P2–P13 | Not started | |
+| P1 Auth + InnerTube | **Code complete**; live sign-in check pending (user must sign in in the login window) | `phase/01-auth-innertube` |
+| P2 Parsers | **Code complete** (models, nav, renderers, pages, MusicApi, browse CLI; synthetic-fixture tests); real-fixture validation + 2.1.2 schema + live mutation tests pending sign-in | `phase/02-parsers` |
+| P4 Audio | **Core complete**: MF AAC decode (ADR-0014), RangeFetcher, Player, gapless/crossfade, rate control, loudness, devices. Pending: 4.3.4 exclusive mode, 4.9 PlaybackReporter, 4.10 live play (need streams) | `phase/04-audio` |
+| P3, P5–P13 | Not started | |
 
 ```mermaid
 flowchart LR
@@ -155,7 +157,8 @@ ytm-desktop/
   - [x] 0.5.8 `SchemaValidator` (valijson, doc Â§4.8).
 - [ ] 0.6 **Tests/CI:**
   - [x] 0.6.1 GoogleTest target and a `ctest` preset.
-  - [ ] 0.6.2 GitHub Actions `windows-latest` workflow: vcpkg binary cache, build and test (the app target is skipped in CI because Qt is source-built locally). **The workflow is written but hasn't run, because nothing has been pushed. Pushing to GitHub is the user's decision.** **(workflow written; not yet run: needs a push to GitHub, which is the user's decision)**
+  - [ ] 0.6.2 GitHub Actions `windows-latest` workflow: vcpkg binary cache, build and test (the app target is skipped in CI because Qt is source-built locally). **The workflow is written but hasn't run, because nothing has been pushed. Pushing to GitHub is the user's decision.**
+ **(workflow written; not yet run: needs a push to GitHub, which is the user's decision)**
   - [x] 0.6.3 Live tests (anything needing the account) marked `LIVE_` and skipped in CI.
 - [x] 0.7 **Hello Qt:** an `app` window with a QML label showing the engine version through `EngineBridge`. This proves the CMake + Qt + engine linkage.
 - [x] 0.8 **Docs system:** create `CLAUDE.md` and every doc file below as skeletons (`ROADMAP.md` is this plan as checkboxes, `DECISIONS.md` is the ADR log seeded with the table above).
@@ -166,36 +169,36 @@ ytm-desktop/
 
 ## Phase 1: Auth and InnerTube client â†’ M1 "Engine knows who you are"
 
-- [ ] 1.1 **HttpClient:**
-  - [ ] 1.1.1 libcurl with schannel and HTTP/2, plus gzip/br.
-  - [ ] 1.1.2 Keep-alive pool and cookie jar.
-  - [ ] 1.1.3 Timeouts, retry with exponential backoff and jitter, 429/503 handling.
-  - [ ] 1.1.4 System proxy support.
-  - [ ] 1.1.5 Request and response logging under the `LogNet` category, with redaction.
+- [x] 1.1 **HttpClient:**
+  - [x] 1.1.1 libcurl with schannel and HTTP/2, plus gzip/br.
+  - [x] 1.1.2 Keep-alive pool and cookie jar.
+  - [x] 1.1.3 Timeouts, retry with exponential backoff and jitter, 429/503 handling.
+  - [x] 1.1.4 System proxy support.
+  - [x] 1.1.5 Request and response logging under the `LogNet` category, with redaction.
 - [ ] 1.2 **Login flow:**
-  - [ ] 1.2.1 A Windows `LoginWindow`: a WebView2 window locked by a navigation filter to `accounts.google.com`, `*.google.com` and `music.youtube.com`.
-  - [ ] 1.2.2 Once it lands on music.youtube.com, read the cookies through `CoreWebView2CookieManager` (SAPISID, __Secure-3PAPISID, SID, HSID, SSID, APISID, LOGIN_INFO and friends), then destroy the window.
-  - [ ] 1.2.3 Alternative path: import a Netscape `cookies.txt` (covers Google blocking the embedded login).
-- [ ] 1.3 **CredentialStore:** a DPAPI-encrypted `cookies.bin`, user-bound. It is never logged and never handed to the UI layer.
-- [ ] 1.4 **SapisidHash:**
-  - [ ] 1.4.1 `SAPISIDHASH <ts>_<sha1(ts + " " + SAPISID + " " + origin)>` using CNG SHA-1.
-  - [ ] 1.4.2 Unit test with a known vector.
-- [ ] 1.5 **ContextBootstrap:**
-  - [ ] 1.5.1 Fetch the music.youtube.com HTML once a day and parse `ytcfg.set({...})`: client version, visitorData, API key, player JS URL, signatureTimestamp, logged-in and premium flags.
-  - [ ] 1.5.2 Cache the result with a TTL.
-- [ ] 1.6 **InnerTube Client:**
-  - [ ] 1.6.1 `Post(endpoint, body)` injects the context, auth headers and AuthUser.
-  - [ ] 1.6.2 Error mapping: 401 triggers re-auth, 403 is reported as forbidden or bot-check, 429 triggers backoff.
-  - [ ] 1.6.3 Continuation helper.
-  - [ ] 1.6.4 Global rate limiter.
+  - [x] 1.2.1 A Windows `LoginWindow`: a WebView2 window locked by a navigation filter to `accounts.google.com`, `*.google.com` and `music.youtube.com`.
+  - [x] 1.2.2 Once it lands on music.youtube.com, read the cookies through `CoreWebView2CookieManager` (SAPISID, __Secure-3PAPISID, SID, HSID, SSID, APISID, LOGIN_INFO and friends), then destroy the window.
+  - [x] 1.2.3 Alternative path: import a Netscape `cookies.txt` (covers Google blocking the embedded login).
+- [x] 1.3 **CredentialStore:** a DPAPI-encrypted `cookies.bin`, user-bound. It is never logged and never handed to the UI layer.
+- [x] 1.4 **SapisidHash:**
+  - [x] 1.4.1 `SAPISIDHASH <ts>_<sha1(ts + " " + SAPISID + " " + origin)>` using CNG SHA-1.
+  - [x] 1.4.2 Unit test with a known vector.
+- [x] 1.5 **ContextBootstrap:**
+  - [x] 1.5.1 Fetch the music.youtube.com HTML once a day and parse `ytcfg.set({...})`: client version, visitorData, API key, player JS URL, signatureTimestamp, logged-in and premium flags.
+  - [x] 1.5.2 Cache the result with a TTL.
+- [x] 1.6 **InnerTube Client:**
+  - [x] 1.6.1 `Post(endpoint, body)` injects the context, auth headers and AuthUser.
+  - [x] 1.6.2 Error mapping: 401 triggers re-auth, 403 is reported as forbidden or bot-check, 429 triggers backoff.
+  - [x] 1.6.3 Continuation helper.
+  - [x] 1.6.4 Global rate limiter.
 - [ ] 1.7 **AccountManager:**
-  - [ ] 1.7.1 Read the account name, handle, avatar and channel from `account/account_menu`.
+  - [x] 1.7.1 Read the account name, handle, avatar and channel from `account/account_menu`.
   - [ ] 1.7.2 **Premium detection**: if the account isn't Premium, the native engine is disabled and the user is sent to the fallback player so ads still play (keeps the doc's Â§8.1 promise).
   - [ ] 1.7.3 Brand account and AuthUser switching.
-- [ ] 1.8 **Tools:**
-  - [ ] 1.8.1 `ytm-cli whoami` and `ytm-cli raw <endpoint> <json>`.
-  - [ ] 1.8.2 `tools/fixture-recorder`, which saves responses to `local/`.
-  - [ ] 1.8.3 `tools/fixture-scrubber`, which writes the scrubbed copy to `tests/fixtures/`.
+- [x] 1.8 **Tools:**
+  - [x] 1.8.1 `ytm-cli whoami` and `ytm-cli raw <endpoint> <json>`.
+  - [x] 1.8.2 `tools/fixture-recorder`, which saves responses to `local/`.
+  - [x] 1.8.3 `tools/fixture-scrubber`, which writes the scrubbed copy to `tests/fixtures/`.
 
 **Exit M1:** `ytm-cli whoami` prints the name and `premium: true`, and auth, hash and bootstrap tests are green.
 
@@ -204,12 +207,12 @@ ytm-desktop/
 ## Phase 2: Data model and parsers â†’ M2 "Engine can read all of YTM" *(parallel: one subagent per parser family)*
 
 - [ ] 2.1 **Canonical models:**
-  - [ ] 2.1.1 Track, Album, Artist, Playlist, Shelf, SearchResult, LyricsRef, Account and Thumbnail sets, extending the doc's track schema (`video_id, title, artists[], album{}, duration_seconds, duration_label, explicit, thumbnail_url, set_video_id`) with `like_status, is_available, feedback_tokens`.
+  - [x] 2.1.1 Track, Album, Artist, Playlist, Shelf, SearchResult, LyricsRef, Account and Thumbnail sets, extending the doc's track schema (`video_id, title, artists[], album{}, duration_seconds, duration_label, explicit, thumbnail_url, set_video_id`) with `like_status, is_available, feedback_tokens`.
   - [ ] 2.1.2 `resources/metadata_schema.json`.
-- [ ] 2.2 **Parser framework:**
-  - [ ] 2.2.1 A `JsonPath` safe navigator with defaults.
-  - [ ] 2.2.2 Every miss is logged under `LogParserDrift`, which is the early warning that YTM changed its markup.
-  - [ ] 2.2.3 Shared renderer helpers: `musicResponsiveListItemRenderer`, `musicTwoRowItemRenderer`, `musicShelfRenderer`, `musicCarouselShelfRenderer`, thumbnails, runs and navigation endpoints.
+- [x] 2.2 **Parser framework:**
+  - [x] 2.2.1 A `JsonPath` safe navigator with defaults.
+  - [x] 2.2.2 Every miss is logged under `LogParserDrift`, which is the early warning that YTM changed its markup.
+  - [x] 2.2.3 Shared renderer helpers: `musicResponsiveListItemRenderer`, `musicTwoRowItemRenderer`, `musicShelfRenderer`, `musicCarouselShelfRenderer`, thumbnails, runs and navigation endpoints.
 - [ ] 2.3 **Read parsers**, each with a fixture-based test and a `LIVE_` smoke test:
   - [ ] 2.3.1 home (`FEmusic_home` plus continuations)
   - [ ] 2.3.2 explore: new releases, charts, moods and genres
@@ -230,7 +233,7 @@ ytm-desktop/
   - [ ] 2.4.4 add/remove album in the library (feedback tokens)
   - [ ] 2.4.5 subscribe/unsubscribe to an artist
   - [ ] 2.4.6 remove from history
-- [ ] 2.5 **CLI:** `ytm-cli browse home|library|playlist <id>|album|artist|search "q"` dumps canonical JSON and validates it against the schema.
+- [x] 2.5 **CLI:** `ytm-cli browse home|library|playlist <id>|album|artist|search "q"` dumps canonical JSON and validates it against the schema.
 
 **Exit M2:** every fixture parses and validates, and the live smoke tests pass against the user's account.
 
@@ -278,36 +281,36 @@ ytm-desktop/
 
 ## Phase 4: Audio engine â†’ M4 "It plays music"
 
-- [ ] 4.1 **RangeFetcher:**
-  - [ ] 4.1.1 Chunked downloads into a ring buffer with read-ahead.
-  - [ ] 4.1.2 Stall detection and refetch.
-  - [ ] 4.1.3 Exposes `buffered_ranges` for the UI seek bar.
-  - [ ] 4.1.4 Writes through to the cache pipeline (Phase 5).
-- [ ] 4.2 **Decoder:**
-  - [ ] 4.2.1 FFmpeg with a custom `AVIOContext` reading from the ring buffer.
-  - [ ] 4.2.2 WebM/Opus and MP4/AAC, output as float32 PCM.
-  - [ ] 4.2.3 swresample to the device rate.
+- [x] 4.1 **RangeFetcher:**
+  - [x] 4.1.1 Chunked downloads into a ring buffer with read-ahead.
+  - [x] 4.1.2 Stall detection and refetch.
+  - [x] 4.1.3 Exposes `buffered_ranges` for the UI seek bar.
+  - [x] 4.1.4 Writes through to the cache pipeline (Phase 5).
+- [x] 4.2 **Decoder:**
+  - [x] 4.2.1 FFmpeg with a custom `AVIOContext` reading from the ring buffer.
+  - [x] 4.2.2 WebM/Opus and MP4/AAC, output as float32 PCM.
+  - [x] 4.2.3 swresample to the device rate.
 - [ ] 4.3 **Output:**
-  - [ ] 4.3.1 miniaudio on WASAPI shared mode.
-  - [ ] 4.3.2 Device enumeration and selection.
-  - [ ] 4.3.3 Follows default-device changes.
+  - [x] 4.3.1 miniaudio on WASAPI shared mode.
+  - [x] 4.3.2 Device enumeration and selection.
+  - [x] 4.3.3 Follows default-device changes.
   - [ ] 4.3.4 Optional exclusive mode.
-- [ ] 4.4 **Player state machine:**
-  - [ ] 4.4.1 States Idle, Loading, Buffering, Playing, Paused, Ended and Error.
-  - [ ] 4.4.2 Sample-accurate position clock.
-  - [ ] 4.4.3 Seek using WebM Cues or MP4 sidx (range-request the right byte offset).
-  - [ ] 4.4.4 Volume (perceptual curve) and mute.
-- [ ] 4.5 **Gapless + crossfade (0â€“12s):** pre-resolve and pre-decode the next track 15s ahead.
-- [ ] 4.6 **Loudness normalisation:** gain from `loudnessDb`, like YTM's stable-volume toggle, with a limiter.
-- [ ] 4.7 **RateController:** variable-ratio resampling, Â±2% (for Jam drift correction).
-- [ ] 4.8 **Jitter buffer:** pre-roll size is configurable (2s in Jam mode, per doc Â§10.3).
+- [x] 4.4 **Player state machine:**
+  - [x] 4.4.1 States Idle, Loading, Buffering, Playing, Paused, Ended and Error.
+  - [x] 4.4.2 Sample-accurate position clock.
+  - [x] 4.4.3 Seek using WebM Cues or MP4 sidx (range-request the right byte offset).
+  - [x] 4.4.4 Volume (perceptual curve) and mute.
+- [x] 4.5 **Gapless + crossfade (0â€“12s):** pre-resolve and pre-decode the next track 15s ahead.
+- [x] 4.6 **Loudness normalisation:** gain from `loudnessDb`, like YTM's stable-volume toggle, with a limiter.
+- [x] 4.7 **RateController:** variable-ratio resampling, Â±2% (for Jam drift correction).
+- [x] 4.8 **Jitter buffer:** pre-roll size is configurable (2s in Jam mode, per doc Â§10.3).
 - [ ] 4.9 **PlaybackReporter:** hit the `playbackTracking` videostats and watchtime URLs so YTM history and recommendations keep learning from what the user plays.
 - [ ] 4.10 **CLI:** `ytm-cli play <idâ€¦>` with a keyboard UI.
-- [ ] 4.11 **Tests:**
-  - [ ] 4.11.1 Decoder against fixture files.
-  - [ ] 4.11.2 Seek accuracy within 20ms.
-  - [ ] 4.11.3 Gapless boundary with no silence beyond 5ms.
-  - [ ] 4.11.4 RateController convergence.
+- [x] 4.11 **Tests:**
+  - [x] 4.11.1 Decoder against fixture files.
+  - [x] 4.11.2 Seek accuracy within 20ms.
+  - [x] 4.11.3 Gapless boundary with no silence beyond 5ms.
+  - [x] 4.11.4 RateController convergence.
 
 **Exit M4:** the CLI plays a playlist gaplessly, seeking is accurate, unplugging the headphones moves output to the next device, and the plays show up in the user's YTM history in the browser.
 

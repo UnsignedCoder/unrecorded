@@ -9,6 +9,10 @@
 
 #include <nlohmann/json.hpp>
 
+#include <thread>
+
+#include "engine/Public/Audio/AudioDecoder.h"
+#include "engine/Public/Audio/Player.h"
 #include "engine/Public/Auth/CookieJar.h"
 #include "engine/Public/Auth/CredentialStore.h"
 #include "engine/Public/Auth/LoginWindow.h"
@@ -86,7 +90,9 @@ namespace {
                     "                                  fetch + parse a page, print canonical JSON\n"
                     "  raw <endpoint> <json-body>    POST to an InnerTube endpoint, print the JSON\n"
                     "  record <endpoint> <json> <name> save a raw response to local/fixtures/<name>.json\n"
-                    "  scrub <in.json> <out.json>      scrub personal data from a recorded fixture\n");
+                    "  scrub <in.json> <out.json>      scrub personal data from a recorded fixture\n"
+                    "  devices                         list audio output devices (* = default)\n"
+                    "  play-file <file.m4a> [volume]   play a local MP4/AAC file through the engine\n");
     }
 } // namespace
 
@@ -124,6 +130,34 @@ int main(int ArgCount, char** Args) {
         return 0;
     }
 
+    if (Command == "devices") {
+        for (const OutputDevice& D : ListOutputDevices()) {
+            std::printf("%s %s\n    id: %s\n", D.bIsDefault ? "*" : " ", D.Name.c_str(), D.Id.c_str());
+        }
+        return 0;
+    }
+    if (Command == "play-file" && Argv.size() >= 3) {
+        auto Decoder = CreateMediaFoundationDecoder(std::make_shared<FileByteSource>(std::string(Argv[2])));
+        if (!Decoder) {
+            return Fail(Decoder.error());
+        }
+        Player P;
+        if (Argv.size() >= 4) {
+            P.SetVolume(std::stof(std::string(Argv[3])));
+        }
+        if (const Result<void> Loaded = P.Load(std::move(*Decoder)); !Loaded) {
+            return Fail(Loaded.error());
+        }
+        P.Play();
+        std::printf("Playing %s (%lld s). Ctrl+C to stop.\n", std::string(Argv[2]).c_str(), static_cast<long long>(P.GetDuration().count() / 1000));
+        while (P.GetState() == PlayerState::Playing || P.GetState() == PlayerState::Buffering) {
+            std::printf("\r  %5.1f s", static_cast<double>(P.GetPosition().count()) / 1000.0);
+            std::fflush(stdout);
+            std::this_thread::sleep_for(std::chrono::milliseconds{250});
+        }
+        std::printf("\n%s (underruns: %llu)\n", PlayerStateName(P.GetState()), static_cast<unsigned long long>(P.GetUnderrunCount()));
+        return P.GetState() == PlayerState::Ended ? 0 : 1;
+    }
     if (Command == "scrub" && Argv.size() == 4) {
         Result<nlohmann::json> Doc = ParseJson(ReadFile(std::string(Argv[2])));
         if (!Doc) {

@@ -1,12 +1,12 @@
-# Audio pipeline
+﻿# Audio pipeline
 
 > **When to read this:** touching fetching, decoding, output devices, the player state machine, gapless/crossfade, loudness, rate control or playback reporting.
 
-**Status:** Planned (Phase 4)
+**Status:** Core implemented (Phase 4, branch `phase/04-audio`). Live streaming waits on Phase 3 (stream resolver).
 
 ![Animated audio pipeline: compressed bytes flow from googlevideo through the fetcher and ring buffer to the decoder, PCM flows through rate control to WASAPI output, and chunks are written through to the encrypted cache](../diagrams/audio-pipeline.svg)
 
-Green dots are compressed bytes (Opus/AAC) fetched in ranged chunks into a ring buffer with read-ahead. The FFmpeg decoder reads them through a custom `AVIOContext` and produces float32 PCM (blue), which passes through the RateController (±2%, used by the Jam) to miniaudio on WASAPI. Every fetched chunk is also written through to the encrypted cache (amber).
+Green dots are compressed bytes (Opus/AAC) fetched in ranged chunks into a ring buffer with read-ahead. The FFmpeg decoder reads them through a custom `AVIOContext` and produces float32 PCM (blue), which passes through the RateController (Â±2%, used by the Jam) to miniaudio on WASAPI. Every fetched chunk is also written through to the encrypted cache (amber).
 
 ## Player state machine
 
@@ -36,10 +36,10 @@ stateDiagram-v2
 | Decoder | FFmpeg with a custom `AVIOContext`. WebM/Opus and MP4/AAC to float32 PCM. swresample to the device rate. |
 | Output | miniaudio on WASAPI shared mode, device enumeration and selection, follows default-device changes, optional exclusive mode. |
 | Player | Sample-accurate position clock. Seek via WebM Cues or MP4 sidx (range-request the right byte offset). Perceptual volume curve and mute. |
-| Gapless + crossfade | Crossfade 0–12s. The next track is pre-resolved and pre-decoded 15s ahead. |
+| Gapless + crossfade | Crossfade 0â€“12s. The next track is pre-resolved and pre-decoded 15s ahead. |
 | Loudness | Gain from `loudnessDb` (like YTM's stable volume), with a limiter. |
-| RateController | Variable-ratio resampling, ±2%, for Jam drift correction. |
-| Jitter buffer | Configurable pre-roll, 2s in Jam mode (doc §10.3). |
+| RateController | Variable-ratio resampling, Â±2%, for Jam drift correction. |
+| Jitter buffer | Configurable pre-roll, 2s in Jam mode (doc Â§10.3). |
 | PlaybackReporter | Hits the `playbackTracking` videostats and watchtime URLs so YTM history and recommendations keep learning. |
 
 ## Rules
@@ -56,11 +56,11 @@ stateDiagram-v2
 - [ ] 4.4 Player state machine, sample clock, Cues/sidx seek, volume and mute
 - [ ] 4.5 Gapless + crossfade
 - [ ] 4.6 Loudness normalisation with limiter
-- [ ] 4.7 RateController ±2%
+- [ ] 4.7 RateController Â±2%
 - [ ] 4.8 Jitter buffer
 - [ ] 4.9 PlaybackReporter
-- [ ] 4.10 `ytm-cli play <id…>` with a keyboard UI
-- [ ] 4.11 Tests: decoder fixtures, seek within 20ms, gapless gap ≤5ms, RateController convergence
+- [ ] 4.10 `ytm-cli play <idâ€¦>` with a keyboard UI
+- [ ] 4.11 Tests: decoder fixtures, seek within 20ms, gapless gap â‰¤5ms, RateController convergence
 
 **Exit M4:** the CLI plays a playlist gaplessly, seeks accurately, moves output when headphones are unplugged, and plays show up in YTM history.
 
@@ -71,3 +71,30 @@ stateDiagram-v2
 - Limiter design (look-ahead or not) and target loudness.
 - Resampler choice for RateController (swresample compensation vs. own) and its CPU cost.
 - Exact watchtime reporting cadence YTM expects.
+
+## As built (Phase 4)
+
+```mermaid
+flowchart LR
+    SRC["IByteSource<br/>File | RangeFetcher | (P5) EncryptedCache"] --> DEC["MfDecoder<br/>Media Foundation AAC<br/>(ADR-0014: no FFmpeg)"]
+    DEC -->|float PCM| DT["Decode thread<br/>gapless hand-over,<br/>equal-power crossfade"]
+    DT -->|lock-free| RING[("SpscRing<br/>2 s jitter buffer")]
+    RING --> CB["Audio callback (RT)<br/>VariableRateResampler ±2%,<br/>volume × loudness gain"]
+    CB --> MA["miniaudio<br/>WASAPI (default follows device changes)"]
+    CB -. "media-time clock,<br/>track boundary" .-> POS["Position / TrackChanged"]
+```
+
+| Piece | File | Notes |
+|---|---|---|
+| Byte sources | `Audio/ByteSource.h`, `Audio/RangeFetcher.h` | RangeFetcher: `&range=` chunks ≤10 MB, read-ahead thread, 403/410 → UrlRefresher + 1 retry, chunk observer (cache write-through), buffered ranges for the seek bar |
+| Decoder | `Platform/Win/MfDecoder.cpp` | IStream adapter → `MFCreateMFByteStreamOnStream`, content type `audio/mp4` (no sniffing). **Seek = 200 ms pre-roll + trim**: sample-exact and bit-identical to a from-start decode |
+| Player | `Audio/Player.h` | States Idle/Loading/Buffering/Playing/Paused/Ended/Error. Cubic volume curve. Media-time clock. Gapless `QueueNext`, crossfade 0–12 s, `SetPlaybackRate` (Jam), `SetTrackLoudnessDb` |
+| Ring | `Audio/SpscRing.h` | Lock-free SPSC. Flush performed by the consumer (single mover of the read index) |
+| Resampler | `Audio/VariableRateResampler.h` | Cubic Hermite, no allocation in the callback, transparent at 1.0 |
+| Devices | `ListOutputDevices()`, `PlayerOptions::DeviceId` | Unknown id → default device |
+
+**Bugs caught by tests during Phase 4** (kept as regression tests):
+1. AAC MDCT overlap made the first frame after a seek garbage. Fixed with pre-roll.
+2. A RangeFetcher publication race allowed duplicate chunk fetches. It only showed up under repeated runs, which is why the 100-repeat rule for concurrency tests exists.
+
+Try it: `ytm-cli devices`, `ytm-cli play-file song.m4a 0.5`.

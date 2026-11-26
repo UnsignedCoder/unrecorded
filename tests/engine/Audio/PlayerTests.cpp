@@ -127,6 +127,23 @@ TEST(Player, CrossfadeStartsNextTrackBeforeTheEnd) {
     EXPECT_EQ(P.GetUnderrunCount(), 0u);
 }
 
+TEST(Player, OutputDeviceEnumerationIsWellFormed) {
+    // Machines without audio hardware (CI) may list nothing; whatever is listed must be usable.
+    const auto Devices = ListOutputDevices();
+    int Defaults = 0;
+    for (const auto& D : Devices) {
+        EXPECT_FALSE(D.Id.empty());
+        EXPECT_FALSE(D.Name.empty());
+        Defaults += D.bIsDefault ? 1 : 0;
+    }
+    if (!Devices.empty()) {
+        EXPECT_LE(Defaults, 1);
+    }
+    // An unknown preferred id falls back to the default instead of failing (null backend here).
+    Player P(PlayerOptions{.bNullOutput = true, .DeviceId = "deadbeef"});
+    EXPECT_TRUE(P.Load(Decoder(1.5)));
+}
+
 TEST(Player, SeekAfterEndRestartsAndVolumeIsClamped) {
     Player P(PlayerOptions{.bNullOutput = true});
     ASSERT_TRUE(P.Load(Decoder(1.5)));
