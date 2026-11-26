@@ -2,10 +2,14 @@
 
 #include <algorithm>
 #include <random>
+#include <unordered_set>
+
+#include <QCollator>
 
 #include "app/Public/Bridge/BridgeSupport.h"
 #include "engine/Public/Core/LogCategories.h"
 #include "engine/Public/Library/LibraryCache.h"
+#include "engine/Public/Library/SearchEngine.h"
 #include "engine/Public/Queue/QueueModel.h"
 
 namespace unsignedhx {
@@ -255,9 +259,15 @@ void ShelfPageModel::Load(const QString& Continuation) {
             }
             if (bFirst) {
                 Title = Q(R->Page.Title);
-                Chips.clear();
-                for (const auto& [Label, Params] : R->Page.Chips) {
-                    Chips.push_back(QVariantMap{{"label", Q(Label)}, {"params", Q(Params)}});
+                // A filtered search's chips point back to "all" results: keep the unfiltered
+                // set for the same query, so the filter row stays put while you switch (7.9.2).
+                const bool bKeepChips = bSearch && !ChipParams.isEmpty() && ChipsQuery == Query && !Chips.isEmpty();
+                if (!bKeepChips) {
+                    Chips.clear();
+                    for (const auto& [Label, Params] : R->Page.Chips) {
+                        Chips.push_back(QVariantMap{{"label", Q(Label)}, {"params", Q(Params)}});
+                    }
+                    ChipsQuery = bSearch ? Query : QString();
                 }
                 TopResult = R->TopResult ? Convert::ToVariant(*R->TopResult) : QVariantMap{};
                 SetRows(std::move(Shelves));
@@ -272,7 +282,9 @@ void ShelfPageModel::Load(const QString& Continuation) {
 }
 
 bool ShelfPageModel::canFetchMore(const QModelIndex& Parent) const {
-    return !Parent.isValid() && !bLoading && !ContinuationToken.isEmpty();
+    // Search has no continuation call in the engine yet: Load() would re-run the same search
+    // and append duplicate shelves, so search results stop at the first page.
+    return !Parent.isValid() && !bSearch && !bLoading && !ContinuationToken.isEmpty();
 }
 
 void ShelfPageModel::fetchMore(const QModelIndex& Parent) {
@@ -427,10 +439,108 @@ void QueueListModel::addToQueue(const QVariantList& Tracks) {
 
 // --- LibraryModel ---
 
-LibraryModel::LibraryModel(QObject* Parent)
-    : VariantListModel({"kind", "title", "subtitle", "browseId", "videoId", "playlistId", "thumbnail", "artists", "year", "explicit", "trackCount"}, Parent),
-      EngineRef(AppContext::GetEngine()) {
+namespace {
+    QStringList LibraryRoleKeys() {
+        QStringList Keys{"kind", "title", "subtitle", "browseId", "videoId", "playlistId", "thumbnail", "artists", "year", "explicit", "trackCount"};
+        for (const QString& Key : TrackRoleKeys()) {
+            if (!Keys.contains(Key)) {
+                Keys << Key; // the songs section shares the model, so its track roles exist too
+            }
+        }
+        return Keys;
+    }
+
+    QList<QVariantMap> PlaylistCards(const LibrarySnapshot& Library) {
+        // Liked songs first, as in YTM.
+        std::vector<const Playlist*> Ordered;
+        for (const Playlist& P : Library.Playlists) {
+            Ordered.push_back(&P);
+        }
+        std::stable_partition(Ordered.begin(), Ordered.end(), [](const Playlist* P) { return P->Id == "LM"; });
+        QList<QVariantMap> Rows;
+        for (const Playlist* P : Ordered) {
+            Rows.push_back(QVariantMap{{"kind", QStringLiteral("playlist")},
+                                       {"title", P->Id == "LM" ? QStringLiteral("Liked music") : Q(P->Title)},
+                                       {"subtitle", Q(P->Author)},
+                                       {"browseId", QStringLiteral("VL") + Q(P->Id)},
+                                       {"playlistId", Q(P->Id)},
+                                       {"thumbnail", Q(P->ThumbnailUrl)},
+                                       {"trackCount", P->TrackCount}});
+        }
+        return Rows;
+    }
+
+    QList<QVariantMap> CardRows(const std::vector<Card>& Cards) {
+        QList<QVariantMap> Rows;
+        Rows.reserve(static_cast<qsizetype>(Cards.size()));
+        for (const Card& C : Cards) {
+            Rows.push_back(Convert::ToVariant(C));
+        }
+        return Rows;
+    }
+
+    /** Every library track once: liked songs first, then the playlists in library order. */
+    std::vector<Track> LibrarySongs(const LibrarySnapshot& Library) {
+        std::vector<const Playlist*> Ordered;
+        for (const Playlist& P : Library.Playlists) {
+            Ordered.push_back(&P);
+        }
+        std::stable_partition(Ordered.begin(), Ordered.end(), [](const Playlist* P) { return P->Id == "LM"; });
+        std::unordered_set<std::string> Seen;
+        std::vector<Track> Out;
+        for (const Playlist* P : Ordered) {
+            for (const Track& T : P->Tracks) {
+                if (!T.VideoId.empty() && Seen.insert(T.VideoId).second) {
+                    Out.push_back(T);
+                }
+            }
+        }
+        return Out;
+    }
+
+    /** Card filter: every query token prefixes a token of title + subtitle (the SearchEngine tokeniser, so case and diacritics fold). */
+    bool CardMatches(const QVariantMap& Row, const std::vector<std::string>& QueryTokens, const std::string& NormalisedQuery) {
+        const std::string Text = S(Row.value("title").toString() + QStringLiteral(" ") + Row.value("subtitle").toString());
+        if (QueryTokens.empty()) {
+            // Only stop words ("the"): fall back to a plain folded substring match.
+            return SearchEngine::Normalise(Text).find(NormalisedQuery) != std::string::npos;
+        }
+        const std::vector<std::string> Tokens = SearchEngine::Tokenise(Text);
+        return std::ranges::all_of(QueryTokens, [&](const std::string& Q) {
+            return std::ranges::any_of(Tokens, [&](const std::string& T) { return T.starts_with(Q); });
+        });
+    }
+
+    void SortRows(QList<QVariantMap>& Rows, const QString& Sort, const bool bSongs) {
+        if (Sort.isEmpty() || Sort == QStringLiteral("default")) {
+            return;
+        }
+        QCollator Collator;
+        Collator.setCaseSensitivity(Qt::CaseInsensitive);
+        Collator.setNumericMode(true);
+        const auto ByKey = [&](const char* Key, const bool bDescending) {
+            std::stable_sort(Rows.begin(), Rows.end(), [&](const QVariantMap& A, const QVariantMap& B) {
+                const int C = Collator.compare(A.value(Key).toString(), B.value(Key).toString());
+                return bDescending ? C > 0 : C < 0;
+            });
+        };
+        if (Sort == QStringLiteral("title")) {
+            ByKey("title", false);
+        } else if (Sort == QStringLiteral("titleDesc")) {
+            ByKey("title", true);
+        } else if (Sort == QStringLiteral("artist")) {
+            ByKey(bSongs ? "artistsText" : "subtitle", false);
+        } else if (Sort == QStringLiteral("album")) {
+            ByKey(bSongs ? "albumName" : "title", false);
+        } else if (Sort == QStringLiteral("year")) {
+            ByKey("year", true); // newest first
+        }
+    }
+} // namespace
+
+LibraryModel::LibraryModel(QObject* Parent) : VariantListModel(LibraryRoleKeys(), Parent), EngineRef(AppContext::GetEngine()) {
     if (EngineRef) {
+        SongSearch = [E = EngineRef](const std::string& Query) { return E->SearchLibrary(Query, {}, 500); };
         Subscriptions.push_back(EngineRef->Events().Subscribe<Events::LibraryUpdated>([this, Self = QPointer<QObject>(this)](const Events::LibraryUpdated&) {
             PostToGui(Self, [this] { Refresh(); });
         }));
@@ -444,42 +554,104 @@ void LibraryModel::SetSection(const QString& Value) {
     }
     Section = Value;
     emit sectionChanged();
-    Refresh();
+    Rebuild();
+}
+
+void LibraryModel::SetFilter(const QString& Value) {
+    if (Filter == Value) {
+        return;
+    }
+    Filter = Value;
+    emit filterChanged();
+    Rebuild();
+}
+
+void LibraryModel::SetSort(const QString& Value) {
+    if (Sort == Value) {
+        return;
+    }
+    Sort = Value;
+    emit sortChanged();
+    Rebuild();
 }
 
 void LibraryModel::Refresh() {
     if (EngineRef) {
-        Show(*EngineRef->GetLibrary());
+        Snapshot = EngineRef->GetLibrary();
+        Rebuild();
     }
 }
 
 void LibraryModel::Show(const LibrarySnapshot& Library) {
+    Snapshot = std::make_shared<LibrarySnapshot>(Library);
+    Rebuild();
+}
+
+void LibraryModel::Rebuild() {
+    if (!Snapshot) {
+        TotalCount = 0;
+        SetRows({});
+        return;
+    }
+    const LibrarySnapshot& Library = *Snapshot;
+    const QString Query = Filter.trimmed();
+    const bool bSongs = Section == QStringLiteral("songs");
     QList<QVariantMap> NewRows;
-    if (Section == QStringLiteral("playlists")) {
-        // Liked songs first, as in YTM.
-        std::vector<const Playlist*> Ordered;
-        for (const Playlist& P : Library.Playlists) {
-            Ordered.push_back(&P);
-        }
-        std::stable_partition(Ordered.begin(), Ordered.end(), [](const Playlist* P) { return P->Id == "LM"; });
-        for (const Playlist* P : Ordered) {
-            NewRows.push_back(QVariantMap{{"kind", QStringLiteral("playlist")},
-                                          {"title", P->Id == "LM" ? QStringLiteral("Liked music") : Q(P->Title)},
-                                          {"subtitle", Q(P->Author)},
-                                          {"browseId", QStringLiteral("VL") + Q(P->Id)},
-                                          {"playlistId", Q(P->Id)},
-                                          {"thumbnail", Q(P->ThumbnailUrl)},
-                                          {"trackCount", P->TrackCount}});
+    if (bSongs) {
+        const std::vector<Track> All = LibrarySongs(Library);
+        TotalCount = static_cast<int>(All.size());
+        if (Query.isEmpty() || !SongSearch) {
+            NewRows = TrackRows(All, EngineRef);
+        } else {
+            std::vector<Track> Hits;
+            for (LibraryHit& Hit : SongSearch(S(Query))) {
+                Hits.push_back(std::move(Hit.Song));
+            }
+            NewRows = TrackRows(Hits, EngineRef);
         }
     } else {
-        const std::vector<Card>& Cards = Section == QStringLiteral("albums")    ? Library.Albums
-                                         : Section == QStringLiteral("artists") ? Library.Artists
-                                                                                : Library.Subscriptions;
-        for (const Card& C : Cards) {
-            NewRows.push_back(Convert::ToVariant(C));
+        if (Section == QStringLiteral("playlists")) {
+            NewRows = PlaylistCards(Library);
+        } else if (Section == QStringLiteral("albums")) {
+            NewRows = CardRows(Library.Albums);
+        } else if (Section == QStringLiteral("artists")) {
+            NewRows = CardRows(Library.Artists);
+        } else if (Section == QStringLiteral("subscriptions")) {
+            NewRows = CardRows(Library.Subscriptions);
+        } else if (Section == QStringLiteral("all")) {
+            NewRows = PlaylistCards(Library) + CardRows(Library.Albums) + CardRows(Library.Artists);
+        }
+        TotalCount = static_cast<int>(NewRows.size());
+        if (!Query.isEmpty()) {
+            const std::string Q8 = S(Query);
+            const std::vector<std::string> Tokens = SearchEngine::Tokenise(Q8);
+            const std::string Normalised = SearchEngine::Normalise(Q8);
+            NewRows.removeIf([&](const QVariantMap& Row) { return !CardMatches(Row, Tokens, Normalised); });
         }
     }
-    SetRows(std::move(NewRows));
+    SortRows(NewRows, Sort, bSongs);
+    SetRows(std::move(NewRows)); // emits countChanged, which totalCount shares
+}
+
+void LibraryModel::playAt(const int Index) {
+    Engine* E = AppContext::GetEngine();
+    if (!E || Rows.isEmpty() || Section != QStringLiteral("songs")) {
+        return;
+    }
+    QueueContext Context;
+    Context.Type = QueueContext::Kind::Playlist;
+    Context.Title = Filter.trimmed().isEmpty() ? "Your library" : S(QStringLiteral("Library: “%1”").arg(Filter.trimmed()));
+    E->PlayTracks(TracksOf(Rows), static_cast<std::size_t>(std::clamp<int>(Index, 0, static_cast<int>(Rows.size()) - 1)), std::move(Context));
+}
+
+void LibraryModel::shuffleAll() {
+    Engine* E = AppContext::GetEngine();
+    if (!E || Rows.isEmpty()) {
+        return;
+    }
+    std::mt19937 Random{std::random_device{}()};
+    playAt(std::uniform_int_distribution<int>(0, static_cast<int>(Rows.size()) - 1)(Random));
+    E->Queue().SetShuffle(true);
 }
 
 } // namespace unsignedhx

@@ -560,6 +560,36 @@ void Engine::SetSubscribed(const std::string& ChannelId, const bool bSubscribe, 
     Pimpl->Run<void>(std::move(Done), [this, ChannelId, bSubscribe](const std::stop_token& T) { return Pimpl->Api.SetSubscribed(ChannelId, bSubscribe, T); });
 }
 
+// --- Listening history (v3) ---
+
+void Engine::GetListeningHistory(const int Limit, Completion<std::vector<PlayRecord>> Done) {
+    // HistoryRecorder queries block until its writer thread answers: run them on the pool, never the caller.
+    Pimpl->Run<std::vector<PlayRecord>>(std::move(Done), [this, Limit](const std::stop_token&) -> Result<std::vector<PlayRecord>> {
+        if (!Pimpl->History) {
+            return std::vector<PlayRecord>{};
+        }
+        return Pimpl->History->GetRecentPlays(Limit);
+    });
+}
+
+void Engine::DeleteHistoryPlay(const std::string& InstanceId, Completion<void> Done) {
+    Pimpl->Run<void>(std::move(Done), [this, InstanceId](const std::stop_token&) -> Result<void> {
+        if (!Pimpl->History) {
+            return MakeError(ErrorCode::InvalidState, "listening history is unavailable");
+        }
+        return Pimpl->History->DeletePlay(InstanceId);
+    });
+}
+
+void Engine::ClearListeningHistory(Completion<void> Done) {
+    Pimpl->Run<void>(std::move(Done), [this](const std::stop_token&) -> Result<void> {
+        if (!Pimpl->History) {
+            return MakeError(ErrorCode::InvalidState, "listening history is unavailable");
+        }
+        return Pimpl->History->DeleteAll();
+    });
+}
+
 // --- Settings and offline (v3) ---
 
 AudioCacheInfo Engine::GetAudioCacheInfo() const {

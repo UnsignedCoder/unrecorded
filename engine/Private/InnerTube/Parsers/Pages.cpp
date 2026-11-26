@@ -259,6 +259,47 @@ Result<SearchResults> ParseSearch(const json& Response) {
     }
     SearchResults Out;
     Out.Page = Renderers::ParseSectionList(*SectionList);
+    // Unfiltered results (late 2026): no category shelves, but a flat run of itemSectionRenderers
+    // with one mixed-type list row each. Group the rows by kind, in order of first appearance,
+    // so the page still reads as "Songs", "Albums", "Artists", ...
+    if (const json* Contents = Nav::Find(*SectionList, {"contents"}); Contents && Contents->is_array()) {
+        std::vector<Shelf> Groups;
+        const auto GroupFor = [&Groups](const char* Title) -> Shelf& {
+            for (Shelf& S : Groups) {
+                if (S.Title == Title) {
+                    return S;
+                }
+            }
+            return Groups.emplace_back(Shelf{.Title = Title});
+        };
+        for (const auto& Wrapper : *Contents) {
+            const json* Items = Nav::Find(Wrapper, {"itemSectionRenderer", "contents"});
+            if (!Items || !Items->is_array()) {
+                continue;
+            }
+            for (const auto& Entry : *Items) {
+                const json* Row = Nav::Find(Entry, {"musicResponsiveListItemRenderer"});
+                if (!Row) {
+                    continue;
+                }
+                if (auto T = Renderers::ParseListItemAsTrack(*Row)) {
+                    // Rows are typed by their first plain run ("Song", "Video", "Episode").
+                    const std::string Type = Nav::String(*Row, {"flexColumns", 1, "musicResponsiveListItemFlexColumnRenderer", "text", "runs", 0, "text"});
+                    GroupFor(Type == "Video" ? "Videos" : Type == "Episode" ? "Episodes" : "Songs").Tracks.push_back(std::move(*T));
+                } else if (auto C = Renderers::ParseListItemAsCard(*Row)) {
+                    const char* Title = C->Kind == ItemKind::Album || C->Kind == ItemKind::Single ? "Albums"
+                                      : C->Kind == ItemKind::Artist                               ? "Artists"
+                                      : C->Kind == ItemKind::Playlist                             ? "Playlists"
+                                      : C->Kind == ItemKind::Podcast                              ? "Podcasts"
+                                                                                                  : "More results";
+                    GroupFor(Title).Cards.push_back(std::move(*C));
+                }
+            }
+        }
+        for (Shelf& S : Groups) {
+            Out.Page.Shelves.push_back(std::move(S));
+        }
+    }
     if (const json* Contents = Nav::Find(*SectionList, {"contents"}); Contents && Contents->is_array()) {
         for (const auto& Wrapper : *Contents) {
             const json* Top = Nav::Find(Wrapper, {"musicCardShelfRenderer"});

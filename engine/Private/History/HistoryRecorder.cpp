@@ -449,12 +449,36 @@ std::vector<PlayRecord> HistoryRecorder::GetRecentPlays(const int Limit) {
     Post([&] {
         std::vector<PlayRecord> Out;
         Statement Q(Database->Handle, R"sql(SELECT p.instance_id, p.video_id, COALESCE(t.title,''), p.started_at, p.utc_offset_min, p.listened_ms,
-                                                   p.completed, p.skipped, p.sampled, p.source_context
+                                                   p.completed, p.skipped, p.sampled, p.source_context,
+                                                   COALESCE(t.album_id,''), COALESCE(t.album,''), COALESCE(t.duration_ms,0), COALESCE(t.explicit,0)
                                             FROM plays p LEFT JOIN tracks t ON t.video_id=p.video_id
                                             ORDER BY p.started_at DESC, p.id DESC LIMIT ?1;)sql");
         Q.Bind(1, static_cast<std::int64_t>(std::clamp(Limit, 1, 1000)));
+        // Artists per track, once per distinct video (a day of repeats shouldn't re-query).
+        Statement ArtistsOf(Database->Handle, R"sql(SELECT ta.channel_id, COALESCE(a.name,'') FROM track_artists ta
+                                                    LEFT JOIN artists a ON a.channel_id=ta.channel_id
+                                                    WHERE ta.video_id=?1 ORDER BY ta.position;)sql");
+        std::map<std::string, std::vector<ArtistRef>> Seen;
         while (Q.Step() == SQLITE_ROW) {
-            Out.push_back({Q.Text(0), Q.Text(1), Q.Text(2), Q.Int(3), static_cast<int>(Q.Int(4)), Q.Int(5), Q.Int(6) != 0, Q.Int(7) != 0, Q.Int(8) != 0, Q.Text(9)});
+            PlayRecord Row{Q.Text(0), Q.Text(1), Q.Text(2), Q.Int(3), static_cast<int>(Q.Int(4)), Q.Int(5), Q.Int(6) != 0, Q.Int(7) != 0, Q.Int(8) != 0, Q.Text(9)};
+            Row.AlbumId = Q.Text(10);
+            Row.AlbumName = Q.Text(11);
+            Row.DurationMs = Q.Int(12);
+            Row.bExplicit = Q.Int(13) != 0;
+            auto [It, bNew] = Seen.try_emplace(Row.VideoId);
+            if (bNew && ArtistsOf.Ok()) {
+                ArtistsOf.Bind(1, Row.VideoId);
+                while (ArtistsOf.Step() == SQLITE_ROW) {
+                    std::string Id = ArtistsOf.Text(0);
+                    if (Id.starts_with("name:")) {
+                        Id.clear(); // an unlinked credit, keyed by name when stored
+                    }
+                    It->second.push_back(ArtistRef{std::move(Id), ArtistsOf.Text(1)});
+                }
+                ArtistsOf.Reset();
+            }
+            Row.Artists = It->second;
+            Out.push_back(std::move(Row));
         }
         Done.set_value(std::move(Out));
     });

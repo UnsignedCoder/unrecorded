@@ -32,6 +32,15 @@ namespace unsignedhx {
         bool bSkipped = false;
         bool bSampled = false;
         std::string SourceContext;
+        /** Credited artists in order (from `track_artists`; empty if the track row is gone). v3, for the History page. */
+        std::vector<ArtistRef> Artists;
+        /** Album browse id and name as last seen (may be empty). v3. */
+        std::string AlbumId;
+        std::string AlbumName;
+        /** Track duration as last seen (0 when unknown). v3. */
+        std::int64_t DurationMs = 0;
+        /** Explicit flag as last seen. v3. */
+        bool bExplicit = false;
     };
 
     /** @brief Context recorded with each play (AI_AND_MCP §1 row flags). */

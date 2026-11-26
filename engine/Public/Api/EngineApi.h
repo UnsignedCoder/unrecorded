@@ -12,6 +12,7 @@
 #include "engine/Public/Cache/AudioCacheManager.h"
 #include "engine/Public/Core/EventBus.h"
 #include "engine/Public/Core/Result.h"
+#include "engine/Public/History/HistoryRecorder.h"
 #include "engine/Public/InnerTube/MusicApi.h"
 #include "engine/Public/InnerTube/Parsers/Pages.h"
 #include "engine/Public/Library/SearchEngine.h"
@@ -163,6 +164,21 @@ namespace unsignedhx {
         // --- Lyrics ---
         /** @brief Plain YTM lyrics for a track (nullopt if it has none). Synced providers come in Phase 8. */
         void GetLyrics(const std::string& VideoId, Completion<std::optional<Pages::PlainLyrics>> Done);
+
+        // --- Listening history (v3, in progress) ---
+        /**
+         * @brief Recent plays from the local history (`listening.db`), newest first. v3.
+         * @param Limit At most this many plays (clamped to 1..1000).
+         * @param Done Gets an empty list when history is unavailable (never an error for that).
+         */
+        void GetListeningHistory(int Limit, Completion<std::vector<PlayRecord>> Done);
+        /**
+         * @brief Deletes one play and its residue (HistoryRecorder::DeletePlay). v3.
+         * @param InstanceId The play-instance id from PlayRecord.
+         */
+        void DeleteHistoryPlay(const std::string& InstanceId, Completion<void> Done);
+        /** @brief Wipes all listening history, including backup and quarantined copies. v3. */
+        void ClearListeningHistory(Completion<void> Done);
 
         // --- Images ---
         /** @brief Thumbnail bytes at a size (allowlisted image hosts only). */

@@ -41,7 +41,26 @@ Rectangle {
         anchors.centerIn: parent
         width: Math.min(560, bar.width - 520)
         placeholderText: qsTr("Search songs, albums, artists, podcasts")
-        onSubmitted: (query) => bar.searchSubmitted(query)
+        onSubmitted: (query) => bar.submitSearch(query)
+        // Suggestions dropdown (7.9.1): arrows move its highlight, Enter picks it.
+        Keys.onDownPressed: (event) => event.accepted = suggestions.move(1)
+        Keys.onUpPressed: (event) => event.accepted = suggestions.move(-1)
+        Keys.onReturnPressed: (event) => event.accepted = suggestions.activateHighlighted()
+        Keys.onEnterPressed: (event) => event.accepted = suggestions.activateHighlighted()
+    }
+    SearchSuggestionsModel { id: suggestModel }
+    SearchSuggestions {
+        id: suggestions
+        field: search
+        suggestModel: suggestModel
+        onPicked: (text) => { search.text = text; bar.submitSearch(text) }
+    }
+    /** Records the search in the recent list, then hands it to the shell. */
+    function submitSearch(query) {
+        suggestModel.addRecent(query)
+        suggestions.dismissed = true
+        suggestions.close()
+        bar.searchSubmitted(query)
     }
 
     Row {

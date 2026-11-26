@@ -39,6 +39,7 @@ qt_add_qml_module(ytm_ui
             Private/Bridge/SettingsBridge.cpp      Public/Bridge/SettingsBridge.h
             Private/Models/VariantListModel.cpp    Public/Models/VariantListModel.h
             Private/Models/PageModels.cpp          Public/Models/PageModels.h
+            Private/Models/SearchModels.cpp        Public/Models/SearchModels.h
             Private/Design/Theme.cpp               Public/Design/Theme.h
             Private/Design/ThemeManager.cpp        Public/Design/ThemeManager.h
             Private/Design/SkinManager.cpp         Public/Design/SkinManager.h
@@ -54,6 +55,7 @@ qt_add_qml_module(ytm_ui
             qml/design/Chip.qml
             qml/design/ContextMenu.qml
             qml/design/Dialog.qml
+            qml/design/EmptyState.qml
             qml/design/ErrorState.qml
             qml/design/FocusRing.qml
             qml/design/HexField.qml
@@ -66,6 +68,7 @@ qt_add_qml_module(ytm_ui
             qml/design/MenuSeparator.qml
             qml/design/PlaylistPicker.qml
             qml/design/SearchField.qml
+            qml/design/SegmentedControl.qml
             qml/design/Select.qml
             qml/design/ShelfCarousel.qml
             qml/design/Skeleton.qml
@@ -77,16 +80,19 @@ qt_add_qml_module(ytm_ui
             qml/design/ToolTip.qml
             qml/design/TrackMenu.qml
             qml/design/TrackRow.qml
+            qml/pages/HistoryPage.qml
             qml/pages/LibraryPage.qml
             qml/pages/PlaceholderPage.qml
             qml/pages/SettingsPage.qml
             qml/pages/ShelfPage.qml
+            qml/pages/SearchPage.qml
             qml/pages/ThemesPage.qml
             qml/pages/TrackListPage.qml
             qml/shell/Banner.qml
             qml/shell/NavItem.qml
             qml/shell/PlayerBar.qml
             qml/shell/Router.qml
+            qml/shell/SearchSuggestions.qml
             qml/shell/Sidebar.qml
             qml/shell/TitleBar.qml
             qml/shell/WindowButton.qml

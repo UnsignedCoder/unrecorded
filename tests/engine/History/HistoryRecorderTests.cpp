@@ -262,3 +262,33 @@ TEST(HistoryRecorder, PathsWithQuotesAndNonAsciiAreBoundNotSpliced) {
     EXPECT_EQ(CountRows(Backup, "plays"), 1);
     EXPECT_EQ((*Rec)->GetRecentPlays(10).size(), 1u) << "nothing was injected into the live database";
 }
+
+TEST(HistoryRecorder, RecentPlaysCarryArtistsAlbumAndDurationForTheHistoryPage) {
+    auto Rec = HistoryRecorder::Open(FreshDb("recent-details"), "test");
+    ASSERT_TRUE(Rec);
+    auto& R = **Rec;
+    Track T = Song("detail00001", 200);
+    T.bExplicit = true;
+    R.OnInstanceStarted("d1", T, {});
+    R.OnProgress("d1", 200'000);
+    R.OnEnded("d1", PlayEndReason::Completed);
+    R.OnInstanceStarted("d2", T, {}); // a replay: same artists, looked up once
+    R.OnProgress("d2", 5'000);
+    R.OnEnded("d2", PlayEndReason::Skipped);
+    R.Flush();
+
+    const auto Plays = R.GetRecentPlays(10);
+    ASSERT_EQ(Plays.size(), 2u);
+    for (const PlayRecord& P : Plays) {
+        EXPECT_EQ(P.Title, "Song detail00001");
+        ASSERT_EQ(P.Artists.size(), 2u);
+        EXPECT_EQ(P.Artists[0].Id, "UCartistA");
+        EXPECT_EQ(P.Artists[0].Name, "Artist A");
+        EXPECT_EQ(P.Artists[1].Id, "") << "unlinked credits come back without the internal name: key";
+        EXPECT_EQ(P.Artists[1].Name, "Unlinked B");
+        EXPECT_EQ(P.AlbumId, "MPREb_x");
+        EXPECT_EQ(P.AlbumName, "Album");
+        EXPECT_EQ(P.DurationMs, 200'000);
+        EXPECT_TRUE(P.bExplicit);
+    }
+}

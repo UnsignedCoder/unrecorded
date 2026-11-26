@@ -141,9 +141,9 @@ ytm-desktop/
   - [x] 0.4.1 Remove the Electron/webpack/forge/React/Tailwind files from `main` and create the layout above.
   - [x] 0.4.2 Root `CMakeLists.txt` with `engine`, `cli`, `app` and `tests` targets.
   - [x] 0.4.3 Rewrite `.gitignore`: add `local/`, `build/`, `out/`, `cookies.bin`, `*.ytmc`, `install_salt.bin` and the vcpkg/Qt build dirs, and keep the existing DLL rules.
-  - [x] 0.4.4 Update `README.md` and add `LICENSE` (MIT at first; PolyForm Noncommercial 1.0.0 since 2026-11-26, ADR-0020) and `DISCLAIMER.md` (personal use only, see doc Â§8).
+  - [x] 0.4.4 Update `README.md` and add `LICENSE` (MIT at first; PolyForm Noncommercial 1.0.0 since 2026-11-26, ADR-0020) and `DISCLAIMER.md` (personal use only, see doc §8).
 - [x] 0.5 **Core libraries (engine/core):**
-  - [x] 0.5.1 **Logger upgrade** (doc Â§4.6):
+  - [x] 0.5.1 **Logger upgrade** (doc §4.6):
     - categories through `DECLARE_LOG_CATEGORY`/`DEFINE_LOG_CATEGORY`-style macros
     - six levels (Trace to Critical)
     - `std::format` macros `YTM_LOG(Category, Level, fmt, ...)`
@@ -158,7 +158,7 @@ ytm-desktop/
   - [x] 0.5.5 `EventBus`, a typed pub/sub that the UI adapters subscribe to.
   - [x] 0.5.6 `Settings`, a JSON-backed store with schema version and migrations.
   - [x] 0.5.7 `RateLimiter` (token bucket).
-  - [x] 0.5.8 `SchemaValidator` (valijson, doc Â§4.8).
+  - [x] 0.5.8 `SchemaValidator` (valijson, doc §4.8).
 - [ ] 0.6 **Tests/CI:**
   - [x] 0.6.1 GoogleTest target and a `ctest` preset.
   - [ ] 0.6.2 GitHub Actions `windows-latest` workflow: vcpkg binary cache, build and test (the app target is skipped in CI because Qt is source-built locally). **The workflow is written but hasn't run, because nothing has been pushed. Pushing to GitHub is the user's decision.**
@@ -197,7 +197,7 @@ ytm-desktop/
   - [x] 1.6.4 Global rate limiter.
 - [ ] 1.7 **AccountManager:**
   - [x] 1.7.1 Read the account name, handle, avatar and channel from `account/account_menu`.
-  - [ ] 1.7.2 **Premium detection**: if the account isn't Premium, the native engine is disabled and the user is sent to the fallback player so ads still play (keeps the doc's Â§8.1 promise).
+  - [ ] 1.7.2 **Premium detection**: if the account isn't Premium, the native engine is disabled and the user is sent to the fallback player so ads still play (keeps the doc's §8.1 promise).
   - [ ] 1.7.3 Brand account and AuthUser switching.
 - [x] 1.8 **Tools:**
   - [x] 1.8.1 `ytm-cli whoami` and `ytm-cli raw <endpoint> <json>`.
@@ -307,7 +307,7 @@ ytm-desktop/
 - [x] 4.5 **Gapless + crossfade (0–12s):** pre-resolve and pre-decode the next track 15s ahead.
 - [x] 4.6 **Loudness normalisation:** gain from `loudnessDb`, like YTM's stable-volume toggle, with a limiter.
 - [x] 4.7 **RateController:** variable-ratio resampling, Â±2% (for Jam drift correction).
-- [x] 4.8 **Jitter buffer:** pre-roll size is configurable (2s in Jam mode, per doc Â§10.3).
+- [x] 4.8 **Jitter buffer:** pre-roll size is configurable (2s in Jam mode, per doc §10.3).
 - [x] 4.9 **PlaybackReporter:** hit the `playbackTracking` videostats and watchtime URLs so YTM history and recommendations keep learning from what the user plays. (Built and unit-tested, wired into `ytm-cli play`; sends only when signed in, so seeing the plays in YTM history is part of the M4 exit check after sign-in.)
 - [x] 4.10 **CLI:** `ytm-cli play <id…>` with a keyboard UI. (Live-verified signed out within the first minute; full tracks need the Premium session, see ADR-0017.)
 - [x] 4.11 **Tests:**
@@ -330,13 +330,13 @@ ytm-desktop/
   - [x] 5.1.5 Persisted across restarts.
 - [x] 5.2 **SyncService:**
   - [x] 5.2.1 Background-thread library sync: liked songs, playlists with all tracks, albums, artists, subscriptions.
-  - [x] 5.2.2 Writes `metadata.json` (doc Â§3.6) and validates it against the schema.
+  - [x] 5.2.2 Writes `metadata.json` (doc §3.6) and validates it against the schema.
   - [x] 5.2.3 Incremental: re-fetch a playlist only when its count or last-modified changes.
   - [x] 5.2.4 Startup, periodic (configurable) and manual (F5) triggers.
   - [x] 5.2.5 Progress events.
-- [x] 5.3 **LibraryCacheManager:** exactly per doc Â§4.3: warm start in milliseconds, `ReloadAsync`, checksum diff, `library-updated` event, pending-update swap.
+- [x] 5.3 **LibraryCacheManager:** exactly per doc §4.3: warm start in milliseconds, `ReloadAsync`, checksum diff, `library-updated` event, pending-update swap.
 - [x] 5.4 **SearchEngine:**
-  - [x] 5.4.1 Per doc Â§4.2: inverted index; weights title 3, artist 2, album 1, prefix bonus 1.5; Levenshtein with threshold `min(2, len/3)` only on misses; stop words; CamelCase split.
+  - [x] 5.4.1 Per doc §4.2: inverted index; weights title 3, artist 2, album 1, prefix bonus 1.5; Levenshtein with threshold `min(2, len/3)` only on misses; stop words; CamelCase split.
   - [x] 5.4.2 `SearchInScope` and `SearchLibraryWide`.
   - [x] 5.4.3 **Unicode case-folding and diacritic stripping**, which fixes the doc's ASCII-only rule (global music libraries need it).
   - [x] 5.4.4 Benchmark: 50k tracks under 5ms per query.
@@ -344,7 +344,7 @@ ytm-desktop/
   - [x] 5.5.1 AES-256-GCM through Windows CNG, a random 32-byte key protected by DPAPI (machine + user bound), and a per-installation salt.
   - [x] 5.5.2 File format `[12B nonce][ciphertext][16B tag]`.
   - [x] 5.5.3 ADR: this deviates from the doc's CBC + PBKDF2(machine id). GCM adds tamper detection and DPAPI gives stronger binding with less code. The intent-barrier disclaimer stays.
-- [x] 5.6 **AudioCacheManager** (doc Â§4.4):
+- [x] 5.6 **AudioCacheManager** (doc §4.4):
   - [x] 5.6.1 Opaque file naming: `HMAC-SHA256(NameKey, videoId).ytmc` with the video id bound into the GCM AAD (`.ytmc` v2, M6 pass, ADR-0023; v1 `SHA256(videoId)` names migrated).
   - [x] 5.6.2 Ahead-of-time prefetch of the next 2-3 queue tracks.
   - [x] 5.6.3 Played-song cache.
@@ -390,7 +390,7 @@ ytm-desktop/
   - [x] 6.5.3 Player bar slot and offline banner. (offline + fallback banners; PlayerBar slot, completed in 7.1)
 - [x] 6.6 **ThemeManager:**
   - [x] 6.6.1 Built-ins: Default Dark, AMOLED, Nord, Catppuccin Mocha.
-  - [x] 6.6.2 Import `.ytmtheme` with **allowlisted tokens only** (doc Â§5.3 security rule).
+  - [x] 6.6.2 Import `.ytmtheme` with **allowlisted tokens only** (doc §5.3 security rule).
   - [x] 6.6.3 In-app theme editor with live preview.
 - [x] 6.7 **SkinManager:**
   - [x] 6.7.1 Skin folders in `%APPDATA%\ytm-desktop\skins\<name>\` (`skin.json` manifest plus QML), overriding the default skin component by component.
@@ -418,17 +418,17 @@ For each page, first check the matching YTM page in the browser for **informatio
 - [ ] 7.3 **Queue panel:** drag reorder, remove, "playing from" context, save queue as playlist.
 - [ ] 7.4 **Home:** shelves with continuations, mood chips, quick picks.
 - [ ] 7.5 **Explore:** new releases, charts (with country picker), moods and genres.
-- [ ] 7.6 **Library:** Playlists, Songs, Albums, Artists and Subscriptions tabs; sort; instant local filter through SearchEngine.
+- [x] 7.6 **Library:** Playlists, Songs, Albums, Artists and Subscriptions tabs; sort; instant local filter through SearchEngine.
 - [ ] 7.7 **Playlist page:**
   - [ ] 7.7.1 Header, play/shuffle/radio, download (pin).
   - [ ] 7.7.2 **In-playlist search** (doc's headline feature).
   - [ ] 7.7.3 For owned playlists: edit, reorder, remove, rename, privacy.
 - [ ] 7.8 **Album page** and **Artist page** (subscribe, top songs, discography sections, similar artists).
-- [ ] 7.9 **Search:**
-  - [ ] 7.9.1 Suggestions dropdown and recent searches.
-  - [ ] 7.9.2 Filter chips (Songs, Videos, Albums, Artists, Playlists, Community playlists).
-  - [ ] 7.9.3 **Library / YouTube Music scope toggle** (doc Â§4.2 dual mode).
-- [ ] 7.10 **History page.**
+- [x] 7.9 **Search:**
+  - [x] 7.9.1 Suggestions dropdown and recent searches.
+  - [x] 7.9.2 Filter chips (Songs, Videos, Albums, Artists, Playlists, Community playlists).
+  - [x] 7.9.3 **Library / YouTube Music scope toggle** (doc §4.2 dual mode).
+- [x] 7.10 **History page.**
 - [x] 7.11 **Context menus everywhere:** play next, add to queue, add to playlist, start radio, go to album/artist, like, download, share link (copies the music.youtube.com URL).
 - [x] 7.12 **Settings:**
   - [x] 7.12.1 Account and switcher, sign out. (Name, avatar, Premium badge, sign in/out. The engine holds one session, so the switcher is sign out + sign in until multi-account lands.)
@@ -533,7 +533,7 @@ For each page, first check the matching YTM page in the browser for **informatio
   - [ ] 10.3.2 `host_token`.
   - [ ] 10.3.3 **Join links are 128-bit random tokens, separate from session_id.**
   - [ ] 10.3.4 Room denylist (FR-14).
-  - [ ] 10.3.5 Token-bucket limits: reactions 10 burst / 3 per second, chat 5 burst / 1 per second (doc Â§13).
+  - [ ] 10.3.5 Token-bucket limits: reactions 10 burst / 3 per second, chat 5 burst / 1 per second (doc §13).
   - [ ] 10.3.6 ADR: there is no "YTM Auth Service", so this is self-asserted identity plus key continuity.
 - [ ] 10.4 **FR-01…FR-15**, each implemented with its own integration test that uses real WS/REST clients and no mocks (doc §17):
   - [ ] 10.4.1 Create and join (FR-01–03).
@@ -555,7 +555,7 @@ For each page, first check the matching YTM page in the browser for **informatio
     - over 300ms: hard seek
   - [ ] 10.6.4 Resilience: 10s open-loop on disconnect; 2s jitter buffer.
   - [ ] 10.6.5 **Track transition handshake**: pre-resolve the next stream and start at `next_track_start_at` (≥500ms lead).
-  - [ ] 10.6.6 Regional licensing: on UNPLAYABLE, mute locally, show "Unavailable in your region" and keep following the playhead (doc Â§11).
+  - [ ] 10.6.6 Regional licensing: on UNPLAYABLE, mute locally, show "Unavailable in your region" and keep following the playhead (doc §11).
   - [ ] 10.6.7 With the fallback backend: hard-seek-only mode, flagged in the UI.
 - [ ] 10.7 **Jam UI:**
   - [ ] 10.7.1 Start and join (deep link or paste), share link.
@@ -575,21 +575,21 @@ For each page, first check the matching YTM page in the browser for **informatio
 ## Phase 11: The Jam, scale-out (full doc architecture) → M11 "Doc SLOs under load"
 
 - [ ] 11.1 **Split** into `jam-orchestrator` (stateless) and `jam-gateway` (sockets) as separate deployables, swapping in the Redis Bus implementation (same interfaces as Phase 10).
-- [ ] 11.2 **Redis** (doc Â§12.1):
+- [ ] 11.2 **Redis** (doc §12.1):
   - [ ] 11.2.1 `jam:{id}:meta` hash with a TTL refreshed on every mutation.
   - [ ] 11.2.2 `:queue` sorted set.
   - [ ] 11.2.3 `:participants` set plus a join-ts hash.
   - [ ] 11.2.4 Playhead key with a 2s TTL.
   - [ ] 11.2.5 Pub/Sub channels per room.
   - [ ] 11.2.6 Write-then-broadcast for queue changes and host transfer.
-- [ ] 11.3 **Postgres:** doc Â§8 schema (monthly partitions, rollup reactions), a persistence worker writing end-of-room summaries, and migrations (node-pg-migrate).
-- [ ] 11.4 **Resilience** (doc Â§14):
+- [ ] 11.3 **Postgres:** doc §8 schema (monthly partitions, rollup reactions), a persistence worker writing end-of-room summaries, and migrations (node-pg-migrate).
+- [ ] 11.4 **Resilience** (doc §14):
   - [ ] 11.4.1 Fail-fast writes plus a local write-ahead buffer replayed in order.
   - [ ] 11.4.2 Stale-but-served snapshots (≤3s).
   - [ ] 11.4.3 Minimal state reconstruction when a shard is lost.
 - [ ] 11.5 **Routing:** consistent hashing on session_id at the load balancer (HAProxy `balance uri`/hash-type consistent, or Envoy ring-hash); connection draining on deploy.
 - [ ] 11.6 **Observability:**
-  - [ ] 11.6.1 prom-client with every metric in doc Â§15.
+  - [ ] 11.6.1 prom-client with every metric in doc §15.
   - [ ] 11.6.2 Grafana dashboards (five golden signals plus playhead drift).
   - [ ] 11.6.3 Alert rules (pages and warnings as in the doc).
   - [ ] 11.6.4 Clients report drift and applied-timestamps.
@@ -597,14 +597,14 @@ For each page, first check the matching YTM page in the browser for **informatio
   - [ ] 11.7.1 `jam_enabled` and `jam_region_enabled` checked at CreateRoom and at the handshake.
   - [ ] 11.7.2 Docker Compose for dev; production manifests.
   - [ ] 11.7.3 Canary 5% → 30-minute hold → 25% steps.
-- [ ] 11.8 **Load test:** a TS WebSocket harness with 10,000 clients across 200 rooms, staggered joins, realistic queue, reaction and chat rates, and assertions on the doc Â§5 SLO table.
+- [ ] 11.8 **Load test:** a TS WebSocket harness with 10,000 clients across 200 rooms, staggered joins, realistic queue, reaction and chat rates, and assertions on the doc §5 SLO table.
 - [ ] 11.9 **Chaos** (Toxiproxy + scripts):
   - [ ] 11.9.1 Network blackhole during a transition.
   - [ ] 11.9.2 Redis primary kill.
   - [ ] 11.9.3 Host force-quit.
   - [ ] 11.9.4 Gateway kill under load.
 
-**Exit M11:** every SLO in doc Â§5 is met in the load test, all four chaos scenarios pass, and the dashboards are live.
+**Exit M11:** every SLO in doc §5 is met in the load test, all four chaos scenarios pass, and the dashboards are live.
 
 ---
 
@@ -617,7 +617,7 @@ For each page, first check the matching YTM page in the browser for **informatio
   - [ ] 12.2.3 A **generated TypeScript client and types** from the engine API.
   - [ ] 12.2.4 Vite + TS project, seeded from the `legacy-electron` React/Tailwind scaffold.
   - [ ] 12.2.5 `docs/ui/WEB_UI_BRANCH.md`.
-- [ ] 12.3 **What the collaborator owns:** all UI pages and CSS theming (`.ytmtheme` CSS variables with an allowlist, per doc Â§5.3). The Qt pages serve as the parity checklist.
+- [ ] 12.3 **What the collaborator owns:** all UI pages and CSS theming (`.ytmtheme` CSS variables with an allowlist, per doc §5.3). The Qt pages serve as the parity checklist.
 - [ ] 12.4 **Sync policy:** merge `main` into `ui/web` after every engine-API change. API changes are versioned, with a changelog in `ENGINE_API.md`.
 
 ---
@@ -714,4 +714,4 @@ After approval, I'll also save memory entries for the key decisions (native engi
 - **M5:** disable the network adapter and verify offline browse and playback.
 - **M7:** full manual session script in `docs/TESTING.md`, with screenshots compared side by side against YTM pages in the browser for information completeness.
 - **M8:** drift-meter on lyrics highlighting; golden-image share cards.
-- **M10/M11:** FR integration suite, drift-meter across instances, the load and chaos suites against the doc Â§5 SLOs.
+- **M10/M11:** FR integration suite, drift-meter across instances, the load and chaos suites against the doc §5 SLOs.
