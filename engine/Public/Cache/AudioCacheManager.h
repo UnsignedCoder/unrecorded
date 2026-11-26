@@ -67,6 +67,8 @@ namespace unsignedhx {
         // --- Queries ---
         /** @brief True if VideoId is in the inventory. */
         bool IsCached(const std::string& VideoId) const;
+        /** @brief True if VideoId is cached and pinned (an offline download). */
+        bool IsPinned(const std::string& VideoId) const;
         /** @brief Copy of every inventory row. */
         std::vector<CacheEntry> GetInventory() const;
         /** @brief Sum of plaintext sizes. */

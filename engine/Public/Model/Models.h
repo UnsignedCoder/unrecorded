@@ -88,6 +88,7 @@ namespace unsignedhx {
         std::string Title;
         std::string Strapline;                 ///< Small text above the title, if any
         std::string MoreBrowseId;              ///< "More" link target
+        std::string MoreBrowseParams;          ///< Params for that "More" browse (artist discography, live performances); never shown. API v3
         std::vector<Card> Cards;               ///< Carousel/grid items
         std::vector<Track> Tracks;             ///< List-style items (songs)
         std::string ContinuationToken;         ///< For loading more rows into this shelf
@@ -103,6 +104,9 @@ namespace unsignedhx {
         int TrackCount = 0;
         std::string ThumbnailUrl;
         bool bOwned = false;                   ///< The user can edit it
+        std::string AuthorId;                  ///< Owner's channel id when linked. API v3
+        std::string Year;                      ///< "2026" from the header subtitle. API v3
+        std::string DurationLabel;             ///< "3 hours, 15 minutes" as shown by YTM. API v3
         std::vector<Track> Tracks;
         std::string ContinuationToken;
     };
@@ -121,6 +125,7 @@ namespace unsignedhx {
         std::string DurationLabel;
         bool bExplicit = false;
         std::vector<Track> Tracks;
+        std::vector<Shelf> MoreShelves;        ///< Carousels under the tracks ("Releases for you", other versions). API v3
     };
 
     /** @brief An artist page. */
@@ -130,6 +135,7 @@ namespace unsignedhx {
         std::string Description;
         std::string ThumbnailUrl;
         std::string SubscriberCountText;
+        std::string MonthlyListenersText;      ///< "635M monthly audience". API v3
         bool bSubscribed = false;
         std::string ShuffleId;                 ///< Watch playlist for "Shuffle"
         std::string RadioId;                   ///< Watch playlist for "Radio"
@@ -142,6 +148,8 @@ namespace unsignedhx {
         std::vector<Shelf> Shelves;
         std::vector<std::pair<std::string, std::string>> Chips; ///< (label, params) filter chips
         std::string ContinuationToken;         ///< More shelves
+        std::vector<std::pair<std::string, std::string>> Countries; ///< Charts: (name, ISO code) country picker options. API v3
+        std::string Country;                   ///< Charts: the selected country code ("ZZ" = global). API v3
     };
 
     // --- JSON (canonical cache form) ---

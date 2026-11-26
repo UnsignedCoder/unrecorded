@@ -123,9 +123,34 @@ Additions only (no signature changes), for the settings page and error UX (plan 
 
 | Version | Date | Change |
 |---|---|---|
-| v3 | 2026-11-26 | In progress: see above |
+| v3 | 2026-11-26 | In progress: settings/error UX and the Phase 7 pages, see above |
 | v2 | 2026-11-26 | `Browse(browseId, params, done)` overload; `Card::BrowseParams` (mood/genre pages). Fixes the parser leaking params into `Card::Subtitle` |
 | v1 | 2026-11-26 | Initial freeze: Engine facade (account, browse, search, library, playback, queue, mutations, plain lyrics, thumbnails) and the events above |
+
+#### v3 additions for the pages (plan 7.4, 7.5, 7.7, 7.8)
+
+Also additions only. `IsDownloaded` is shared with the settings additions above; batch downloads from a playlist go through `DownloadTracks`.
+
+```mermaid
+flowchart LR
+    UI["Playlist / album page<br/>Download"] -->|"DownloadTracks(ids)"| OD["OfflineDownloader<br/>one worker, one track at a time"]
+    OD -->|"already cached"| PIN["AudioCacheManager::SetPinned"]
+    OD -->|"DownloadStream (signed in only)"| ST["Store + SetPinned"]
+    OD -->|"Events::DownloadProgressChanged"| BUS["EventBus"] --> UI
+```
+
+| Addition | What for |
+|---|---|
+| `GetCharts(countryCode, done)` | Charts for a country (`formData.selectedValues`); `"ZZ"` = global. Codes are validated (two upper-case letters) |
+| `PlayWatchPlaylist(playlistId, videoId, done)` | Playlist radio (`RDAMPL` + id), an artist's Shuffle (`Artist::ShuffleId`) and Mix (`Artist::RadioId`). `MusicApi::GetWatchNext` now omits an empty `videoId` |
+| `DownloadTracks(ids)`, `RemoveDownloads(ids, done)`, `IsDownloadPending(id)` | Offline downloads through `OfflineDownloader` (`engine/Public/Cache/OfflineDownloader.h`): sequential, pins tracks that are already cached instead of re-fetching, needs a signed-in session (ADR-0017). Unpinning keeps the file as evictable cache |
+| `Events::DownloadProgressChanged{DownloadProgress}` | Done / total / failed per batch, `bFinished` when the queue drains |
+| `AudioCacheManager::IsPinned(id)` | Fast pinned check for row badges |
+| `Shelf::MoreBrowseParams` | "See all" on artist shelves needs browse params (discography `MPAD…`, live performances) |
+| `Playlist::AuthorId`, `Year`, `DurationLabel` | Playlist header; editorial playlists name their curator in a facepile, which is now read when `straplineTextOne` is missing |
+| `Album::MoreShelves` | Carousels under the track list ("Releases for you", other versions) |
+| `Artist::MonthlyListenersText` | "635M monthly audience" in the artist header |
+| `ShelfPage::Countries`, `ShelfPage::Country` | Charts country picker: option names paired with their ISO codes from `frameworkUpdates` mutations; the selected one |
 
 ## Open questions / to fill in during implementation
 

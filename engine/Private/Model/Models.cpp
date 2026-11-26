@@ -114,14 +114,15 @@ nlohmann::json ToJson(const Card& Value) {
 }
 
 nlohmann::json ToJson(const Shelf& Value) {
-    return {{"title", Value.Title},          {"strapline", Value.Strapline}, {"more_browse_id", Value.MoreBrowseId},
+    return {{"title", Value.Title},          {"strapline", Value.Strapline}, {"more_browse_id", Value.MoreBrowseId}, {"more_browse_params", Value.MoreBrowseParams},
             {"cards", ArrayOf(Value.Cards)}, {"tracks", ArrayOf(Value.Tracks)}, {"continuation", Value.ContinuationToken}};
 }
 
 nlohmann::json ToJson(const Playlist& Value) {
     return {{"playlist_id", Value.Id},   {"title", Value.Title},          {"description", Value.Description},
             {"author", Value.Author},    {"privacy", Value.Privacy},      {"track_count", Value.TrackCount},
-            {"thumbnail_url", Value.ThumbnailUrl}, {"owned", Value.bOwned}, {"tracks", ArrayOf(Value.Tracks)},
+            {"thumbnail_url", Value.ThumbnailUrl}, {"owned", Value.bOwned}, {"author_id", Value.AuthorId},
+            {"year", Value.Year},        {"duration_label", Value.DurationLabel}, {"tracks", ArrayOf(Value.Tracks)},
             {"continuation", Value.ContinuationToken}};
 }
 
@@ -129,12 +130,13 @@ nlohmann::json ToJson(const Album& Value) {
     return {{"browse_id", Value.BrowseId}, {"audio_playlist_id", Value.AudioPlaylistId}, {"title", Value.Title},
             {"type", Value.Type},          {"year", Value.Year},                          {"artists", ArrayOf(Value.Artists)},
             {"thumbnail_url", Value.ThumbnailUrl}, {"description", Value.Description},   {"track_count", Value.TrackCount},
-            {"duration_label", Value.DurationLabel}, {"explicit", Value.bExplicit},       {"tracks", ArrayOf(Value.Tracks)}};
+            {"duration_label", Value.DurationLabel}, {"explicit", Value.bExplicit},       {"tracks", ArrayOf(Value.Tracks)},
+            {"more_shelves", ArrayOf(Value.MoreShelves)}};
 }
 
 nlohmann::json ToJson(const Artist& Value) {
     return {{"channel_id", Value.ChannelId}, {"name", Value.Name},           {"description", Value.Description},
-            {"thumbnail_url", Value.ThumbnailUrl}, {"subscribers", Value.SubscriberCountText},
+            {"thumbnail_url", Value.ThumbnailUrl}, {"subscribers", Value.SubscriberCountText}, {"monthly_listeners", Value.MonthlyListenersText},
             {"subscribed", Value.bSubscribed},     {"shuffle_id", Value.ShuffleId}, {"radio_id", Value.RadioId},
             {"shelves", ArrayOf(Value.Shelves)}};
 }
@@ -144,7 +146,12 @@ nlohmann::json ToJson(const ShelfPage& Value) {
     for (const auto& [Label, Params] : Value.Chips) {
         Chips.push_back({{"label", Label}, {"params", Params}});
     }
-    return {{"title", Value.Title}, {"shelves", ArrayOf(Value.Shelves)}, {"chips", Chips}, {"continuation", Value.ContinuationToken}};
+    nlohmann::json Countries = nlohmann::json::array();
+    for (const auto& [Name, Code] : Value.Countries) {
+        Countries.push_back({{"name", Name}, {"code", Code}});
+    }
+    return {{"title", Value.Title},       {"shelves", ArrayOf(Value.Shelves)}, {"chips", Chips}, {"continuation", Value.ContinuationToken},
+            {"countries", Countries}, {"country", Value.Country}};
 }
 
 } // namespace unsignedhx

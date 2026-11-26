@@ -130,6 +130,8 @@ namespace unsignedhx {
         void GetPlaylist(const std::string& PlaylistId, Completion<Playlist> Done);
         void GetAlbum(const std::string& BrowseId, Completion<Album> Done);
         void GetArtist(const std::string& ChannelId, Completion<Artist> Done);
+        /** @brief Charts for a country ("ZZ" = global); the picker options come back in ShelfPage::Countries. v3. */
+        void GetCharts(const std::string& CountryCode, Completion<ShelfPage> Done);
 
         // --- Search ---
         void Search(const std::string& Query, const std::string& ChipParams, Completion<Pages::SearchResults> Done);
@@ -148,6 +150,12 @@ namespace unsignedhx {
         void PlayTracks(const std::vector<Track>& Tracks, std::size_t StartIndex, QueueContext Context);
         /** @brief Starts a radio for VideoId (watch-next queue). */
         void PlayRadio(const std::string& VideoId, Completion<void> Done);
+        /**
+         * @brief Plays a watch playlist: a playlist radio ("RDAMPL" + id), an artist's shuffle or
+         *        radio (Artist::ShuffleId / RadioId). v3.
+         * @param VideoId Track to start at; empty = the playlist's first item.
+         */
+        void PlayWatchPlaylist(const std::string& PlaylistId, const std::string& VideoId, Completion<void> Done);
         /** @brief Non-blocking playback commands and snapshot. */
         PlaybackController& Playback();
         /** @brief The play queue (thread-safe; edits publish Events::QueueChanged on the next tick). */
@@ -159,6 +167,17 @@ namespace unsignedhx {
         void DeletePlaylist(const std::string& PlaylistId, Completion<void> Done);
         void EditPlaylist(const std::string& PlaylistId, const std::vector<PlaylistEdit>& Edits, Completion<void> Done);
         void SetSubscribed(const std::string& ChannelId, bool bSubscribe, Completion<void> Done);
+
+        // --- Offline downloads (v3) ---
+        /**
+         * @brief Downloads tracks into the encrypted audio cache and pins them (one at a time,
+         *        progress as Events::DownloadProgressChanged). Needs a signed-in session.
+         */
+        void DownloadTracks(const std::vector<std::string>& VideoIds);
+        /** @brief Releases offline pins (files stay as ordinary, evictable cache). */
+        void RemoveDownloads(const std::vector<std::string>& VideoIds, Completion<void> Done);
+        /** @brief True if the track is queued or downloading. */
+        bool IsDownloadPending(const std::string& VideoId) const;
 
         // --- Lyrics ---
         /** @brief Plain YTM lyrics for a track (nullopt if it has none). Synced providers come in Phase 8. */

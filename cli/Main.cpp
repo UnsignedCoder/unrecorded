@@ -132,7 +132,7 @@ namespace {
                     "  login-import <cookies.txt>      import a Netscape cookies.txt export instead\n"
                     "  logout                          delete the stored session and login profile\n"
                     "  whoami                          show the signed-in account and Premium status\n"
-                    "  browse home|explore|charts|moods|library|history|liked\n"
+                    "  browse home|explore|charts [CC]|moods|library|history|liked\n"
                     "  browse playlist|album|artist|search|next <id-or-query>\n"
                     "                                  fetch + parse a page, print canonical JSON\n"
                     "  raw <endpoint> <json-body>    POST to an InnerTube endpoint, print the JSON\n"
@@ -278,7 +278,7 @@ int main(int ArgCount, char** Args) {
         };
         if (What == "home") { return Emit(Api.GetShelfPage(Pages::BrowseIds::Home)); }
         if (What == "explore") { return Emit(Api.GetShelfPage(Pages::BrowseIds::Explore)); }
-        if (What == "charts") { return Emit(Api.GetShelfPage(Pages::BrowseIds::Charts)); }
+        if (What == "charts") { return Emit(Arg.empty() ? Api.GetShelfPage(Pages::BrowseIds::Charts) : Api.GetCharts(Arg)); }
         if (What == "moods") { return Emit(Api.GetShelfPage(Pages::BrowseIds::MoodsAndGenres)); }
         if (What == "library") { return Emit(Api.GetShelfPage(Pages::BrowseIds::LibraryPlaylists)); }
         if (What == "history") { return Emit(Api.GetShelfPage(Pages::BrowseIds::History)); }
