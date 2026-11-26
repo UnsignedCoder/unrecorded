@@ -408,6 +408,126 @@
       "technique": "The .gitignore rule cache/ also matched engine/*/Cache on a case-insensitive filesystem, so that code escaped review and clean checkouts didn't build",
       "fix": "Rule anchored to /cache/; sources committed",
       "commit": "d08ca95"
+    },
+    {
+      "id": "M9-01",
+      "milestone": "M9",
+      "area": "Protocol handler",
+      "severity": "high",
+      "status": "fixed",
+      "kind": "research",
+      "title": "Protocol-handler argument injection",
+      "technique": "CVE-2018-1000006 (Electron) and CVE-2021-43905 (ms-officecmd: injected --gpu-launcher into Teams): a URL with a quote breaks out of \"%1\" and adds flags",
+      "fix": "Command is \"<exe>\" --url \"%1\"; closed grammar refuses any argument after the link and the whole line on any surprise; Qt sees only argv[0]; links have no quotes/whitespace. Tests LaunchArgumentsAreAClosedGrammar, RegisteredCommandsAreQuoted; checked live with a quoted --gpu-launcher URL through ShellExecute",
+      "commit": "ed5a5d2"
+    },
+    {
+      "id": "M9-02",
+      "milestone": "M9",
+      "area": "Links",
+      "severity": "medium",
+      "status": "fixed",
+      "kind": "research",
+      "title": "Hostile or look-alike links",
+      "technique": "Look-alike hosts, host-in-path, user info, ports, other schemes (javascript:, file:, ms-msdt:), UNC, traversal, percent-escapes, RTL override, duplicate parameters",
+      "fix": "LinkRouter: ASCII only, exact host allowlist, known routes, id charset/length checks, duplicate v/list refused; output is a router page or engine call only. Test HostileLinksAreRefused",
+      "commit": "ed5a5d2"
+    },
+    {
+      "id": "M9-03",
+      "milestone": "M9",
+      "area": "Single instance",
+      "severity": "low",
+      "status": "fixed",
+      "kind": "finding",
+      "title": "Second launch truncated the running instance's log",
+      "technique": "Found in manual testing: the forwarding process enabled file logging before exiting and reopened ytm.log",
+      "fix": "Single-instance claim runs before logging; a secondary process never opens the log",
+      "commit": "ed5a5d2"
+    },
+    {
+      "id": "M9-04",
+      "milestone": "M9",
+      "area": "Single instance",
+      "severity": "medium",
+      "status": "mitigated",
+      "kind": "research",
+      "title": "Named pipe squatting, spoofing and impersonation",
+      "technique": "Pre-creating a predictable pipe name to receive another app's messages or impersonate its client (named-pipe squatting / ImpersonateNamedPipeClient)",
+      "fix": "FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_REJECT_REMOTE_CLIENTS, user-only protected DACL; client uses SECURITY_IDENTIFICATION and checks the server is this exe in this session; receiver re-validates. Residual: a squatter can stop forwarding (DoS only). Test SingleInstanceForwardsToThePrimary",
+      "commit": "ed5a5d2"
+    },
+    {
+      "id": "M9-05",
+      "milestone": "M9",
+      "area": "Single instance",
+      "severity": "low",
+      "status": "fixed",
+      "kind": "finding",
+      "title": "Forwarded link could be lost",
+      "technique": "Found by a stress loop: a client that wrote and closed before ConnectNamedPipe returned made the server drop the message (ERROR_NO_DATA)",
+      "fix": "ERROR_NO_DATA is read, and the server acknowledges each message; the client waits for the ack. 40-run stress loop clean",
+      "commit": "ed5a5d2"
+    },
+    {
+      "id": "M9-06",
+      "milestone": "M9",
+      "area": "Discord",
+      "severity": "low",
+      "status": "accepted",
+      "kind": "research",
+      "title": "Discord IPC pipe spoofing",
+      "technique": "Any process can create \\\\.\\pipe\\discord-ipc-0 first and receive what clients send, or answer with crafted frames",
+      "fix": "Only title, artist and timestamps are sent; SECURITY_IDENTIFICATION; servers in another session skipped; frames capped at 64 KB and never acted on; off by default and needs the user's own client id. Same-user spoofing accepted (that process can read the screen anyway). Test DiscordPresenceSpeaksTheIpcProtocol",
+      "commit": "ed5a5d2"
+    },
+    {
+      "id": "M9-07",
+      "milestone": "M9",
+      "area": "Autostart",
+      "severity": "low",
+      "status": "mitigated",
+      "kind": "research",
+      "title": "Run-key abuse",
+      "technique": "MITRE T1547.001: malware persists or hijacks an app's Run value (unquoted path with spaces, extra arguments)",
+      "fix": "Written only when the user turns autostart on, quoted exe path, only --autostart, removed when turned off; the app treats --autostart as a display hint only. Test ShellRegistrationWritesAndRemovesHkcuKeys",
+      "commit": "ed5a5d2"
+    },
+    {
+      "id": "M9-08",
+      "milestone": "M9",
+      "area": "Loading",
+      "severity": "low",
+      "status": "planned",
+      "kind": "research",
+      "title": "DLL search-order hijacking",
+      "technique": "Planting a DLL next to the exe that the loader resolves before System32 (import table loads run before SetDefaultDllDirectories)",
+      "fix": "Phase 9 code adds only KnownDLLs (shell32, shlwapi, shcore, ole32, user32, advapi32) and API sets. Pre-existing imports dwmapi.dll and dbghelp.dll are not KnownDLLs: delay-load them or rely on a non-writable install dir in 9.10",
+      "commit": "ed5a5d2"
+    },
+    {
+      "id": "M9-09",
+      "milestone": "M9",
+      "area": "SMTC",
+      "severity": "low",
+      "status": "fixed",
+      "kind": "research",
+      "title": "Untrusted artwork reaching the shell's image decoders",
+      "technique": "Image parser bugs triggered in a privileged or shared process (shell / media flyout) through app-supplied artwork; remote URLs fetched by Windows outside our allowlist",
+      "fix": "Artwork comes from the thumbnail cache, is decoded by DecodeImage (jpeg/png/webp only, caps) and re-encoded as PNG; no URL is ever given to SMTC",
+      "commit": "ed5a5d2"
+    },
+    {
+      "id": "M9-10",
+      "milestone": "M9",
+      "area": "Hotkeys",
+      "severity": "info",
+      "status": "mitigated",
+      "kind": "research",
+      "title": "Global hotkeys grabbing keys",
+      "technique": "Apps registering common chords take them from every program; hotkey APIs mistaken for keylogging",
+      "fix": "All shortcuts empty by default; a chord needs Ctrl/Alt/Win; media keys not offered; RegisterHotKey only reports its own chord (no keyboard hook)",
+      "commit": "ed5a5d2"
     }
   ]
 }

@@ -2,56 +2,109 @@
 
 > **When to read this:** touching SMTC, hotkeys, the tray, taskbar, single instance and link handling, the share sheet, crash handling or the installer.
 
-**Status:** Planned (Phase 9). DPAPI and WebView2 pieces arrive earlier (Phases 1, 3 and 5); the share sheet in Phase 8.
+**Status:** 9.1 to 9.6 done (2026-11-26): SMTC, global hotkeys, tray and close-to-tray, taskbar toolbar and progress, single instance with link and `unrecorded://` handling, autostart, keep-awake, track-change notifications, Discord Rich Presence. 9.7 to 9.11 (performance, accessibility, crash bundle, packaging, brand) are still planned. DPAPI and WebView2 arrived in Phases 1, 3 and 5.
 
 ## Integration map
 
 ```mermaid
 flowchart LR
-    subgraph ENG["engine/*/Platform interfaces"]
-        DP["DPAPI<br/>cookies.bin, cache key"]
-        WV["WebView2<br/>login + fallback"]
-        SM["SMTC"]
-        SH["share sheet<br/>IDataTransferManagerInterop"]
+    subgraph APP["app: WindowsIntegration (QML singleton Desktop)"]
+        direction TB
+        SM["SmtcSession<br/>C++/WinRT, GetForWindow"]
+        HK["GlobalHotkeys<br/>RegisterHotKey"]
+        TR["TrayIcon<br/>Shell_NotifyIcon"]
+        TB["TaskbarButton<br/>ITaskbarList3"]
+        SI["SingleInstance<br/>mutex + ACL'd pipe"]
+        LR["LinkRouter<br/>strict parse + allowlist"]
+        DP["DiscordPresence<br/>discord-ipc-N"]
+        RG["ShellRegistration<br/>HKCU protocol + Run"]
     end
-    subgraph APP["app/src/platform"]
-        TR["tray<br/>show/hide, controls, quit"]
-        HK["global hotkeys<br/>media keys + custom"]
-        TB["taskbar<br/>thumbnail toolbar + progress"]
-        SI["single instance<br/>+ link handler"]
-    end
-    PL["Player events"] --> SM & TB & TR
-    SM -->|"buttons, seek"| CMD["EngineApi commands"]
-    HK --> CMD
-    TR --> CMD
-    TB --> CMD
-    LNK["music.youtube.com link<br/>ytmdesktop:// · jam link"] --> SI --> CMD
+    PB["PlayerBridge<br/>changed / trackChanged / position"] --> MS["MediaSessionState<br/>(pure mapping)"]
+    MS --> SM & TB & TR & DP & KA["SetThreadExecutionState<br/>ES_SYSTEM_REQUIRED while playing"]
+    TC["ThumbnailCache bytes"] -->|"DecodeImage, re-encode PNG"| SM
+    SM -->|"buttons, media keys, seek"| PB
+    HK --> PB
+    TR --> PB
+    TB --> PB
+    AS["AppSettings<br/>windows.* hotkeys.* discord.*"] --> HK & RG & DP & TR
+    LNK["search box paste<br/>--url from a 2nd launch<br/>unrecorded:// (opt-in)"] --> SI --> LR
+    LR -->|"page"| RT["Router.go"]
+    LR -->|"play"| ENG["Engine::PlayRadio / PlayWatchPlaylist"]
+    LR -->|"jam"| J["toast: Jam arrives in Phase 10"]
 ```
+
+Code: `app/Public|Private/Platform/` (portable, unit-tested logic: `LinkRouter`, `LaunchArguments`, `HotkeyChord`, `DiscordFrame`, `MediaSessionState`, plus the coordinator `WindowsIntegration`) and `app/Public|Private/Platform/Win/` (the small Win32/WinRT classes). WinRT headers appear only in `SmtcSession.cpp`, never next to Qt headers. Everything native starts in `WindowsIntegration::Attach`, which `main()` calls once `Main.qml` exists; QML tests get a passive singleton.
 
 ## Single instance and links
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant OS as Windows
+    participant OS as Windows shell
     participant N as New process
     participant R as Running instance
-    OS->>N: launch with ytmdesktop:// or jam link
-    N->>R: forward args to the running instance
-    N->>N: exit
-    R->>R: route: open page, play, or join Jam
+    OS->>N: "exe" --url "unrecorded://..." (or a plain second launch)
+    N->>N: LaunchArguments::Parse (closed grammar, else ignore all)
+    N->>N: CreateMutex Local\Unrecorded.<hash of data dir>.<SID> exists
+    N->>R: connect \\.\pipe\...<SID>.<session> (SECURITY_IDENTIFICATION)
+    N->>N: server is this exe, same session? AllowSetForegroundWindow(pid)
+    N->>R: JSON array of the validated args
+    R-->>N: 1-byte ack
+    N->>N: exit (it never opened the log file)
+    R->>R: DecodeForward + Parse again, show window, LinkRouter
+    R->>R: route: open page, play, or "Jam arrives in Phase 10"
 ```
+
+- **Names.** The mutex and pipe are per user (SID), per logon session, and per data folder (a hash of `Paths::GetDataDir()`), so a test run with its own `YTM_DESKTOP_HOME` never forwards to the everyday instance.
+- **Pipe.** `FILE_FLAG_FIRST_PIPE_INSTANCE` (a squatter makes us fail rather than share), `PIPE_REJECT_REMOTE_CLIENTS`, a protected DACL for the current user only, 8 KB messages, one message per connection, then a one-byte ack so the second process exits only after delivery.
+- **Grammar.** Nothing, `--autostart`, or `--url <link>` and nothing after it. Anything else (unknown flags, a flag after the link, `--url=`) makes the whole command line ignored (ADR-0046). Qt never sees any of it (`main()` passes only the program name).
+- **Links.** `LinkRouter::Parse` accepts ASCII-only text up to 2048 characters with no whitespace, quotes, backslashes or control characters; `https`/`http` on `music.youtube.com`, `youtube.com`, `www.youtube.com`, `m.youtube.com`, `youtu.be` with no user info or port; `unrecorded://` with the same paths. Routes: `/watch?v=` (+ optional `list=`), `/playlist?list=`, `/browse/<MPRE|MPLA|MPAD|VL|UC|FE|MPSP...>`, `/channel/UC...`, `youtu.be/<id>`, `unrecorded://jam/<22 base64url or 32 hex>`. Ids are checked for charset and length; a repeated `v`/`list` is refused. The output is only ever a router page or an engine call: never a shell, web view or file path.
+- **Paste.** Pressing Enter in the title-bar search box with a link opens it instead of searching (`Desktop.openLink`).
+- **Protocol.** `unrecorded://` (the roadmap said `ytmdesktop://`; the app is now Unrecorded). Registered under `HKCU\Software\Classes\unrecorded` only when Settings > Windows > "Open unrecorded:// links" is on: `URL Protocol`, `DefaultIcon`, and `shell\open\command = "<exe>" --url "%1"`. Turning it off deletes the key; "Remove" deletes a registration made by another copy. At startup a wanted registration pointing at another exe path is rewritten; nothing is deleted behind the user's back.
+
+## SMTC (9.1)
+
+```mermaid
+stateDiagram-v2
+    [*] --> Closed: no track
+    Closed --> Stopped: queue restored (idle with a track)
+    Stopped --> Changing: loading / buffering
+    Changing --> Playing
+    Playing --> Paused
+    Paused --> Playing
+    Playing --> Changing: next track
+    Playing --> Stopped: ended / error
+```
+
+- `SmtcSession` gets the window's controls with `ISystemMediaTransportControlsInterop::GetForWindow`, enables play, pause, next and previous, and subscribes to `ButtonPressed` and `PlaybackPositionChangeRequested` (callbacks arrive on a WinRT thread and are posted to the GUI thread).
+- Metadata: `MusicProperties` title, artist, album. Artwork: the engine's `GetThumbnail` bytes (host allowlist, cache), decoded by `DecodeImage` (jpeg/png/webp only, size caps) and re-encoded as PNG, then handed over through `SHCreateMemStream` + `CreateRandomAccessStreamOverStream` (synchronous, no `.get()` on the STA). Windows never gets a URL.
+- Timeline: start 0, end = duration, position pushed at most once a second and immediately after a seek or a status change.
+- Media keys: Windows routes them to the SMTC session, so nothing registers them as hotkeys (ADR-0049).
+- Verified in `ytm_platform_tests::SmtcPublishesThePlayersTrack`, which reads the session back through `GlobalSystemMediaTransportControlsSessionManager` (the view the flyout and lock screen use).
+
+## Hotkeys, tray, taskbar and extras (9.2 to 9.6)
+
+| Feature | How | Settings (default) |
+|---|---|---|
+| Global hotkeys | `RegisterHotKey` on a hidden window, `MOD_NOREPEAT`. Chords need Ctrl, Alt or Win (F13 to F24 may stand alone); media keys are not offered. Status per action: active, conflict (another program owns it, error 1409), invalid, off | `hotkeys.play_pause`, `.next`, `.previous`, `.like`, `.show_hide` (all empty) |
+| Tray | `Shell_NotifyIcon` v4 on a hidden window (re-added on `TaskbarCreated`); click toggles the window; menu Show/Hide, Play/Pause, Next, Previous, Quit; tooltip "Title – Artist". Icon: our own mark drawn at startup | always on |
+| Close to tray | The main window's close event is ignored and the window hidden; a one-time note says it is still running. Quit from the tray | `windows.close_to_tray` (off) |
+| Taskbar | `ITaskbarList3::ThumbBarAddButtons` after `TaskbarButtonCreated` (re-added after Explorer restarts or the window is shown again), icons rasterised once from `skip-previous`/`play`/`pause`/`skip-next` SVGs as white HICONs; `SetProgressValue` with `TBPF_NORMAL` while playing, `TBPF_PAUSED` when paused | always on |
+| Autostart | `HKCU\...\Run\Unrecorded = "<exe>" --autostart`; starts hidden in the tray with close-to-tray, else minimised | `windows.autostart` (off) |
+| Keep awake | `SetThreadExecutionState(ES_CONTINUOUS \| ES_SYSTEM_REQUIRED)` only in the Playing state (not buffering, not paused); never `ES_DISPLAY_REQUIRED` | `windows.prevent_sleep` (on) |
+| Track-change notification | Tray balloon (`NIF_INFO`, `NIIF_RESPECT_QUIET_TIME`), shown by Windows as a toast; only when a new track plays and the window isn't active (ADR-0045) | `windows.track_toasts` (off) |
+| Discord Rich Presence | Own client over `\\.\pipe\discord-ipc-0..9` (ADR-0048): handshake opcode 0, frames opcode 1, JSON; only title, artist and timestamps; at most one update per 4 s; retries every 15 s | `discord.enabled` (off), `discord.client_id` (empty: the user creates a Discord application and pastes its id) |
 
 ## Features
 
 | Feature | Detail |
 |---|---|
 | SMTC | Media overlay and lock screen: metadata, artwork, buttons, seek timeline |
-| Global hotkeys | Media keys plus configurable shortcuts |
+| Global hotkeys | Media keys (through SMTC) plus configurable shortcuts |
 | Tray | Show/hide, controls, quit; close-to-tray option |
 | Taskbar | Thumbnail toolbar (prev/play/next) and progress on the button |
-| Links | Paste a `music.youtube.com` link, protocol `ytmdesktop://`, jam links |
-| Extras | Autostart option, prevent sleep while playing, optional Discord Rich Presence, optional track-change toasts |
+| Links | Paste a `music.youtube.com` link, protocol `unrecorded://`, Jam links (Phase 10 joins them) |
+| Extras | Autostart option, prevent sleep while playing, optional Discord Rich Presence, optional track-change notifications |
 | Snap Layouts | Custom title bar handles `WM_NCHITTEST` on the maximize button (see `ui/QT_UI.md`) |
 | Accessibility | Full keyboard navigation, focus rings, `Accessible.name` |
 | Crash handling | Minidumps plus a "copy diagnostic bundle" button with redacted logs |
@@ -72,16 +125,16 @@ Qt is LGPL and dynamically linked; FFmpeg is an LGPL build. Notices go in About.
 **Packaging security requirements (M6, for 9.10):**
 - windeployqt with the same flags as the dev build (`YTM_DEPLOY_EXCLUDES`, `docs/BUILD.md`): imageformats only `qjpeg`, `qwebp`, `qsvg`; no `qmltooling`; run the deploy test against the staged folder.
 - **Never ship an absolute-path `qt.conf`.** None is needed (relocatable Qt); if one is added, it uses relative paths only.
-- Every URL the app opens externally goes through `ExternalUrlGuard` (https allowlist). The 9.5 protocol handler must not widen it.
+- Every URL the app opens externally goes through `ExternalUrlGuard` (https allowlist). The 9.5 protocol handler doesn't widen it: incoming links never reach `openUrlExternally`.
 
 ## Tasks (from the plan)
 
-- [ ] 9.1 SMTC
-- [ ] 9.2 Global hotkeys
-- [ ] 9.3 Tray, close-to-tray
-- [ ] 9.4 Taskbar toolbar and progress
-- [ ] 9.5 Single instance, link and protocol handlers
-- [ ] 9.6 Autostart, prevent sleep, Discord Rich Presence, toasts
+- [x] 9.1 SMTC
+- [x] 9.2 Global hotkeys
+- [x] 9.3 Tray, close-to-tray
+- [x] 9.4 Taskbar toolbar and progress
+- [x] 9.5 Single instance, link and protocol handlers
+- [x] 9.6 Autostart, prevent sleep, Discord Rich Presence, toasts
 - [ ] 9.8 Accessibility
 - [ ] 9.9 Crash handling and diagnostic bundle
 - [ ] 9.10 Packaging: windeployqt, Inno Setup, update check, release CI, version stamping
@@ -90,7 +143,8 @@ Qt is LGPL and dynamically linked; FFmpeg is an LGPL build. Notices go in About.
 
 ## Open questions / to fill in during implementation
 
-- SMTC from a Win32 app: `ISystemMediaTransportControlsInterop` setup and artwork stream source.
-- Hotkey conflicts with other media apps.
+- ~~SMTC from a Win32 app~~: answered above (GetForWindow, PNG bytes through an in-memory stream).
+- ~~Hotkey conflicts~~: shown per action in Settings; media keys go through SMTC only.
+- Not yet seen with real playback on the dev machine (needs the signed-in account): the taskbar thumbnail toolbar and progress, track-change toasts and keep-awake. SMTC is covered end to end by a test; the rest by code review and unit tests of the mapping.
 - Update check: how releases are verified before prompting (signature, HTTPS pinning) to avoid update-channel hijacking.
 - DLL search-order hardening for the installed app.

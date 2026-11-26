@@ -147,3 +147,29 @@ flowchart LR
 **Kept deliberately:** `qsvg` stays deployed for our own SVG icon set (`ADR-0019`). Network artwork can't reach it because `DecodeImage` decodes only jpeg/png/webp.
 
 **Residual risk:** a trusted skin still has the user's in-app powers (bridge commands, and it can call `SkinManager.trust`/`activate` itself); a URL protocol registered by another program after startup isn't guarded until the next start; malware already running as the user can rewrite `settings.json` (including consent digests).
+
+### M9 (part 1): Windows integration (2026-11-26)
+
+**Scope:** 9.1 to 9.6 (`app/*/Platform`): SMTC, global hotkeys, tray, taskbar, single instance and link handling, the `unrecorded://` protocol, autostart, keep-awake, notifications, Discord Rich Presence. No new dependency: Win32, C++/WinRT headers from the Windows SDK, Qt. Findings M9-01 to M9-10 in `docs/security/findings.json`; design in ADR-0045 to ADR-0049.
+
+**Real-world precedent researched:**
+- Protocol-handler argument injection: [CVE-2018-1000006](https://nvd.nist.gov/vuln/detail/CVE-2018-1000006) (Electron apps on Windows: a crafted URL added Chromium switches past the handler; Electron's advice is to end options before the URL, [electronjs.org](https://electronjs.org/blog/protocol-handler-fix)); [CVE-2021-43905](https://positive.security/blog/ms-officecmd-rce) (the `ms-officecmd:` handler injected `--gpu-launcher` into Microsoft Teams, drive-by from a web page; the first fix was incomplete); CVE-2019-1636 (Webex, already the reason `main()` hides argv from Qt).
+- Named pipes: squatting a predictable name before the real server, a malicious server impersonating its client (`ImpersonateNamedPipeClient`), and fake local RPC servers (anyone can create `discord-ipc-0`).
+- Run-key persistence and hijack (MITRE ATT&CK T1547.001), including unquoted paths with spaces.
+- DLL search-order hijacking (T1574.001) of import-table DLLs, which load before `SetDefaultDllDirectories` takes effect.
+
+| Threat | Exposure | Fix / status | Test |
+|---|---|---|---|
+| A link that breaks out of `"%1"` adds flags (`unrecorded://x" --gpu-launcher=calc`) | High if unhandled | Registered command `"<exe>" --url "%1"`; closed grammar: anything after the link (or any unknown argument) makes the whole command line ignored; links can't contain quotes or whitespace; Qt never sees argv. Live: a quoted `--gpu-launcher` URL through ShellExecute only brought the window forward | `LaunchArgumentsAreAClosedGrammar`, `RegisteredCommandsAreQuoted`, `ForwardedArgumentsAreRevalidated` |
+| Hostile link content: look-alike hosts, host in the path, user info, ports, `javascript:`/`file:`/`ms-msdt:`, UNC, traversal, percent-escapes, RTL override, duplicate parameters | Medium | `LinkRouter`: ASCII only, exact host allowlist, known routes, id checks; output is a route or an engine call, never a shell, web view or path. `ExternalUrlGuard` is not widened | `HostileLinksAreRefused`, `LinksMapToTheirTargets` |
+| The protocol registered without consent, or left behind | Low | HKCU only, only when the user turns it on, deleted when turned off ("Remove" also clears another copy's registration); never HKLM/HKCR | `ShellRegistrationWritesAndRemovesHkcuKeys` (scratch key); live register/open/unregister |
+| Single-instance pipe squatted, spoofed or used to impersonate | Medium | `FILE_FLAG_FIRST_PIPE_INSTANCE`, `PIPE_REJECT_REMOTE_CLIENTS`, user-only protected DACL; client `SECURITY_IDENTIFICATION`, server must be this exe in this session; receiver re-validates. Residual: a squatter can block forwarding (DoS) | `SingleInstanceForwardsToThePrimary` |
+| Forwarded link lost when the client closed early (found by a 40-run stress loop) | Low | Read on `ERROR_NO_DATA`; one-byte acknowledgement | same test, stress loop clean |
+| A second launch truncated the first instance's log (found in manual testing) | Low (lost evidence) | The single-instance check runs before logging starts | manual |
+| Discord pipe spoofing | Low | Only title, artist, timestamps; `SECURITY_IDENTIFICATION`; other-session servers skipped; 64 KB frame cap; nothing received is acted on; off by default and needs the user's own id. Same-user spoofing accepted | `DiscordPresenceSpeaksTheIpcProtocol`, `DiscordFramesEncodeAndDecode` |
+| Run-key abuse | Low | Opt-in, quoted exe path, only `--autostart` (a display hint), removed when turned off | `ShellRegistrationWritesAndRemovesHkcuKeys` |
+| DLL search-order hijacking | Low | New imports are KnownDLLs (shell32, shlwapi, shcore, ole32, user32, advapi32) or API sets. **Open (planned for 9.10):** the pre-existing imports `dwmapi.dll` and `dbghelp.dll` aren't KnownDLLs; delay-load them, or rely on an install folder only the user's installer writes | `dumpbin /dependents` + KnownDLLs check |
+| Untrusted artwork reaching the shell's decoders; Windows fetching remote URLs itself | Low | Artwork from the thumbnail cache, decoded by `DecodeImage`, re-encoded as PNG; no URL is given to SMTC | `SmtcPublishesThePlayersTrack` |
+| Global hotkeys taking keys from other programs | Info | All empty by default, Ctrl/Alt/Win required, media keys not offered, `RegisterHotKey` only (no keyboard hook) | `HotkeyChordsParseAndRoundTrip` |
+
+**Residual risk:** same-user malware can still rewrite the HKCU registrations and `settings.json`, pose as Discord, or squat the single-instance pipe name before the app starts (forwarding then fails closed).
