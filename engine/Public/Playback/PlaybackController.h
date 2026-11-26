@@ -154,6 +154,8 @@ namespace unsignedhx {
         void Stop();
         /** @brief Volume for both backends, 0..1. */
         void SetVolume(float Linear);
+        /** @brief Switches the backend used for the next load (startup decision finished, canary changed). */
+        void SetBackendChoice(BackendChoice Choice);
 
         // --- Queries (thread-safe) ---
         /** @brief Current snapshot. */

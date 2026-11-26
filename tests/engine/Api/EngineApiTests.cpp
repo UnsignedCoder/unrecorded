@@ -1,0 +1,96 @@
+#include <gtest/gtest.h>
+
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <future>
+#include <mutex>
+#include <thread>
+
+#include "engine/Public/Api/EngineApi.h"
+
+using namespace unsignedhx;
+using namespace std::chrono_literals;
+
+namespace {
+    template <typename P>
+    bool WaitUntil(P Predicate, std::chrono::milliseconds Limit) {
+        const auto Deadline = std::chrono::steady_clock::now() + Limit;
+        while (!Predicate() && std::chrono::steady_clock::now() < Deadline) {
+            std::this_thread::sleep_for(20ms);
+        }
+        return Predicate();
+    }
+
+    EngineOptions Headless() {
+        return EngineOptions{.bNullAudio = true, .bRunCanary = false, .bAllowFallback = false};
+    }
+} // namespace
+
+// Tests run with YTM_DESKTOP_HOME pointing at a throwaway folder (see tests/CMakeLists.txt), signed out.
+TEST(EngineApi, StartsSignedOutAndPublishesTheStartupEvents) {
+    auto Created = Engine::Create(Headless());
+    ASSERT_TRUE(Created) << Created.error().ToString();
+    Engine& E = **Created;
+    std::atomic<bool> bAccount{false}, bBackend{false}, bLibrary{false};
+    auto S1 = E.Events().Subscribe<Events::AccountChanged>([&](const Events::AccountChanged& A) { bAccount = !A.bSignedIn; });
+    auto S2 = E.Events().Subscribe<Events::BackendChanged>([&](const Events::BackendChanged&) { bBackend = true; });
+    auto S3 = E.Events().Subscribe<Events::LibraryUpdated>([&](const Events::LibraryUpdated& L) { bLibrary = L.Library != nullptr; });
+    // The startup task may already have run before we subscribed; the getters still tell.
+    ASSERT_TRUE(WaitUntil([&] { return bBackend.load() || E.GetBackendDecision().Reason != "starting"; }, 10s));
+    EXPECT_FALSE(E.IsSignedIn());
+    EXPECT_FALSE(E.GetAccount().has_value());
+    EXPECT_EQ(E.GetBackendDecision().Choice, BackendChoice::Native); // fallback disabled in this test
+    EXPECT_NE(E.GetLibrary(), nullptr);
+    EXPECT_TRUE(E.SearchLibrary("anything").empty());
+    EXPECT_EQ(EngineApiVersion, 1);
+}
+
+TEST(EngineApi, QueueSurvivesARestart) {
+    const std::vector<Track> Tracks = {Track{.VideoId = "dQw4w9WgXcQ", .Title = "A"}, Track{.VideoId = "kJQP7kiw5Fk", .Title = "B"}};
+    {
+        auto E = Engine::Create(Headless());
+        ASSERT_TRUE(E);
+        (*E)->Queue().SetQueue(Tracks, 1, QueueContext{});
+    }
+    auto Again = Engine::Create(Headless());
+    ASSERT_TRUE(Again);
+    const auto Items = (*Again)->Queue().GetItems();
+    ASSERT_EQ(Items.size(), 2u);
+    EXPECT_EQ(Items[1].Song.VideoId, "kJQP7kiw5Fk");
+    EXPECT_EQ((*Again)->Queue().GetCurrentIndex(), 1u);
+    (*Again)->Queue().ClearUpcoming();
+}
+
+// Whole stack through the facade: browse home, then play a track (null audio) and see the
+// playback + play-instance events.
+TEST(EngineApi, LIVE_BrowsesAndPlaysThroughTheFacade) {
+    auto Created = Engine::Create(EngineOptions{.bNullAudio = true, .bRunCanary = false, .bAllowFallback = false});
+    ASSERT_TRUE(Created);
+    Engine& E = **Created;
+
+    std::promise<Result<ShelfPage>> Home;
+    E.Browse("FEmusic_home", [&](Result<ShelfPage> R) { Home.set_value(std::move(R)); });
+    auto HomeFuture = Home.get_future();
+    ASSERT_EQ(HomeFuture.wait_for(30s), std::future_status::ready);
+    const Result<ShelfPage> Page = HomeFuture.get();
+    ASSERT_TRUE(Page) << Page.error().ToString();
+    EXPECT_FALSE(Page->Shelves.empty());
+
+    std::atomic<bool> bStarted{false};
+    std::atomic<bool> bPlaying{false};
+    auto S1 = E.Events().Subscribe<Events::PlaybackInstance>([&](const Events::PlaybackInstance& I) {
+        if (I.Event.Type == PlaybackInstanceEvent::Kind::Started) { bStarted = true; }
+    });
+    auto S2 = E.Events().Subscribe<Events::PlaybackChanged>([&](const Events::PlaybackChanged& P) {
+        if (P.Snapshot.State == PlayerState::Playing) { bPlaying = true; }
+    });
+    E.PlayTracks({Track{.VideoId = "dQw4w9WgXcQ", .Title = "Never Gonna Give You Up", .DurationSeconds = 213}}, 0, QueueContext{});
+    ASSERT_TRUE(WaitUntil([&] { return bPlaying.load(); }, 30s)) << E.Playback().GetSnapshot().LastError;
+    EXPECT_TRUE(bStarted);
+    EXPECT_EQ(E.Playback().GetSnapshot().Source, "native");
+    std::this_thread::sleep_for(1500ms);
+    EXPECT_GT(E.Playback().GetSnapshot().Position.count(), 500);
+    E.Playback().Stop();
+    E.Queue().ClearUpcoming();
+}

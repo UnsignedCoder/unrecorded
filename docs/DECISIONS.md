@@ -97,3 +97,8 @@ This replaces the regex plan for 3.2.3 and 3.2.4.
 - Signed-out LIVE tests only exercise the first minute (the play test seeks to 40 s).
 - `ytm-cli play` warns when signed out.
 - Media Foundation reads the end of the file while opening, so a signed-out stream can fail to open altogether when the cut-off lands before the tail.
+
+### ADR-0018: Engine API v1 is a facade with completion callbacks (2026-11-26)
+**Context:** two UIs (Qt on `main`, TypeScript on `ui/web`) must drive one engine with no Qt types, and the web side talks JSON-RPC.
+**Decision:** a single `Engine` facade (`engine/Public/Api/EngineApi.h`). Async commands take a `Completion<T>` called on a worker thread. Ongoing state is typed events on `EventBus` (`Events.h`). Playback goes through the non-blocking `PlaybackController`, and the queue is the thread-safe `QueueModel`. Versioning is an integer `EngineApiVersion` (1).
+**Consequences:** a JSON-RPC request maps directly to a completion, and an event to a notification. The Qt bridge must queue every callback and event to the GUI thread. No secret (cookies, tokens, stream URLs) is reachable through the facade.

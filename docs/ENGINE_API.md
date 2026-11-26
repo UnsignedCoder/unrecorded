@@ -2,7 +2,7 @@
 
 > **When to read this:** adding or changing a command or event that a UI uses, or syncing the `ui/web` branch after an API change.
 
-**Status:** Planned (Phase 6). Frozen as v1 at milestone M6 (tag `engine-api-v1`).
+**Status:** **v1 frozen 2026-11-26** (`EngineApiVersion = 1`, tag `engine-api-v1`). Headers: `engine/Public/Api/EngineApi.h` and `engine/Public/Api/Events.h`, plus the model, queue and playback types they use. Implementation: `engine/Private/Api/Engine.cpp`.
 
 ## Contract shape
 
@@ -26,6 +26,23 @@ flowchart LR
     EV -->|"pushed as JSON-RPC notifications"| WEB
 ```
 
+## Startup
+
+```mermaid
+sequenceDiagram
+    participant UI
+    participant E as Engine
+    participant P as TaskPool
+    UI->>E: Create(options)
+    E-->>UI: engine (session loaded, queue restored)
+    E->>P: warm start metadata.json
+    P-->>UI: LibraryUpdated
+    P->>P: account_menu (signed in)
+    P-->>UI: AccountChanged
+    P->>P: ChooseBackend (+ canary if native is possible)
+    P-->>UI: BackendChanged
+```
+
 ## Command lifecycle
 
 ```mermaid
@@ -44,36 +61,43 @@ sequenceDiagram
 
 ## Rules
 
-- Public headers live in `engine/include/ytm/`: `EngineApi.h`, `Models.h`, `Events.h`. **No Qt types**, so the same contract serves Qt and `ui/web`.
-- Commands never block the caller. Results come back as futures or as events.
+- Public headers live in `engine/Public/Api/` (`EngineApi.h`, `Events.h`), next to `engine/Public/Model/Models.h`. The repo uses `Public/`/`Private/` feature folders, not `include/ytm/`. **No Qt types**, so the same contract serves Qt and `ui/web`.
+- Commands never block the caller. **Results come back through a `Completion<T>` callback** (`std::function<void(Result<T>)>`), called on an engine worker thread. Ongoing state comes as events. This is the answer to the old open question: a callback maps one-to-one to a JSON-RPC response (request id → completion), and the Qt bridge queues it to the GUI thread.
+- `PlaybackController` commands (`Play`, `Seek`, ...) are fire-and-forget. Their effect shows up as `PlaybackChanged`.
 - Models extend the doc's track schema (`video_id, title, artists[], album{}, duration_seconds, duration_label, explicit, thumbnail_url, set_video_id`) with `like_status, is_available, feedback_tokens`.
 - Secrets (cookies, tokens) never cross this boundary.
 - Every change is versioned and logged in the changelog below. The `ui/web` branch merges `main` after every API change, and its TypeScript client is regenerated from this API.
 
 ## Command groups
 
-Fill in signatures as they're frozen.
-
-| Group | Commands |
+| Group | v1 commands (`Engine::`) |
 |---|---|
-| Account | |
-| Browse | |
-| Search | |
-| Playback | |
-| Queue | |
-| Library | |
-| Mutations | |
-| Lyrics | |
-| Settings | |
-| Jam | |
+| Lifecycle | `Create(EngineOptions)` (fast; account, library warm start and backend choice run in the background), `Events()` |
+| Account | `IsSignedIn()`, `GetAccount()`, `SignIn(Completion<AccountInfo>)` (opens the login window on its own thread), `SignOut(Completion<void>)`, `GetBackendDecision()` |
+| Browse | `Browse(browseId)`, `BrowseContinuation(token)`, `GetPlaylist(id)`, `GetAlbum(id)`, `GetArtist(channelId)`, each with `Completion<Page>` |
+| Search | `Search(query, chipParams)`, `GetSearchSuggestions(partial)`, `SearchLibrary(query, playlistId?)` (synchronous, local, under 5 ms) |
+| Library | `GetLibrary()` (immutable snapshot), `SyncLibrary(Completion<int>)` |
+| Playback | `PlayTracks(tracks, start, context)`, `PlayRadio(videoId)`, then `Playback()`: `PlayCurrent`, `PlayIndex`, `Next`, `Previous`, `TogglePause`, `Seek`, `Stop`, `SetVolume`, `GetSnapshot`, `IsPlayable` |
+| Queue | `Queue()` (thread-safe `QueueModel`: `PlayNext`, `AddToQueue`, `Move`, `Remove`, `ClearUpcoming`, `SetShuffle`, `SetRepeat`, `GetItems`, `GetRevision`). Persisted to `queue.json` |
+| Mutations | `RateTrack`, `CreatePlaylist`, `DeletePlaylist`, `EditPlaylist(PlaylistEdit[])`, `SetSubscribed` |
+| Lyrics | `GetLyrics(videoId)`: plain YTM lyrics in v1; synced providers arrive with Phase 8 as v2 |
+| Images | `GetThumbnail(url, sizePx)` (allowlisted image hosts, disk + memory cache) |
+| Settings | Not in v1: settings live in the app layer (`Settings` JSON) until P7.12 needs engine-side keys |
+| Jam | Not in v1 (Phase 10 adds it as v2) |
 
 ## Event catalogue
 
-| Event | Payload | Emitted when |
+| Event (`Events::`) | Payload | Emitted when |
 |---|---|---|
-| `PlaybackStateChanged` | state, position | player state machine transitions |
-| `library-updated` | | LibraryCacheManager swaps in a new library |
-| `PlaybackInstanceStarted` | instance_id, canonical_video_id, source_context, media_ms | A new play instance begins (each replay or repeat-one gets a new id). **Required before the 6.1 freeze** (AI_AND_MCP §5) |
+| `AccountChanged` | bSignedIn, AccountInfo (name, handle, photo, premium; never secrets) | startup, sign-in, sign-out |
+| `BackendChanged` | BackendDecision (choice, reason, bShowBanner) | startup decision, and after sign-in or sign-out |
+| `PlaybackChanged` | PlaybackSnapshot (item, state, position, duration, source, ad, online, last error) | every state change, plus about 1 Hz while loaded |
+| `PlaybackInstance` | PlaybackInstanceEvent (Started/Progress/Paused/Resumed/Seeked/Ended) | see the rows below |
+| `QueueChanged` | revision | the queue revision changed (checked on every playback publish) |
+| `NetworkChanged` | bOnline | NetworkMonitor flips |
+| `LibraryUpdated` | snapshot | warm start, then each sync that changed something (`library-updated`) |
+| `LibrarySyncProgress` | stage, done, total, finished, error | during SyncLibrary |
+| `PlaybackInstance`/Started | instance_id, item (track + source), backend source, media_ms | A new play instance begins (each replay or repeat-one gets a new id). **Implemented for v1** (AI_AND_MCP §5) |
 | `PlaybackInstanceProgress` | instance_id, rendered_media_ms_delta | Media time actually rendered to the device (crossfade overlap counted per track; ±2% rate = media time) |
 | `PlaybackInstancePaused` / `Resumed` | instance_id, reason (user, device_lost, suspend) | Counting stops or resumes |
 | `PlaybackInstanceSeeked` | instance_id, from_ms, to_ms, by_user | Jam hard seeks have by_user = false |
@@ -82,7 +106,7 @@ Fill in signatures as they're frozen.
 
 ## Tasks (from the plan)
 
-- [ ] 6.1 Engine API freeze v1 (`EngineApi.h` + this doc), tag `engine-api-v1`
+- [x] 6.1 Engine API freeze v1 (`EngineApi.h` + this doc), tag `engine-api-v1`
 - [ ] 12.2.3 Generated TypeScript client and types for `ui/web`
 - [ ] 12.4 Versioning and changelog kept current
 
@@ -90,11 +114,11 @@ Fill in signatures as they're frozen.
 
 | Version | Date | Change |
 |---|---|---|
-| v1 | | Initial freeze |
+| v1 | 2026-11-26 | Initial freeze: Engine facade (account, browse, search, library, playback, queue, mutations, plain lyrics, thumbnails) and the events above |
 
 ## Open questions / to fill in during implementation
 
-- Futures vs. callbacks vs. request ids for command results (must map cleanly to JSON-RPC).
-- How continuations (`fetchMore`) are expressed: cursor objects or opaque tokens.
-- Versioning scheme (semver on the header, or an integer API level).
-- Code generator for the TypeScript client (own tool vs. schema-driven).
+- ~~Futures vs. callbacks vs. request ids~~: callbacks (`Completion<T>`), see Rules.
+- ~~Continuations~~: opaque tokens (`ShelfPage` carries the token; `BrowseContinuation(token)`).
+- ~~Versioning~~: an integer API level, `EngineApiVersion`, bumped on any header change and logged here.
+- Code generator for the TypeScript client (own tool vs. schema-driven): decide in 12.2.3.

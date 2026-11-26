@@ -372,7 +372,7 @@ ytm-desktop/
 
 ## Phase 6: Qt Quick foundations â†’ M6 "Shell, design system, skins"
 
-- [ ] 6.1 **Engine API freeze v1** (`engine/include/ytm/EngineApi.h` plus `docs/ENGINE_API.md`): a command/event contract with no Qt types. It serves both UIs, and the `ui/web` branch can start once it's frozen.
+- [x] 6.1 **Engine API freeze v1** (`engine/include/ytm/EngineApi.h` plus `docs/ENGINE_API.md`): a command/event contract with no Qt types. It serves both UIs, and the `ui/web` branch can start once it's frozen. (Done 2026-11-26: `engine/Public/Api/`, v1, callbacks for results; live-tested browse + play through the facade)
 - [ ] 6.2 **EngineBridge (Qt):**
   - [ ] 6.2.1 QObject facades with Q_PROPERTY and signals.
   - [ ] 6.2.2 Engine events marshalled to the GUI thread (queued connections).

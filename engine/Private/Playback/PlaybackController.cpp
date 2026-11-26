@@ -134,6 +134,10 @@ void PlaybackController::SetVolume(const float Linear) {
     });
 }
 
+void PlaybackController::SetBackendChoice(const BackendChoice Choice) {
+    Post([this, Choice] { Deps.Choice = Choice; });
+}
+
 // --- Queries ---
 
 PlaybackSnapshot PlaybackController::GetSnapshot() const {

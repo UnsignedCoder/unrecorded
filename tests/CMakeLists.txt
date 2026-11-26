@@ -34,12 +34,18 @@ add_executable(ytm_engine_tests
         engine/Playback/FallbackBackendTests.cpp
         engine/Playback/PlaybackReporterTests.cpp
         engine/Playback/PlaybackControllerTests.cpp
+        engine/Api/EngineApiTests.cpp
 )
 target_link_libraries(ytm_engine_tests PRIVATE ytm_engine GTest::gtest GTest::gtest_main unofficial::sqlite3::sqlite3)
 if (WIN32)
     target_link_libraries(ytm_engine_tests PRIVATE mfplat mfreadwrite mfuuid)
 endif ()
 add_dependencies(ytm_engine_tests ytm-jsbox)
+# The Engine facade finds the sandbox next to the executable (installed layout), as ytm-cli does.
+add_custom_command(TARGET ytm_engine_tests POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:ytm-jsbox> $<TARGET_FILE_DIR:ytm_engine_tests>/
+        COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different $<TARGET_FILE_DIR:ytm-jsbox>/ejs $<TARGET_FILE_DIR:ytm_engine_tests>/ejs
+        VERBATIM)
 target_compile_definitions(ytm_engine_tests PRIVATE YTM_TEST_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
         # Gitignored: third-party captures (e.g. player base.js) that must not be committed.
         YTM_LOCAL_FIXTURES_DIR="${CMAKE_SOURCE_DIR}/local/fixtures")

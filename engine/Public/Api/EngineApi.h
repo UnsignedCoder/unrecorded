@@ -1,0 +1,141 @@
+#pragma once
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "engine/Public/Api/Events.h"
+#include "engine/Public/Core/EventBus.h"
+#include "engine/Public/Core/Result.h"
+#include "engine/Public/InnerTube/MusicApi.h"
+#include "engine/Public/InnerTube/Parsers/Pages.h"
+#include "engine/Public/Library/SearchEngine.h"
+#include "engine/Public/Model/Models.h"
+#include "engine/Public/Playback/PlaybackController.h"
+#include "engine/Public/Queue/QueueModel.h"
+#include "engine/Public/Stream/StreamResolver.h"
+
+namespace unsignedhx {
+    class ThumbnailCache;
+
+    /** @brief Engine API level. Bumped on every change to this header or Events.h (ENGINE_API.md changelog). */
+    inline constexpr int EngineApiVersion = 1;
+
+    /** @brief Completion of an async command. Runs on an engine worker thread, never the caller's. */
+    template <typename T>
+    using Completion = std::function<void(Result<T>)>;
+
+    /** @brief How the engine starts. Defaults are what the app uses. */
+    struct EngineOptions {
+        /** Audio quality for native playback. */
+        AudioQuality Quality = AudioQuality::Auto;
+        /** No audio device (tests, CI). */
+        bool bNullAudio = false;
+        /** WASAPI exclusive mode (4.3.4). */
+        bool bExclusiveAudio = false;
+        /** Audio cache size cap. */
+        std::uint64_t AudioCacheBytes = 2ull * 1024 * 1024 * 1024;
+        /** Run the stream canary at startup (3.7). Off in tests. */
+        bool bRunCanary = true;
+        /** Allow the WebView2 fallback player (off in headless tests). */
+        bool bAllowFallback = true;
+    };
+
+    /**
+     * @brief The one object a UI talks to (Engine API v1, plan 6.1).
+     *
+     * The contract has no Qt types, so the Qt bridge and the `ui/web` JSON-RPC bridge drive the
+     * same engine.
+     * - **Commands** return immediately. Network work runs on the engine's TaskPool and finishes
+     *   through a Completion, called on a worker thread.
+     * - **State** arrives as events on Events() (Events.h).
+     * - **Playback** commands go through Playback() (already non-blocking). The queue is
+     *   Queue() (thread-safe).
+     * - **Secrets never cross this boundary:** no cookies, tokens or stream URLs are handed out
+     *   (CLAUDE.md rule 5).
+     *
+     * Startup, on a worker: load the stored session, warm-start the library from disk, read the
+     * account, then choose the backend (ChooseBackend, plus the canary when native is possible).
+     *
+     * @see docs/ENGINE_API.md
+     */
+    class Engine {
+    public:
+        /** @brief Builds the engine (fast; network work starts in the background). */
+        static Result<std::unique_ptr<Engine>> Create(const EngineOptions& Options = {});
+        ~Engine();
+
+        Engine(const Engine&) = delete;
+        Engine& operator=(const Engine&) = delete;
+
+        /** @brief Event bus for everything in Events.h. */
+        EventBus& Events();
+
+        // --- Account ---
+        /** @brief True if a session is loaded. */
+        bool IsSignedIn() const;
+        /** @brief The account as last read (empty until fetched). */
+        std::optional<AccountInfo> GetAccount() const;
+        /** @brief Opens the Google sign-in window (its own thread and message loop) and stores the session. */
+        void SignIn(Completion<AccountInfo> Done);
+        /** @brief Deletes the stored session and login profile. */
+        void SignOut(Completion<void> Done);
+        /** @brief Current native/fallback decision. */
+        BackendDecision GetBackendDecision() const;
+
+        // --- Browse ---
+        /** @brief Any shelf page by browse id (Pages::BrowseIds: home, explore, charts, moods, library, history). */
+        void Browse(const std::string& BrowseId, Completion<ShelfPage> Done);
+        /** @brief Next page of a shelf page (opaque token from ShelfPage). */
+        void BrowseContinuation(const std::string& ContinuationToken, Completion<ShelfPage> Done);
+        void GetPlaylist(const std::string& PlaylistId, Completion<Playlist> Done);
+        void GetAlbum(const std::string& BrowseId, Completion<Album> Done);
+        void GetArtist(const std::string& ChannelId, Completion<Artist> Done);
+
+        // --- Search ---
+        void Search(const std::string& Query, const std::string& ChipParams, Completion<Pages::SearchResults> Done);
+        void GetSearchSuggestions(const std::string& Partial, Completion<std::vector<std::string>> Done);
+        /** @brief Local library search (synchronous: under 5 ms). Empty PlaylistId = library-wide. */
+        std::vector<SearchHit> SearchLibrary(const std::string& Query, const std::string& PlaylistId = {}, std::size_t MaxResults = 50) const;
+
+        // --- Library ---
+        /** @brief Current library snapshot (never null). */
+        std::shared_ptr<const LibrarySnapshot> GetLibrary() const;
+        /** @brief Runs a library sync (progress as Events::LibrarySyncProgress). Returns playlists re-fetched. */
+        void SyncLibrary(Completion<int> Done);
+
+        // --- Playback / queue ---
+        /** @brief Replaces the queue and starts playing at StartIndex. */
+        void PlayTracks(const std::vector<Track>& Tracks, std::size_t StartIndex, QueueContext Context);
+        /** @brief Starts a radio for VideoId (watch-next queue). */
+        void PlayRadio(const std::string& VideoId, Completion<void> Done);
+        /** @brief Non-blocking playback commands and snapshot. */
+        PlaybackController& Playback();
+        /** @brief The play queue (thread-safe; edits publish Events::QueueChanged on the next tick). */
+        QueueModel& Queue();
+
+        // --- Mutations ---
+        void RateTrack(const std::string& VideoId, LikeStatus Rating, Completion<void> Done);
+        void CreatePlaylist(const std::string& Title, const std::string& Description, const std::string& Privacy, Completion<std::string> Done);
+        void DeletePlaylist(const std::string& PlaylistId, Completion<void> Done);
+        void EditPlaylist(const std::string& PlaylistId, const std::vector<PlaylistEdit>& Edits, Completion<void> Done);
+        void SetSubscribed(const std::string& ChannelId, bool bSubscribe, Completion<void> Done);
+
+        // --- Lyrics ---
+        /** @brief Plain YTM lyrics for a track (nullopt if it has none). Synced providers come in Phase 8. */
+        void GetLyrics(const std::string& VideoId, Completion<std::optional<Pages::PlainLyrics>> Done);
+
+        // --- Images ---
+        /** @brief Thumbnail bytes at a size (allowlisted image hosts only). */
+        void GetThumbnail(const std::string& Url, int SizePx, Completion<std::string> Done);
+
+    private:
+        Engine();
+        struct Impl;
+        std::unique_ptr<Impl> Pimpl;
+    };
+} // namespace unsignedhx
