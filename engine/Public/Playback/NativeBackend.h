@@ -43,6 +43,9 @@ namespace unsignedhx {
         /** @brief The underlying player (gapless queueing, rate control, crossfade). */
         Player& GetPlayer() { return Output; }
 
+        /** @brief The stream of the last successful Load (tracking URLs for PlaybackReporter). */
+        const ResolvedStream& GetCurrentStream() const { return CurrentStream; }
+
     private:
         /** Stream resolution. */
         StreamResolver& Resolver;
@@ -52,5 +55,7 @@ namespace unsignedhx {
         AudioQuality Quality;
         /** Decode + output. */
         Player Output;
+        /** Last loaded stream. */
+        ResolvedStream CurrentStream;
     };
 } // namespace unsignedhx

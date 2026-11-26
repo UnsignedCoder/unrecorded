@@ -20,7 +20,11 @@ Result<void> NativeBackend::Load(const std::string& VideoId) {
         return std::unexpected(Decoder.error());
     }
     Output.SetTrackLoudnessDb(Opened->Stream.LoudnessDb ? static_cast<float>(*Opened->Stream.LoudnessDb) : 0.0f);
-    return Output.Load(std::move(*Decoder));
+    if (Result<void> Loaded = Output.Load(std::move(*Decoder)); !Loaded) {
+        return Loaded;
+    }
+    CurrentStream = std::move(Opened->Stream);
+    return {};
 }
 
 } // namespace unsignedhx

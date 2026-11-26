@@ -98,3 +98,25 @@ flowchart LR
 2. A RangeFetcher publication race allowed duplicate chunk fetches. It only showed up under repeated runs, which is why the 100-repeat rule for concurrency tests exists.
 
 Try it: `ytm-cli devices`, `ytm-cli play-file song.m4a 0.5`.
+
+## Playback reporting (4.9, 2026-11-26)
+
+```mermaid
+sequenceDiagram
+    participant C as Controller / ytm-cli play
+    participant R as PlaybackReporter (worker thread)
+    participant I as InnerTubeClient.SendStatsPing
+    participant Y as s.youtube.com/api/stats
+    C->>R: Begin(tracking, length)
+    R->>I: playback ping (ver=2, cpn, cmt=0)
+    I->>Y: GET + cookies (signed in only)
+    loop about 1 Hz
+        C->>R: Update(position, playing)
+    end
+    R->>I: watchtime st/et after 10 s, then every 40 s, and on pause/seek/End
+```
+
+- **cpn:** 16 characters from BCryptGenRandom, new for every play.
+- **Segments:** a jump of more than 3 s, or backwards, is a seek. It closes the segment where audio was last heard and starts a new one at the target, so skipped audio is never reported as watched.
+- **Safety:** the URLs come from `/player`, which is untrusted, and the ping carries the session. `IsAllowedStatsUrl` admits only `https://{s,music,www}.youtube.com/api/stats/...` with no `\`, `@`, whitespace, CR/LF or `#`. Pings are rate-limited like every InnerTube call, never retried (a duplicate would double-count) and never sent when signed out.
+- **Native only:** on the fallback, YouTube's own player reports for itself.

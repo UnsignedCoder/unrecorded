@@ -105,6 +105,10 @@ TEST(StreamResolver, LIVE_ResolvesAndStreamAnswers) {
         EXPECT_EQ(Stream->Itag, 140);
         EXPECT_GT(Stream->ContentLength, 1'000'000u);
         EXPECT_GT(Stream->ExpiresAtUnix, 0);
+        // 3.1.3: tracking URLs present and acceptable to SendStatsPing (session-bearing).
+        EXPECT_TRUE(InnerTubeClient::IsAllowedStatsUrl(Stream->Tracking.PlaybackUrl)) << Stream->Tracking.PlaybackUrl.substr(0, 40);
+        EXPECT_TRUE(InnerTubeClient::IsAllowedStatsUrl(Stream->Tracking.WatchtimeUrl)) << Stream->Tracking.WatchtimeUrl.substr(0, 40);
+        EXPECT_GT(Stream->LengthSeconds, 100);
         auto Head = Http.Send(HttpRequest{.Url = Stream->Url + "&range=0-65535", .MaxResponseBytes = 1024 * 1024});
         ASSERT_TRUE(Head) << Head.error().ToString();
         std::printf("[%s] itag %d, %llu bytes, GET range -> HTTP %ld, %zu bytes, ftyp=%s\n", VideoId, Stream->Itag,

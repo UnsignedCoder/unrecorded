@@ -43,6 +43,14 @@ namespace unsignedhx {
         std::string SignatureCipher;
     };
 
+    /** @brief `/player` playbackTracking URLs (plan 3.1.3), used by PlaybackReporter (4.9). Untrusted. */
+    struct PlaybackTracking {
+        /** `videostatsPlaybackUrl.baseUrl`: "playback started" (adds the play to history). */
+        std::string PlaybackUrl;
+        /** `videostatsWatchtimeUrl.baseUrl`: watched segments (feeds recommendations). */
+        std::string WatchtimeUrl;
+    };
+
     /** @brief The parts of a `/player` response the resolver needs. */
     struct PlayerInfo {
         /** `playabilityStatus.status` (OK, UNPLAYABLE, LOGIN_REQUIRED, ERROR, ...). */
@@ -57,6 +65,8 @@ namespace unsignedhx {
         std::optional<double> LoudnessDb;
         /** Track length in seconds (`videoDetails.lengthSeconds`). */
         int LengthSeconds = 0;
+        /** Stats URLs (empty when YouTube sent none). */
+        PlaybackTracking Tracking;
     };
 
     /** @brief A playable stream URL plus what the player needs to know about it. */
@@ -75,6 +85,10 @@ namespace unsignedhx {
         std::optional<double> LoudnessDb;
         /** InnerTube client that produced the URL (WEB_REMIX, ANDROID_VR, ...). */
         std::string ClientName;
+        /** Stats URLs for PlaybackReporter. */
+        PlaybackTracking Tracking;
+        /** Track length in seconds (0 if unknown). */
+        int LengthSeconds = 0;
     };
 
     /** @brief Pure helpers for googlevideo URLs and `/player` JSON (unit-tested offline). */

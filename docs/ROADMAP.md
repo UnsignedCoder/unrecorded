@@ -11,7 +11,7 @@
 | P2 Parsers | **Code complete** (models, nav, renderers, pages, MusicApi, browse CLI; synthetic-fixture tests); real-fixture validation + 2.1.2 schema + live mutation tests pending sign-in | `phase/02-parsers` |
 | P4 Audio | **Core complete**: MF AAC decode (ADR-0014), RangeFetcher, Player, gapless/crossfade, rate control, loudness, devices. Pending: 4.3.4 exclusive mode, 4.9 PlaybackReporter, 4.10 live play (need streams) | `phase/04-audio` |
 | P5 Library/Queue/Cache | **Core complete**: QueueModel, SyncService+LibraryCacheManager (schema), SearchEngine (0.29 ms/50k), AES-GCM cache (ADR-0015), ThumbnailCache, NetworkMonitor, HistoryRecorder (SQLite). Pending: 5.6 AoT prefetch wiring + 5.7.2/5.7.3 offline UX (need playback controller/UI), 5.9.4 ATV/OMV canonicalisation, 5.9.6 backfill (need sign-in) | `phase/05-library` |
-| P3 Stream | **Native path works end to end**: sandboxed sig/n solver (ADR-0016), StreamResolver with client chain, URL lifecycle (proactive + 403 refresh), canary + backend policy, WebView2 FallbackBackend (live-verified), `ytm-cli resolve/canary/play`. Signed out, native streams are cut off after ~1 min (ADR-0017). Pending: Premium spike (3.0.2), 3.3 PoToken (if needed), 3.1.3 playbackTracking (with 4.9) | `phase/05-library` |
+| P3 Stream | **Native path works end to end**: sandboxed sig/n solver (ADR-0016), StreamResolver with client chain, URL lifecycle (proactive + 403 refresh), canary + backend policy, WebView2 FallbackBackend (live-verified), `ytm-cli resolve/canary/play`. Signed out, native streams are cut off after ~1 min (ADR-0017). Pending: Premium spike (3.0.2), 3.3 PoToken (if needed) | `phase/05-library` |
 | P6–P13 | Not started | |
 
 ```mermaid
@@ -247,10 +247,10 @@ ytm-desktop/
   - [x] 3.0.1 Find which client contexts (WEB_REMIX with cookies, plus alternates) return `adaptiveFormats` for this account today.
   - [ ] 3.0.2 Check whether a PoToken is required, whether SABR is enforced, and whether the Premium itags (774 Opus ~256k, 141 AAC 256k) are reachable.
   - [x] 3.0.3 Record the results in `docs/engine/STREAM_RESOLVER.md` and `DECISIONS.md`, and adjust 3.1 to 3.6 if needed.
-- [ ] 3.1 **`/player` request:**
+- [x] 3.1 **`/player` request:**
   - [x] 3.1.1 Send `playbackContext.contentPlaybackContext.signatureTimestamp` and use a client-strategy chain with ordered fallbacks. (Signed in: WEB_REMIX. Signed out: WEB_REMIX, then ANDROID_VR. See ADR-0017.)
   - [x] 3.1.2 Parse `playabilityStatus`: OK, UNPLAYABLE (region), LOGIN_REQUIRED, AGE_CHECK.
-  - [ ] 3.1.3 Parse `streamingData.adaptiveFormats`, `playerConfig.audioConfig.loudnessDb` and `playbackTracking`. (Formats and loudness are done; `playbackTracking` comes with 4.9.)
+  - [x] 3.1.3 Parse `streamingData.adaptiveFormats`, `playerConfig.audioConfig.loudnessDb` and `playbackTracking`. (Live-checked: real tracking URLs pass the stats allowlist.)
 - [x] 3.2 **Player JS + QuickJS:**
   - [x] 3.2.1 Download `base.js` once per player id; cache signatureTimestamp and the preprocessed player.
   - [x] 3.2.2 Run QuickJS-ng v0.18.0 (vendored) **out of process** in `ytm-jsbox.exe`: low-integrity/AppContainer, job object with memory, CPU and time limits, JSON IPC over stdio, no bytecode loading, no std/os modules (ADR-0010).
@@ -306,7 +306,7 @@ ytm-desktop/
 - [x] 4.6 **Loudness normalisation:** gain from `loudnessDb`, like YTM's stable-volume toggle, with a limiter.
 - [x] 4.7 **RateController:** variable-ratio resampling, Â±2% (for Jam drift correction).
 - [x] 4.8 **Jitter buffer:** pre-roll size is configurable (2s in Jam mode, per doc Â§10.3).
-- [ ] 4.9 **PlaybackReporter:** hit the `playbackTracking` videostats and watchtime URLs so YTM history and recommendations keep learning from what the user plays.
+- [x] 4.9 **PlaybackReporter:** hit the `playbackTracking` videostats and watchtime URLs so YTM history and recommendations keep learning from what the user plays. (Built and unit-tested, wired into `ytm-cli play`; sends only when signed in, so seeing the plays in YTM history is part of the M4 exit check after sign-in.)
 - [x] 4.10 **CLI:** `ytm-cli play <idâ€¦>` with a keyboard UI. (Live-verified signed out within the first minute; full tracks need the Premium session, see ADR-0017.)
 - [x] 4.11 **Tests:**
   - [x] 4.11.1 Decoder against fixture files.

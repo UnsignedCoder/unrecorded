@@ -113,6 +113,48 @@ Result<nlohmann::json> InnerTubeClient::Post(const std::string_view Endpoint, nl
     return Outcome;
 }
 
+bool InnerTubeClient::IsAllowedStatsUrl(const std::string_view Url) {
+    for (const std::string_view Prefix : {"https://s.youtube.com/api/stats/", "https://music.youtube.com/api/stats/", "https://www.youtube.com/api/stats/"}) {
+        if (Url.starts_with(Prefix)) {
+            // Nothing that could change where the request goes or what it means.
+            return Url.find_first_of("\\@ \r\n\t#") == std::string_view::npos && Url.size() <= 8192;
+        }
+    }
+    return false;
+}
+
+Result<void> InnerTubeClient::SendStatsPing(const std::string& Url, const std::stop_token& Token) {
+    if (!IsAllowedStatsUrl(Url)) {
+        YTM_LOG(LogInnerTube, Warning, "Refusing a stats ping to a non-YouTube stats URL");
+        return MakeError(ErrorCode::InvalidArgument, "not a YouTube stats URL");
+    }
+    HttpRequest Request;
+    Request.Url = Url;
+    Request.Timeout = std::chrono::seconds(15);
+    Request.MaxResponseBytes = 64 * 1024;
+    Request.MaxRetries = 0; // a lost ping is fine; a duplicated one double-counts
+    Request.Headers["Origin"] = std::string(Origin);
+    Request.Headers["Referer"] = "https://music.youtube.com/";
+    {
+        std::scoped_lock Lock(CookieMutex);
+        if (!Cookies.HasSignedInSession()) {
+            return MakeError(ErrorCode::NotSignedIn, "stats pings are only sent for a signed-in account");
+        }
+        Request.Headers["Cookie"] = Cookies.ToHeader();
+    }
+    if (!Limiter.Acquire(Token)) {
+        return MakeError(ErrorCode::Cancelled, "cancelled while rate-limited");
+    }
+    Result<HttpResponse> Response = Http.Send(Request, Token);
+    if (!Response) {
+        return std::unexpected(Response.error());
+    }
+    if (Response->Status < 200 || Response->Status >= 300) {
+        return MakeError(ErrorCode::HttpError, "stats ping rejected", static_cast<int>(Response->Status));
+    }
+    return {};
+}
+
 Result<nlohmann::json> InnerTubeClient::PostAs(const ClientProfile& Profile, const std::string_view Endpoint, nlohmann::json Body,
                                                const std::stop_token& Token) {
     if (!Limiter.Acquire(Token)) {

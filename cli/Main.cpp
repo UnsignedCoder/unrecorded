@@ -33,6 +33,7 @@ using nlohmann::json;
 #include "engine/Public/Playback/BackendPolicy.h"
 #include "engine/Public/Playback/FallbackBackend.h"
 #include "engine/Public/Playback/NativeBackend.h"
+#include "engine/Public/Playback/PlaybackReporter.h"
 #include "engine/Public/Stream/CipherSolver.h"
 #include "engine/Public/Stream/JsSandbox.h"
 #include "engine/Public/Stream/StreamResolver.h"
@@ -420,6 +421,9 @@ int main(int ArgCount, char** Args) {
         }
 
         NativeBackend Native(Stack.Resolver, Session.Http);
+        // 4.9: native plays are reported to YouTube (signed in only; SendStatsPing sends
+        // nothing otherwise). The fallback's own YouTube player reports for itself.
+        PlaybackReporter Reporter([&Session](const std::string& Url) { return Session.InnerTube.SendStatsPing(Url); });
         Native.SetVolume(Volume);
         std::unique_ptr<FallbackBackend> Fallback;
         // The fallback starts on first use; it shares the login window's profile (3.8.4).
@@ -454,6 +458,11 @@ int main(int ArgCount, char** Args) {
                 continue;
             }
             Backend->Play();
+            const bool bReport = Backend == &Native;
+            if (bReport) {
+                Reporter.Begin(Native.GetCurrentStream().Tracking, std::chrono::seconds(Native.GetCurrentStream().LengthSeconds));
+            }
+            auto LastReport = std::chrono::steady_clock::now();
             bool bNext = false;
             while (!bNext) {
                 const PlayerState S = Backend->GetState();
@@ -479,10 +488,19 @@ int main(int ArgCount, char** Args) {
                     } else if (Key == 'n') {
                         bNext = true;
                     } else if (Key == 'q') {
+                        if (bReport) {
+                            Reporter.Update(Backend->GetPosition(), false);
+                            Reporter.End();
+                            Reporter.Flush();
+                        }
                         Backend->Stop();
                         std::printf("\n");
                         return 0;
                     }
+                }
+                if (bReport && std::chrono::steady_clock::now() - LastReport >= std::chrono::seconds(1)) {
+                    LastReport = std::chrono::steady_clock::now();
+                    Reporter.Update(Backend->GetPosition(), Backend->GetState() == PlayerState::Playing);
                 }
                 const long long Pos = Backend->GetPosition().count() / 1000;
                 const long long Dur = Backend->GetDuration().count() / 1000;
@@ -493,6 +511,10 @@ int main(int ArgCount, char** Args) {
                 std::this_thread::sleep_for(std::chrono::milliseconds{100});
             }
             std::printf("\n  %s\n", PlayerStateName(Backend->GetState()));
+            if (bReport) {
+                Reporter.Update(Backend->GetPosition(), false);
+                Reporter.End();
+            }
             Backend->Stop();
         }
         return 0;

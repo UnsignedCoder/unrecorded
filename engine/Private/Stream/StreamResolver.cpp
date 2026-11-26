@@ -169,6 +169,13 @@ PlayerInfo ParsePlayerResponse(const nlohmann::json& Response) {
     if (Response.contains(LoudnessPtr) && Response[LoudnessPtr].is_number()) {
         Info.LoudnessDb = Response[LoudnessPtr].get<double>();
     }
+    for (const auto& [Pointer, Target] : {std::pair{"/playbackTracking/videostatsPlaybackUrl/baseUrl", &Info.Tracking.PlaybackUrl},
+                                          std::pair{"/playbackTracking/videostatsWatchtimeUrl/baseUrl", &Info.Tracking.WatchtimeUrl}}) {
+        const nlohmann::json::json_pointer Ptr(Pointer);
+        if (Response.contains(Ptr) && Response[Ptr].is_string()) {
+            *Target = Response[Ptr].get<std::string>();
+        }
+    }
     const auto S = Response.find("streamingData");
     if (S == Response.end() || !S->is_object()) {
         return Info;
@@ -431,6 +438,8 @@ Result<ResolvedStream> StreamResolver::ResolveAs(const ClientProfile* Profile, c
     std::from_chars(Expire.data(), Expire.data() + Expire.size(), Out.ExpiresAtUnix);
     Out.LoudnessDb = Info.LoudnessDb;
     Out.ClientName = Profile ? Profile->ClientName : std::string("WEB_REMIX");
+    Out.Tracking = Info.Tracking;
+    Out.LengthSeconds = Info.LengthSeconds;
     YTM_LOG(LogStream, Info, "Resolved {} -> itag {} ({} bytes) via {}", VideoId, Out.Itag, Out.ContentLength, Out.ClientName);
     return Out;
 }

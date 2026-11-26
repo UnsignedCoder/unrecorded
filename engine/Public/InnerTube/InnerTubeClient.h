@@ -65,6 +65,22 @@ namespace unsignedhx {
          */
         Result<nlohmann::json> PostAs(const ClientProfile& Profile, std::string_view Endpoint, nlohmann::json Body, const std::stop_token& Token = {});
 
+        /**
+         * @brief Sends one playback-stats ping (PlaybackReporter, 4.9) with the account session.
+         *
+         * The URL comes from a `/player` response (untrusted) and the request carries the
+         * session cookies, so it is checked with IsAllowedStatsUrl first. Rate-limited like Post.
+         * @return NotSignedIn without a session (nothing is sent); InvalidArgument for a
+         *         disallowed URL; HttpError for a non-2xx answer.
+         */
+        Result<void> SendStatsPing(const std::string& Url, const std::stop_token& Token = {});
+
+        /**
+         * @brief True for `https://{s,music,www}.youtube.com/api/stats/...` only: no userinfo,
+         *        port or other host. Public for tests.
+         */
+        static bool IsAllowedStatsUrl(std::string_view Url);
+
         /** @brief Current config (fetching if needed). Exposed for AccountManager and the stream resolver. */
         Result<InnerTubeConfig> GetConfig(bool bForceRefresh = false);
 
