@@ -33,6 +33,7 @@ target_include_directories(ytm_compile_options INTERFACE ${PROJECT_SOURCE_DIR})
 configure_file(engine/Public/Core/Version.h.in ${PROJECT_BINARY_DIR}/generated/engine/Public/Core/Version.h @ONLY)
 
 add_subdirectory(engine)
+add_subdirectory(jsbox)
 
 if (YTM_BUILD_CLI)
     add_subdirectory(cli)

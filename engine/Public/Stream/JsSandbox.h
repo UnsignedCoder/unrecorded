@@ -1,0 +1,66 @@
+#pragma once
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <vector>
+
+#include "engine/Public/Core/Result.h"
+
+namespace unsignedhx {
+    /**
+     * @brief Runs third-party JavaScript (YouTube's cipher/n-param snippets) out of process (ADR-0010).
+     *
+     * The child (`ytm-jsbox.exe`) is launched with:
+     * - a **low-integrity token**: it can't write to the user's files or registry
+     * - a **job object**: 256 MB memory cap, one process (no children), killed with the job
+     *   handle, UI restrictions (no clipboard/desktop/global atoms), die on unhandled exception
+     * - **only its two pipe handles inherited** (explicit handle list)
+     *
+     * Inside, QuickJS has no std/os/network APIs, a 128 MB heap cap and per-call deadlines.
+     * If a reply doesn't arrive within the host timeout, the job is killed and the next call
+     * respawns a fresh child.
+     *
+     * @note Thread-safe (calls are serialised).
+     */
+    class JsSandbox {
+    public:
+        /** @param InExePath Path to ytm-jsbox.exe (installed next to the app). */
+        explicit JsSandbox(std::filesystem::path InExePath);
+        ~JsSandbox();
+        JsSandbox(const JsSandbox&) = delete;
+        JsSandbox& operator=(const JsSandbox&) = delete;
+
+        /** @brief Evaluates source in the global scope (defines functions). */
+        Result<void> Load(const std::string& Source, std::chrono::milliseconds Timeout = std::chrono::milliseconds(3000));
+        /** @brief Calls a global function with string arguments; returns its string result. */
+        Result<std::string> Call(const std::string& Function, const std::vector<std::string>& Args,
+                                 std::chrono::milliseconds Timeout = std::chrono::milliseconds(1000));
+        /** @brief Discards all loaded code (new player version). */
+        Result<void> Reset();
+
+        /**
+         * @brief The running child's token integrity RID (0x1000 = Low), starting it if needed.
+         * @note For tests and diagnostics: verifies the isolation claim instead of assuming it.
+         */
+        Result<std::uint32_t> GetChildIntegrityRid();
+        /** @brief True if the running child is inside our job object. */
+        Result<bool> IsChildInJob();
+
+        /** @brief Default location: ytm-jsbox.exe next to the running executable. */
+        static std::filesystem::path DefaultExePath();
+
+    private:
+        Result<std::string> Roundtrip(const std::string& RequestJson, std::chrono::milliseconds Timeout);
+        Result<void> EnsureStarted();
+        void Kill();
+
+        struct Impl;
+        std::unique_ptr<Impl> Pimpl;
+        std::filesystem::path ExePath;
+        std::mutex Mutex;
+        std::uint64_t NextId = 0;
+    };
+} // namespace unsignedhx

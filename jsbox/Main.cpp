@@ -1,0 +1,121 @@
+// ytm-jsbox: sandboxed JavaScript evaluator (ADR-0010).
+//
+// Runs YouTube's signature / n-parameter transform snippets so the engine process never
+// executes third-party JavaScript. The engine launches this at low integrity inside a job
+// object. In here, JS has no file/network/OS access: QuickJS is built without the libc
+// (std/os) modules and no host functions are exposed.
+//
+// Protocol: one JSON object per line on stdin, one reply per line on stdout.
+//   {"id":1,"op":"load","source":"..."}                 -> {"id":1,"ok":true}
+//   {"id":2,"op":"call","fn":"name","args":["a","b"]}   -> {"id":2,"ok":true,"result":"..."}
+//   errors                                              -> {"id":N,"ok":false,"error":"..."}
+
+#include <chrono>
+#include <cstdio>
+#include <iostream>
+#include <string>
+
+#include <nlohmann/json.hpp>
+
+#pragma warning(push, 0)
+#include <quickjs.h>
+#pragma warning(pop)
+
+namespace {
+    constexpr std::size_t MaxLineBytes = 8 * 1024 * 1024;
+    constexpr std::size_t MemoryLimitBytes = 128 * 1024 * 1024;
+
+    std::chrono::steady_clock::time_point Deadline;
+
+    /** Interrupt handler: aborts scripts that run past the per-operation deadline. */
+    int OnInterrupt(JSContext*, void*) { // quickjs-ng 0.18 passes the context, not the runtime
+        return std::chrono::steady_clock::now() > Deadline ? 1 : 0;
+    }
+
+    std::string ExceptionText(JSContext* Ctx) {
+        JSValue Exception = JS_GetException(Ctx);
+        const char* Text = JS_ToCString(Ctx, Exception);
+        std::string Out = Text ? Text : "unknown JS exception";
+        JS_FreeCString(Ctx, Text);
+        JS_FreeValue(Ctx, Exception);
+        return Out;
+    }
+
+    void Reply(const nlohmann::json& Message) {
+        std::cout << Message.dump() << '\n' << std::flush;
+    }
+} // namespace
+
+int main() {
+    std::ios::sync_with_stdio(false);
+    JSRuntime* Runtime = JS_NewRuntime();
+    JS_SetMemoryLimit(Runtime, MemoryLimitBytes);
+    JS_SetMaxStackSize(Runtime, 1024 * 1024);
+    JS_SetInterruptHandler(Runtime, &OnInterrupt, nullptr);
+    JSContext* Ctx = JS_NewContext(Runtime);
+
+    std::string Line;
+    while (std::getline(std::cin, Line)) {
+        if (Line.size() > MaxLineBytes) {
+            Reply({{"id", 0}, {"ok", false}, {"error", "request too large"}});
+            continue;
+        }
+        const nlohmann::json Request = nlohmann::json::parse(Line, nullptr, false);
+        if (Request.is_discarded() || !Request.is_object()) {
+            Reply({{"id", 0}, {"ok", false}, {"error", "malformed request"}});
+            continue;
+        }
+        const auto Id = Request.value("id", 0);
+        const std::string Op = Request.value("op", "");
+
+        if (Op == "load") {
+            const std::string Source = Request.value("source", "");
+            Deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(Request.value("timeout_ms", 3000));
+            JSValue Result = JS_Eval(Ctx, Source.c_str(), Source.size(), "<snippet>", JS_EVAL_TYPE_GLOBAL);
+            if (JS_IsException(Result)) {
+                Reply({{"id", Id}, {"ok", false}, {"error", ExceptionText(Ctx)}});
+            } else {
+                Reply({{"id", Id}, {"ok", true}});
+            }
+            JS_FreeValue(Ctx, Result);
+        } else if (Op == "call") {
+            const std::string Name = Request.value("fn", "");
+            JSValue Global = JS_GetGlobalObject(Ctx);
+            JSValue Function = JS_GetPropertyStr(Ctx, Global, Name.c_str());
+            if (!JS_IsFunction(Ctx, Function)) {
+                Reply({{"id", Id}, {"ok", false}, {"error", "no such function: " + Name}});
+            } else {
+                std::vector<JSValue> Args;
+                if (Request.contains("args") && Request["args"].is_array()) {
+                    for (const auto& Arg : Request["args"]) {
+                        const std::string S = Arg.is_string() ? Arg.get<std::string>() : Arg.dump();
+                        Args.push_back(JS_NewStringLen(Ctx, S.c_str(), S.size()));
+                    }
+                }
+                Deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(Request.value("timeout_ms", 1000));
+                JSValue Result = JS_Call(Ctx, Function, JS_UNDEFINED, static_cast<int>(Args.size()), Args.data());
+                if (JS_IsException(Result)) {
+                    Reply({{"id", Id}, {"ok", false}, {"error", ExceptionText(Ctx)}});
+                } else {
+                    const char* Text = JS_ToCString(Ctx, Result);
+                    Reply({{"id", Id}, {"ok", true}, {"result", Text ? Text : ""}});
+                    JS_FreeCString(Ctx, Text);
+                }
+                JS_FreeValue(Ctx, Result);
+                for (JSValue& A : Args) { JS_FreeValue(Ctx, A); }
+            }
+            JS_FreeValue(Ctx, Function);
+            JS_FreeValue(Ctx, Global);
+        } else if (Op == "reset") {
+            // Fresh context: drop everything a previous player version defined.
+            JS_FreeContext(Ctx);
+            Ctx = JS_NewContext(Runtime);
+            Reply({{"id", Id}, {"ok", true}});
+        } else {
+            Reply({{"id", Id}, {"ok", false}, {"error", "unknown op"}});
+        }
+    }
+    JS_FreeContext(Ctx);
+    JS_FreeRuntime(Runtime);
+    return 0;
+}

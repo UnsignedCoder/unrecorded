@@ -27,11 +27,13 @@ add_executable(ytm_engine_tests
         engine/History/HistoryRecorderTests.cpp
         engine/Cache/ThumbnailTests.cpp
         engine/Stream/StreamSpikeTests.cpp
+        engine/Stream/JsSandboxTests.cpp
 )
 target_link_libraries(ytm_engine_tests PRIVATE ytm_engine GTest::gtest GTest::gtest_main unofficial::sqlite3::sqlite3)
 if (WIN32)
     target_link_libraries(ytm_engine_tests PRIVATE mfplat mfreadwrite mfuuid)
 endif ()
+add_dependencies(ytm_engine_tests ytm-jsbox)
 target_compile_definitions(ytm_engine_tests PRIVATE YTM_TEST_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
 
 # Tests named LIVE_* hit the real account; they get the "live" label and are excluded from the default preset.

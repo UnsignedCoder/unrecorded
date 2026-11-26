@@ -12,6 +12,7 @@
     },
     "miniaudio",
     "nlohmann-json",
+    { "name": "quickjs-ng", "default-features": false },
     {
       "name": "sqlite3",
       "default-features": false,

@@ -13,7 +13,8 @@
         "CMAKE_CXX_COMPILER": "cl",
         "CMAKE_PREFIX_PATH": "$env{QT_ROOT}",
         "VCPKG_TARGET_TRIPLET": "x64-windows-ytm",
-        "VCPKG_OVERLAY_TRIPLETS": "${sourceDir}/triplets"
+        "VCPKG_OVERLAY_TRIPLETS": "${sourceDir}/triplets",
+        "VCPKG_OVERLAY_PORTS": "${sourceDir}/ports"
       },
       "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" }
     },
