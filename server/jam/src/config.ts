@@ -59,6 +59,18 @@ export interface JamConfig {
   /** Validate every outgoing frame against the schemas (tests and debug). */
   validateOutgoing: boolean;
   serverVersion: string;
+  /** Deployment region name for jam_region_enabled (11.7.1). */
+  region: string;
+  /** Defaults of the two kill switches; the jam:flags Redis hash overrides them at runtime. */
+  jamEnabled: boolean;
+  jamRegionEnabled: boolean;
+  /** Internal /metrics listener; port -1 turns it off (the default in tests). */
+  metricsHost: string;
+  metricsPort: number;
+  /** Also export Node process metrics (event loop lag, heap, GC). */
+  bDefaultMetrics: boolean;
+  /** Connection draining on SIGTERM: sockets are closed over this window (11.5). */
+  drainWindowMs: number;
 }
 
 /** Production defaults. */
@@ -95,7 +107,14 @@ export function defaultConfig(): JamConfig {
     createRoomBucket: [5, 1 / 60],
     restBucket: [30, 5],
     validateOutgoing: false,
-    serverVersion: '0.1.0',
+    serverVersion: '0.2.0',
+    region: 'local',
+    jamEnabled: true,
+    jamRegionEnabled: true,
+    metricsHost: '127.0.0.1',
+    metricsPort: -1,
+    bDefaultMetrics: false,
+    drainWindowMs: 20000,
   };
 }
 
@@ -105,6 +124,15 @@ function int(name: string, fallback: number, min: number, max: number): number {
   const n = Number(raw);
   if (!Number.isSafeInteger(n) || n < min || n > max) throw new Error(`${name} must be an integer in [${min}, ${max}]`);
   return n;
+}
+
+/** A token bucket "burst,perSecond" from the environment. */
+function pair(name: string, fallback: [number, number]): [number, number] {
+  const raw = process.env[name];
+  if (raw === undefined || raw === '') return fallback;
+  const m = /^(\d{1,6}),(\d{1,6}(?:\.\d{1,6})?)$/.exec(raw);
+  if (!m) throw new Error(`${name} must be "burst,perSecond"`);
+  return [Number(m[1]), Number(m[2])];
 }
 
 /** Reads JAM_* environment variables over the defaults. Unknown values fail startup. */
@@ -125,5 +153,22 @@ export function configFromEnv(): JamConfig {
   c.idleTtlMs = int('JAM_IDLE_TTL_MS', c.idleTtlMs, 1000, 7 * 24 * 3600 * 1000);
   c.sweepIntervalMs = int('JAM_SWEEP_INTERVAL_MS', c.sweepIntervalMs, 100, 3600 * 1000);
   c.transitionLeadMs = int('JAM_TRANSITION_LEAD_MS', c.transitionLeadMs, 500, 10000);
+  const region = process.env['JAM_REGION'];
+  if (region) {
+    if (!/^[a-z0-9-]{1,32}$/.test(region)) throw new Error('JAM_REGION must be 1 to 32 of a-z, 0-9, -');
+    c.region = region;
+  }
+  c.jamEnabled = process.env['JAM_ENABLED'] !== '0';
+  c.jamRegionEnabled = process.env['JAM_REGION_ENABLED'] !== '0';
+  c.metricsHost = process.env['JAM_METRICS_HOST'] || c.metricsHost;
+  c.metricsPort = int('JAM_METRICS_PORT', c.metricsPort, -1, 65535);
+  c.bDefaultMetrics = c.metricsPort >= 0;
+  c.drainWindowMs = int('JAM_DRAIN_WINDOW_MS', c.drainWindowMs, 0, 600000);
+  // Capacity knobs, raised for the load test (one harness IP opens thousands of sockets).
+  c.maxConnectionsPerIp = int('JAM_MAX_CONNECTIONS_PER_IP', c.maxConnectionsPerIp, 1, 100000);
+  c.maxConnectionsTotal = int('JAM_MAX_CONNECTIONS', c.maxConnectionsTotal, 1, 200000);
+  c.maxRooms = int('JAM_MAX_ROOMS', c.maxRooms, 1, 1000000);
+  c.restBucket = pair('JAM_REST_BUCKET', c.restBucket);
+  c.createRoomBucket = pair('JAM_CREATE_ROOM_BUCKET', c.createRoomBucket);
   return c;
 }

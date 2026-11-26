@@ -19,6 +19,31 @@ export interface ParticipantRecord {
   tokenHash: string;
 }
 
+/**
+ * Counters for the end-of-room summary (11.3). Ids and counts only: no names, keys or chat text
+ * ever reach Postgres (SECURITY.md, M11).
+ */
+export interface RoomStats {
+  peakParticipants: number;
+  queueAdds: number;
+  chatMessages: number;
+  hostChanges: number;
+  failovers: number;
+  /** Tracks that started, oldest first (capped at STATS_PLAYS_MAX). */
+  plays: Array<{ videoId: string; atMs: number }>;
+  /** Reaction counts per minute bucket and emoji (the rollup), capped at STATS_REACTION_BUCKETS_MAX. */
+  reactions: Array<{ minuteMs: number; emoji: string; count: number }>;
+}
+
+/** Caps that keep a room record bounded however long it lives. */
+export const STATS_PLAYS_MAX = 1000;
+export const STATS_REACTION_BUCKETS_MAX = 2000;
+
+/** Fresh counters. */
+export function emptyStats(): RoomStats {
+  return { peakParticipants: 0, queueAdds: 0, chatMessages: 0, hostChanges: 0, failovers: 0, plays: [], reactions: [] };
+}
+
 /** Everything the server knows about one room. Secrets are stored only as hashes. */
 export interface RoomRecord {
   sessionId: string;
@@ -42,6 +67,11 @@ export interface RoomRecord {
   denylist: string[];
   nextItem: number;
   nextMessage: number;
+  /** The room's broadcast counter (ADR-0066), owned by the orchestrator since ADR-0090. */
+  seq: number;
+  stats: RoomStats;
+  /** Server time the host's connection dropped (grace running), for the failover metric. */
+  hostLostAtMs: number | null;
 }
 
 /** The last host pulse (Phase 11: a key with a 2 s TTL). */
@@ -55,6 +85,19 @@ export interface PlayheadRecord {
 
 /** Storage for rooms. Implementations return copies: mutating a result never changes the store. */
 export interface StateStore {
+  /**
+   * True when the backing store can lose data the orchestrator still remembers (a Redis primary
+   * restarted empty or a lagging replica promoted): enables minimal reconstruction (11.4.3).
+   */
+  readonly bCanLoseData?: boolean;
+  /** Ids of rooms whose last activity is at or before cutoffMs (the FR-10 sweeper). */
+  ListIdleRoomIds?(cutoffMs: number): Promise<string[]>;
+  /** True if the room was closed recently (a tombstone), so it must not be rebuilt. */
+  WasClosed?(sessionId: string): Promise<boolean>;
+  /** The newest copy this process holds of a room, even if the store no longer has it. */
+  LocalCopy?(sessionId: string): RoomRecord | null;
+  /** Called with room ids the store found it lost (data-loss detection), to rebuild them. */
+  OnDataLoss?(handler: (sessionIds: string[]) => void): void;
   GetRoom(sessionId: string): Promise<RoomRecord | null>;
   /** Writes the room and keeps the join-token index in step. */
   PutRoom(room: RoomRecord): Promise<void>;

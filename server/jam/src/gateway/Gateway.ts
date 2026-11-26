@@ -1,15 +1,16 @@
 /**
- * The gateway: sockets, the handshake, per-room seq and fan-out (JAM_SERVER.md). It holds no
- * room state beyond who is attached where; every decision is the orchestrator's.
+ * The gateway: sockets, the handshake and fan-out (JAM_SERVER.md). It holds no room state beyond
+ * who is attached where; every decision is the orchestrator's, including each frame's seq
+ * (ADR-0090).
  *
- * Per connection: challenge → hello (Ed25519 over the nonce, verified here) → join request on the
- * Bus → attach (from the orchestrator) → commands. Pings are answered here for the lowest latency
- * (10.5).
+ * Per connection: challenge → hello (Ed25519 over the nonce, verified here) → flags check → room
+ * subscription → join request on the Bus → attach (from the orchestrator) → commands. Pings are
+ * answered here for the lowest latency (10.5).
  */
 import type { IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { WebSocketServer, type WebSocket, type RawData } from 'ws';
-import type { Bus, OutEvent, ToGateway } from '../bus/Bus.ts';
+import type { Bus, OutEvent, ToGateway, VerifiedHello } from '../bus/Bus.ts';
 import { TOPIC_GATEWAY, TOPIC_ORCHESTRATOR, VOLATILE_EVENTS } from '../bus/Bus.ts';
 import type { JamConfig } from '../config.ts';
 import { Protocol, PROTOCOL_VERSION } from '../protocol/Protocol.ts';
@@ -17,6 +18,8 @@ import { serverNow, monoNow, wallNow } from '../clock.ts';
 import { TokenBucket } from '../util/TokenBucket.ts';
 import { helloSigningInput, randomSecret, verifyEd25519 } from '../util/crypto.ts';
 import { log } from '../util/log.ts';
+import type { JamMetrics } from '../metrics/Metrics.ts';
+import type { Flags } from '../flags/Flags.ts';
 
 /** Close codes (JAM_PROTOCOL.md). */
 export const CLOSE = {
@@ -49,25 +52,53 @@ interface Conn {
   /** close() was called; frames are ignored from here on. */
   bClosing: boolean;
   handshakeTimer: NodeJS.Timeout | null;
+  /** Server time the socket opened, and when the signed hello arrived (metrics). */
+  openedAtMs: number;
+  helloAtMs: number;
+  /** The verified hello without the host token, kept for a roll call after a lost shard (11.4.3). */
+  hello: VerifiedHello | null;
+  attachedAtMs: number;
+  /** This connection holds a room-watch reference. */
+  bWatching: boolean;
+}
+
+/** Optional collaborators of a gateway. */
+export interface GatewayDeps {
+  /** Instance id; prefixes every connection id so ids are unique across gateways. */
+  instanceId?: string;
+  metrics?: JamMetrics;
+  flags?: Flags;
 }
 
 /** Sockets half of the server. */
 export class Gateway {
+  /** Prefix of every connection id. */
+  readonly InstanceId: string;
   private readonly Config: JamConfig;
   private readonly BusRef: Bus;
   private readonly Proto: Protocol;
+  private readonly Metrics: JamMetrics | null;
+  private readonly FlagsRef: Flags | null;
   private readonly Wss: WebSocketServer;
   private readonly Conns = new Map<string, Conn>();
   private readonly Rooms = new Map<string, Set<Conn>>();
+  /** Latest seq seen per room, for the frames the gateway writes itself (challenge, pong). */
   private readonly Seq = new Map<string, number>();
   private readonly PerIp = new Map<string, number>();
+  /** Connections per room holding a watch; the Bus subscription lives while this is above 0. */
+  private readonly Watchers = new Map<string, number>();
+  private readonly Watching = new Map<string, Promise<void>>();
   private Heartbeat: NodeJS.Timeout | null = null;
   private Unsubscribe: (() => void) | null = null;
   private NextConn = 1;
+  private bDraining = false;
   /** Outgoing frames that failed schema validation (validateOutgoing); tests assert zero. */
   OutgoingViolations = 0;
 
-  constructor(config: JamConfig, bus: Bus, protocol: Protocol) {
+  constructor(config: JamConfig, bus: Bus, protocol: Protocol, deps: GatewayDeps = {}) {
+    this.InstanceId = deps.instanceId ?? 'gw';
+    this.Metrics = deps.metrics ?? null;
+    this.FlagsRef = deps.flags ?? null;
     this.Config = config;
     this.BusRef = bus;
     this.Proto = protocol;
@@ -104,9 +135,33 @@ export class Gateway {
     this.Wss.close();
   }
 
-  /** Number of open sockets (tests, /meta later). */
+  /** Number of open sockets (tests, metrics). */
   ConnectionCount(): number {
     return this.Conns.size;
+  }
+
+  /** True while draining for a deploy: /healthz reports 503 and upgrades are refused. */
+  IsDraining(): boolean {
+    return this.bDraining;
+  }
+
+  /**
+   * Connection draining (11.5): refuse new upgrades, then close every socket with 1001 spread
+   * evenly over windowMs, so clients reconnect (through the load balancer, to another gateway) in
+   * a trickle instead of a stampede. Resolves when every socket is gone.
+   */
+  async Drain(windowMs: number): Promise<void> {
+    this.bDraining = true;
+    const conns = [...this.Conns.values()];
+    const step = conns.length > 0 ? windowMs / conns.length : 0;
+    conns.forEach((c, i) => {
+      setTimeout(() => {
+        this.Metrics?.Drains.inc();
+        this.CloseConn(c, CLOSE.goingAway, 'server draining');
+      }, Math.floor(i * step)).unref();
+    });
+    const deadline = Date.now() + windowMs + 5000;
+    while (this.Conns.size > 0 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
   }
 
   /**
@@ -114,17 +169,24 @@ export class Gateway {
    * Origin it already checked.
    */
   HandleUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer, sessionId: string, ip: string): void {
+    if (this.bDraining) {
+      this.Metrics?.WsConnects.inc({ result: 'draining' });
+      socket.end('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nRetry-After: 1\r\nContent-Length: 0\r\n\r\n');
+      return;
+    }
     const perIp = this.PerIp.get(ip) ?? 0;
     if (perIp >= this.Config.maxConnectionsPerIp || this.Conns.size >= this.Config.maxConnectionsTotal) {
+      this.Metrics?.WsConnects.inc({ result: 'capacity' });
       socket.end('HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
       return;
     }
+    this.Metrics?.WsConnects.inc({ result: 'accepted' });
     this.Wss.handleUpgrade(req, socket, head, (ws) => this.OnConnection(ws, sessionId, ip));
   }
 
   private OnConnection(ws: WebSocket, sessionId: string, ip: string): void {
     const c: Conn = {
-      id: `c${this.NextConn++}`,
+      id: `${this.InstanceId}.${this.NextConn++}`,
       ws,
       ip,
       sessionId,
@@ -136,8 +198,14 @@ export class Gateway {
       bAlive: true,
       bClosing: false,
       handshakeTimer: null,
+      openedAtMs: serverNow(),
+      helloAtMs: 0,
+      hello: null,
+      attachedAtMs: 0,
+      bWatching: false,
     };
     this.Conns.set(c.id, c);
+    this.Metrics?.WsConnections.set(this.Conns.size);
     this.PerIp.set(ip, (this.PerIp.get(ip) ?? 0) + 1);
     c.handshakeTimer = setTimeout(() => {
       if (c.phase === 'handshake' || c.phase === 'joining') this.CloseConn(c, CLOSE.handshakeTimeout, 'handshake timeout');
@@ -164,6 +232,7 @@ export class Gateway {
     }
     const text = Array.isArray(data) ? Buffer.concat(data).toString('utf8') : Buffer.from(data as ArrayBuffer).toString('utf8');
     const parsed = this.Proto.ParseClientFrame(text);
+    this.Metrics?.FramesIn.inc({ type: parsed.ok ? parsed.message.type : 'invalid' });
     if (!parsed.ok) {
       if (c.phase !== 'attached') {
         this.CloseConn(c, CLOSE.handshakeFailed, 'invalid hello');
@@ -195,15 +264,14 @@ export class Gateway {
         return;
       }
       c.phase = 'joining';
-      const hello: { joinToken: string; publicKey: string; displayName: string; avatarUrl?: string; channelId?: string; hostToken?: string } = {
-        joinToken: h.join_token,
-        publicKey: h.public_key,
-        displayName: h.display_name,
-      };
+      c.helloAtMs = serverNow();
+      const hello: VerifiedHello = { joinToken: h.join_token, publicKey: h.public_key, displayName: h.display_name };
       if (h.avatar_url !== undefined) hello.avatarUrl = h.avatar_url;
       if (h.channel_id !== undefined) hello.channelId = h.channel_id;
+      // The roll-call copy never holds the host token or the join token.
+      c.hello = { ...hello, joinToken: '' };
       if (h.host_token !== undefined) hello.hostToken = h.host_token;
-      this.BusRef.Publish(TOPIC_ORCHESTRATOR, { kind: 'join', connId: c.id, sessionId: c.sessionId, hello, reSeq: msg.seq });
+      void this.AfterHello(c, hello, msg.seq);
       return;
     }
 
@@ -225,7 +293,61 @@ export class Gateway {
       });
       return;
     }
-    this.BusRef.Publish(TOPIC_ORCHESTRATOR, { kind: 'command', connId: c.id, sessionId: c.sessionId, participantId: c.participantId!, message: msg });
+    this.BusRef.Publish(TOPIC_ORCHESTRATOR, { kind: 'command', connId: c.id, sessionId: c.sessionId, participantId: c.participantId!, message: msg, receivedAtMs: serverNow() });
+  }
+
+  /** Flags (11.7.1), then the room subscription, then the join: in that order, so no answer is lost. */
+  private async AfterHello(c: Conn, hello: VerifiedHello, reSeq: number): Promise<void> {
+    if (this.FlagsRef) {
+      const f = await this.FlagsRef.Check();
+      if (!f.ok) {
+        this.Metrics?.FlagRefusals.inc({ where: 'handshake' });
+        this.SendPrivate(c, { type: 'error', payload: { code: 'rate_limited', message: 'the Jam is switched off here for now', re_seq: reSeq, retry_after_ms: 60000 } });
+        this.CloseConn(c, CLOSE.handshakeFailed, 'jam disabled');
+        return;
+      }
+    }
+    if (this.BusRef.WatchRoom) {
+      try {
+        await this.Watch(c);
+      } catch {
+        this.SendPrivate(c, { type: 'error', payload: { code: 'internal', message: 'try again', re_seq: reSeq, retry_after_ms: 1000 } });
+        this.CloseConn(c, CLOSE.handshakeFailed, 'bus unavailable');
+        return;
+      }
+    }
+    if (c.phase !== 'joining' || c.bClosing) return;
+    this.BusRef.Publish(TOPIC_ORCHESTRATOR, { kind: 'join', connId: c.id, sessionId: c.sessionId, hello, reSeq });
+  }
+
+  /** Takes a watch reference on the connection's room; the first one subscribes. */
+  private Watch(c: Conn): Promise<void> {
+    c.bWatching = true;
+    const n = (this.Watchers.get(c.sessionId) ?? 0) + 1;
+    this.Watchers.set(c.sessionId, n);
+    let p = this.Watching.get(c.sessionId);
+    if (!p) {
+      p = this.BusRef.WatchRoom!(c.sessionId);
+      this.Watching.set(c.sessionId, p);
+      p.catch(() => {
+        if (this.Watching.get(c.sessionId) === p) this.Watching.delete(c.sessionId);
+      });
+    }
+    return p;
+  }
+
+  private Unwatch(c: Conn): void {
+    if (!c.bWatching) return;
+    c.bWatching = false;
+    const n = (this.Watchers.get(c.sessionId) ?? 1) - 1;
+    if (n > 0) {
+      this.Watchers.set(c.sessionId, n);
+      return;
+    }
+    this.Watchers.delete(c.sessionId);
+    this.Watching.delete(c.sessionId);
+    this.Seq.delete(c.sessionId);
+    this.BusRef.UnwatchRoom?.(c.sessionId);
   }
 
   private OnClose(c: Conn): void {
@@ -233,6 +355,7 @@ export class Gateway {
     c.phase = 'closed';
     if (c.handshakeTimer) clearTimeout(c.handshakeTimer);
     if (!this.Conns.delete(c.id)) return;
+    this.Metrics?.WsConnections.set(this.Conns.size);
     const n = (this.PerIp.get(c.ip) ?? 1) - 1;
     if (n <= 0) this.PerIp.delete(c.ip);
     else this.PerIp.set(c.ip, n);
@@ -244,14 +367,20 @@ export class Gateway {
     if (wasJoined && c.participantId) {
       this.BusRef.Publish(TOPIC_ORCHESTRATOR, { kind: 'disconnect', connId: c.id, sessionId: c.sessionId, participantId: c.participantId });
     }
+    this.Unwatch(c);
   }
 
   private CloseConn(c: Conn, code: number, reason: string): void {
     if (c.bClosing || c.phase === 'closed') return;
     c.bClosing = true;
+    this.Metrics?.WsCloses.inc({ code: String(code) });
     c.ws.close(code, reason);
     // A peer that never answers the close handshake is cut after a short wait.
     setTimeout(() => c.ws.terminate(), 2000).unref();
+  }
+
+  private NoteSeq(sessionId: string, seq: number | undefined): void {
+    if (seq !== undefined && seq > (this.Seq.get(sessionId) ?? 0)) this.Seq.set(sessionId, seq);
   }
 
   private OnBus(m: ToGateway): void {
@@ -261,24 +390,43 @@ export class Gateway {
         if (!c || c.phase !== 'joining') return;
         c.phase = 'attached';
         c.participantId = m.participantId;
+        c.attachedAtMs = serverNow();
         if (c.handshakeTimer) clearTimeout(c.handshakeTimer);
+        this.Metrics?.HandshakeSeconds.observe((c.attachedAtMs - c.openedAtMs) / 1000);
         let set = this.Rooms.get(m.sessionId);
         if (!set) this.Rooms.set(m.sessionId, (set = new Set()));
         set.add(c);
         return;
       }
       case 'broadcast': {
-        let seq = this.Seq.get(m.sessionId) ?? 0;
-        if (!VOLATILE_EVENTS.has(m.event.type)) this.Seq.set(m.sessionId, ++seq);
-        const frame = this.Frame(m.event, seq);
-        for (const c of this.Rooms.get(m.sessionId) ?? []) {
-          if (c.id !== m.exceptConnId) this.SendRaw(c, frame);
+        // The orchestrator owns seq (ADR-0090); the gateway remembers it for its own frames.
+        this.NoteSeq(m.sessionId, m.seq);
+        const set = this.Rooms.get(m.sessionId);
+        if (!set) return;
+        const frame = this.Frame(m.event, m.seq);
+        let sent = 0;
+        for (const c of set) {
+          if (c.id === m.exceptConnId) continue;
+          this.SendRaw(c, frame);
+          sent++;
+        }
+        if (this.Metrics) {
+          const kind = VOLATILE_EVENTS.has(m.event.type) ? 'volatile' : 'state';
+          this.Metrics.FramesOut.inc({ kind }, sent);
+          if (m.sentAtMs !== undefined) this.Metrics.FanoutSeconds.observe({ kind }, Math.max(0, serverNow() - m.sentAtMs) / 1000);
         }
         return;
       }
       case 'private': {
         const c = this.Conns.get(m.connId);
-        if (c) this.SendPrivate(c, m.event);
+        if (!c) return;
+        this.NoteSeq(c.sessionId, m.seq);
+        this.SendRaw(c, this.Frame(m.event, m.seq ?? this.Seq.get(c.sessionId) ?? 0));
+        this.Metrics?.FramesOut.inc({ kind: 'private' });
+        if (m.event.type === 'state_snapshot' && c.helloAtMs > 0) {
+          this.Metrics?.SnapshotSeconds.observe((serverNow() - c.helloAtMs) / 1000);
+          c.helloAtMs = 0;
+        }
         return;
       }
       case 'close': {
@@ -290,6 +438,16 @@ export class Gateway {
         for (const c of [...(this.Rooms.get(m.sessionId) ?? [])]) this.CloseConn(c, m.code, m.reason);
         for (const c of this.Conns.values()) if (c.sessionId === m.sessionId && c.phase !== 'attached') this.CloseConn(c, m.code, m.reason);
         this.Seq.delete(m.sessionId);
+        return;
+      }
+      case 'rollcall': {
+        const members = [...(this.Rooms.get(m.sessionId) ?? [])]
+          .filter((c) => c.hello !== null && c.participantId !== null && !c.bClosing)
+          .map((c) => ({ connId: c.id, participantId: c.participantId!, hello: c.hello!, attachedAtMs: c.attachedAtMs }));
+        if (members.length === 0) return;
+        this.BusRef.Publish(TOPIC_ORCHESTRATOR, {
+          kind: 'rollcall_reply', sessionId: m.sessionId, requestId: m.requestId, replyTo: m.replyTo, gatewayId: this.InstanceId, seq: this.Seq.get(m.sessionId) ?? 0, members,
+        });
         return;
       }
     }
@@ -315,6 +473,7 @@ export class Gateway {
     if (c.ws.readyState !== c.ws.OPEN) return;
     if (c.ws.bufferedAmount > this.Config.maxBufferedBytes) {
       log('warn', 'gateway.slow_reader', { conn: c.id });
+      this.Metrics?.SlowReaders.inc();
       c.ws.terminate();
       return;
     }
