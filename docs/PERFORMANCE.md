@@ -32,7 +32,7 @@ Related targets from other phases:
 | Local search | 50k tracks, < 5ms per query | 5.4.4 |
 | Seek accuracy | within 20ms | 4.11.2 |
 | Gapless boundary | no silence beyond 5ms | 4.11.3 |
-| Lyrics highlight | within Â±100ms | M8 |
+| Lyrics highlight | within ±100ms | M8 |
 | Jam drift | p95 < 300ms, aim < 50ms | 10.8.2 |
 | Jam failover | < 2s | M10 |
 
@@ -48,6 +48,7 @@ Related targets from other phases:
 |---|---|---|---|---|---|---|---|---|
 | 2026-11-25 | Phase 0 | RelWithDebInfo | dev box (Win 11) | n/a | 66 MB working set / 81 MB private (Hello-Qt window, idle, nothing playing) | n/a | n/a | Baseline: Qt Quick window + engine core only. Every later feature is measured against this. |
 | 2026-11-26 | phase/05 | RelWithDebInfo | dev box (Win 11) | n/a | n/a | n/a | n/a | **SearchEngine: 0.29 ms/query over 50k tracks** (budget 5 ms; debug 6.95 ms). First version was 83 ms (debug): per-candidate hash-map vectors replaced by flat score arrays + partial sort |
+| 2026-11-26 | phase/08 (lyrics UI) | Debug | dev box (Win 11, 60 Hz) | n/a | n/a | n/a | n/a | **Lyrics view:** `LyricsModel::tick` 1.35 µs per frame; full-screen view while playing 60 fps (mean frame 16.6 ms, max 27 to 35 ms, no frame over 35 ms in 4 s); 66-line document to first frame 154 ms. See "Lyrics view" below |
 | 2026-11-26 | phase/07 | Release + Debug | dev box (Win 11, loaded) | n/a | n/a | n/a | n/a | **UI responsiveness:** Play → bar 1296 → 162 ms (release), next 385 → 83 ms; 0 GUI stalls in release before and after. See "UI responsiveness" above |
 
 ## UI responsiveness (2026-11-26, ADR-0039)
@@ -99,3 +100,31 @@ flowchart LR
 - Reference machine spec for measurements.
 - Which ETW providers and WPA profiles to standardise on.
 - Whether measurements run in CI or only by hand before a release.
+
+## Lyrics view (2026-11-26, Phase 8 UI, ADR-0042)
+
+```mermaid
+flowchart LR
+    FA["FrameAnimation<br/>(one per visible view)"] --> T["LyricsModel::tick (C++)"]
+    T -- "every 100 ms" --> C["backend clock"]
+    T --> I["interpolate: anchor + elapsed"]
+    I --> L["Locate once"]
+    L --> E{"changed?"}
+    E -- "line" --> CL["cursorChanged: ~40 delegates re-check isActive"]
+    E -- "word" --> FW["fillWordChanged: active line's words"]
+    E -- "fill" --> PR["progressChanged: one word's clip width"]
+```
+
+**What a frame costs.** The view runs one `tick()` per display frame while playing (four a second while paused, none while hidden). A tick reads a monotonic timer, reads the backend clock at most every 100 ms, calls `Locate` once and emits only what changed. Delegates read the per-frame fill only when they are the active line, and inside it only the word the wipe is in reads `fillProgress` (`fillWord` has its own signal). So a frame re-evaluates one binding and one clip width; a line change re-evaluates `isActive`/`isPast` on the built rows (a few times a minute).
+
+**Measured (Debug build, dev box, 60 Hz display, `ytm_lyrics_tests`):**
+
+| What | Result | How |
+|---|---|---|
+| `LyricsModel::tick` | **1.35 µs** per frame (120 lines) | `TickCostPerFrame`: 20,000 ticks in a loop |
+| Full screen, playing, animated background | 239 frames in 4 s, mean 16.62 ms, p50 14.1, p99 25.9, max 26.9 ms | `ScreenshotsAndFrameTiming` (`YTM_SCREENSHOT_DIR` set): frame-swap intervals, the real clock path |
+| Full screen, playing, no background | 239 frames, mean 16.65 ms, max 32.6 ms | same |
+| Paused, animated background | 239 frames, mean 16.65 ms, max 35.1 ms | same |
+| New 66-line document to first frame | model 81 ms, first frame 154 ms | same; once per track |
+
+**Before/after found while measuring.** The first delegate had a `FontMetrics`, a `Behavior` on each word's opacity and a wrapper item per word: an 11-line document took 92 ms in the model reset and 181 ms to the first frame. One `FontMetrics` per view, one opacity `Behavior` per row (words bind to it) and a single lazily filled clipped `Text` for the wipe brought a 66-line document to 81 / 154 ms. Debug QML is several times slower than release; the release number is to be recorded at the Phase 9 profiling pass (9.7.5). The background is one ALU-only fragment shader stepped by a `NumberAnimation` (no JS per frame); turning it off changed nothing measurable.

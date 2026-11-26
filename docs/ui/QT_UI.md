@@ -462,7 +462,7 @@ flowchart LR
 
 **Player bar.** Left: art (click = Now Playing), title, linked artists and album, the "via YouTube's player" / "Downloaded" source, dislike and like (filled when set; `PlayerBridge.like`). Centre: transport and time. Right: mute, volume (wheel steps 5 %), output device menu (the AppSettings device list, "System default" first, applied live), queue, mini player, expand. The Loader in `Main.qml` shows the bar while `PlayerBridge.hasTrack`: the old `visible: item.visible` binding could never turn on, because an item's effective visibility is false while its parent is hidden.
 
-**Now Playing** slides up over the sidebar and content (Esc, the chevron or any navigation closes it). The background is the artwork's dark palette tone fading into the theme background (`PaletteExtractor`). The art area is a plain `Item`: a ColumnLayout there was capped at its children's maximum widths, which all followed the art size. Tabs: Up next (the queue plus "Playing from …"), Lyrics (a placeholder: synced lyrics arrive in Phase 8), Related (`RelatedModel`: shelves of cards and tracks, fetched once per track and only while the tab is shown, with skeletons, an empty state and Retry).
+**Now Playing** slides up over the sidebar and content (Esc, the chevron or any navigation closes it). The background is the artwork's dark palette tone fading into the theme background (`PaletteExtractor`). The art area is a plain `Item`: a ColumnLayout there was capped at its children's maximum widths, which all followed the art size. Tabs: Up next (the queue plus "Playing from …"), Lyrics (the lyrics view, Phase 8: see below), Related (`RelatedModel`: shelves of cards and tracks, fetched once per track and only while the tab is shown, with skeletons, an empty state and Retry).
 
 **Queue drawer** (right, 380 px): "Playing from <context>" links back to the playlist, album or artist; Clear removes everything after the current track; Save opens `SaveQueueDialog`, which signed out explains that playlists live in the account and offers Sign in. Signed in, the queue's songs (duplicates dropped, at most 5000) become a private playlist in one request.
 
@@ -522,3 +522,28 @@ sequenceDiagram
 - *A crash:* hovering the maximise button crashed the app (`WindowChrome` wrote through the null result pointer Qt passes for queued messages). `ytm_shell_tests` covers it.
 
 **Tests:** `PlaybackController.NextShowsTheNewTrackAsLoadingBeforeItsStreamResolves`, `RapidNextsResolveOnlyTheNewestTrack`, `StopCancelsAQueuedLoad`; `ytm_app_tests` `PlayerBridgeTogglesPlayPauseOptimistically`, `QueueModelTrackChangesTouchOnlyTwoRows`; `ytm_shell_tests` `WindowChromeHandlesQueuedMessagesWithoutAResult`; `tst_router.qml` (cards carry their header into the route, placeholder states).
+
+## Lyrics view and share cards (Phase 8 UI, ADR-0042 to ADR-0044)
+
+```mermaid
+flowchart TB
+    subgraph NP["NowPlaying"]
+        LM["LyricsModel<br/>videoId · playing · active"]
+        TAB["Lyrics tab: Loader → LyricsView (side panel)"]
+        FS["overlay: Loader → LyricsView (full screen)"]
+        SP["overlay: SharePanel → ShareCard"]
+    end
+    LM --> TAB & FS
+    LM -- "selectedLines" --> SP
+    SP --> SCR["ShareCardRenderer<br/>fit · 3× grab · save · copy · share"]
+    LM --> BE["LyricsBackend (MakeEngineLyricsBackend)"]
+    BE --> ENG["Engine"]
+    PU["PlayerUi: lyricsFullScreen · lyricsShareOpen"] --> FS & SP
+```
+
+- One `LyricsModel` per Now Playing serves the side panel, full screen and the share editor; it fetches only while lyrics are on screen. `LyricsView` and `ShareCard` load through `SkinManager.componentUrl` (skin components).
+- Esc closes, innermost first: the share editor, full screen, then Now Playing (`Main.qml`'s shortcut).
+- New settings key `lyrics.font_size` (small/medium/large, the view's text-size button). New icons: remove, fullscreen, fullscreen-exit, text-size, image, copy, select.
+- `pragma ComponentBehavior: Bound` in the lyrics files and NowPlaying (delegates reach outer ids without qmllint `unqualified` warnings). No `Qt.` global functions in the new QML (they fail in this static module): `Binding` elements, a zero-interval `Timer`, hex colours.
+- **Found on the way:** a Loader sized to its item (`width: item.width`) resized the card back and broke the tall layout (the Loader now has no size); the shared `SegmentedControl`'s highlight is placed only while its row is laid out, so the overflow choice (shown late) uses Chips.
+- **Verified:** screenshots of the real view and editor on a fixture document (`local/p8-lyrics/`), frame timing in `docs/PERFORMANCE.md`, the app started clean with the new module. Not exercised live: real lyrics from the engine (the adapter gives plain lyrics; the synced path is tested with fixtures), the share sheet opening (needs an interactive session).

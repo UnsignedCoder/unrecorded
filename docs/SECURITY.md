@@ -147,3 +147,17 @@ flowchart LR
 **Kept deliberately:** `qsvg` stays deployed for our own SVG icon set (`ADR-0019`). Network artwork can't reach it because `DecodeImage` decodes only jpeg/png/webp.
 
 **Residual risk:** a trusted skin still has the user's in-app powers (bridge commands, and it can call `SkinManager.trust`/`activate` itself); a URL protocol registered by another program after startup isn't guarded until the next start; malware already running as the user can rewrite `settings.json` (including consent digests).
+
+### M8 lyrics UI mini pass (2026-11-26, app half of Phase 8)
+
+**Scope:** `LyricsModel`, the lyrics QML (view, share editor, card), `ShareCardRenderer` (save, clipboard, share sheet). The engine half (providers, LRC parsing, LyricsCache) gets its own review.
+
+| Finding | Severity | Fix | Test |
+|---|---|---|---|
+| M8-20: lyrics are third-party text; a `Text` in rich/styled mode fetches `<img>` sources (file, UNC) | Medium | `Text.PlainText` on every lyric, word, wipe copy, card line and footer | review (grep: no RichText/StyledText under `app/qml/lyrics`) |
+| M8-21: the save API is callable from QML and skins | Medium | Only the dialog's absolute local `.png` path, no `:` streams; pages beside it as `-page-N`, never overwriting; QSaveFile off the GUI thread | `SavePathsStayWhereTheUserPicked`, `GoldenCardAndMultiPageSave` |
+| M8-22: clipboard and share targets keep what they get | Low | Image + "Title · Artist" only; share sheet from memory (streamed StorageFile), no temp files | review |
+| M8-23: `showDocument` takes any map | Low | Caps: 2000 lines, 400 words/line, 2000 chars/line, offset ±10 s | `ShowDocumentIsCappedPlainData` |
+| M8-24: WinRT exceptions and grabs that never finish | Low | All WinRT calls and handlers caught, deferral always completed, 64 MB cap; 5 s grab timeout | review |
+
+**Research applied:** image tags in rich text as a UNC/NTLM-leak and tracking vector (the reason all app text is plain, M1 to M6 "QML text"); share-sheet and clipboard data persisting in other apps and clipboard history (only the image and the visible title/artist go out); temp-file leftovers from share features (none created).

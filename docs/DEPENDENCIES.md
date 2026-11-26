@@ -16,6 +16,11 @@ flowchart LR
     G --> H[Re-check every milestone]
 ```
 
+## Phase 8 UI (2026-11-26): nothing new installed
+
+- **Qt ShaderTools 6.12.1** (`qsb`, `qt_add_shaders`): part of the already pinned and audited Qt 6.12.1 build, used at **build time only** to compile `app/shaders/meshgradient.frag` to `.qsb`. Nothing new ships.
+- **C++/WinRT headers** (`winrt/*.h`) and `windowsapp.lib`: part of the Windows SDK 10.0.26100 already used for the build (Microsoft, installed with Visual Studio). Used only in `app/Private/Lyrics/Platform/Win/ShareSheetWin.cpp` for the share sheet. No package, no NuGet, no generated projection.
+
 ## Ongoing watch items
 - **quickjs-ng** has no CVE feed: check upstream commits monthly and re-vendor.
 - **libcurl**: track the next release (early December 2026).

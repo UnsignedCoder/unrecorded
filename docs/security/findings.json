@@ -408,6 +408,61 @@
       "technique": "The .gitignore rule cache/ also matched engine/*/Cache on a case-insensitive filesystem, so that code escaped review and clean checkouts didn't build",
       "fix": "Rule anchored to /cache/; sources committed",
       "commit": "d08ca95"
+    },
+    {
+      "id": "M8-20",
+      "milestone": "M8",
+      "area": "Lyrics UI",
+      "severity": "medium",
+      "status": "fixed",
+      "kind": "review",
+      "title": "Lyrics text rendered as rich text",
+      "technique": "Lyrics come from YTM and LRCLIB (third-party, user-submitted). A Qt Quick Text in StyledText/RichText mode loads <img src> URLs, including file:// and UNC paths (NTLM leak)",
+      "fix": "Every lyric and card Text sets textFormat: Text.PlainText (view rows, words, the wipe copy, share card lines, footer); lyrics never reach a RichText item"
+    },
+    {
+      "id": "M8-21",
+      "milestone": "M8",
+      "area": "Lyrics UI",
+      "severity": "medium",
+      "status": "fixed",
+      "kind": "review",
+      "title": "Share card save path",
+      "technique": "A save API callable from QML (and skins) could be pointed at any path, alternate data streams or remote URLs; multi-page saves derive extra file names",
+      "fix": "ShareCardRenderer.SavePathFor accepts only an absolute local file URL (the file dialog's), forces .png, refuses ':' streams; pages are written next to it as name-page-N.png and never overwrite (UniquePath); writes via QSaveFile on a worker. Test SavePathsStayWhereTheUserPicked, GoldenCardAndMultiPageSave"
+    },
+    {
+      "id": "M8-22",
+      "milestone": "M8",
+      "area": "Lyrics UI",
+      "severity": "low",
+      "status": "fixed",
+      "kind": "review",
+      "title": "What clipboard and share sheet carry",
+      "technique": "Share targets and clipboard managers keep what they get; temp files for share sheets linger in %TEMP%",
+      "fix": "Clipboard: the image plus 'Title · Artist' only. Share sheet: bitmap from memory and a streamed in-memory StorageFile, title and artist as properties; no ids, URLs, paths or temp files (ADR-0043)"
+    },
+    {
+      "id": "M8-23",
+      "milestone": "M8",
+      "area": "Lyrics UI",
+      "severity": "low",
+      "status": "fixed",
+      "kind": "review",
+      "title": "Unbounded documents from QML",
+      "technique": "LyricsModel.showDocument is callable from QML and skins; a huge map (lines, words, characters) could stall the GUI thread",
+      "fix": "Capped at 2000 lines, 400 words per line, 2000 characters per line, offset ±10 s. Test ShowDocumentIsCappedPlainData"
+    },
+    {
+      "id": "M8-24",
+      "milestone": "M8",
+      "area": "Lyrics UI",
+      "severity": "low",
+      "status": "fixed",
+      "kind": "review",
+      "title": "Exceptions and hangs at the WinRT and grab boundaries",
+      "technique": "C++/WinRT throws hresult_error; an exception escaping a WinRT event handler or async completion terminates the process. grabToImage never completes on a hidden or minimised window",
+      "fix": "Every WinRT call and handler is wrapped (the deferral is always completed); payload capped at 64 MB; grabs time out after 5 s and report failure instead of leaving the editor busy"
     }
   ]
 }

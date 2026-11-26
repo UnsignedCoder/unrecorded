@@ -132,7 +132,7 @@ A skin is a folder in `%APPDATA%/…/skins/<id>/` (`id`: lower-case letters, dig
 - `skin.json`: `{"name", "version", "author", "overrides": ["PlayerBar", "Sidebar"]}`
 - one `<Component>.qml` per override, at the top of the folder.
 
-**Overridable components:** `PlayerBar` and `Sidebar`. Sidebar replacements receive `property var router` after load (Router: `current`, `go(page, props)`, `back()`, `forward()`).
+**Overridable components:** `PlayerBar`, `Sidebar`, `LyricsView` and `ShareCard` (Phase 8). Sidebar replacements receive `property var router` after load (Router: `current`, `go(page, props)`, `back()`, `forward()`). A `LyricsView` receives `lyrics` (a `LyricsModel`), `fullScreen` and `paletteSource` (a `PaletteExtractor`) after load and should emit `fullScreenToggled()`; a `ShareCard` must keep ShareCard.qml's properties (`lines`, `pages`, `page`, `template`, `aspect`, `tall`, `fontPx`, ...) because the share editor binds them and `ShareCardRenderer` steps `page` when saving. Skins also get `LyricsBackdrop`, `LyricsLine`, `GapDots` and `LyricsModel` from `import YtmDesktop`.
 
 **What a skin may use:** `import YtmDesktop` gives every design component (Button, IconButton, Slider, Card, TrackRow, Artwork, Icon, Label, …), `Theme` (tokens), `EngineBridge`, `PlayerBridge`, `ThemeManager` and the models (`ShelfPageModel`, `TrackListModel`, `QueueListModel`, `LibraryModel`). The example is `docs/examples/skins/compact-sidebar/` (icon-only sidebar).
 
