@@ -27,6 +27,7 @@
 #include "app/Public/Models/PageModels.h"
 #include "app/Public/Models/SearchModels.h"
 #include "engine/Public/Library/SearchEngine.h"
+#include "app/Public/Models/RelatedModel.h"
 #include "app/Public/Shell/ExternalUrlGuard.h"
 #include "engine/Public/Core/Logger.h"
 #include "engine/Public/Core/Settings.h"
@@ -468,6 +469,198 @@ private slots:
         Bridge.Apply(S);
         QVERIFY(!Bridge.HasTrack());
         QCOMPARE(Track.count(), 2);
+    }
+
+    void PlayerBridgeSeeksOptimisticallyAndShowsBufferedRanges() {
+        PlayerBridge Bridge(nullptr);
+        PlaybackSnapshot S;
+        S.Current = QueueItem{.Song = MakeTrack("aaaaaaaaaaa", "A"), .ItemId = 1};
+        S.State = PlayerState::Paused;
+        S.Position = std::chrono::milliseconds{10000};
+        S.Duration = std::chrono::milliseconds{200000};
+        S.BufferedRanges = {{0.0, 0.25}, {0.5, 0.6}};
+        QSignalSpy Buffered(&Bridge, &PlayerBridge::bufferedChanged);
+        Bridge.Apply(S);
+        QCOMPARE(Buffered.count(), 1);
+        const QVariantList Ranges = Bridge.GetBufferedRanges();
+        QCOMPARE(Ranges.size(), 2);
+        QCOMPARE(Ranges[0].toList()[1].toDouble(), 50000.0); // fractions become milliseconds
+        QCOMPARE(Ranges[1].toList()[0].toDouble(), 100000.0);
+        Bridge.Apply(S);
+        QCOMPARE(Buffered.count(), 1); // unchanged ranges don't re-notify
+
+        Bridge.seek(120000);
+        QCOMPARE(Bridge.GetPosition(), qint64{120000}); // at once, before the engine answers
+        Bridge.Apply(S); // a stale snapshot still at 10 s must not snap the bar back
+        QCOMPARE(Bridge.GetPosition(), qint64{120000});
+        S.Position = std::chrono::milliseconds{120400};
+        Bridge.Apply(S); // the engine caught up: follow it again
+        QCOMPARE(Bridge.GetPosition(), qint64{120400});
+        S.Position = std::chrono::milliseconds{121000};
+        Bridge.Apply(S);
+        QCOMPARE(Bridge.GetPosition(), qint64{121000});
+        Bridge.seek(999999999);
+        QCOMPARE(Bridge.GetPosition(), qint64{200000}); // clamped to the track
+    }
+
+    void PlayerBridgeRatesOptimisticallyAndRevertsOnFailure() {
+        std::function<void(Result<void>)> PendingRate;
+        bool bSignedIn = false;
+        PlayerBridge::Hooks H;
+        H.IsSignedIn = [&] { return bSignedIn; };
+        H.Rate = [&](const std::string&, const QString&, std::function<void(Result<void>)> Done) { PendingRate = std::move(Done); };
+        PlayerBridge Bridge(nullptr, {}, H);
+        QSignalSpy Toasts(&Bridge, &PlayerBridge::toast);
+        PlaybackSnapshot S;
+        S.Current = QueueItem{.Song = MakeTrack("aaaaaaaaaaa", "A"), .ItemId = 1};
+        Bridge.Apply(S);
+        QCOMPARE(Bridge.GetLike(), QStringLiteral("none"));
+
+        Bridge.toggleLike(); // signed out: explained, nothing changes
+        QCOMPARE(Bridge.GetLike(), QStringLiteral("none"));
+        QCOMPARE(Toasts.count(), 1);
+        QVERIFY(!PendingRate);
+
+        bSignedIn = true;
+        Bridge.toggleLike();
+        QCOMPARE(Bridge.GetLike(), QStringLiteral("like"));
+        PendingRate({}); // success: stays
+        QTest::qWait(10);
+        QCOMPARE(Bridge.GetLike(), QStringLiteral("like"));
+
+        Bridge.toggleDislike();
+        QCOMPARE(Bridge.GetLike(), QStringLiteral("dislike"));
+        PendingRate(MakeError(ErrorCode::HttpError, "nope"));
+        QTRY_COMPARE(Bridge.GetLike(), QStringLiteral("like")); // reverted
+        QCOMPARE(Toasts.count(), 2);
+
+        // Another track, then back: the session's rating sticks to the video id.
+        S.Current = QueueItem{.Song = MakeTrack("bbbbbbbbbbb", "B"), .ItemId = 2};
+        Bridge.Apply(S);
+        QCOMPARE(Bridge.GetLike(), QStringLiteral("none"));
+        S.Current = QueueItem{.Song = MakeTrack("aaaaaaaaaaa", "A"), .ItemId = 3};
+        Bridge.Apply(S);
+        QCOMPARE(Bridge.GetLike(), QStringLiteral("like"));
+    }
+
+    void PlayerBridgeDrivesShuffleRepeatAndSavesTheQueue() {
+        QueueModel Queue;
+        Queue.SetQueue({MakeTrack("aaaaaaaaaaa", "A"), MakeTrack("bbbbbbbbbbb", "B"), MakeTrack("aaaaaaaaaaa", "A again")}, 0,
+                       QueueContext{.Type = QueueContext::Kind::Playlist, .Id = "PLx", .Title = "Mix"});
+        bool bSignedIn = false;
+        std::vector<std::string> SavedIds;
+        std::string SavedTitle;
+        std::function<void(Result<std::string>)> PendingSave;
+        PlayerBridge::Hooks H;
+        H.IsSignedIn = [&] { return bSignedIn; };
+        H.CreatePlaylist = [&](const std::string& Title, const std::vector<std::string>& Ids, std::function<void(Result<std::string>)> Done) {
+            SavedTitle = Title;
+            SavedIds = Ids;
+            PendingSave = std::move(Done);
+        };
+        PlayerBridge Bridge(&Queue, {}, H);
+        QCOMPARE(Bridge.GetQueueLength(), 3);
+        QCOMPARE(Bridge.GetQueueContext().value("kind").toString(), QStringLiteral("playlist"));
+        QCOMPARE(Bridge.GetQueueContext().value("title").toString(), QStringLiteral("Mix"));
+
+        QSignalSpy QueueState(&Bridge, &PlayerBridge::queueStateChanged);
+        Bridge.setShuffle(true);
+        QVERIFY(Queue.IsShuffled());
+        QVERIFY(Bridge.IsShuffled());
+        Bridge.cycleRepeat();
+        QCOMPARE(Bridge.GetRepeat(), QStringLiteral("all"));
+        Bridge.cycleRepeat();
+        QCOMPARE(Queue.GetRepeat(), RepeatMode::One);
+        Bridge.cycleRepeat();
+        QCOMPARE(Bridge.GetRepeat(), QStringLiteral("off"));
+        QCOMPARE(QueueState.count(), 4);
+
+        QSignalSpy Saved(&Bridge, &PlayerBridge::queueSaved);
+        QVERIFY(!Bridge.saveQueueAsPlaylist(QStringLiteral("Road trip"))); // signed out
+        QCOMPARE(Saved.count(), 1);
+        QCOMPARE(Saved.at(0).at(0).toBool(), false);
+        QVERIFY(Saved.at(0).at(1).toString().contains(QStringLiteral("Sign in")));
+
+        bSignedIn = true;
+        QVERIFY(Bridge.saveQueueAsPlaylist(QStringLiteral("  Road trip ")));
+        QVERIFY(Bridge.IsSavingQueue());
+        QVERIFY(!Bridge.saveQueueAsPlaylist(QStringLiteral("again"))); // one at a time
+        QCOMPARE(SavedTitle, std::string("Road trip"));
+        QCOMPARE(SavedIds.size(), std::size_t{2}); // duplicates dropped
+        PendingSave(std::string("PLnew"));
+        QTRY_COMPARE(Saved.count(), 2);
+        QCOMPARE(Saved.at(1).at(0).toBool(), true);
+        QCOMPARE(Saved.at(1).at(2).toString(), QStringLiteral("PLnew"));
+        QVERIFY(!Bridge.IsSavingQueue());
+    }
+
+    void PlayerBridgePersistsVolumeMuteAndMiniPlayerPosition() {
+        QTemporaryDir Dir;
+        const std::filesystem::path File = Dir.filePath(QStringLiteral("settings.json")).toStdWString();
+        {
+            Settings Other; // a key owned by someone else must survive our writes
+            QVERIFY(Other.Load(File));
+            Other.Set("ui.theme", std::string("nord"));
+            QVERIFY(Other.Save());
+        }
+        PlayerBridge::Hooks H;
+        {
+            PlayerBridge Bridge(nullptr, File, H);
+            QCOMPARE(Bridge.GetVolume(), 1.0);
+            Bridge.setVolume(0.4);
+            Bridge.setMuted(true);
+            QCOMPARE(Bridge.GetVolume(), 0.4); // kept while muted
+            Bridge.setMiniPlayerPosition(QPoint(120, 340));
+            QVERIFY(Bridge.IsMiniPlayerPositionSaved());
+        } // destruction flushes the debounced save
+        PlayerBridge Reloaded(nullptr, File, H);
+        QCOMPARE(Reloaded.GetVolume(), 0.4);
+        QVERIFY(Reloaded.IsMuted());
+        QCOMPARE(Reloaded.GetMiniPlayerPosition(), QPoint(120, 340));
+        Reloaded.setVolume(0.6); // moving the slider unmutes
+        QVERIFY(!Reloaded.IsMuted());
+        Settings Check;
+        QVERIFY(Check.Load(File));
+        QCOMPARE(Check.Get<std::string>("ui.theme", ""), std::string("nord"));
+    }
+
+    void RelatedLoadsLazilyOncePerTrack() {
+        RelatedModel Model;
+        QStringList Calls;
+        std::vector<std::function<void(Result<ShelfPage>)>> Pending;
+        Model.SetLoader([&](const QString& Id, std::function<void(Result<ShelfPage>)> Done) {
+            Calls.push_back(Id);
+            Pending.push_back(std::move(Done));
+        });
+        Model.SetVideoId(QStringLiteral("aaaaaaaaaaa"));
+        QVERIFY(Calls.isEmpty()); // tab not shown: nothing fetched
+        Model.SetActive(true);
+        QCOMPARE(Calls.size(), 1);
+        Model.SetVideoId(QStringLiteral("bbbbbbbbbbb")); // changed while in flight: waits for the first
+        QCOMPARE(Calls.size(), 1);
+        ShelfPage Page;
+        Page.Shelves.push_back(Shelf{.Title = "You might also like"});
+        Pending[0](Page); // stale (for a): dropped, then b is requested
+        QTRY_COMPARE(Calls.size(), 2);
+        QCOMPARE(Calls[1], QStringLiteral("bbbbbbbbbbb"));
+        QCOMPARE(Model.rowCount(), 0);
+        Pending[1](Page);
+        QTRY_COMPARE(Model.rowCount(), 1);
+        QVERIFY(Model.IsLoaded());
+        QCOMPARE(Model.get(0).value("title").toString(), QStringLiteral("You might also like"));
+        Model.SetActive(false);
+        Model.SetActive(true); // flipping tabs doesn't refetch
+        QCOMPARE(Calls.size(), 2);
+
+        Model.SetVideoId(QStringLiteral("ccccccccccc"));
+        QCOMPARE(Calls.size(), 3);
+        Pending[2](MakeError(ErrorCode::HttpError, "boom"));
+        QTRY_COMPARE(Model.GetError(), QStringLiteral("boom"));
+        Model.SetActive(false);
+        Model.SetActive(true); // no automatic retry loop after an error
+        QCOMPARE(Calls.size(), 3);
+        Model.reload();
+        QCOMPARE(Calls.size(), 4);
     }
 
     void PaletteFindsDominantVibrantAndAReadableDark() {

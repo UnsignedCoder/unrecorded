@@ -73,7 +73,7 @@ const std::vector<SettingsBridge::Spec>& SettingsBridge::Specs() {
         {"playback.crossfade_seconds", K::Int, 0, 0, 12},
         // TODO: stored only; PlaybackController doesn't pre-queue the next track into Player::QueueNext yet.
         {"playback.gapless", K::Bool, true},
-        {"playback.output_device", K::String, QString(), 0, 0, {}, true},
+        {"playback.output_device", K::String, QString(), 0, 0, {}, false}, // live since 7.1.4 (Engine::SetOutputDevice)
         {"playback.exclusive", K::Bool, false, 0, 0, {}, true},
         {"cache.max_mb", K::Int, 2048, 256, 102400},
         {"library.sync_interval_minutes", K::Int, 60, 0, 1440,
@@ -286,7 +286,9 @@ void SettingsBridge::ApplyLive(const QString& Key, const QVariant& Value) {
     if (!EngineRef) {
         return;
     }
-    if (Key == QLatin1String("playback.normalize")) {
+    if (Key == QLatin1String("playback.output_device")) {
+        EngineRef->SetOutputDevice(S(Value.toString())); // reopens the device mid-track (7.1.4)
+    } else if (Key == QLatin1String("playback.normalize")) {
         EngineRef->SetLoudnessNormalization(Value.toBool());
     } else if (Key == QLatin1String("playback.crossfade_seconds")) {
         EngineRef->SetCrossfadeSeconds(Value.toInt());

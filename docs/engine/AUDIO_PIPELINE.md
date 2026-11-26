@@ -91,7 +91,7 @@ flowchart LR
 | Player | `Audio/Player.h` | States Idle/Loading/Buffering/Playing/Paused/Ended/Error. Cubic volume curve. Media-time clock. Gapless `QueueNext`, crossfade 0–12 s, `SetPlaybackRate` (Jam), `SetTrackLoudnessDb` |
 | Ring | `Audio/SpscRing.h` | Lock-free SPSC. Flush performed by the consumer (single mover of the read index) |
 | Resampler | `Audio/VariableRateResampler.h` | Cubic Hermite, no allocation in the callback, transparent at 1.0 |
-| Devices | `ListOutputDevices()`, `PlayerOptions::DeviceId` | Unknown id → default device |
+| Devices | `ListOutputDevices()`, `PlayerOptions::DeviceId`, `Player::SetOutputDevice` (v3) | Unknown id → default device. `SetOutputDevice` reopens the device mid-track with the same format; the ring, decoder and clock are untouched, so playback continues where it was (player bar picker, 7.1.4) |
 
 **Bugs caught by tests during Phase 4** (kept as regression tests):
 1. AAC MDCT overlap made the first frame after a seek garbage. Fixed with pre-roll.

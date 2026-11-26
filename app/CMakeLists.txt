@@ -25,6 +25,8 @@ set_source_files_properties(qml/design/ItemMenus.qml PROPERTIES QT_QML_SINGLETON
 # The UI is one static QML module ("YtmDesktop"): C++ bridges/models/theme plus the QML design
 # system and pages. The app links it; the QtTest and Qt Quick Test runners link the same one.
 qt_add_library(ytm_ui STATIC)
+# Player view state (7.1 to 7.13), shared by the player bar, Now Playing, queue and mini player.
+set_source_files_properties(qml/player/PlayerUi.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 qt_add_qml_module(ytm_ui
         URI YtmDesktop
         VERSION 1.0
@@ -43,6 +45,7 @@ qt_add_qml_module(ytm_ui
 
             Private/Models/CollectionPageModel.cpp Public/Models/CollectionPageModel.h
             Private/Models/ArtistPageModel.cpp     Public/Models/ArtistPageModel.h
+            Private/Models/RelatedModel.cpp        Public/Models/RelatedModel.h
             Private/Design/Theme.cpp               Public/Design/Theme.h
             Private/Design/ThemeManager.cpp        Public/Design/ThemeManager.h
             Private/Design/SkinManager.cpp         Public/Design/SkinManager.h
@@ -90,6 +93,15 @@ qt_add_qml_module(ytm_ui
             qml/pages/ArtistPage.qml
             qml/pages/ChartsPage.qml
             qml/pages/ExplorePage.qml
+            qml/player/ArtistLinks.qml
+            qml/player/MiniPlayer.qml
+            qml/player/NowPlaying.qml
+            qml/player/PlayerUi.qml
+            qml/player/QueueList.qml
+            qml/player/QueuePanel.qml
+            qml/player/SaveQueueDialog.qml
+            qml/player/SeekBar.qml
+            qml/player/TransportControls.qml
             qml/pages/LibraryPage.qml
             qml/pages/PlaceholderPage.qml
             qml/pages/SettingsPage.qml
@@ -117,6 +129,7 @@ qt_add_qml_module(ytm_ui
             qml/design/icons/chevron-up.svg
             qml/design/icons/close.svg
             qml/design/icons/download.svg
+            qml/design/icons/drag.svg
             qml/design/icons/downloaded.svg
             qml/design/icons/explicit.svg
             qml/design/icons/explore.svg
@@ -144,6 +157,7 @@ qt_add_qml_module(ytm_ui
             qml/design/icons/shuffle.svg
             qml/design/icons/skip-next.svg
             qml/design/icons/skip-previous.svg
+            qml/design/icons/speaker.svg
             qml/design/icons/thumb-down-filled.svg
             qml/design/icons/thumb-down.svg
             qml/design/icons/thumb-up-filled.svg

@@ -370,3 +370,51 @@ flowchart LR
 
 **Live check (signed out, 2026-11-26):** Home with a chip and with continuations loaded, Explore, Charts for Nigeria and Brazil with the picker open, an artist page with similar artists and a discography "See all" grid, an EP page with "Releases for you", a 100-track editorial playlist filtered to 5 tracks by "davido", and the signed-out download message. Screenshots in `local/p7/`. Owner edits and real downloads need a signed-in account and were verified with test doubles only.
 
+## Player bar, Now Playing, queue and mini player (7.1, 7.2, 7.3, 7.13)
+
+```mermaid
+flowchart LR
+    subgraph Engine
+        PC["PlaybackController<br/>snapshot + BufferedRanges"]
+        QM["QueueModel<br/>shuffle · repeat · move"]
+        API["Engine: RateTrack · GetRelated ·<br/>CreatePlaylist(ids) · SetOutputDevice"]
+    end
+    subgraph Bridges
+        PB["PlayerBridge<br/>optimistic seek + like · mute ·<br/>queue modes · save queue · mini pos"]
+        QLM["QueueListModel"]
+        RM["RelatedModel (lazy)"]
+        AS["AppSettings<br/>playback.output_device (live)"]
+    end
+    subgraph QML["QML (PlayerUi singleton = view state)"]
+        BAR["PlayerBar"]
+        NP["NowPlaying<br/>Up next · Lyrics · Related"]
+        QP["QueuePanel"]
+        MINI["MiniPlayer window"]
+    end
+    PC -- "PlaybackChanged" --> PB
+    QM -- "QueueChanged" --> PB & QLM
+    PB --> BAR & NP & MINI
+    QLM --> NP & QP
+    RM --> NP
+    AS --> BAR
+    BAR & NP & QP & MINI -- "commands" --> PB
+    PB & RM & AS --> API
+```
+
+**Components** (`app/qml/player/`): `SeekBar` (Slider with `bufferedRanges`, hover time, one seek per release or key press), `TransportControls` (shuffle, previous, play, next, repeat; `compact` for the mini player), `ArtistLinks` (each artist with a channel id and the album are plain-text links through `PlayerUi`), `QueueList` (drag handle reorder with an insertion line and edge auto-scroll, remove, double-click to play; used by the drawer and Up next), `QueuePanel`, `SaveQueueDialog`, `NowPlaying`, `MiniPlayer`, and the `PlayerUi` singleton.
+
+**Player bar.** Left: art (click = Now Playing), title, linked artists and album, the "via YouTube's player" / "Downloaded" source, dislike and like (filled when set; `PlayerBridge.like`). Centre: transport and time. Right: mute, volume (wheel steps 5 %), output device menu (the AppSettings device list, "System default" first, applied live), queue, mini player, expand. The Loader in `Main.qml` shows the bar while `PlayerBridge.hasTrack`: the old `visible: item.visible` binding could never turn on, because an item's effective visibility is false while its parent is hidden.
+
+**Now Playing** slides up over the sidebar and content (Esc, the chevron or any navigation closes it). The background is the artwork's dark palette tone fading into the theme background (`PaletteExtractor`). The art area is a plain `Item`: a ColumnLayout there was capped at its children's maximum widths, which all followed the art size. Tabs: Up next (the queue plus "Playing from …"), Lyrics (a placeholder: synced lyrics arrive in Phase 8), Related (`RelatedModel`: shelves of cards and tracks, fetched once per track and only while the tab is shown, with skeletons, an empty state and Retry).
+
+**Queue drawer** (right, 380 px): "Playing from <context>" links back to the playlist, album or artist; Clear removes everything after the current track; Save opens `SaveQueueDialog`, which signed out explains that playlists live in the account and offers Sign in. Signed in, the queue's songs (duplicates dropped, at most 5000) become a private playlist in one request.
+
+**Mini player** (`MiniPlayer.qml`): a 380 × 112 frameless `Qt.Tool` window, always on top, with the art, title, artists, compact transport and the seek bar. Drag anywhere to move it (`startSystemMove`); its position persists and is reused only if it's still on a connected screen (else bottom-right of the main window's screen). Back-to-player and close buttons; Space plays or pauses inside it.
+
+**Shortcuts:** Ctrl+Shift+M mini player, Ctrl+Shift+N Now Playing, Ctrl+Shift+Q queue, Esc closes Now Playing or the drawer.
+
+**Also fixed here:** the design `Dialog` had no implicit height (Templates leave it to the style), so dialogs were 0 px tall with the actions drawn above the title (`tst_player.qml` checks the layout).
+
+**Tests:** `ytm_app_tests` (optimistic seek and buffered ranges, rating with revert and signed-out explanation, shuffle/repeat/context and save-queue with dedupe and the signed-out refusal, volume/mute/mini position persistence that keeps other keys, `RelatedModel` laziness and stale-reply handling), `tst_player.qml` (time format, context labels, links and toggles, dialog layout, every surface builds idle), engine `Player.SwitchingTheOutputDeviceMidTrackKeepsPlayingWithoutLosingTime` and `PlaybackController.PublishesBufferedRangesAndForwardsTheOutputDevice`.
+
+**Live check** (screenshots in `local/reference/p7-player/`): the signed-out dev profile could not play (the WebView2 runtime was below the required version), so a local-only build seeded the encrypted cache with a generated tone under the queue's real video ids and the UI was driven by an in-app script with `grabToImage`. Player bar, shuffle/repeat/seek with the signed-out like toast, the device menu (real WASAPI devices), the queue drawer muted, the signed-out save dialog, Now Playing on all three tabs (Related loaded live from YouTube Music) and the mini player on the desktop were all checked. Drag reorder is covered by `QueueListModel` tests, not a live drag.

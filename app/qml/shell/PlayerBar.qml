@@ -1,103 +1,197 @@
 import QtQuick
 import YtmDesktop
 
-// Bottom player bar slot (6.5.3, filled out in 7.1): artwork, title/artists, transport,
-// seek bar with time, volume.
+// Bottom player bar (7.1): artwork, title and linked artists/album, like/dislike; shuffle,
+// previous, play, next, repeat; the seek bar (buffered ranges + hover time) along the top
+// edge; volume with mute, output device picker, queue, mini player and expand to Now Playing.
+// Skinnable slot: a skin's PlayerBar gets the same PlayerBridge and PlayerUi.
 Rectangle {
     id: bar
-    implicitHeight: 80
+    implicitHeight: 84
     color: Theme.surface
     visible: PlayerBridge.hasTrack
 
-    function formatTime(ms) {
-        const s = Math.max(0, Math.floor(ms / 1000))
-        return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0")
+    /** The output device menu. */
+    property alias deviceMenu: deviceMenu
+    /** Opens the output device menu (button, or a shortcut later). */
+    function openDeviceMenu() {
+        AppSettings.refreshOutputDevices()
+        deviceMenu.popup(deviceButton, 0, -deviceMenu.implicitHeight - Theme.spacing.s)
     }
 
-    Slider {
+    SeekBar {
         id: seek
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: parent.top
         anchors.topMargin: -8
         height: 16
-        from: 0
-        to: Math.max(1, PlayerBridge.duration)
-        value: pressed ? value : PlayerBridge.position
-        enabled: PlayerBridge.duration > 0 && !PlayerBridge.ad
-        hoverText: (v) => bar.formatTime(v)
-        onMoved: PlayerBridge.seek(value)
-        Accessible.name: qsTr("Seek")
+        z: 2
     }
 
+    // --- Left: what's playing ---
     Row {
+        id: info
         anchors.left: parent.left
         anchors.leftMargin: Theme.spacing.l
         anchors.verticalCenter: parent.verticalCenter
+        width: Math.max(220, Math.min(420, bar.width * 0.3))
         spacing: Theme.spacing.m
-        IconButton { iconName: "skip-previous"; toolTip: qsTr("Previous"); onClicked: PlayerBridge.previous(); anchors.verticalCenter: parent.verticalCenter }
-        IconButton {
-            iconName: PlayerBridge.playing ? "pause" : "play"
-            variant: "filled"
-            width: 48
-            height: 48
-            iconSize: 26
-            toolTip: PlayerBridge.playing ? qsTr("Pause (Space)") : qsTr("Play (Space)")
-            onClicked: PlayerBridge.togglePause()
-        }
-        IconButton { iconName: "skip-next"; toolTip: qsTr("Next"); onClicked: PlayerBridge.next(); anchors.verticalCenter: parent.verticalCenter }
-        Label {
-            anchors.verticalCenter: parent.verticalCenter
-            role: "caption"
-            secondary: true
-            text: bar.formatTime(PlayerBridge.position) + " / " + bar.formatTime(PlayerBridge.duration)
-        }
-    }
 
-    Row {
-        anchors.centerIn: parent
-        spacing: Theme.spacing.m
-        width: Math.min(560, bar.width - 760)
-        Artwork {
-            width: 48
-            height: 48
-            url: PlayerBridge.track.thumbnail || ""
-            sizePx: 120
-            radius: Theme.radius.s
+        Item {
+            width: 52
+            height: 52
+            anchors.verticalCenter: parent.verticalCenter
+            Artwork {
+                anchors.fill: parent
+                url: PlayerBridge.track.thumbnail || ""
+                sizePx: 120
+                radius: Theme.radius.s
+            }
+            TapHandler { onTapped: PlayerUi.toggleNowPlaying() }
+            HoverHandler { cursorShape: Qt.PointingHandCursor }
+            Accessible.role: Accessible.Button
+            Accessible.name: qsTr("Open Now Playing")
         }
         Column {
             anchors.verticalCenter: parent.verticalCenter
-            width: parent.width - 60
-            Label { width: parent.width; role: "title"; text: PlayerBridge.ad ? qsTr("Advertisement") : (PlayerBridge.track.title || "") }
+            width: parent.width - 52 - likeButtons.width - 2 * parent.spacing
+            spacing: 2
+            Label {
+                width: parent.width
+                role: "title"
+                text: PlayerBridge.ad ? qsTr("Advertisement") : (PlayerBridge.track.title || "")
+            }
+            ArtistLinks {
+                width: parent.width
+                height: implicitHeight
+                track: PlayerBridge.track
+                visible: !PlayerBridge.ad
+            }
             Label {
                 width: parent.width
                 role: "caption"
                 secondary: true
-                text: (PlayerBridge.track.artistsText || "") + (PlayerBridge.source === "fallback" ? qsTr("  ·  via YouTube's player") : PlayerBridge.source === "cache" ? qsTr("  ·  downloaded") : "")
+                visible: PlayerBridge.source === "fallback" || PlayerBridge.source === "cache"
+                text: PlayerBridge.source === "fallback" ? qsTr("Via YouTube's player") : qsTr("Downloaded")
+            }
+        }
+        Row {
+            id: likeButtons
+            anchors.verticalCenter: parent.verticalCenter
+            IconButton {
+                iconName: PlayerBridge.like === "dislike" ? "thumb-down-filled" : "thumb-down"
+                iconSize: 20
+                active: PlayerBridge.like === "dislike"
+                toolTip: PlayerBridge.like === "dislike" ? qsTr("Remove dislike") : qsTr("Dislike")
+                onClicked: PlayerBridge.toggleDislike()
+            }
+            IconButton {
+                iconName: PlayerBridge.like === "like" ? "thumb-up-filled" : "thumb-up"
+                iconSize: 20
+                active: PlayerBridge.like === "like"
+                toolTip: PlayerBridge.like === "like" ? qsTr("Remove like") : qsTr("Like")
+                onClicked: PlayerBridge.toggleLike()
             }
         }
     }
 
+    // --- Centre: transport + time ---
+    Column {
+        anchors.centerIn: parent
+        spacing: 2
+        TransportControls { anchors.horizontalCenter: parent.horizontalCenter }
+        Label {
+            anchors.horizontalCenter: parent.horizontalCenter
+            role: "caption"
+            secondary: true
+            text: PlayerUi.formatTime(PlayerBridge.position) + " / " + PlayerUi.formatTime(PlayerBridge.duration)
+        }
+    }
+
+    // --- Right: volume, device, queue, mini player, expand ---
     Row {
         anchors.right: parent.right
         anchors.rightMargin: Theme.spacing.l
         anchors.verticalCenter: parent.verticalCenter
-        spacing: Theme.spacing.s
+        spacing: Theme.spacing.xs
+
         IconButton {
-            iconName: PlayerBridge.volume === 0 ? "volume-mute" : "volume"
-            toolTip: qsTr("Mute")
             anchors.verticalCenter: parent.verticalCenter
-            property real before: 1
-            onClicked: { if (PlayerBridge.volume > 0) { before = PlayerBridge.volume; PlayerBridge.volume = 0 } else PlayerBridge.volume = before }
+            iconName: PlayerBridge.muted || PlayerBridge.volume === 0 ? "volume-mute" : "volume"
+            toolTip: PlayerBridge.muted ? qsTr("Unmute") : qsTr("Mute")
+            onClicked: PlayerBridge.toggleMute()
         }
         Slider {
-            width: 120
+            id: volume
+            width: bar.width > 1100 ? 110 : 80
             anchors.verticalCenter: parent.verticalCenter
             from: 0; to: 1
             live: true
-            value: PlayerBridge.volume
+            stepSize: 0.05
+            value: PlayerBridge.muted ? 0 : PlayerBridge.volume
+            hoverText: (v) => Math.round(v * 100) + "%"
             onMoved: PlayerBridge.volume = value
             Accessible.name: qsTr("Volume")
+            WheelHandler {
+                onWheel: (event) => PlayerBridge.volume = Math.max(0, Math.min(1, (PlayerBridge.muted ? 0 : PlayerBridge.volume) + (event.angleDelta.y > 0 ? 0.05 : -0.05)))
+            }
+        }
+        IconButton {
+            id: deviceButton
+            anchors.verticalCenter: parent.verticalCenter
+            iconName: "speaker"
+            active: bar.outputDevice !== ""
+            toolTip: qsTr("Output: %1").arg(bar.deviceName(bar.outputDevice))
+            onClicked: bar.openDeviceMenu()
+        }
+        IconButton {
+            anchors.verticalCenter: parent.verticalCenter
+            iconName: "queue"
+            active: PlayerUi.queueOpen
+            toolTip: qsTr("Queue")
+            onClicked: PlayerUi.toggleQueue()
+        }
+        IconButton {
+            anchors.verticalCenter: parent.verticalCenter
+            iconName: "mini-player"
+            active: PlayerUi.miniPlayerOpen
+            toolTip: qsTr("Mini player (Ctrl+Shift+M)")
+            onClicked: PlayerUi.toggleMiniPlayer()
+        }
+        IconButton {
+            anchors.verticalCenter: parent.verticalCenter
+            iconName: PlayerUi.nowPlayingOpen ? "chevron-down" : "chevron-up"
+            toolTip: PlayerUi.nowPlayingOpen ? qsTr("Close Now Playing") : qsTr("Open Now Playing")
+            onClicked: PlayerUi.toggleNowPlaying()
+        }
+    }
+
+    // Output devices, shared with Settings (AppSettings "playback.output_device", applied live).
+    // The first row is "System default", which follows Windows (headphones plugged in, etc.).
+    readonly property string outputDevice: AppSettings.revision >= 0 ? (AppSettings.value("playback.output_device") || "") : ""
+    function deviceName(id) {
+        const rows = AppSettings.outputDevices
+        for (let i = 0; i < rows.length; ++i)
+            if (rows[i].id === id) return rows[i].name
+        return id === "" ? qsTr("System default") : qsTr("Saved device")
+    }
+    ContextMenu {
+        id: deviceMenu
+        width: 340
+        Instantiator {
+            model: AppSettings.outputDevices
+            delegate: MenuItem {
+                required property var modelData
+                text: modelData.id === "" ? qsTr("System default (follows Windows)") : modelData.name
+                iconName: bar.outputDevice === modelData.id ? "check" : ""
+                onTriggered: {
+                    const why = AppSettings.setValue("playback.output_device", modelData.id)
+                    if (why !== "") PlayerBridge.toast(why)
+                }
+            }
+            onObjectAdded: (index, object) => deviceMenu.insertItem(index, object)
+            onObjectRemoved: (index, object) => deviceMenu.removeItem(object)
         }
     }
 }

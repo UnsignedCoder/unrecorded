@@ -50,6 +50,8 @@ namespace unsignedhx {
         std::vector<std::string> UnavailableVideoIds;
         /** Cap of UnavailableVideoIds (the oldest id is dropped first). */
         static constexpr std::size_t MaxUnavailableIds = 256;
+        /** Downloaded parts of the track as [start, end) fractions of its length (IPlaybackBackend::GetBufferedRanges). v3. */
+        std::vector<std::pair<double, double>> BufferedRanges;
     };
 
     /** @brief Why a play instance closed (maps to HistoryRecorder's PlayEndReason). */
@@ -168,6 +170,8 @@ namespace unsignedhx {
         void SetVolume(float Linear);
         /** @brief Switches the backend used for the next load (startup decision finished, canary changed). */
         void SetBackendChoice(BackendChoice Choice);
+        /** @brief Output device of the native backend (empty = system default); switches mid-track. v3. */
+        void SetOutputDevice(std::string DeviceId);
 
         /**
          * @brief Lets go of the fallback backend so its owner can destroy it (sign-out).

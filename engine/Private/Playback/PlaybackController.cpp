@@ -135,6 +135,14 @@ void PlaybackController::SetVolume(const float Linear) {
     });
 }
 
+void PlaybackController::SetOutputDevice(std::string DeviceId) {
+    Post([this, Id = std::move(DeviceId)] {
+        if (Deps.Native) {
+            Deps.Native->SetOutputDevice(Id);
+        }
+    });
+}
+
 void PlaybackController::SetBackendChoice(const BackendChoice Choice) {
     Post([this, Choice] { Deps.Choice = Choice; });
 }
@@ -447,6 +455,7 @@ void PlaybackController::Publish() {
         Snapshot.Source = !Active ? "" : bFromCache ? "cache" : Active->GetName();
         Snapshot.bAd = Active && Active->IsPlayingAd();
         Snapshot.bOnline = IsOnlineNow();
+        Snapshot.BufferedRanges = Active ? Active->GetBufferedRanges() : std::vector<std::pair<double, double>>{};
         Callback = OnChange;
         Copy = Snapshot;
     }

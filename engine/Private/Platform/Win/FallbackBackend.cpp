@@ -154,7 +154,8 @@ struct FallbackBackend::Impl {
             return;
         }
         if (VolumeToSend >= 0.0f) {
-            PostToPage(std::format(R"({{"cmd":"volume","value":{}}})", VolumeToSend));
+            // Same cubic curve as the native Player, so the slider sounds the same on both backends.
+            PostToPage(std::format(R"({{"cmd":"volume","value":{}}})", VolumeToSend * VolumeToSend * VolumeToSend));
         }
         if (bSendPlay) {
             PostToPage(R"({"cmd":"play"})");
@@ -649,7 +650,7 @@ void FallbackBackend::SetVolume(const float Linear) {
         std::scoped_lock Lock(Pimpl->Mutex);
         Pimpl->Volume = Clamped;
     }
-    Pimpl->PostToPage(std::format(R"({{"cmd":"volume","value":{}}})", Clamped));
+    Pimpl->PostToPage(std::format(R"({{"cmd":"volume","value":{}}})", Clamped * Clamped * Clamped)); // perceptual, as in Player
 }
 
 PlayerState FallbackBackend::GetState() const {

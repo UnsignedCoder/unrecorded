@@ -154,6 +154,20 @@ flowchart LR
 | `Artist::MonthlyListenersText` | "635M monthly audience" in the artist header |
 | `ShelfPage::Countries`, `ShelfPage::Country` | Charts country picker: option names paired with their ISO codes from `frameworkUpdates` mutations; the selected one |
 
+#### v3 additions for the player UI (plan 7.1, 7.2, 7.3)
+
+Additions only. The output device id is the same one `EngineOptions::OutputDeviceId` takes at startup; the settings key `playback.output_device` now applies live through `SetOutputDevice`.
+
+| Addition | What for |
+|---|---|
+| `Engine::ListOutputDevices(done)` | Device enumeration on a worker (WASAPI does COM calls) |
+| `Engine::SetOutputDevice(id)` → `PlaybackController::SetOutputDevice` → `IPlaybackBackend::SetOutputDevice` → `Player::SetOutputDevice` | Switch the output mid-track: the device is reopened with the same format, the ring, decoder and clock are untouched. Empty id = system default (follows Windows). The fallback ignores it |
+| `PlaybackSnapshot::BufferedRanges` + `IPlaybackBackend::GetBufferedRanges()` | Seek bar buffered indicator: merged `[start, end)` fractions of the track. Native maps the `RangeFetcher`'s fetched byte ranges linearly; cached plays report `[0, 1]`; the fallback reports nothing |
+| `Engine::GetRelated(videoId, done)` | Now Playing "Related": watch-next's related browse id, then that shelf page (two rate-limited requests; an empty page if the track has none) |
+| `Engine::CreatePlaylist(title, description, privacy, videoIds, done)` | "Save queue as playlist" in one request (MusicApi already took the ids) |
+
+The fallback backend now applies the same cubic volume curve as the native Player, so the slider sounds the same on both.
+
 ## Open questions / to fill in during implementation
 
 - ~~Futures vs. callbacks vs. request ids~~: callbacks (`Completion<T>`), see Rules.

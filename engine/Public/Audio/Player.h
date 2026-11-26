@@ -138,6 +138,20 @@ namespace unsignedhx {
         /** @brief Called on every state change, from whichever thread caused it. Keep it fast. */
         void SetStateCallback(StateCallback Callback);
 
+        /**
+         * @brief Switches the output device (plan 7.1.4). Empty = the system default, which
+         *        follows Windows default-device changes.
+         *
+         * While a track is open the device is reopened at once with the same format; the ring
+         * buffer, decoder and position clock are untouched, so playback continues where it was.
+         * Otherwise it applies from the next Load.
+         * @param DeviceId An Id from ListOutputDevices(), or empty.
+         * @note Call from the thread that calls Load/Stop (the playback worker).
+         */
+        void SetOutputDevice(const std::string& DeviceId);
+        /** @brief The preferred device (empty = system default). */
+        const std::string& GetOutputDevice() const { return Options.DeviceId; }
+
         /** @brief miniaudio data callback trampoline target. Public only for the C callback; not API. */
         void RenderAudio(float* Out, std::uint32_t FrameCount);
 

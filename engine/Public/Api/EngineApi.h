@@ -161,10 +161,19 @@ namespace unsignedhx {
         PlaybackController& Playback();
         /** @brief The play queue (thread-safe; edits publish Events::QueueChanged on the next tick). */
         QueueModel& Queue();
+        /** @brief Output devices (WASAPI enumeration runs on a worker). v3. */
+        void ListOutputDevices(Completion<std::vector<OutputDevice>> Done);
+        /** @brief Native output device by OutputDevice::Id; empty = system default (follows Windows). Switches mid-track. v3. */
+        void SetOutputDevice(const std::string& DeviceId);
+        /** @brief "Related" shelves for a track (watch-next related browse; two rate-limited requests). v3. */
+        void GetRelated(const std::string& VideoId, Completion<ShelfPage> Done);
 
         // --- Mutations ---
         void RateTrack(const std::string& VideoId, LikeStatus Rating, Completion<void> Done);
         void CreatePlaylist(const std::string& Title, const std::string& Description, const std::string& Privacy, Completion<std::string> Done);
+        /** @brief Creates a playlist that already holds VideoIds (one request; "save queue as playlist"). Returns its id. v3. */
+        void CreatePlaylist(const std::string& Title, const std::string& Description, const std::string& Privacy, const std::vector<std::string>& VideoIds,
+                            Completion<std::string> Done);
         void DeletePlaylist(const std::string& PlaylistId, Completion<void> Done);
         void EditPlaylist(const std::string& PlaylistId, const std::vector<PlaylistEdit>& Edits, Completion<void> Done);
         void SetSubscribed(const std::string& ChannelId, bool bSubscribe, Completion<void> Done);

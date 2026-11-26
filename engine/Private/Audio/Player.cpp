@@ -256,6 +256,21 @@ void Player::StartDevice(const PcmFormat& Format) {
     YTM_LOG(LogAudio, Info, "Audio output started: {} Hz, {} ch{}", Format.SampleRate, Format.Channels, Options.bNullOutput ? " (null backend)" : "");
 }
 
+void Player::SetOutputDevice(const std::string& DeviceId) {
+    if (Options.DeviceId == DeviceId) {
+        return;
+    }
+    Options.DeviceId = DeviceId;
+    if (!Device) {
+        return; // applies from the next Load
+    }
+    // Reopen with the current format. The ring keeps its audio, so nothing is skipped: the
+    // callback just pauses for the few ms the new device takes to start.
+    StopDevice();
+    StartDevice(PcmFormat{.SampleRate = SampleRate.load(), .Channels = Channels.load()});
+    YTM_LOG(LogAudio, Info, "Output device switched ({})", DeviceId.empty() ? "system default" : "chosen device");
+}
+
 void Player::StopDevice() {
     auto* Bundle = static_cast<DeviceBundle*>(Device);
     if (!Bundle) {

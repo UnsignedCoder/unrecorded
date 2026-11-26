@@ -82,6 +82,24 @@ TEST(Player, SeekMovesTheClockAccurately) {
     EXPECT_LE(Pos, 3350);
 }
 
+TEST(Player, SwitchingTheOutputDeviceMidTrackKeepsPlayingWithoutLosingTime) {
+    Player P(PlayerOptions{.bNullOutput = true});
+    P.SetOutputDevice("not-loaded-yet"); // no device open: only remembered
+    EXPECT_EQ(P.GetOutputDevice(), "not-loaded-yet");
+    ASSERT_TRUE(P.Load(Decoder(5.0)));
+    P.Play();
+    std::this_thread::sleep_for(300ms);
+    const auto Before = P.GetPosition();
+    P.SetOutputDevice(""); // reopen on the (null) system default while playing
+    EXPECT_EQ(P.GetOutputDevice(), "");
+    EXPECT_EQ(P.GetState(), PlayerState::Playing);
+    std::this_thread::sleep_for(300ms);
+    // The clock carries on from where it was (no restart at 0, no jump ahead).
+    EXPECT_GT(P.GetPosition().count(), Before.count() + 150);
+    EXPECT_LT(P.GetPosition().count(), Before.count() + 600);
+    EXPECT_EQ(P.GetUnderrunCount(), 0u);
+}
+
 TEST(Player, PlaybackRateSpeedsUpTheMediaClock) {
     // Two players side by side: rate 1.02 must gain ~2% of media time over rate 1.0.
     Player Normal(PlayerOptions{.bNullOutput = true});

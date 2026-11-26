@@ -409,13 +409,13 @@ ytm-desktop/
 
 For each page, first check the matching YTM page in the browser for **information completeness**, then build our own design and screenshot-verify it.
 
-- [ ] 7.1 **Player bar:**
-  - [ ] 7.1.1 Art, title and artist (clickable), like/dislike.
-  - [ ] 7.1.2 Prev/play/next, shuffle, repeat.
-  - [ ] 7.1.3 Seek with buffered range and hover time.
-  - [ ] 7.1.4 Volume, output device picker, expand to Now Playing.
-- [ ] 7.2 **Now Playing:** large artwork with a palette background, plus tabs **Up next / Lyrics / Related**.
-- [ ] 7.3 **Queue panel:** drag reorder, remove, "playing from" context, save queue as playlist.
+- [x] 7.1 **Player bar:**
+  - [x] 7.1.1 Art, title and artist (clickable), like/dislike. (artist/album links through the Router; optimistic rating reverted on failure, sign-in explained when signed out)
+  - [x] 7.1.2 Prev/play/next, shuffle, repeat. (repeat off → all → one, on the engine QueueModel)
+  - [x] 7.1.3 Seek with buffered range and hover time. (`PlaybackSnapshot::BufferedRanges`; optimistic seek, ADR-0026)
+  - [x] 7.1.4 Volume, output device picker, expand to Now Playing. (mute + perceptual curve on both backends; devices switch live, ADR-0027)
+- [x] 7.2 **Now Playing:** large artwork with a palette background, plus tabs **Up next / Lyrics / Related**. (Lyrics tab is a placeholder until Phase 8; Related via `Engine::GetRelated`, lazy)
+- [x] 7.3 **Queue panel:** drag reorder, remove, "playing from" context, save queue as playlist. (save needs sign-in; tested with test doubles)
 - [x] 7.4 **Home:** shelves with continuations, mood chips, quick picks. (ShelfPage asks for the next page when the end is within a screen; chips filter Home in place; song shelves render as TrackShelf columns. Signed out YTM sends "Song mixes" where Quick picks would be, same renderer)
 - [x] 7.5 **Explore:** new releases, charts (with country picker), moods and genres. (`Engine::GetCharts(country)`, ChartsPageModel; 70 countries parsed from YTM's own picker; mood/genre grid; "See all" grids)
 - [x] 7.6 **Library:** Playlists, Songs, Albums, Artists and Subscriptions tabs; sort; instant local filter through SearchEngine.
@@ -435,7 +435,7 @@ For each page, first check the matching YTM page in the browser for **informatio
   - [x] 7.12.2 Playback: quality, codec, normalisation, crossfade, gapless, output device, exclusive mode. (Codec and gapless are stored; the engine uses them once it decodes Opus and pre-queues the next track: TODOs in `SettingsBridge::Specs()`.)
   - [x] 7.12.3 Cache: size, location, clear, offline downloads list.
   - [x] 7.12.4 Sync interval, themes/skins, hotkeys, startup behaviour, Jam server URL, logs (open folder, verbosity per category), about.
-- [ ] 7.13 **Mini player:** a separate always-on-top compact window.
+- [x] 7.13 **Mini player:** a separate always-on-top compact window. (frameless, draggable, remembers its position; Ctrl+Shift+M)
 - [x] 7.14 **Error UX:** toasts, retry affordances, the fallback-mode banner, the region-unavailable state.
 
 **Exit M7:** a full listening session (browse → play → queue edits → like → add to playlist → search in a playlist → settings) runs with no CLI. Screenshots of every page are in `local/` for review.

@@ -2,6 +2,8 @@
 #include <chrono>
 #include <functional>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include <memory>
 
@@ -70,5 +72,12 @@ namespace unsignedhx {
         virtual const PlaybackTracking* GetTracking() const { return nullptr; }
         /** @brief True while an ad plays (only YouTube's own player shows ads). */
         virtual bool IsPlayingAd() const { return false; }
+        /**
+         * @brief Downloaded parts of the current track as fractions of its length, [start, end)
+         *        in 0..1, merged and sorted (seek bar buffered indicator, 7.1.3). Empty = unknown.
+         */
+        virtual std::vector<std::pair<double, double>> GetBufferedRanges() const { return {}; }
+        /** @brief Output device for backends that own one (native); empty = system default. Others ignore it. */
+        virtual void SetOutputDevice(const std::string& DeviceId) { (void)DeviceId; }
     };
 } // namespace unsignedhx

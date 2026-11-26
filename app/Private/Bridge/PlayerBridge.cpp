@@ -1,21 +1,76 @@
 #include "app/Public/Bridge/PlayerBridge.h"
 
+#include <algorithm>
+#include <cmath>
+#include <set>
+
 #include <QQmlEngine>
 
 #include "app/Public/Bridge/BridgeSupport.h"
+#include "engine/Public/Core/Paths.h"
+#include "engine/Public/Core/Settings.h"
 
 namespace unsignedhx {
+
+namespace {
+    /** YouTube Music's playlist size limit. */
+    constexpr std::size_t MaxPlaylistTracks = 5000;
+    /** How long a seek target overrides stale snapshots. */
+    constexpr auto SeekGrace = std::chrono::seconds{3};
+    /** A snapshot this close to the seek target means the engine has caught up. */
+    constexpr qint64 SeekToleranceMs = 1500;
+
+    QString ContextKindName(const QueueContext::Kind Kind) {
+        switch (Kind) {
+            case QueueContext::Kind::None:     return QStringLiteral("none");
+            case QueueContext::Kind::Playlist: return QStringLiteral("playlist");
+            case QueueContext::Kind::Album:    return QStringLiteral("album");
+            case QueueContext::Kind::Artist:   return QStringLiteral("artist");
+            case QueueContext::Kind::Radio:    return QStringLiteral("radio");
+            case QueueContext::Kind::Search:   return QStringLiteral("search");
+            case QueueContext::Kind::Single:   return QStringLiteral("single");
+        }
+        return QStringLiteral("none");
+    }
+} // namespace
 
 PlayerBridge::PlayerBridge(Engine* InEngine, QObject* Parent) : QObject(Parent), EngineRef(InEngine) {
     PositionTimer.setInterval(250);
     connect(&PositionTimer, &QTimer::timeout, this, &PlayerBridge::Poll);
+    SaveTimer.setSingleShot(true);
+    SaveTimer.setInterval(400);
+    connect(&SaveTimer, &QTimer::timeout, this, &PlayerBridge::FlushSettings);
     if (!EngineRef) {
         return;
     }
+    Queue = &EngineRef->Queue();
+    Actions = DefaultHooks();
+    SettingsFile = Paths::GetSettingsFile();
+    LoadSettings();
+    PushVolume();
     Apply(EngineRef->Playback().GetSnapshot());
-    Subscriptions.push_back(EngineRef->Events().Subscribe<Events::PlaybackChanged>([this, Self = QPointer<QObject>(this)](const Events::PlaybackChanged& E) {
+    RefreshQueueState();
+    EventBus& Bus = EngineRef->Events();
+    Subscriptions.push_back(Bus.Subscribe<Events::PlaybackChanged>([this, Self = QPointer<QObject>(this)](const Events::PlaybackChanged& E) {
         PostToGui(Self, [this, S = E.Snapshot] { Apply(S); });
     }));
+    Subscriptions.push_back(Bus.Subscribe<Events::QueueChanged>([this, Self = QPointer<QObject>(this)](const Events::QueueChanged&) {
+        PostToGui(Self, [this] { RefreshQueueState(); });
+    }));
+}
+
+PlayerBridge::PlayerBridge(QueueModel* InQueue, std::filesystem::path InSettingsFile, Hooks InHooks, QObject* Parent)
+    : QObject(Parent), Queue(InQueue), Actions(std::move(InHooks)), SettingsFile(std::move(InSettingsFile)) {
+    PositionTimer.setInterval(250);
+    SaveTimer.setSingleShot(true);
+    SaveTimer.setInterval(400);
+    connect(&SaveTimer, &QTimer::timeout, this, &PlayerBridge::FlushSettings);
+    LoadSettings();
+    RefreshQueueState();
+}
+
+PlayerBridge::~PlayerBridge() {
+    FlushSettings();
 }
 
 PlayerBridge* PlayerBridge::create(QQmlEngine*, QJSEngine*) {
@@ -24,10 +79,25 @@ PlayerBridge* PlayerBridge::create(QQmlEngine*, QJSEngine*) {
     return Bridge;
 }
 
+PlayerBridge::Hooks PlayerBridge::DefaultHooks() {
+    Engine* E = EngineRef;
+    Hooks H;
+    H.Rate = [E](const std::string& VideoId, const QString& Rating, std::function<void(Result<void>)> Done) {
+        const LikeStatus Status = Rating == QStringLiteral("like") ? LikeStatus::Like : Rating == QStringLiteral("dislike") ? LikeStatus::Dislike : LikeStatus::Indifferent;
+        E->RateTrack(VideoId, Status, std::move(Done));
+    };
+    H.CreatePlaylist = [E](const std::string& Title, const std::vector<std::string>& Ids, std::function<void(Result<std::string>)> Done) {
+        E->CreatePlaylist(Title, "", "PRIVATE", Ids, std::move(Done));
+    };
+    H.IsSignedIn = [E] { return E->IsSignedIn(); };
+    return H;
+}
+
+// --- Snapshot ---
+
 void PlayerBridge::Apply(const PlaybackSnapshot& NewSnapshot) {
     const std::uint64_t NewItem = NewSnapshot.Current ? NewSnapshot.Current->ItemId : 0;
     const bool bTrackChanged = NewItem != CurrentItemId || NewSnapshot.Current.has_value() != Snapshot.Current.has_value();
-    const bool bPositionChanged = NewSnapshot.Position != Snapshot.Position;
     const bool bNewError = !NewSnapshot.LastError.empty()
                            && (NewSnapshot.LastError != Snapshot.LastError || NewSnapshot.LastErrorVideoId != Snapshot.LastErrorVideoId);
     // Region-unavailable tracks: skipped ones never surface as LastError (the next track clears it).
@@ -39,11 +109,37 @@ void PlayerBridge::Apply(const PlaybackSnapshot& NewSnapshot) {
             NewlyUnavailable.push_back(QId);
         }
     }
-    Snapshot = NewSnapshot;
+    PlaybackSnapshot Next = NewSnapshot;
+    // Optimistic seek: hold the target until the engine reports something near it.
+    if (PendingSeekMs >= 0) {
+        const bool bCaughtUp = std::llabs(Next.Position.count() - PendingSeekMs) <= SeekToleranceMs;
+        if (bTrackChanged || bCaughtUp || std::chrono::steady_clock::now() > PendingSeekUntil) {
+            PendingSeekMs = -1;
+        } else {
+            Next.Position = std::chrono::milliseconds{PendingSeekMs};
+        }
+    }
+    const bool bPositionChanged = Next.Position != Snapshot.Position;
+    Snapshot = std::move(Next);
     if (bTrackChanged) {
         CurrentItemId = NewItem;
         TrackMap = Snapshot.Current ? Convert::ToVariant(Snapshot.Current->Song) : QVariantMap{};
+        const QString Id = TrackMap.value("videoId").toString();
+        const QString NewLike = LikeOverrides.value(Id, TrackMap.value("like", QStringLiteral("none")).toString());
         emit trackChanged();
+        if (NewLike != Like) {
+            Like = NewLike;
+            emit likeChanged();
+        }
+    }
+    QVariantList NewBuffered;
+    const double DurationMs = static_cast<double>(Snapshot.Duration.count());
+    for (const auto& [From, To] : Snapshot.BufferedRanges) {
+        NewBuffered.push_back(QVariantList{std::round(From * DurationMs), std::round(To * DurationMs)});
+    }
+    if (NewBuffered != Buffered) {
+        Buffered = std::move(NewBuffered);
+        emit bufferedChanged();
     }
     emit changed();
     if (!NewlyUnavailable.isEmpty()) {
@@ -78,6 +174,30 @@ void PlayerBridge::Poll() {
     Apply(EngineRef->Playback().GetSnapshot());
 }
 
+void PlayerBridge::RefreshQueueState() {
+    if (!Queue) {
+        return;
+    }
+    const bool bNewShuffle = Queue->IsShuffled();
+    QString NewRepeat;
+    switch (Queue->GetRepeat()) {
+        case RepeatMode::Off: NewRepeat = QStringLiteral("off"); break;
+        case RepeatMode::All: NewRepeat = QStringLiteral("all"); break;
+        case RepeatMode::One: NewRepeat = QStringLiteral("one"); break;
+    }
+    const QueueContext Context = Queue->GetContext();
+    const QVariantMap NewContext{{"kind", ContextKindName(Context.Type)}, {"id", Q(Context.Id)}, {"title", Q(Context.Title)}};
+    const int NewLength = static_cast<int>(Queue->GetItems().size());
+    if (bNewShuffle == bShuffle && NewRepeat == Repeat && NewContext == QueueContextMap && NewLength == QueueLength) {
+        return;
+    }
+    bShuffle = bNewShuffle;
+    Repeat = NewRepeat;
+    QueueContextMap = NewContext;
+    QueueLength = NewLength;
+    emit queueStateChanged();
+}
+
 QString PlayerBridge::GetState() const {
     return Convert::StateName(Snapshot.State);
 }
@@ -93,6 +213,8 @@ QString PlayerBridge::GetSource() const {
 QString PlayerBridge::GetLastError() const {
     return Q(Snapshot.LastError);
 }
+
+// --- Transport ---
 
 void PlayerBridge::togglePause() {
     if (EngineRef) {
@@ -113,8 +235,19 @@ void PlayerBridge::previous() {
 }
 
 void PlayerBridge::seek(const qint64 PositionMs) {
+    if (!Snapshot.Current) {
+        return;
+    }
+    const qint64 Duration = Snapshot.Duration.count();
+    const qint64 Target = std::clamp<qint64>(PositionMs, 0, Duration > 0 ? Duration : std::max<qint64>(0, PositionMs));
+    PendingSeekMs = Target;
+    PendingSeekUntil = std::chrono::steady_clock::now() + SeekGrace;
+    if (Snapshot.Position.count() != Target) {
+        Snapshot.Position = std::chrono::milliseconds{Target};
+        emit positionChanged();
+    }
     if (EngineRef) {
-        EngineRef->Playback().Seek(std::chrono::milliseconds{std::max<qint64>(0, PositionMs)});
+        EngineRef->Playback().Seek(std::chrono::milliseconds{Target});
     }
 }
 
@@ -124,16 +257,192 @@ void PlayerBridge::stop() {
     }
 }
 
+void PlayerBridge::PushVolume() {
+    if (EngineRef) {
+        EngineRef->Playback().SetVolume(static_cast<float>(bMuted ? 0.0 : Volume));
+    }
+}
+
 void PlayerBridge::setVolume(const double Linear) {
     const double Clamped = std::clamp(Linear, 0.0, 1.0);
-    if (Clamped == Volume) {
+    // Moving the slider while muted unmutes, as in every desktop player.
+    if (Clamped == Volume && !(bMuted && Clamped > 0.0)) {
         return;
     }
     Volume = Clamped;
-    if (EngineRef) {
-        EngineRef->Playback().SetVolume(static_cast<float>(Volume));
+    if (bMuted && Clamped > 0.0) {
+        bMuted = false;
     }
+    PushVolume();
+    ScheduleSave();
     emit volumeChanged();
+}
+
+void PlayerBridge::setMuted(const bool bValue) {
+    if (bValue == bMuted) {
+        return;
+    }
+    bMuted = bValue;
+    PushVolume();
+    ScheduleSave();
+    emit volumeChanged();
+}
+
+// --- Rating ---
+
+void PlayerBridge::rate(const QString& Rating) {
+    const QString Id = TrackMap.value("videoId").toString();
+    if (Id.isEmpty() || (Rating != QStringLiteral("like") && Rating != QStringLiteral("dislike") && Rating != QStringLiteral("none"))) {
+        return;
+    }
+    if (!Actions.IsSignedIn || !Actions.IsSignedIn()) {
+        emit toast(tr("Sign in to like or dislike songs."));
+        return;
+    }
+    const QString Previous = Like;
+    if (Previous == Rating) {
+        return;
+    }
+    LikeOverrides.insert(Id, Rating);
+    Like = Rating;
+    emit likeChanged();
+    if (!Actions.Rate) {
+        return;
+    }
+    Actions.Rate(S(Id), Rating, [this, Self = QPointer<QObject>(this), Id, Rating, Previous](Result<void> R) {
+        if (R) {
+            return;
+        }
+        PostToGui(Self, [this, Id, Rating, Previous, M = R.error().Message] {
+            // Revert only if nothing newer replaced this rating meanwhile.
+            if (LikeOverrides.value(Id) == Rating) {
+                LikeOverrides.insert(Id, Previous);
+                if (TrackMap.value("videoId").toString() == Id) {
+                    Like = Previous;
+                    emit likeChanged();
+                }
+            }
+            emit toast(tr("Couldn't update the rating: %1").arg(Q(M)));
+        });
+    });
+}
+
+// --- Queue modes ---
+
+void PlayerBridge::setShuffle(const bool bEnabled) {
+    if (Queue && Queue->IsShuffled() != bEnabled) {
+        Queue->SetShuffle(bEnabled);
+    }
+    RefreshQueueState();
+}
+
+void PlayerBridge::setRepeat(const QString& Mode) {
+    if (!Queue) {
+        return;
+    }
+    Queue->SetRepeat(Mode == QStringLiteral("all") ? RepeatMode::All : Mode == QStringLiteral("one") ? RepeatMode::One : RepeatMode::Off);
+    RefreshQueueState(); // repeat doesn't bump the queue revision, so no QueueChanged follows
+}
+
+void PlayerBridge::cycleRepeat() {
+    setRepeat(Repeat == QStringLiteral("off") ? QStringLiteral("all") : Repeat == QStringLiteral("all") ? QStringLiteral("one") : QStringLiteral("off"));
+}
+
+bool PlayerBridge::saveQueueAsPlaylist(const QString& Title) {
+    if (bSavingQueue) {
+        return false;
+    }
+    if (!Actions.IsSignedIn || !Actions.IsSignedIn() || !Actions.CreatePlaylist) {
+        emit queueSaved(false, tr("Sign in to save the queue as a playlist."), {});
+        return false;
+    }
+    std::vector<std::string> Ids;
+    std::set<std::string> Seen;
+    if (Queue) {
+        for (const QueueItem& Item : Queue->GetItems()) {
+            if (!Item.Song.VideoId.empty() && Seen.insert(Item.Song.VideoId).second && Ids.size() < MaxPlaylistTracks) {
+                Ids.push_back(Item.Song.VideoId);
+            }
+        }
+    }
+    if (Ids.empty()) {
+        emit queueSaved(false, tr("The queue is empty."), {});
+        return false;
+    }
+    const QString Name = Title.trimmed().isEmpty() ? tr("Saved queue") : Title.trimmed().left(150);
+    bSavingQueue = true;
+    emit savingQueueChanged();
+    Actions.CreatePlaylist(S(Name), Ids, [this, Self = QPointer<QObject>(this), Name, Count = Ids.size()](Result<std::string> R) {
+        PostToGui(Self, [this, Name, Count, bOk = R.has_value(), Value = R ? *R : R.error().Message] {
+            bSavingQueue = false;
+            emit savingQueueChanged();
+            if (bOk) {
+                emit queueSaved(true, tr("Saved %n song(s) to “%1”", nullptr, static_cast<int>(Count)).arg(Name), Q(Value));
+            } else {
+                emit queueSaved(false, tr("Couldn't save the queue: %1").arg(Q(Value)), {});
+            }
+        });
+    });
+    return true;
+}
+
+// --- Mini player ---
+
+void PlayerBridge::setMiniPlayerPosition(const QPoint& Position) {
+    if (bMiniPlayerPosSaved && Position == MiniPlayerPos) {
+        return;
+    }
+    MiniPlayerPos = Position;
+    bMiniPlayerPosSaved = true;
+    ScheduleSave();
+    emit miniPlayerPositionChanged();
+}
+
+// --- Settings ---
+
+void PlayerBridge::LoadSettings() {
+    if (SettingsFile.empty()) {
+        return;
+    }
+    Settings Store;
+    if (!Store.Load(SettingsFile)) {
+        return;
+    }
+    Volume = std::clamp(Store.Get<double>("playback.volume", 1.0), 0.0, 1.0);
+    bMuted = Store.Get<bool>("playback.muted", false);
+    if (Store.Get<bool>("ui.mini_player.saved", false)) {
+        MiniPlayerPos = QPoint(Store.Get<int>("ui.mini_player.x", 0), Store.Get<int>("ui.mini_player.y", 0));
+        bMiniPlayerPosSaved = true;
+    }
+}
+
+void PlayerBridge::ScheduleSave() {
+    if (SettingsFile.empty()) {
+        return;
+    }
+    bSettingsDirty = true;
+    SaveTimer.start(); // debounced: a volume drag writes once
+}
+
+void PlayerBridge::FlushSettings() {
+    SaveTimer.stop();
+    if (!bSettingsDirty || SettingsFile.empty()) {
+        return;
+    }
+    bSettingsDirty = false;
+    // Read-modify-write so keys owned by others (themes, skins) survive.
+    Settings Store;
+    if (!Store.Load(SettingsFile)) {
+        return;
+    }
+    Store.Set("playback.volume", Volume);
+    Store.Set("playback.muted", bMuted);
+    if (bMiniPlayerPosSaved) {
+        Store.Set("ui.mini_player.saved", true);
+        Store.Set("ui.mini_player.x", MiniPlayerPos.x());
+        Store.Set("ui.mini_player.y", MiniPlayerPos.y());
+    }
+    (void)Store.Save();
 }
 
 } // namespace unsignedhx

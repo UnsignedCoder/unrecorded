@@ -21,6 +21,7 @@ Window {
         const start = AppSettings.value("startup.page")
         if (start === "explore" || start === "library")
             appRouter.current = { page: start, props: {} }
+        PlayerUi.router = appRouter // player surfaces link artists/albums through it
     }
 
     WindowChrome {
@@ -142,10 +143,57 @@ Window {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
-        height: item && item.visible ? item.implicitHeight : 0
-        visible: item ? item.visible : false
+        // Not `item.visible`: an item's visible is false while its parent is hidden, so that
+        // binding could never turn the bar on (it stayed hidden while playing).
+        visible: item !== null && PlayerBridge.hasTrack
+        height: visible ? item.implicitHeight : 0
         // Reading `revision` makes the binding re-run on every skin (re)load: a bare function call wouldn't.
         source: SkinManager.revision >= 0 ? SkinManager.componentUrl("PlayerBar") : ""
+        onLoaded: if (item.router !== undefined) item.router = appRouter
+    }
+
+    // --- Player surfaces (7.2, 7.3, 7.13): view state lives in PlayerUi ---
+    Connections {
+        target: appRouter
+        function onCurrentChanged() { PlayerUi.nowPlayingOpen = false }
+    }
+    NowPlaying {
+        id: nowPlaying
+        anchors.left: parent.left
+        anchors.right: parent.right
+        // Slides up from the player bar; covers sidebar and content, not the title bar or player bar.
+        height: banners.y - appTitleBar.height
+        y: PlayerUi.nowPlayingOpen ? appTitleBar.height : root.height
+        visible: PlayerUi.nowPlayingOpen || slide.running
+        focus: PlayerUi.nowPlayingOpen
+        Behavior on y { NumberAnimation { id: slide; duration: Theme.motion.normal; easing.type: Easing.OutCubic } }
+    }
+    QueuePanel {
+        id: queuePanel
+        anchors.top: appTitleBar.bottom
+        anchors.bottom: banners.top
+        width: implicitWidth
+        x: PlayerUi.queueOpen ? root.width - width : root.width
+        visible: PlayerUi.queueOpen || queueSlide.running
+        Behavior on x { NumberAnimation { id: queueSlide; duration: Theme.motion.normal; easing.type: Easing.OutCubic } }
+    }
+    Loader {
+        id: miniPlayer
+        active: PlayerUi.miniPlayerOpen
+        sourceComponent: MiniPlayer { visible: true; mainWindow: root }
+    }
+    Connections {
+        target: PlayerBridge
+        function onToast(message) { toasts.show(message) }
+        function onQueueSaved(ok, message, playlistId) { toasts.show(message) }
+    }
+    Shortcut { sequence: "Ctrl+Shift+M"; onActivated: PlayerUi.toggleMiniPlayer() }
+    Shortcut { sequence: "Ctrl+Shift+N"; onActivated: PlayerUi.toggleNowPlaying() }
+    Shortcut { sequence: "Ctrl+Shift+Q"; onActivated: PlayerUi.toggleQueue() }
+    Shortcut {
+        sequence: "Esc"
+        enabled: PlayerUi.nowPlayingOpen || PlayerUi.queueOpen
+        onActivated: PlayerUi.nowPlayingOpen ? PlayerUi.nowPlayingOpen = false : PlayerUi.queueOpen = false
     }
 
     // Skins are code: nothing from a skin runs before the user accepts this once per skin.

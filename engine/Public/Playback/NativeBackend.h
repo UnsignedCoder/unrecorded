@@ -8,6 +8,7 @@
 
 namespace unsignedhx {
     class HttpClient;
+    class RangeFetcher;
 
     /**
      * @brief The native backend: StreamResolver -> RangeFetcher -> Media Foundation -> Player.
@@ -42,6 +43,8 @@ namespace unsignedhx {
         void SetStateCallback(StateCallback Callback) override { Output.SetStateCallback(std::move(Callback)); }
 
         Result<void> LoadSource(std::shared_ptr<IByteSource> Source) override;
+        std::vector<std::pair<double, double>> GetBufferedRanges() const override;
+        void SetOutputDevice(const std::string& DeviceId) override { Output.SetOutputDevice(DeviceId); }
         const PlaybackTracking* GetTracking() const override { return bTrackingValid ? &CurrentStream.Tracking : nullptr; }
 
         /** @brief The underlying player (gapless queueing, rate control, crossfade). */
@@ -70,5 +73,9 @@ namespace unsignedhx {
         bool bTrackingValid = false;
         /** Apply the per-track loudness gain (set from the settings thread, read on Load). */
         std::atomic<bool> bNormalize{true};
+        /** The streamed source of the current track (null for cached plays): its fetched ranges are the buffered ranges. */
+        std::shared_ptr<RangeFetcher> CurrentSource;
+        /** The current track plays from a local source, so all of it is available. */
+        bool bFullyBuffered = false;
     };
 } // namespace unsignedhx

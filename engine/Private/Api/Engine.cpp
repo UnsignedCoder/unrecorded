@@ -578,6 +578,28 @@ QueueModel& Engine::Queue() {
     return Pimpl->Queue;
 }
 
+void Engine::ListOutputDevices(Completion<std::vector<OutputDevice>> Done) {
+    Pimpl->Run<std::vector<OutputDevice>>(std::move(Done), [](const std::stop_token&) -> Result<std::vector<OutputDevice>> { return unsignedhx::ListOutputDevices(); });
+}
+
+void Engine::SetOutputDevice(const std::string& DeviceId) {
+    Pimpl->Controller->SetOutputDevice(DeviceId);
+}
+
+void Engine::GetRelated(const std::string& VideoId, Completion<ShelfPage> Done) {
+    Impl& I = *Pimpl;
+    I.Run<ShelfPage>(std::move(Done), [&I, VideoId](const std::stop_token& T) -> Result<ShelfPage> {
+        Result<Pages::WatchNext> Next = I.Api.GetWatchNext(VideoId, {}, T);
+        if (!Next) {
+            return std::unexpected(Next.error());
+        }
+        if (Next->RelatedBrowseId.empty()) {
+            return ShelfPage{}; // no related tab for this track: an empty page, not an error
+        }
+        return I.Api.GetShelfPage(Next->RelatedBrowseId, {}, T);
+    });
+}
+
 // --- Mutations ---
 
 void Engine::RateTrack(const std::string& VideoId, const LikeStatus Rating, Completion<void> Done) {
@@ -587,6 +609,13 @@ void Engine::RateTrack(const std::string& VideoId, const LikeStatus Rating, Comp
 void Engine::CreatePlaylist(const std::string& Title, const std::string& Description, const std::string& Privacy, Completion<std::string> Done) {
     Pimpl->Run<std::string>(std::move(Done),
                             [this, Title, Description, Privacy](const std::stop_token& T) { return Pimpl->Api.CreatePlaylist(Title, Description, Privacy, {}, T); });
+}
+
+void Engine::CreatePlaylist(const std::string& Title, const std::string& Description, const std::string& Privacy, const std::vector<std::string>& VideoIds,
+                            Completion<std::string> Done) {
+    Pimpl->Run<std::string>(std::move(Done), [this, Title, Description, Privacy, VideoIds](const std::stop_token& T) {
+        return Pimpl->Api.CreatePlaylist(Title, Description, Privacy, VideoIds, T);
+    });
 }
 
 void Engine::DeletePlaylist(const std::string& PlaylistId, Completion<void> Done) {

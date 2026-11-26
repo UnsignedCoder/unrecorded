@@ -49,6 +49,10 @@ namespace {
         bool SupportsRateControl() const override { return true; }
         void SetStateCallback(StateCallback C) override { std::scoped_lock Lock(Mutex); Callback = std::move(C); }
         const PlaybackTracking* GetTracking() const override { return bReports ? &Tracking : nullptr; }
+        std::vector<std::pair<double, double>> GetBufferedRanges() const override { std::scoped_lock Lock(Mutex); return Buffered; }
+        void SetOutputDevice(const std::string& Id) override { std::scoped_lock Lock(Mutex); Devices.push_back(Id); }
+        void SetBuffered(std::vector<std::pair<double, double>> Ranges) { std::scoped_lock Lock(Mutex); Buffered = std::move(Ranges); }
+        std::vector<std::string> GetDevices() const { std::scoped_lock Lock(Mutex); return Devices; }
 
         /** Simulates the track playing to its end. */
         void FinishTrack() {
@@ -74,6 +78,8 @@ namespace {
         PlayerState State = PlayerState::Idle;
         std::chrono::milliseconds Position{0};
         StateCallback Callback;
+        std::vector<std::pair<double, double>> Buffered;
+        std::vector<std::string> Devices;
     };
 
     std::vector<Track> Tracks(std::initializer_list<const char*> Ids) {
@@ -119,6 +125,29 @@ TEST(PlaybackController, PlaysAdvancesOnEndAndReportsNativePlays) {
     EXPECT_EQ(C.GetSnapshot().State, PlayerState::Idle);
     Reporter.Flush();
     EXPECT_EQ(Pings.load(), 2); // one playback ping per play
+}
+
+TEST(PlaybackController, PublishesBufferedRangesAndForwardsTheOutputDevice) {
+    QueueModel Queue;
+    Queue.SetQueue(Tracks({"aaaaaaaaaaa"}), 0, {});
+    FakeBackend Native("native");
+    PlaybackController C(Queue, {.Native = &Native});
+    EXPECT_TRUE(C.GetSnapshot().BufferedRanges.empty());
+
+    Native.SetBuffered({{0.0, 0.25}, {0.5, 0.75}});
+    C.PlayCurrent();
+    C.WaitIdle();
+    const std::vector<std::pair<double, double>> Expected = {{0.0, 0.25}, {0.5, 0.75}};
+    EXPECT_EQ(C.GetSnapshot().BufferedRanges, Expected);
+
+    C.SetOutputDevice("dev-1");
+    C.SetOutputDevice(""); // back to the system default
+    C.WaitIdle();
+    EXPECT_EQ(Native.GetDevices(), (std::vector<std::string>{"dev-1", ""}));
+
+    C.Stop();
+    C.WaitIdle();
+    EXPECT_TRUE(C.GetSnapshot().BufferedRanges.empty()); // nothing active, nothing buffered
 }
 
 TEST(PlaybackController, RetriesOnTheFallbackOnlyWhereItCanHelp) {

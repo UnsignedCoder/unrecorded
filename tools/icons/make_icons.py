@@ -71,6 +71,9 @@ ICONS = {
     "window-restore": f'<rect {stroke(1.4)} x="6" y="8.5" width="9.5" height="9.5" rx="1.5"/><path {stroke(1.4)} d="M9 6.2h7.3A1.7 1.7 0 0 1 18 7.9v7.4"/>',
     "window-close": f'<path {stroke(1.4)} d="M7 7l10 10M17 7 7 17"/>',
     "mini-player": f'<rect {STROKE} x="3.5" y="5" width="17" height="14" rx="2"/><rect {FILL} x="11.5" y="11.5" width="7" height="5.5" rx="1"/>',
+    # --- Player UI (7.1 to 7.13) ---
+    "speaker": f'<rect {STROKE} x="6" y="3" width="12" height="18" rx="2"/><circle {STROKE} cx="12" cy="14.5" r="3"/><circle {FILL} cx="12" cy="7.5" r="1.2"/>',
+    "drag": f'<circle {FILL} cx="9" cy="6" r="1.5"/><circle {FILL} cx="15" cy="6" r="1.5"/><circle {FILL} cx="9" cy="12" r="1.5"/><circle {FILL} cx="15" cy="12" r="1.5"/><circle {FILL} cx="9" cy="18" r="1.5"/><circle {FILL} cx="15" cy="18" r="1.5"/>',
 }
 
 
