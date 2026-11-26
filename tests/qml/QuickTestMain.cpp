@@ -2,6 +2,8 @@
 #include <QtQml/QQmlExtensionPlugin>
 #include <QtQuickTest/quicktest.h>
 
+#include "app/Public/Design/SkinManager.h"
+
 #ifdef _WIN32
 #include <crtdbg.h>
 #include <cstdlib>
@@ -30,7 +32,12 @@ namespace {
 class Setup : public QObject {
     Q_OBJECT
 public slots:
-    void qmlEngineAvailable(QQmlEngine* Engine) { Engine->addImportPath(QStringLiteral("qrc:/qt/qml")); }
+    void qmlEngineAvailable(QQmlEngine* Engine) {
+        Engine->addImportPath(QStringLiteral("qrc:/qt/qml"));
+        // The same import/plugin path lockdown as the app (M6): the tests prove QtQuick and our
+        // module still resolve from qrc: and the deployed app folder alone.
+        unsignedhx::SkinManager::HardenEngine(*Engine, QCoreApplication::applicationDirPath());
+    }
 };
 
 QUICK_TEST_MAIN_WITH_SETUP(ytm_qml, Setup)

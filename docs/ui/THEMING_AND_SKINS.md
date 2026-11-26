@@ -18,9 +18,14 @@ flowchart TD
         TM --> TS["Theme singleton"]
     end
     subgraph T2["Tier 2: QML skins, code"]
-        SF["%APPDATA%\ytm-desktop\skins\name\<br/>skin.json + QML"] --> WARN["warn on install"]
-        WARN --> SM["SkinManager<br/>per-component override"]
-        SM --> NAM["QQmlNetworkAccessManagerFactory<br/>blocks all network"]
+        SF["%APPDATA%\ytm-desktop\skins\name\<br/>skin.json + QML"] --> SCAN{"InspectFolder:<br/>no DLL/EXE, no plugin qmldir,<br/>no links, ≤256 files / 16 MB"}
+        SCAN -- fails --> BAD["invalid, never loads"]
+        SCAN -- "ok + SHA-256" --> WARN{"consent stored for<br/>this exact digest?"}
+        WARN -- no --> ASK["'skins are code' prompt"] --> SM
+        WARN -- yes --> SM["SkinManager<br/>per-component override"]
+        SM --> NAM["OfflineQmlNetworkFactory<br/>blocks all network"]
+        SM --> URLI["SafeUrlInterceptor<br/>active skin folder only"]
+        SM --> EXT["ExternalUrlGuard<br/>openUrlExternally allowlist"]
     end
     TS --> UI["QML UI"]
     SM --> UI
@@ -45,7 +50,7 @@ sequenceDiagram
 ## Design decisions
 
 - **Theme tokens** cover colours, typography, spacing, radii and motion durations. The doc's `.ytmtheme` format is imported with **allowlisted tokens only** (doc §5.3 security rule). Anything outside the allowlist is ignored.
-- **Skins are code**, so installing one shows a warning. Skin QML has **no network access** (`QQmlNetworkAccessManagerFactory` blocks it).
+- **Skins are code**, so using one shows a warning, and the consent covers **that exact content** (SHA-256 of the folder). Skin QML has **no network access** (`QQmlNetworkAccessManagerFactory` blocks it), **no native code**, and can open only allowlisted https pages externally (M6, below).
 - Skins live in `%APPDATA%\ytm-desktop\skins\<name>\` with a `skin.json` manifest and QML files that override the default skin component by component.
 - A documented **skin API** lists which bridge objects and components are exposed.
 - Built-in themes ship as `app/resources/themes/*.json`.
@@ -83,8 +88,8 @@ sequenceDiagram
 
 - Value validation per token (colour formats, numeric ranges).
 - `skin.json` manifest schema and versioning against the skin API.
-- Can a skin import arbitrary QML modules, or only an allowlisted set?
-- What else a skin could reach besides the network (file access through `XMLHttpRequest` on `file://`, `Qt.openUrlExternally`) and how to block it.
+- ~~Can a skin import arbitrary QML modules?~~ Only what's on the hardened import path (`qrc:` and the app folder: our module and the deployed Qt modules) plus files inside its own folder. M6, below.
+- ~~What else a skin could reach (`Qt.openUrlExternally`, native plugins)?~~ Answered in "M6 hardening" below.
 
 ## Themes as built (6.6, 2026-11-26)
 
@@ -138,4 +143,34 @@ A skin is a folder in `%APPDATA%/…/skins/<id>/` (`id`: lower-case letters, dig
 - **Remaining risk (documented):** a trusted skin can call bridge commands the user could (such as `EngineBridge.signOut`, `rateTrack`) and `Qt.openUrlExternally`. That's why trust is explicit and per skin.
 
 ### Hot reload (6.7.3)
-A watcher on the active skin's folder, files and manifest coalesces a burst of change notifications into one reload (150 ms debounce: one save = one reload, tested), clears the QML component cache and bumps `revision`. The shell's Loaders read `SkinManager.revision` in their `source` binding. A bare `componentUrl()` call wouldn't re-run: this was found live, when the first hot reload toasted but didn't redraw. Verified by pixel: the sidebar changed from (23,23,26) to the edited #3a1d4a without a restart. If a skin becomes invalid, the app falls back to the built-in look.
+**M6 change:** live reload of *changed content* is now a skin **developer mode** feature (settings `ui.skins.devMode: true`, edited by hand; QML can read it but not set it). Without it, any change to the active skin's files stops the skin and asks for consent again (see "M6 hardening").
+
+A watcher on every folder and file of the active skin coalesces a burst of change notifications into one reload (150 ms debounce: one save = one reload, tested), clears the QML component cache and bumps `revision`. The shell's Loaders read `SkinManager.revision` in their `source` binding. A bare `componentUrl()` call wouldn't re-run: this was found live, when the first hot reload toasted but didn't redraw. Verified by pixel: the sidebar changed from (23,23,26) to the edited #3a1d4a without a restart. If a skin becomes invalid, the app falls back to the built-in look.
+
+## M6 hardening (security pass, 2026-11-26)
+
+```mermaid
+stateDiagram-v2
+    [*] --> Scanned: activate(id)
+    Scanned --> Invalid: native code / plugin qmldir / link / too big
+    Scanned --> Prompt: digest ≠ consented digest
+    Prompt --> Scanned: trust(id) but folder changed meanwhile
+    Prompt --> Active: trust(id), digest unchanged → consent[id] = digest
+    Scanned --> Active: digest = consented digest
+    Active --> Active: file changed, dev mode → consent follows, reload
+    Active --> Prompt: file changed, no dev mode → built-in look
+    Active --> [*]: deactivate()
+```
+
+**No native code (research: QML `qmldir` `plugin` lines are a LoadLibrary primitive; plugin systems like VS Code extensions, OBS/Winamp plugins and Discord's modules have all been used to sideload DLLs).**
+- `SkinManager::InspectFolder` walks the whole skin folder (hidden and system files too) and refuses: `.dll .exe .so .dylib .pyd .node .ocx .cpl .scr .sys .drv .com .msi .msix .appx .bat .cmd .ps1 .vbs .wsf .hta .lnk .url .jar .bundle`; any file whose bytes start with a PE (`MZ`), ELF or Mach-O header, whatever its name; symlinks, junctions and shortcuts; any `qmldir` (any case, any depth) with `plugin`, `optional plugin`, `classname`, `linktarget` or `prefer`; more than 256 files or 16 MB. One problem makes the whole skin invalid; consent can't override it.
+- `SafeUrlInterceptor` lets QML load files under the skins folder **only from the active skin's folder**, so a trusted skin can't `import "../other-skin"` (an unvetted folder). A skin `qmldir` is re-checked when the type loader actually opens it, which closes a swap between the scan and the load. NTFS alternate data streams (`Sidebar.qml:payload`) are refused: their bytes aren't in the digest.
+- `SkinManager::HardenEngine` reduces the engine's import paths to `qrc:` and the app folder (dropping `QML_IMPORT_PATH`, `QML2_IMPORT_PATH` and anything else) and sets the plugin path list to `"."` (next to the module's own `qmldir`, where windeployqt puts Qt's QML plugins): no `QML_PLUGIN_PATH`, no Qt build prefix. Measured defaults on our relocatable Qt: imports `<app>`, `qrc:/qt-project.org/imports`, `qrc:/qt/qml`, `<app>/qml`; plugins `<app>/plugins`, `.`. The QML test runner uses the same hardening, so the whole UI is tested with it.
+
+**Consent bound to content.** Consent is stored as `ui.skins.consent: {id: sha256}` over the sorted `(relative path, size, bytes)` of every file in the skin folder. On activation, restore and reload, the digest is recomputed; a different digest is "not consented" (the Themes page shows the skin as changed). `trust()` checks the digest the prompt was shown for: a skin changed while the dialog was open is prompted again. Pre-M6 name-only trust (`ui.skins.trusted`) is ignored and cleared.
+- **Hot reload decision:** without developer mode, a change to the active skin goes back to the built-in look and re-prompts (the new code never runs). With `ui.skins.devMode` the consent follows the edits, because the person editing is the author. Developer mode is settings-only: QML (and so a skin) can't turn it on. ADR-0025.
+- **What the digest does and doesn't stop:** it stops content swapped by something other than the user after consent (a synced or shared folder, a skin pack "updater", a downloaded archive re-extracted over the folder). Malware already running as the user can rewrite settings.json too; that's outside what a consent dialog can defend.
+
+**`Qt.openUrlExternally` is gated (research: Follina `ms-msdt:` CVE-2022-30190, `search-ms:` remote search lures, `ms-officecmd:` argument injection, `ms-appinstaller:` abuse, `file://host/share` NTLM leaks).** `ExternalUrlGuard` is installed as the `QDesktopServices` handler for every guarded scheme: a fixed list of common and abused schemes, `""` and all single letters (`C:/x.exe` parses as scheme `c`), and every URL protocol registered in HKCR at startup (368 on the dev machine, ~100 ms). Only `https` to `music.youtube.com`, `www.youtube.com`, `youtube.com` and `github.com/blackingg/ytm-desktop…` pass, plus the skins folder itself ("Open skins folder"). Everything else is logged at Warning (scheme only) and dropped.
+
+**Remaining risk (documented):** a trusted skin still runs with the user's in-app powers (bridge commands such as `EngineBridge.signOut`, `rateTrack`) and can call `SkinManager.trust`/`activate` itself; it can't add files to its own folder (no file APIs), so it can't extend itself. A URL protocol registered by another program after the app started isn't guarded until the next start.

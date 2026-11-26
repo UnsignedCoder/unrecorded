@@ -396,6 +396,7 @@ ytm-desktop/
   - [x] 6.7.2 A documented skin API (which bridge objects and components are exposed).
   - [x] 6.7.3 Hot reload: QFileSystemWatcher â†’ `clearComponentCache` â†’ reload.
   - [x] 6.7.4 Security: skins are code, so warn on install, and a `QQmlNetworkAccessManagerFactory` blocks all network access from skins.
+    - [x] M6 security pass (skins, URLs, images): no native code in skins (DLL/EXE, plugin `qmldir`, links), engine import/plugin paths pinned to `qrc:` + app folder, loads confined to the active skin, consent bound to a SHA-256 of the skin folder (hot reload of changed content only in skin developer mode), `Qt.openUrlExternally` allowlist (`ExternalUrlGuard`), artwork decoded as jpeg/png/webp only. See `docs/ui/THEMING_AND_SKINS.md` and `docs/SECURITY.md`.
 - [x] 6.8 **Tests:** Qt Quick Test for the components; screenshots of the shell checked. (`ytm_qml_tests`: 21 Quick Tests for components, router, window chrome; `ytm_app_tests`: 21 QtTest cases for bridges/models/theme/skins; shell screenshots for 6.2 to 6.7 in `local/reference/app/`, checked by pixel sampling where it mattered)
 
 **Exit M6:** navigation works, themes switch live, editing a skin QML file hot-reloads, and the engine API v1 is tagged `engine-api-v1`.
@@ -500,6 +501,7 @@ For each page, first check the matching YTM page in the browser for **informatio
 - [ ] 9.9 **Crash handling:** minidumps plus a "copy diagnostic bundle" button (logs redacted).
 - [ ] 9.10 **Packaging:**
   - [ ] 9.10.1 `windeployqt` + `qmlimportscanner`.
+    - Rule (M6): imageformats only `qjpeg`, `qwebp`, `qsvg` (png is built in); no `qmltooling`; never an absolute-path `qt.conf`. Already enforced by `app/CMakeLists.txt` and a test (`docs/BUILD.md`).
   - [ ] 9.10.2 Inno Setup installer with per-user install.
   - [ ] 9.10.3 Update check against GitHub Releases.
   - [ ] 9.10.4 Release workflow in CI.

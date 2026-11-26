@@ -105,13 +105,39 @@ ArtPalette ExtractPalette(const QImage& Image) {
     return Out;
 }
 
+QByteArray SniffArtworkFormat(const QByteArray& Bytes) {
+    if (Bytes.startsWith(QByteArrayView("\x89PNG\r\n\x1a\n", 8))) {
+        return QByteArrayLiteral("png");
+    }
+    if (Bytes.startsWith(QByteArrayView("\xff\xd8\xff", 3))) {
+        return QByteArrayLiteral("jpeg");
+    }
+    if (Bytes.size() >= 12 && Bytes.startsWith("RIFF") && Bytes.mid(8, 4) == "WEBP") {
+        return QByteArrayLiteral("webp");
+    }
+    return {};
+}
+
 QImage DecodeImage(const QByteArray& Bytes, const QSize& RequestedSize) {
+    // Our own magic-byte sniff picks the decoder: Qt's probing would run every installed
+    // plugin's canRead() (tga, tiff, ico, svg, ...) on network bytes, and those are exactly the
+    // decoders with the worst CVE history. Only jpeg/png/webp ever see artwork.
+    const QByteArray Format = SniffArtworkFormat(Bytes);
+    if (Format.isEmpty()) {
+        return {};
+    }
+    static const QList<QByteArray> Installed = QImageReader::supportedImageFormats();
+    if (!Installed.contains(Format)) {
+        return {};
+    }
     QBuffer Buffer;
     Buffer.setData(Bytes);
     if (!Buffer.open(QIODevice::ReadOnly)) {
         return {};
     }
-    QImageReader Reader(&Buffer);
+    QImageReader Reader(&Buffer, Format);
+    Reader.setAutoDetectImageFormat(false); // no fallback to content probing if the named decoder refuses
+    Reader.setDecideFormatFromContent(false);
     Reader.setAllocationLimit(64); // MB of decoded data: a "decompression bomb" fails instead of eating memory
     const QSize Size = Reader.size();
     if (!Size.isValid() || Size.width() > 4096 || Size.height() > 4096) {

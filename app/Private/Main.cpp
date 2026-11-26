@@ -6,6 +6,7 @@
 #include "app/Public/Bridge/BridgeSupport.h"
 #include "app/Public/Design/SkinManager.h"
 #include "app/Public/Design/ThemeManager.h"
+#include "app/Public/Shell/ExternalUrlGuard.h"
 #include "engine/Public/Core/LogCategories.h"
 #include "engine/Public/Core/Paths.h"
 #include "engine/Public/Core/ProcessHardening.h"
@@ -71,8 +72,19 @@ int main(int ArgCount, char* Args[]) {
 
     int ExitCode = 0;
     {
+        const QString AppDir = QCoreApplication::applicationDirPath();
+        const QString SkinsDir = QString::fromStdWString(Paths::GetSkinsDir().wstring());
+        // Every Qt.openUrlExternally / QDesktopServices::openUrl goes through this allowlist
+        // (ms-msdt:, search-ms:, UNC file:, drive-letter "schemes" never reach ShellExecute).
+        // Declared before Qml so it outlives every QML object.
+        ExternalUrlGuard UrlGuard;
+        UrlGuard.AllowLocalFolder(SkinsDir); // "Open skins folder"
+        YTM_LOG(LogUI, Info, "External URL guard covers {} schemes", UrlGuard.Install());
+
         // Scoped so QML (and every bridge subscription) is gone before the engine shuts down.
         QQmlApplicationEngine Qml;
+        // Imports only from qrc: and the app folder; QML plugins only next to their qmldir.
+        SkinManager::HardenEngine(Qml, AppDir);
         QObject::connect(&Qml, &QQmlApplicationEngine::objectCreationFailed, &App,
                          [] {
                              YTM_LOG(LogUI, Critical, "Main.qml failed to load");
@@ -82,11 +94,13 @@ int main(int ArgCount, char* Args[]) {
         // QML gets no network at all (skins are code; our UI needs none): plan 6.7.4.
         static OfflineQmlNetworkFactory NoNetwork; // must outlive Qml
         Qml.setNetworkAccessManagerFactory(&NoNetwork);
-        // ...and no file: loads outside the app and skins folders, never UNC (NTLM leak).
-        static SafeUrlInterceptor SafeUrls({QCoreApplication::applicationDirPath(), QString::fromStdWString(Paths::GetSkinsDir().wstring())});
+        // ...and no file: loads outside the app folder and the *active* skin's folder, never UNC (NTLM leak).
+        static SafeUrlInterceptor SafeUrls({AppDir}, SkinsDir);
         Qml.addUrlInterceptor(&SafeUrls);
         ThemeManager::create(&Qml, nullptr); // restores the saved theme before the first frame
-        SkinManager::create(&Qml, nullptr)->RestoreSaved(); // only skins the user trusted
+        SkinManager* Skins = SkinManager::create(&Qml, nullptr);
+        Skins->SetUrlInterceptor(&SafeUrls);
+        Skins->RestoreSaved(); // only skins the user trusted, with unchanged content
         Qml.addImageProvider(QStringLiteral("thumb"), new ThumbnailImageProvider()); // owned by Qml
         Qml.loadFromModule("YtmDesktop", "Main");
         ExitCode = QGuiApplication::exec();

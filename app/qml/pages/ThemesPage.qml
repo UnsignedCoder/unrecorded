@@ -103,7 +103,7 @@ Flickable {
             width: parent.width
             wrapMode: Text.Wrap
             secondary: true
-            text: qsTr("A skin replaces parts of the app with its own QML (%1). Put skin folders in the skins folder; changes to the active skin reload live.").arg("PlayerBar, Sidebar")
+            text: qsTr("A skin replaces parts of the app with its own QML (%1). Put skin folders in the skins folder. If a skin's files change, it stops and asks for your consent again%2.").arg("PlayerBar, Sidebar").arg(SkinManager.devMode ? qsTr(" (skin developer mode is on: changes reload live)") : "")
         }
         Row {
             spacing: Theme.spacing.m

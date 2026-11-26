@@ -34,8 +34,17 @@ namespace unsignedhx {
     double RelativeLuminance(const QColor& Colour);
 
     /**
-     * @brief Decodes untrusted image bytes safely: at most 4096×4096 and 64 MB decoded, then
-     *        scales to RequestedSize if given. Returns a null image on any failure.
+     * @brief The artwork format from magic bytes: "png", "jpeg", "webp", or empty for anything
+     *        else (gif, tga, tiff, ico, svg, bmp, ...).
+     * @param Bytes The start of the (untrusted) data.
+     */
+    QByteArray SniffArtworkFormat(const QByteArray& Bytes);
+
+    /**
+     * @brief Decodes untrusted image bytes safely: only jpeg, png and webp (sniffed by
+     *        SniffArtworkFormat, decoded by that one plugin, no format auto-detection), at most
+     *        4096×4096 and 64 MB decoded, then scales to RequestedSize if given. Returns a null
+     *        image on any failure.
      */
     QImage DecodeImage(const QByteArray& Bytes, const QSize& RequestedSize);
 

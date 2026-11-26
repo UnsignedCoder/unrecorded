@@ -11,6 +11,9 @@
 #include <QJsonObject>
 #include <QSignalSpy>
 #include <QtTest>
+#include <QDesktopServices>
+#include <QImageReader>
+#include <QQmlEngine>
 
 #include "app/Public/Bridge/Artwork.h"
 #include "app/Public/Bridge/BridgeSupport.h"
@@ -19,6 +22,8 @@
 #include "app/Public/Design/SkinManager.h"
 #include "app/Public/Design/ThemeManager.h"
 #include "app/Public/Models/PageModels.h"
+#include "app/Public/Shell/ExternalUrlGuard.h"
+#include "engine/Public/Core/Settings.h"
 #include "engine/Public/Library/LibraryCache.h"
 #include "engine/Public/Queue/QueueModel.h"
 
@@ -387,6 +392,7 @@ private slots:
         WriteFile(Skins + "/live/skin.json", "{\"name\": \"Live\", \"overrides\": [\"PlayerBar\"]}");
         WriteFile(Skins + "/live/PlayerBar.qml", "import QtQuick\nItem {}\n");
         SkinManager M(Skins.toStdWString(), {});
+        M.SetDevMode(true); // live reload of changed content is a developer-mode feature (M6)
         QVERIFY(M.trust(QStringLiteral("live")));
         const int Before = M.GetRevision();
         const QUrl FirstUrl = M.componentUrl(QStringLiteral("PlayerBar"));
@@ -446,6 +452,250 @@ private slots:
         QVERIFY(!Guard.IsAllowed(QUrl::fromLocalFile(QStringLiteral("C:/Windows/win.ini"))));
         QVERIFY(!Guard.IsAllowed(QUrl::fromLocalFile(QStringLiteral("C:/Users/u/AppData/Roaming/app/skins/../cookies.bin")))); // .. cleaned first
         QVERIFY(!Guard.IsAllowed(QUrl::fromLocalFile(QStringLiteral("C:/Program Files/AppEvil/x.qml"))));                     // prefix trick
+    }
+
+    // --- M6: skins can't load native code, consent is bound to content ---
+    static QByteArray Encoded(const QImage& Image, const char* Format) {
+        QByteArray Bytes;
+        QBuffer Out(&Bytes);
+        Out.open(QIODevice::WriteOnly);
+        Image.save(&Out, Format);
+        return Bytes;
+    }
+
+    static void WriteSkin(const QString& Dir, const QByteArray& Body = "import QtQuick\nItem {}\n") {
+        WriteFile(Dir + "/skin.json", "{\"name\": \"S\", \"overrides\": [\"PlayerBar\"]}");
+        WriteFile(Dir + "/PlayerBar.qml", Body);
+    }
+
+    void QmldirNativeDirectivesAreDetected() {
+        QVERIFY(SkinManager::QmldirLoadsNativeCode("module Evil\nplugin evil\n"));
+        QVERIFY(SkinManager::QmldirLoadsNativeCode("module Evil\n   optional    plugin  evil ../..\n"));
+        QVERIFY(SkinManager::QmldirLoadsNativeCode("classname EvilPlugin\n"));
+        QVERIFY(SkinManager::QmldirLoadsNativeCode("linktarget Evil\n"));
+        QVERIFY(SkinManager::QmldirLoadsNativeCode("prefer file:///C:/elsewhere/\n"));
+        QVERIFY(SkinManager::QmldirLoadsNativeCode("\tPLUGIN evil\r\n")); // stricter than Qt: any case, CRLF
+        QVERIFY(!SkinManager::QmldirLoadsNativeCode("module Fine\nBadge 1.0 Badge.qml\n# plugin in a comment\noptional import QtQuick\n"));
+    }
+
+    void SkinsWithNativeCodeAreRefused() {
+        QTemporaryDir Dir;
+        const QString Skins = Dir.filePath("skins");
+        WriteSkin(Skins + "/clean");
+        WriteFile(Skins + "/clean/qmldir", "module Clean\nBadge 1.0 Badge.qml\n");
+        WriteFile(Skins + "/clean/art/cover.png", Encoded(QImage(4, 4, QImage::Format_RGB32), "PNG"));
+        WriteSkin(Skins + "/plugin");
+        WriteFile(Skins + "/plugin/qmldir", "module Evil\nplugin evil\n");
+        WriteSkin(Skins + "/nested");
+        WriteFile(Skins + "/nested/deep/er/qmldir", "module Evil\nclassname EvilPlugin\n"); // any qmldir under the skin
+        WriteSkin(Skins + "/optional");
+        WriteFile(Skins + "/optional/QMLDIR", "optional plugin evil\n"); // NTFS is case-insensitive
+        WriteSkin(Skins + "/dll");
+        WriteFile(Skins + "/dll/evil.dll", "not even a real dll");
+        WriteSkin(Skins + "/renamed");
+        WriteFile(Skins + "/renamed/notes.txt", QByteArray("MZ\x90\x00", 4) + QByteArray(60, '\0')); // a PE header by any name
+        WriteSkin(Skins + "/pyd");
+        WriteFile(Skins + "/pyd/x.PYD", "x");
+        SkinManager M(Skins.toStdWString(), Dir.filePath("settings.json").toStdWString());
+        QMap<QString, QVariantMap> ById;
+        for (const QVariant& V : M.GetSkins()) {
+            ById.insert(V.toMap().value("id").toString(), V.toMap());
+        }
+        QVERIFY2(ById["clean"].value("valid").toBool(), qPrintable(ById["clean"].value("problems").toStringList().join("; ")));
+        for (const char* Bad : {"plugin", "nested", "optional", "dll", "renamed", "pyd"}) {
+            QVERIFY2(!ById[Bad].value("valid").toBool(), Bad);
+            QVERIFY2(ById[Bad].value("problems").toStringList().join(" ").contains("native"), Bad);
+            QVERIFY2(!M.trust(QString::fromLatin1(Bad)), Bad); // consent can't override it
+        }
+        QCOMPARE(M.GetActiveId(), QString());
+    }
+
+    void SkinLoadsAreConfinedToTheActiveSkin() {
+        QTemporaryDir Dir;
+        const QString Skins = QDir::cleanPath(Dir.filePath("skins"));
+        WriteSkin(Skins + "/good");
+        WriteFile(Skins + "/other/qmldir", "plugin evil\n");
+        WriteFile(Skins + "/other/Helper.qml", "import QtQuick\nItem {}\n");
+        SafeUrlInterceptor Guard({QStringLiteral("C:/Program Files/App")}, Skins);
+        SkinManager M(Skins.toStdWString(), {});
+        M.SetUrlInterceptor(&Guard);
+        const QUrl GoodFile = QUrl::fromLocalFile(Skins + "/good/PlayerBar.qml");
+        QVERIFY(!Guard.IsAllowed(GoodFile)); // no active skin: nothing under the skins folder loads
+        QVERIFY(M.trust(QStringLiteral("good")));
+        QVERIFY(Guard.IsAllowed(GoodFile));
+        QVERIFY(!Guard.IsAllowed(QUrl::fromLocalFile(Skins + "/other/Helper.qml")));                          // import "../other"
+        QVERIFY(!Guard.IsAllowed(QUrl::fromLocalFile(Skins + "/good/../other/qmldir"), SafeUrlInterceptor::QmldirFile));
+        QVERIFY(!Guard.IsAllowed(QUrl::fromLocalFile(Skins + "/good/PlayerBar.qml:payload")));               // NTFS stream
+        // A plugin qmldir dropped into the active skin after activation is refused at load time.
+        WriteFile(Skins + "/good/qmldir", "module Good\nplugin evil\n");
+        QVERIFY(!Guard.IsAllowed(QUrl::fromLocalFile(Skins + "/good/qmldir"), SafeUrlInterceptor::QmldirFile));
+        M.deactivate();
+        QVERIFY(!Guard.IsAllowed(GoodFile));
+    }
+
+    void QmlEngineImportsOnlyFromResourcesAndTheAppFolder() {
+        QTemporaryDir Elsewhere;
+        QQmlEngine Engine;
+        Engine.addImportPath(Elsewhere.path());
+        Engine.addPluginPath(Elsewhere.path());
+        const QString AppDir = QCoreApplication::applicationDirPath();
+        qInfo() << "default import paths:" << Engine.importPathList() << "plugin paths:" << Engine.pluginPathList();
+        SkinManager::HardenEngine(Engine, AppDir);
+        const QStringList Imports = Engine.importPathList();
+        QVERIFY(!Imports.isEmpty());
+        for (const QString& Path : Imports) {
+            const bool bResource = Path.startsWith(QStringLiteral("qrc:")) || Path.startsWith(QLatin1Char(':'));
+            QVERIFY2(bResource || QDir::cleanPath(Path).startsWith(QDir::cleanPath(AppDir), Qt::CaseInsensitive), qPrintable(Path));
+        }
+        QVERIFY(Imports.contains(QStringLiteral("qrc:/qt/qml")));
+        QCOMPARE(Engine.pluginPathList(), QStringList{QStringLiteral(".")});
+    }
+
+    void SkinConsentIsBoundToItsContent() {
+        QTemporaryDir Dir;
+        const QString Skins = Dir.filePath("skins");
+        const std::filesystem::path SettingsFile = Dir.filePath("settings.json").toStdWString();
+        WriteSkin(Skins + "/compact");
+        {
+            SkinManager M(Skins.toStdWString(), SettingsFile);
+            QVERIFY(M.trust(QStringLiteral("compact")));
+        }
+        {
+            SkinManager Same(Skins.toStdWString(), SettingsFile);
+            Same.RestoreSaved();
+            QCOMPARE(Same.GetActiveId(), QStringLiteral("compact")); // unchanged: still consented
+        }
+        // Swap the code after consent (app closed): nothing runs until the user agrees again.
+        WriteFile(Skins + "/compact/PlayerBar.qml", "import QtQuick\nItem { Component.onCompleted: EngineBridge.signOut() }\n");
+        SkinManager After(Skins.toStdWString(), SettingsFile);
+        After.RestoreSaved();
+        QCOMPARE(After.GetActiveId(), QString());
+        QSignalSpy Consent(&After, &SkinManager::consentNeeded);
+        QVERIFY(!After.activate(QStringLiteral("compact")));
+        QCOMPARE(Consent.count(), 1);
+        QVERIFY(After.GetSkins().front().toMap().value("changed").toBool());
+        // An added file counts as a change too.
+        WriteFile(Skins + "/compact/extra.js", "var x = 1\n");
+        QVERIFY(!After.trust(QStringLiteral("compact"))); // changed while the prompt was open: ask again
+        QCOMPARE(Consent.count(), 2);
+        QVERIFY(After.trust(QStringLiteral("compact"))); // accepted for what's there now
+        QCOMPARE(After.GetActiveId(), QStringLiteral("compact"));
+        // The digest is what's stored, and pre-M6 name-only trust is gone.
+        Settings Store;
+        QVERIFY(Store.Load(SettingsFile));
+        const auto Stored = Store.Get<std::map<std::string, std::string>>("ui.skins.consent", {});
+        QCOMPARE(Stored.at("compact").size(), std::size_t{64});
+        QVERIFY(Store.Get<std::vector<std::string>>("ui.skins.trusted", {"x"}).empty());
+    }
+
+    void LegacyNameOnlyTrustIsNotConsent() {
+        QTemporaryDir Dir;
+        const QString Skins = Dir.filePath("skins");
+        const QString SettingsPath = Dir.filePath("settings.json");
+        WriteSkin(Skins + "/compact");
+        WriteFile(SettingsPath, "{\"schema_version\": 1, \"ui\": {\"skin\": \"compact\", \"skins\": {\"trusted\": [\"compact\"]}}}");
+        SkinManager M(Skins.toStdWString(), SettingsPath.toStdWString());
+        M.RestoreSaved();
+        QCOMPARE(M.GetActiveId(), QString());
+    }
+
+    void ChangingAnActiveSkinOutsideDevModeAsksAgain() {
+        QTemporaryDir Dir;
+        const QString Skins = Dir.filePath("skins");
+        WriteSkin(Skins + "/live");
+        WriteFile(Skins + "/live/parts/Helper.qml", "import QtQuick\nItem {}\n");
+        SkinManager M(Skins.toStdWString(), {});
+        QVERIFY(!M.IsDevMode());
+        QVERIFY(M.trust(QStringLiteral("live")));
+        QSignalSpy Consent(&M, &SkinManager::consentNeeded);
+        QSignalSpy Reloaded(&M, &SkinManager::reloaded);
+        WriteFile(Skins + "/live/parts/Helper.qml", "import QtQuick\nItem { Component.onCompleted: EngineBridge.signOut() }\n"); // a subfolder file
+        QTRY_VERIFY_WITH_TIMEOUT(Consent.count() >= 1, 5000);
+        QCOMPARE(M.GetActiveId(), QString()); // back to the built-in look
+        QCOMPARE(Reloaded.count(), 0);       // the new code never ran
+        QCOMPARE(M.componentUrl(QStringLiteral("PlayerBar")).scheme(), QStringLiteral("qrc"));
+    }
+
+    // --- M6: Qt.openUrlExternally can't reach arbitrary protocol handlers ---
+    void ExternalUrlsAreAllowlisted() {
+        for (const char* Ok : {"https://music.youtube.com/watch?v=abc", "https://www.youtube.com/", "https://youtube.com/channel/x",
+                               "https://github.com/blackingg/ytm-desktop", "https://github.com/blackingg/ytm-desktop/releases/tag/v1.0.0",
+                               "https://MUSIC.youtube.com:443/x"}) {
+            QVERIFY2(ExternalUrlGuard::IsAllowedWebUrl(QUrl(QString::fromLatin1(Ok))), Ok);
+        }
+        for (const char* Bad : {"http://music.youtube.com/", "https://music.youtube.com.evil.example/", "https://evil.example/music.youtube.com",
+                                "https://user:pw@music.youtube.com/", "https://music.youtube.com:8443/", "https://github.com/attacker/repo",
+                                "https://github.com/blackingg/ytm-desktop-evil", "ms-msdt:/id PCWDiagnostic /skip force /param x",
+                                "search-ms:query=x&crumb=location:\\\\attacker.example\\share", "file://attacker.example/share/x.exe",
+                                "file:///C:/Windows/System32/calc.exe", "C:/Windows/System32/calc.exe", "ms-officecmd:{}",
+                                "ms-appinstaller:?source=https://evil.example/x.appx", "javascript:alert(1)", "calc.exe"}) {
+            QVERIFY2(!ExternalUrlGuard::IsAllowedWebUrl(QUrl(QString::fromLatin1(Bad))), Bad);
+        }
+        QTemporaryDir Dir;
+        ExternalUrlGuard Guard;
+        Guard.AllowLocalFolder(Dir.path());
+        WriteFile(Dir.filePath("run.exe.txt"), "x");
+        QVERIFY(Guard.IsAllowed(QUrl::fromLocalFile(Dir.path())));                    // "Open skins folder"
+        QVERIFY(!Guard.IsAllowed(QUrl::fromLocalFile(Dir.filePath("run.exe.txt"))));  // a file in it would be run
+        QVERIFY(!Guard.IsAllowed(QUrl::fromLocalFile(Dir.filePath(".."))));
+    }
+
+    void OpenUrlExternallyGoesThroughTheGuard() {
+        // Guiless test app: even if a handler were missing, Qt has no platform to launch with.
+        ExternalUrlGuard Guard;
+        const QStringList Schemes = ExternalUrlGuard::SchemesToGuard();
+        for (const char* Must : {"", "c", "z", "file", "http", "https", "ms-msdt", "search-ms", "ms-officecmd", "ms-appinstaller"}) {
+            QVERIFY2(Schemes.contains(QString::fromLatin1(Must)), Must);
+        }
+        QVERIFY(Guard.Install() == Schemes.size());
+        QSignalSpy Blocked(&Guard, &ExternalUrlGuard::blocked);
+        for (const char* Bad : {"ms-msdt:/id PCWDiagnostic", "search-ms:query=x", "file://1.2.3.4/share/x.exe", "C:/Windows/System32/calc.exe",
+                                "https://evil.example/", "mailto:x@example.com"}) {
+            QVERIFY2(QDesktopServices::openUrl(QUrl(QString::fromLatin1(Bad))), Bad); // true = a handler took it
+        }
+        QCOMPARE(Blocked.count(), 6);
+        QCOMPARE(Guard.GetBlockedCount(), 6);
+    }
+
+    // --- M6: only jpeg/png/webp decoders see network bytes ---
+    void ArtworkDecoderTakesOnlyJpegPngWebp() {
+        QImage Small(32, 32, QImage::Format_RGB32);
+        Small.fill(Qt::green);
+        QCOMPARE(SniffArtworkFormat(Encoded(Small, "PNG")), QByteArray("png"));
+        QVERIFY(!DecodeImage(Encoded(Small, "PNG"), {}).isNull());
+        if (QImageReader::supportedImageFormats().contains("jpeg")) {
+            QCOMPARE(SniffArtworkFormat(Encoded(Small, "JPG")), QByteArray("jpeg"));
+            QVERIFY(!DecodeImage(Encoded(Small, "JPG"), {}).isNull());
+        }
+        if (QImageReader::supportedImageFormats().contains("webp")) {
+            QCOMPARE(SniffArtworkFormat(Encoded(Small, "WEBP")), QByteArray("webp"));
+            QVERIFY(!DecodeImage(Encoded(Small, "WEBP"), {}).isNull());
+        }
+        // Formats Qt itself decodes (built in) but artwork never is: refused before any decoder runs.
+        for (const char* Other : {"BMP", "PPM", "XPM", "XBM"}) {
+            const QByteArray Bytes = Encoded(Small, Other);
+            QVERIFY2(!Bytes.isEmpty(), Other);
+            QVERIFY2(SniffArtworkFormat(Bytes).isEmpty(), Other);
+            QVERIFY2(DecodeImage(Bytes, {}).isNull(), Other);
+        }
+        QVERIFY(DecodeImage("GIF89a\x01\x00\x01\x00", {}).isNull());
+        QVERIFY(DecodeImage("<svg xmlns=\"http://www.w3.org/2000/svg\"/>", {}).isNull());
+        QVERIFY(DecodeImage(QByteArray("II*\x00", 4) + QByteArray(64, '\0'), {}).isNull()); // TIFF
+        QVERIFY(DecodeImage(QByteArray("\x89PNG\r\n\x1a\n", 8) + QByteArray(64, 'x'), {}).isNull()); // png magic, garbage body
+    }
+
+    void DeployedRuntimeHasNoRiskyPluginsOrAbsoluteQtConf() {
+        const QDir App(QCoreApplication::applicationDirPath());
+        const QStringList Allowed = {"qjpeg", "qjpegd", "qwebp", "qwebpd", "qsvg", "qsvgd"};
+        for (const QString& Plugin : QDir(App.filePath("imageformats")).entryList({"*.dll"}, QDir::Files)) {
+            QVERIFY2(Allowed.contains(QFileInfo(Plugin).completeBaseName(), Qt::CaseInsensitive), qPrintable(Plugin));
+        }
+        QVERIFY2(!App.exists("qmltooling"), "QML debugger plugins must not be deployed");
+        QFile Conf(App.filePath("qt.conf"));
+        if (Conf.open(QIODevice::ReadOnly)) {
+            static const QRegularExpression Absolute(QStringLiteral("=\\s*([A-Za-z]:|[\\\\/])"));
+            QVERIFY2(!QString::fromUtf8(Conf.readAll()).contains(Absolute), "qt.conf must use relative paths only");
+        }
     }
 
     void PostToGuiIsDroppedForDeletedObjects() {

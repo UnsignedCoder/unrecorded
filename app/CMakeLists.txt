@@ -38,6 +38,7 @@ qt_add_qml_module(ytm_ui
             Private/Design/ThemeManager.cpp        Public/Design/ThemeManager.h
             Private/Design/SkinManager.cpp         Public/Design/SkinManager.h
             Private/Shell/WindowChrome.cpp         Public/Shell/WindowChrome.h
+            Private/Shell/ExternalUrlGuard.cpp     Public/Shell/ExternalUrlGuard.h
         QML_FILES
             qml/Main.qml
             qml/design/Artwork.qml
@@ -139,13 +140,31 @@ target_link_libraries(ytm-desktop PRIVATE ytm_ui ytm_uiplugin)
 get_target_property(_ytmQmake Qt6::qmake IMPORTED_LOCATION)
 get_filename_component(_ytmQtBin "${_ytmQmake}" DIRECTORY)
 find_program(YTM_WINDEPLOYQT windeployqt HINTS "${_ytmQtBin}" NO_DEFAULT_PATH REQUIRED)
+# Image decoders are attack surface (M6, docs/BUILD.md): ship only qjpeg, qwebp and qsvg (our own
+# icons; network artwork never reaches it, DecodeImage only takes jpeg/png/webp). png is built in.
+# No QML debugger/profiler plugins (qmltooling) either.
+set(YTM_DEPLOY_EXCLUDES --exclude-plugins qgif,qico,qtga,qtiff,qwbmp,qicns,qpdf --skip-plugin-types qmltooling)
+# windeployqt never deletes: remove decoders an older build deployed, so excluded means absent.
+set(_ytmBannedPlugins "")
+foreach (_ytmP IN ITEMS qgif qico qtga qtiff qwbmp qicns qpdf)
+    list(APPEND _ytmBannedPlugins imageformats/${_ytmP}.dll imageformats/${_ytmP}d.dll)
+endforeach ()
+# Adds the "remove banned plugins" post-build step to a deployed target.
+function(ytm_remove_banned_plugins Target)
+    add_custom_command(TARGET ${Target} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E rm -f ${_ytmBannedPlugins}
+            COMMAND ${CMAKE_COMMAND} -E rm -rf qmltooling
+            WORKING_DIRECTORY $<TARGET_FILE_DIR:${Target}>
+            VERBATIM)
+endfunction ()
 add_custom_command(TARGET ytm-desktop POST_BUILD
         COMMAND "${YTM_WINDEPLOYQT}" --qmldir "${CMAKE_CURRENT_SOURCE_DIR}/qml"
-                --no-translations --no-system-d3d-compiler --no-opengl-sw --no-compiler-runtime
+                --no-translations --no-system-d3d-compiler --no-opengl-sw --no-compiler-runtime ${YTM_DEPLOY_EXCLUDES}
                 $<IF:$<CONFIG:Debug>,--debug,--release>
                 "$<TARGET_FILE:ytm-desktop>"
         COMMENT "windeployqt: deploying Qt runtime next to ytm-desktop.exe"
         VERBATIM)
+ytm_remove_banned_plugins(ytm-desktop)
 
 # The engine runs the JS sandbox from the executable's folder (installed layout).
 add_dependencies(ytm-desktop ytm-jsbox)
@@ -165,9 +184,10 @@ if (Qt6Test_FOUND AND YTM_BUILD_TESTS)
     endif ()
     # Same Qt runtime next to the test exe as for the app (HardenProcess-free, but keep it uniform).
     add_custom_command(TARGET ytm_app_tests POST_BUILD
-            COMMAND "${YTM_WINDEPLOYQT}" --no-translations --no-system-d3d-compiler --no-opengl-sw --no-compiler-runtime --no-quick-import
+            COMMAND "${YTM_WINDEPLOYQT}" --no-translations --no-system-d3d-compiler --no-opengl-sw --no-compiler-runtime --no-quick-import ${YTM_DEPLOY_EXCLUDES}
                     $<IF:$<CONFIG:Debug>,--debug,--release> "$<TARGET_FILE:ytm_app_tests>"
             VERBATIM)
+    ytm_remove_banned_plugins(ytm_app_tests)
     add_test(NAME ytm_app_tests COMMAND ytm_app_tests)
     set_tests_properties(ytm_app_tests PROPERTIES ENVIRONMENT "YTM_DESKTOP_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-home")
 endif ()
@@ -183,8 +203,9 @@ if (Qt6QuickTest_FOUND AND YTM_BUILD_TESTS)
     endif ()
     add_custom_command(TARGET ytm_qml_tests POST_BUILD
             COMMAND "${YTM_WINDEPLOYQT}" --qmldir "${CMAKE_CURRENT_SOURCE_DIR}/qml" --no-translations --no-system-d3d-compiler
-                    --no-opengl-sw --no-compiler-runtime $<IF:$<CONFIG:Debug>,--debug,--release> "$<TARGET_FILE:ytm_qml_tests>"
+                    --no-opengl-sw --no-compiler-runtime ${YTM_DEPLOY_EXCLUDES} $<IF:$<CONFIG:Debug>,--debug,--release> "$<TARGET_FILE:ytm_qml_tests>"
             VERBATIM)
+    ytm_remove_banned_plugins(ytm_qml_tests)
     add_test(NAME ytm_qml_tests COMMAND ytm_qml_tests) # real windows platform (windeployqt ships only that one)
     set_tests_properties(ytm_qml_tests PROPERTIES ENVIRONMENT "YTM_DESKTOP_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-home" TIMEOUT 120)
 endif ()
