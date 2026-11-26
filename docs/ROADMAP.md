@@ -306,7 +306,7 @@ ytm-desktop/
   - [x] 4.4.4 Volume (perceptual curve) and mute.
 - [x] 4.5 **Gapless + crossfade (0–12s):** pre-resolve and pre-decode the next track 15s ahead.
 - [x] 4.6 **Loudness normalisation:** gain from `loudnessDb`, like YTM's stable-volume toggle, with a limiter.
-- [x] 4.7 **RateController:** variable-ratio resampling, Â±2% (for Jam drift correction).
+- [x] 4.7 **RateController:** variable-ratio resampling, ±2% (for Jam drift correction).
 - [x] 4.8 **Jitter buffer:** pre-roll size is configurable (2s in Jam mode, per doc §10.3).
 - [x] 4.9 **PlaybackReporter:** hit the `playbackTracking` videostats and watchtime URLs so YTM history and recommendations keep learning from what the user plays. (Built and unit-tested, wired into `ytm-cli play`; sends only when signed in, so seeing the plays in YTM history is part of the M4 exit check after sign-in.)
 - [x] 4.10 **CLI:** `ytm-cli play <id…>` with a keyboard UI. (Live-verified signed out within the first minute; full tracks need the Premium session, see ADR-0017.)
@@ -453,14 +453,14 @@ For each page, first check the matching YTM page in the browser for **informatio
   - [ ] 8.1.3 (c) YTM plain lyrics: unsynced view, but still shareable.
   - [ ] 8.1.4 Results cached in LyricsCache, with source attribution shown.
 - [ ] 8.2 **LrcParser:**
-  - [ ] 8.2.1 Standard LRC, plus enhanced word-level `<mm:ss.xx>` tags, plus offset tags.
-  - [ ] 8.2.2 Verse grouping (blank lines or gaps over 4s).
-  - [ ] 8.2.3 Per-track user offset nudge (Â±50ms steps), persisted.
+  - [x] 8.2.1 Standard LRC, plus enhanced word-level `<mm:ss.xx>` tags, plus offset tags. (`Lyrics::ParseLrc`: several stamps per line, `[offset:]` folded in, metadata ignored, size/line/stamp/word caps, no exceptions; ADR-0040)
+  - [x] 8.2.2 Verse grouping (blank lines or gaps over 4s). (empty and ♪ timed lines are instrumental markers: they end the line before and break the verse)
+  - [ ] 8.2.3 Per-track user offset nudge (±50ms steps), persisted.
 - [ ] 8.3 **LyricsSync:**
   - [ ] 8.3.1 Driven by the **audio engine's sample clock** (not a UI timer) and interpolated at the display refresh rate.
-  - [ ] 8.3.2 Binary-search the active line.
-  - [ ] 8.3.3 Word-level fill when the data has it, otherwise a smooth per-line progress fill.
-  - [ ] 8.3.4 Instrumental-gap indicator.
+  - [x] 8.3.2 Binary-search the active line. (`Lyrics::Locate`: pure, allocation-free, applies the user offset)
+  - [x] 8.3.3 Word-level fill when the data has it, otherwise a smooth per-line progress fill. (engine side: `Cursor::WordProgress` / `LineProgress`)
+  - [x] 8.3.4 Instrumental-gap indicator. (engine side: `Cursor::bInGap` / `GapProgress`, intro included)
 - [ ] 8.4 **Lyrics view (QML):**
   - [ ] 8.4.1 Full-screen and side-panel modes, with the album-palette animated gradient background.
   - [ ] 8.4.2 Active line bright and scaled, past lines dimmed, upcoming lines muted.
@@ -483,7 +483,7 @@ For each page, first check the matching YTM page in the browser for **informatio
   - [ ] 8.6.2 Actions: **Save PNG** (file dialog), **Copy image** (clipboard), **Share** (Windows share sheet via `IDataTransferManagerInterop`).
   - [ ] 8.6.3 Tests: render a golden image and compare it with a tolerance.
 
-**Exit M8:** on a 30-track test set, highlighting stays within Â±100ms by ear and the drift-meter. A multi-verse selection produces a saved PNG and the Windows share sheet opens.
+**Exit M8:** on a 30-track test set, highlighting stays within ±100ms by ear and the drift-meter. A multi-verse selection produces a saved PNG and the Windows share sheet opens.
 
 ---
 

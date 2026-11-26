@@ -249,3 +249,13 @@ This replaces the regex plan for 3.2.3 and 3.2.4.
 - A visible "still working" signal (a `Spinner` ring around the play button) whenever the guess is waiting on the network.
 **Consequences:** `PlaybackController`'s change callback can now run on the caller's thread (deliveries are serialised, so ordering holds). "Previous restarts after 3 s" uses the last published position, at most one tick old. An optimistic state can be briefly wrong (a like that fails flips back with a toast). The remaining stalls are debug-only page construction inside Qt (one incubation slice per view); release builds don't stall.
 
+
+### ADR-0040: One timing model for LRC, YTM timed lyrics and the lyrics cursor (2026-11-26, plan 8.2, 8.3)
+**Context:** synced lyrics arrive as LRC text (LRCLIB) or as cue ranges (YouTube Music's `timedLyricsData`). Both mark instrumental stretches (an empty `[mm:ss.xx]` line in LRC, a `♪` line from YouTube), most LRC lines have no end, and the view needs a gap indicator and verse grouping that agree with each other. The text is untrusted network data.
+**Decision:**
+- Every source is normalised into `Lyrics::Document` by the engine. Empty or music-note-only timed lines are not displayed: they end the line before them and start a new verse.
+- `EndMs` is the next line's start, an explicit end (instrumental marker, trailing word stamp `<mm:ss.xx>`, YouTube cue end) or the track's end. A line that runs right up to the next one counts as sung for at most 8 s (`LineHoldMs`); after that it is "long past".
+- A stretch with no sung line over 4 s (`GapThresholdMs`) is a gap: `Lyrics::Locate` reports `bInGap`/`GapProgress` and the parser starts a new verse there. A long intro is a gap too; after the last line there is none (nothing is coming). Both thresholds live in one private header, so the parser and the cursor can't disagree.
+- `[offset:]` is folded into the times at parse time (LRC sign: positive = earlier). The user's nudge stays in `Document::OffsetMs` (positive = later) and is applied by `Locate`, so changing it never re-parses.
+- The parser never throws: caps on input size (1 MiB), source lines (20,000), output lines (5,000), stamps per line (64), words per line (256) and line text (2 KB, cut on a code point). Minutes have at most five digits, so a stamp can't overflow, and every time is clamped to 0..24 h. Invalid UTF-8 becomes U+FFFD and control characters are dropped before anything else reads the text. `Locate` bounds every time it reads, so even a corrupt document can't overflow it.
+**Consequences:** the view gets one cursor that already knows about gaps, words and the nudge. A sung line longer than 8 s followed by a pause over 4 s can show the gap dots early; the threshold is one constant to tune.

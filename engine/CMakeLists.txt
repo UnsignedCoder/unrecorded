@@ -60,6 +60,10 @@ add_library(ytm_engine STATIC
         # --- Library ---
         Private/Library/SearchEngine.cpp
         Private/Library/LibraryCache.cpp
+        # --- Lyrics ---
+        Private/Lyrics/LyricsText.cpp
+        Private/Lyrics/LrcParser.cpp
+        Private/Lyrics/LyricsSync.cpp
         # --- Model ---
         Private/Model/Models.cpp
         # --- DevTools ---
