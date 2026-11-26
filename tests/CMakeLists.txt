@@ -1,4 +1,5 @@
 find_package(GTest CONFIG REQUIRED)
+find_package(unofficial-sqlite3 CONFIG REQUIRED)
 include(GoogleTest)
 
 add_executable(ytm_engine_tests
@@ -23,8 +24,9 @@ add_executable(ytm_engine_tests
         engine/Cache/CacheTests.cpp
         engine/Queue/QueueModelTests.cpp
         engine/Library/LibrarySyncTests.cpp
+        engine/History/HistoryRecorderTests.cpp
 )
-target_link_libraries(ytm_engine_tests PRIVATE ytm_engine GTest::gtest GTest::gtest_main)
+target_link_libraries(ytm_engine_tests PRIVATE ytm_engine GTest::gtest GTest::gtest_main unofficial::sqlite3::sqlite3)
 if (WIN32)
     target_link_libraries(ytm_engine_tests PRIVATE mfplat mfreadwrite mfuuid)
 endif ()

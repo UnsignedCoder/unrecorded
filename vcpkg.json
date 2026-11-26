@@ -12,6 +12,11 @@
     },
     "miniaudio",
     "nlohmann-json",
+    {
+      "name": "sqlite3",
+      "default-features": false,
+      "features": [ "omit-load-extension" ]
+    },
     "valijson",
     { "name": "webview2", "platform": "windows" }
   ],

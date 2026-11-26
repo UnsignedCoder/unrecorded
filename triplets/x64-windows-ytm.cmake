@@ -8,6 +8,14 @@ set(VCPKG_TARGET_ARCHITECTURE x64)
 set(VCPKG_CRT_LINKAGE dynamic)
 set(VCPKG_LIBRARY_LINKAGE dynamic)
 
+if (PORT STREQUAL "sqlite3")
+    # Hardened build (MCP plan audit, ADR-0011): no double-quoted string literals, no
+    # extension loading, no deprecated APIs or shared cache, untrusted schema by default,
+    # bounded expression depth (2026 COLLATE-chain stack exhaustion class).
+    set(VCPKG_C_FLAGS "${VCPKG_C_FLAGS} -DSQLITE_DQS=0 -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_DEFAULT_FOREIGN_KEYS=1 -DSQLITE_OMIT_DEPRECATED -DSQLITE_OMIT_SHARED_CACHE -DSQLITE_DEFAULT_MEMSTATUS=0 -DSQLITE_LIKE_DOESNT_MATCH_BLOBS -DSQLITE_MAX_EXPR_DEPTH=100 -DSQLITE_TRUSTED_SCHEMA=0")
+    set(VCPKG_CXX_FLAGS "${VCPKG_CXX_FLAGS}")
+endif ()
+
 if (PORT STREQUAL "webview2")
     # Link the WebView2 loader statically: no WebView2Loader.dll next to the exe that could be
     # planted or swapped (DLL hijacking, see docs/SECURITY.md M0).

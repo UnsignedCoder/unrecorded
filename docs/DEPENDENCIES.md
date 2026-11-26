@@ -79,3 +79,11 @@ Research only; nothing installed. Sources: vendor security pages, GitHub release
 7. **Verify signatures** for FFmpeg (PGP), curl (GPG) and zlib, and the hashes for nlohmann `json.hpp` and the vcpkg-tool attestation. Never use `--UNSAFE-ignore-hash`.
 8. **Set up an ongoing OSV/Dependabot-style scan** of the vcpkg manifest and re-run this audit before each release. Several "clean" results above only mean OSV hasn't indexed those tags yet.
 
+
+## Audit 2026-11-26: SQLite (Phase 5.9 listening history)
+
+| Dependency | Pin | CVE status | Provenance | Verdict |
+|---|---|---|---|---|
+| **sqlite3** | **3.54.1** (vcpkg baseline 2ab92b4e) | 3.54.1 is the fixed release for the 2026 FTS5 heap overflow / OOB read, the COLLATE-chain expression-depth stack exhaustion, and the Session-extension NULL derefs (USN-8565-1). One low-severity pending issue (authorizer bypass in `lookupName()` with RIGHT/FULL JOIN USING) doesn't apply: we don't use the authorizer. | Port downloads the official autoconf amalgamation from sqlite.org, SHA-512 pinned in the portfile | **USE WITH CONDITIONS:** no default features (no json1), `omit-load-extension`; triplet flags `SQLITE_DQS=0`, `OMIT_DEPRECATED`, `OMIT_SHARED_CACHE`, `TRUSTED_SCHEMA=0`, `MAX_EXPR_DEPTH=100`, …; runtime `DBCONFIG_DEFENSIVE`, SQL length limit, prepared statements only, never opens user-supplied DB files |
+
+Sources: SUSE CVE tracker (CVE-2026-119373/119374/119376/119377), Ubuntu USN-8565-1, Debian tracker CVE-2026-50812/50813.

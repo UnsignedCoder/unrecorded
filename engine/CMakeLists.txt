@@ -38,6 +38,8 @@ add_library(ytm_engine STATIC
         Private/Audio/MiniaudioImpl.cpp
         Private/Audio/Player.cpp
         Private/Audio/RangeFetcher.cpp
+        # --- History ---
+        Private/History/HistoryRecorder.cpp
         # --- Queue ---
         Private/Queue/QueueModel.cpp
         # --- Library ---
@@ -65,6 +67,8 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_S
 find_package(nlohmann_json CONFIG REQUIRED)
 find_package(valijson CONFIG REQUIRED)
 find_package(CURL REQUIRED)
+find_package(unofficial-sqlite3 CONFIG REQUIRED)
+target_link_libraries(ytm_engine PRIVATE unofficial::sqlite3::sqlite3)
 find_path(MINIAUDIO_INCLUDE_DIR miniaudio.h REQUIRED)
 target_include_directories(ytm_engine SYSTEM PRIVATE ${MINIAUDIO_INCLUDE_DIR})
 
