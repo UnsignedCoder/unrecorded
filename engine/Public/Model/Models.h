@@ -52,6 +52,7 @@ namespace unsignedhx {
         bool bIsAvailable = true;            ///< false = greyed out (region/removed)
         std::string FeedbackAddToken;        ///< Library add token (where offered)
         std::string FeedbackRemoveToken;     ///< Library remove token
+        std::string FeedbackHistoryRemoveToken; ///< "Remove from history" token (history rows only, 2.4.6)
     };
 
     /** @brief What a card or item navigates to. */
@@ -126,6 +127,7 @@ namespace unsignedhx {
         bool bExplicit = false;
         std::vector<Track> Tracks;
         std::vector<Shelf> MoreShelves;        ///< Carousels under the tracks ("Releases for you", other versions). API v3
+        bool bInLibrary = false;               ///< The header's "Save to library" toggle is on (2.4.4)
     };
 
     /** @brief An artist page. */
@@ -140,6 +142,7 @@ namespace unsignedhx {
         std::string ShuffleId;                 ///< Watch playlist for "Shuffle"
         std::string RadioId;                   ///< Watch playlist for "Radio"
         std::vector<Shelf> Shelves;            ///< Top songs, albums, singles, videos, similar...
+        std::string SubscribeParams;           ///< The subscribe button's endpoint params (sent with a subscribe, 2.4.5)
     };
 
     /** @brief A content page made of shelves (home, explore, search results...). */

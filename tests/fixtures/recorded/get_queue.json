@@ -1,0 +1,495 @@
+{
+ "queueContextParams": "WgIgAXgB",
+ "queueDatas": [
+  {
+   "content": {
+    "playlistPanelVideoWrapperRenderer": {
+     "counterpart": [
+      {
+       "counterpartRenderer": {
+        "playlistPanelVideoRenderer": {
+         "canReorder": true,
+         "lengthText": {
+          "accessibility": {
+           "accessibilityData": {
+            "label": "3 minutes, 34 seconds"
+           }
+          },
+          "runs": [
+           {
+            "text": "3:34"
+           }
+          ]
+         },
+         "longBylineText": {
+          "runs": [
+           {
+            "navigationEndpoint": {
+             "browseEndpoint": {
+              "browseEndpointContextSupportedConfigs": {
+               "browseEndpointContextMusicConfig": {
+                "pageType": "MUSIC_PAGE_TYPE_ARTIST"
+               }
+              },
+              "browseId": "UCwZEU0wAwIyZb4x5G_KJp2w"
+             }
+            },
+            "text": "Rick Astley"
+           },
+           {
+            "text": " • "
+           },
+           {
+            "navigationEndpoint": {
+             "browseEndpoint": {
+              "browseEndpointContextSupportedConfigs": {
+               "browseEndpointContextMusicConfig": {
+                "pageType": "MUSIC_PAGE_TYPE_ALBUM"
+               }
+              },
+              "browseId": "MPREb_dcYZhAh5urI"
+             }
+            },
+            "text": "Whenever You Need Somebody"
+           }
+          ]
+         },
+         "navigationEndpoint": {
+          "watchEndpoint": {
+           "params": "OAHyAQIIAQ%3D%3D",
+           "videoId": "lYBUbBu4W08",
+           "watchEndpointMusicSupportedConfigs": {
+            "watchEndpointMusicConfig": {
+             "hasPersistentPlaylistPanel": true,
+             "musicVideoType": "MUSIC_VIDEO_TYPE_ATV"
+            }
+           }
+          }
+         },
+         "queueNavigationEndpoint": {
+          "queueAddEndpoint": {
+           "params": "Q0FJJTNE",
+           "queueInsertPosition": "INSERT_AT_END",
+           "queueTarget": {
+            "videoId": "lYBUbBu4W08"
+           }
+          }
+         },
+         "selected": false,
+         "shortBylineText": {
+          "runs": [
+           {
+            "text": "Rick Astley"
+           }
+          ]
+         },
+         "thumbnail": {
+          "thumbnails": [
+           {
+            "height": 60,
+            "url": "https://yt3.googleusercontent.com/eC9DfRcYSk4FE-fvDCJSu_4xsKdVMKxwmFTYFZwP8OqB7R4TKxAjKoR-Kp1lXeRi2WddPFYulSte4eW-=w60-h60-l90-rj",
+            "width": 60
+           },
+           {
+            "height": 120,
+            "url": "https://yt3.googleusercontent.com/eC9DfRcYSk4FE-fvDCJSu_4xsKdVMKxwmFTYFZwP8OqB7R4TKxAjKoR-Kp1lXeRi2WddPFYulSte4eW-=w120-h120-l90-rj",
+            "width": 120
+           },
+           {
+            "height": 180,
+            "url": "https://yt3.googleusercontent.com/eC9DfRcYSk4FE-fvDCJSu_4xsKdVMKxwmFTYFZwP8OqB7R4TKxAjKoR-Kp1lXeRi2WddPFYulSte4eW-=w180-h180-l90-rj",
+            "width": 180
+           },
+           {
+            "height": 226,
+            "url": "https://yt3.googleusercontent.com/eC9DfRcYSk4FE-fvDCJSu_4xsKdVMKxwmFTYFZwP8OqB7R4TKxAjKoR-Kp1lXeRi2WddPFYulSte4eW-=w226-h226-l90-rj",
+            "width": 226
+           },
+           {
+            "height": 302,
+            "url": "https://yt3.googleusercontent.com/eC9DfRcYSk4FE-fvDCJSu_4xsKdVMKxwmFTYFZwP8OqB7R4TKxAjKoR-Kp1lXeRi2WddPFYulSte4eW-=w302-h302-l90-rj",
+            "width": 302
+           },
+           {
+            "height": 544,
+            "url": "https://yt3.googleusercontent.com/eC9DfRcYSk4FE-fvDCJSu_4xsKdVMKxwmFTYFZwP8OqB7R4TKxAjKoR-Kp1lXeRi2WddPFYulSte4eW-=w544-h544-l90-rj",
+            "width": 544
+           }
+          ]
+         },
+         "title": {
+          "runs": [
+           {
+            "text": "Never Gonna Give You Up"
+           }
+          ]
+         },
+         "videoId": "lYBUbBu4W08"
+        }
+       },
+       "segmentMap": {
+        "segment": [
+         {
+          "counterpartVideoStartTimeMilliseconds": "927",
+          "durationMilliseconds": "212500",
+          "primaryVideoStartTimeMilliseconds": "0"
+         }
+        ]
+       }
+      }
+     ],
+     "primaryRenderer": {
+      "playlistPanelVideoRenderer": {
+       "canReorder": true,
+       "lengthText": {
+        "accessibility": {
+         "accessibilityData": {
+          "label": "3 minutes, 34 seconds"
+         }
+        },
+        "runs": [
+         {
+          "text": "3:34"
+         }
+        ]
+       },
+       "longBylineText": {
+        "runs": [
+         {
+          "navigationEndpoint": {
+           "browseEndpoint": {
+            "browseEndpointContextSupportedConfigs": {
+             "browseEndpointContextMusicConfig": {
+              "pageType": "MUSIC_PAGE_TYPE_ARTIST"
+             }
+            },
+            "browseId": "UCwZEU0wAwIyZb4x5G_KJp2w"
+           }
+          },
+          "text": "Rick Astley"
+         },
+         {
+          "text": " • "
+         },
+         {
+          "text": "1.8bn views"
+         },
+         {
+          "text": " • "
+         },
+         {
+          "text": "19m likes"
+         }
+        ]
+       },
+       "navigationEndpoint": {
+        "watchEndpoint": {
+         "params": "OAHyAQIIAQ%3D%3D",
+         "videoId": "dQw4w9WgXcQ",
+         "watchEndpointMusicSupportedConfigs": {
+          "watchEndpointMusicConfig": {
+           "hasPersistentPlaylistPanel": true,
+           "musicVideoType": "MUSIC_VIDEO_TYPE_OMV"
+          }
+         }
+        }
+       },
+       "queueNavigationEndpoint": {
+        "queueAddEndpoint": {
+         "params": "Q0FJJTNE",
+         "queueInsertPosition": "INSERT_AT_END",
+         "queueTarget": {
+          "videoId": "dQw4w9WgXcQ"
+         }
+        }
+       },
+       "selected": false,
+       "shortBylineText": {
+        "runs": [
+         {
+          "text": "Rick Astley"
+         }
+        ]
+       },
+       "thumbnail": {
+        "thumbnails": [
+         {
+          "height": 225,
+          "url": "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg?sqp=-oaymwEWCJADEOEBIAQqCggAEOADGC0guwJIWg&rs=AMzJL3lrEQLVd7aUH6RTaLjc4JkVVNINHQ",
+          "width": 400
+         },
+         {
+          "height": 450,
+          "url": "https://i.ytimg.com/vi/dQw4w9WgXcQ/hq720.jpg?sqp=-oaymwEKCKAGEMIDIABIWg&rs=AMzJL3lfpZeEOiVk4TdFkCMcOh0F7fbuiQ",
+          "width": 800
+         },
+         {
+          "height": 479,
+          "url": "https://i.ytimg.com/vi/dQw4w9WgXcQ/hq720.jpg?sqp=-oaymwEKCNUGEN8DIABIWg&rs=AMzJL3nLqpAFoB_PJT8x1nZhejChLHwnKg",
+          "width": 853
+         }
+        ]
+       },
+       "title": {
+        "runs": [
+         {
+          "text": "Never Gonna Give You Up"
+         }
+        ]
+       },
+       "videoId": "dQw4w9WgXcQ"
+      }
+     }
+    }
+   }
+  },
+  {
+   "content": {
+    "playlistPanelVideoWrapperRenderer": {
+     "counterpart": [
+      {
+       "counterpartRenderer": {
+        "playlistPanelVideoRenderer": {
+         "canReorder": true,
+         "lengthText": {
+          "accessibility": {
+           "accessibilityData": {
+            "label": "3 minutes, 34 seconds"
+           }
+          },
+          "runs": [
+           {
+            "text": "3:34"
+           }
+          ]
+         },
+         "longBylineText": {
+          "runs": [
+           {
+            "navigationEndpoint": {
+             "browseEndpoint": {
+              "browseEndpointContextSupportedConfigs": {
+               "browseEndpointContextMusicConfig": {
+                "pageType": "MUSIC_PAGE_TYPE_ARTIST"
+               }
+              },
+              "browseId": "UCwZEU0wAwIyZb4x5G_KJp2w"
+             }
+            },
+            "text": "Rick Astley"
+           },
+           {
+            "text": " • "
+           },
+           {
+            "text": "1.8bn views"
+           },
+           {
+            "text": " • "
+           },
+           {
+            "text": "19m likes"
+           }
+          ]
+         },
+         "navigationEndpoint": {
+          "watchEndpoint": {
+           "params": "OAHyAQIIAQ%3D%3D",
+           "videoId": "dQw4w9WgXcQ",
+           "watchEndpointMusicSupportedConfigs": {
+            "watchEndpointMusicConfig": {
+             "hasPersistentPlaylistPanel": true,
+             "musicVideoType": "MUSIC_VIDEO_TYPE_OMV"
+            }
+           }
+          }
+         },
+         "queueNavigationEndpoint": {
+          "queueAddEndpoint": {
+           "params": "Q0FJJTNE",
+           "queueInsertPosition": "INSERT_AT_END",
+           "queueTarget": {
+            "videoId": "dQw4w9WgXcQ"
+           }
+          }
+         },
+         "selected": false,
+         "shortBylineText": {
+          "runs": [
+           {
+            "text": "Rick Astley"
+           }
+          ]
+         },
+         "thumbnail": {
+          "thumbnails": [
+           {
+            "height": 225,
+            "url": "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg?sqp=-oaymwEWCJADEOEBIAQqCggAEOADGC0guwJIWg&rs=AMzJL3lrEQLVd7aUH6RTaLjc4JkVVNINHQ",
+            "width": 400
+           },
+           {
+            "height": 450,
+            "url": "https://i.ytimg.com/vi/dQw4w9WgXcQ/hq720.jpg?sqp=-oaymwEKCKAGEMIDIABIWg&rs=AMzJL3lfpZeEOiVk4TdFkCMcOh0F7fbuiQ",
+            "width": 800
+           },
+           {
+            "height": 479,
+            "url": "https://i.ytimg.com/vi/dQw4w9WgXcQ/hq720.jpg?sqp=-oaymwEKCNUGEN8DIABIWg&rs=AMzJL3nLqpAFoB_PJT8x1nZhejChLHwnKg",
+            "width": 853
+           }
+          ]
+         },
+         "title": {
+          "runs": [
+           {
+            "text": "Never Gonna Give You Up"
+           }
+          ]
+         },
+         "videoId": "dQw4w9WgXcQ"
+        }
+       },
+       "segmentMap": {
+        "segment": [
+         {
+          "counterpartVideoStartTimeMilliseconds": "0",
+          "durationMilliseconds": "212500",
+          "primaryVideoStartTimeMilliseconds": "927"
+         }
+        ]
+       }
+      }
+     ],
+     "primaryRenderer": {
+      "playlistPanelVideoRenderer": {
+       "canReorder": true,
+       "lengthText": {
+        "accessibility": {
+         "accessibilityData": {
+          "label": "3 minutes, 34 seconds"
+         }
+        },
+        "runs": [
+         {
+          "text": "3:34"
+         }
+        ]
+       },
+       "longBylineText": {
+        "runs": [
+         {
+          "navigationEndpoint": {
+           "browseEndpoint": {
+            "browseEndpointContextSupportedConfigs": {
+             "browseEndpointContextMusicConfig": {
+              "pageType": "MUSIC_PAGE_TYPE_ARTIST"
+             }
+            },
+            "browseId": "UCwZEU0wAwIyZb4x5G_KJp2w"
+           }
+          },
+          "text": "Rick Astley"
+         },
+         {
+          "text": " • "
+         },
+         {
+          "navigationEndpoint": {
+           "browseEndpoint": {
+            "browseEndpointContextSupportedConfigs": {
+             "browseEndpointContextMusicConfig": {
+              "pageType": "MUSIC_PAGE_TYPE_ALBUM"
+             }
+            },
+            "browseId": "MPREb_dcYZhAh5urI"
+           }
+          },
+          "text": "Whenever You Need Somebody"
+         },
+         {
+          "text": " • "
+         },
+         {
+          "text": "1987"
+         }
+        ]
+       },
+       "navigationEndpoint": {
+        "watchEndpoint": {
+         "params": "OAHyAQIIAQ%3D%3D",
+         "videoId": "lYBUbBu4W08",
+         "watchEndpointMusicSupportedConfigs": {
+          "watchEndpointMusicConfig": {
+           "hasPersistentPlaylistPanel": true,
+           "musicVideoType": "MUSIC_VIDEO_TYPE_ATV"
+          }
+         }
+        }
+       },
+       "queueNavigationEndpoint": {
+        "queueAddEndpoint": {
+         "params": "Q0FJJTNE",
+         "queueInsertPosition": "INSERT_AT_END",
+         "queueTarget": {
+          "videoId": "lYBUbBu4W08"
+         }
+        }
+       },
+       "selected": false,
+       "shortBylineText": {
+        "runs": [
+         {
+          "text": "Rick Astley"
+         }
+        ]
+       },
+       "thumbnail": {
+        "thumbnails": [
+         {
+          "height": 60,
+          "url": "https://yt3.googleusercontent.com/eC9DfRcYSk4FE-fvDCJSu_4xsKdVMKxwmFTYFZwP8OqB7R4TKxAjKoR-Kp1lXeRi2WddPFYulSte4eW-=w60-h60-l90-rj",
+          "width": 60
+         },
+         {
+          "height": 120,
+          "url": "https://yt3.googleusercontent.com/eC9DfRcYSk4FE-fvDCJSu_4xsKdVMKxwmFTYFZwP8OqB7R4TKxAjKoR-Kp1lXeRi2WddPFYulSte4eW-=w120-h120-l90-rj",
+          "width": 120
+         },
+         {
+          "height": 180,
+          "url": "https://yt3.googleusercontent.com/eC9DfRcYSk4FE-fvDCJSu_4xsKdVMKxwmFTYFZwP8OqB7R4TKxAjKoR-Kp1lXeRi2WddPFYulSte4eW-=w180-h180-l90-rj",
+          "width": 180
+         },
+         {
+          "height": 226,
+          "url": "https://yt3.googleusercontent.com/eC9DfRcYSk4FE-fvDCJSu_4xsKdVMKxwmFTYFZwP8OqB7R4TKxAjKoR-Kp1lXeRi2WddPFYulSte4eW-=w226-h226-l90-rj",
+          "width": 226
+         },
+         {
+          "height": 302,
+          "url": "https://yt3.googleusercontent.com/eC9DfRcYSk4FE-fvDCJSu_4xsKdVMKxwmFTYFZwP8OqB7R4TKxAjKoR-Kp1lXeRi2WddPFYulSte4eW-=w302-h302-l90-rj",
+          "width": 302
+         },
+         {
+          "height": 544,
+          "url": "https://yt3.googleusercontent.com/eC9DfRcYSk4FE-fvDCJSu_4xsKdVMKxwmFTYFZwP8OqB7R4TKxAjKoR-Kp1lXeRi2WddPFYulSte4eW-=w544-h544-l90-rj",
+          "width": 544
+         }
+        ]
+       },
+       "title": {
+        "runs": [
+         {
+          "text": "Never Gonna Give You Up"
+         }
+        ]
+       },
+       "videoId": "lYBUbBu4W08"
+      }
+     }
+    }
+   }
+  }
+ ]
+}

@@ -59,7 +59,7 @@ nlohmann::json ToJson(const Track& Value) {
         {"set_video_id", Value.SetVideoId},
         {"like_status", LikeName(Value.Like)},
         {"is_available", Value.bIsAvailable},
-        {"feedback_tokens", {{"add", Value.FeedbackAddToken}, {"remove", Value.FeedbackRemoveToken}}},
+        {"feedback_tokens", {{"add", Value.FeedbackAddToken}, {"remove", Value.FeedbackRemoveToken}, {"history_remove", Value.FeedbackHistoryRemoveToken}}},
     };
 }
 
@@ -102,6 +102,7 @@ Track TrackFromJson(const nlohmann::json& Json) {
     if (const auto It = Json.find("feedback_tokens"); It != Json.end() && It->is_object()) {
         Value.FeedbackAddToken = Text(*It, "add");
         Value.FeedbackRemoveToken = Text(*It, "remove");
+        Value.FeedbackHistoryRemoveToken = Text(*It, "history_remove");
     }
     return Value;
 }
@@ -131,7 +132,7 @@ nlohmann::json ToJson(const Album& Value) {
             {"type", Value.Type},          {"year", Value.Year},                          {"artists", ArrayOf(Value.Artists)},
             {"thumbnail_url", Value.ThumbnailUrl}, {"description", Value.Description},   {"track_count", Value.TrackCount},
             {"duration_label", Value.DurationLabel}, {"explicit", Value.bExplicit},       {"tracks", ArrayOf(Value.Tracks)},
-            {"more_shelves", ArrayOf(Value.MoreShelves)}};
+            {"more_shelves", ArrayOf(Value.MoreShelves)}, {"in_library", Value.bInLibrary}};
 }
 
 nlohmann::json ToJson(const Artist& Value) {

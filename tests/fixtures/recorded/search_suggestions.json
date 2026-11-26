@@ -1,0 +1,314 @@
+{
+ "contents": [
+  {
+   "searchSuggestionsSectionRenderer": {
+    "contents": [
+     {
+      "searchSuggestionRenderer": {
+       "icon": {
+        "iconType": "SEARCH"
+       },
+       "navigationEndpoint": {
+        "searchEndpoint": {
+         "query": "rick astley never gonna give you up"
+        }
+       },
+       "suggestion": {
+        "runs": [
+         {
+          "bold": true,
+          "text": "rick ast"
+         },
+         {
+          "text": "ley never gonna give you up"
+         }
+        ]
+       }
+      }
+     },
+     {
+      "searchSuggestionRenderer": {
+       "icon": {
+        "iconType": "SEARCH"
+       },
+       "navigationEndpoint": {
+        "searchEndpoint": {
+         "query": "rick astley"
+        }
+       },
+       "suggestion": {
+        "runs": [
+         {
+          "bold": true,
+          "text": "rick ast"
+         },
+         {
+          "text": "ley"
+         }
+        ]
+       }
+      }
+     },
+     {
+      "searchSuggestionRenderer": {
+       "icon": {
+        "iconType": "SEARCH"
+       },
+       "navigationEndpoint": {
+        "searchEndpoint": {
+         "query": "rick astley together forever"
+        }
+       },
+       "suggestion": {
+        "runs": [
+         {
+          "bold": true,
+          "text": "rick ast"
+         },
+         {
+          "text": "ley together forever"
+         }
+        ]
+       }
+      }
+     },
+     {
+      "searchSuggestionRenderer": {
+       "icon": {
+        "iconType": "SEARCH"
+       },
+       "navigationEndpoint": {
+        "searchEndpoint": {
+         "query": "never gonna give you up rick astley"
+        }
+       },
+       "suggestion": {
+        "runs": [
+         {
+          "text": "never gonna give you up "
+         },
+         {
+          "bold": true,
+          "text": "rick ast"
+         },
+         {
+          "text": "ley"
+         }
+        ]
+       }
+      }
+     },
+     {
+      "searchSuggestionRenderer": {
+       "icon": {
+        "iconType": "SEARCH"
+       },
+       "navigationEndpoint": {
+        "searchEndpoint": {
+         "query": "together forever rick astley"
+        }
+       },
+       "suggestion": {
+        "runs": [
+         {
+          "text": "together forever "
+         },
+         {
+          "bold": true,
+          "text": "rick ast"
+         },
+         {
+          "text": "ley"
+         }
+        ]
+       }
+      }
+     },
+     {
+      "searchSuggestionRenderer": {
+       "icon": {
+        "iconType": "SEARCH"
+       },
+       "navigationEndpoint": {
+        "searchEndpoint": {
+         "query": "aston martin music rick ross feat. drake & chrisette michele"
+        }
+       },
+       "suggestion": {
+        "runs": [
+         {
+          "bold": true,
+          "text": "ast"
+         },
+         {
+          "text": "on martin music "
+         },
+         {
+          "bold": true,
+          "text": "rick"
+         },
+         {
+          "text": " ross feat. drake & chrisette michele"
+         }
+        ]
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "searchSuggestionsSectionRenderer": {
+    "contents": [
+     {
+      "musicResponsiveListItemRenderer": {
+       "flexColumnDisplayStyle": "FLEXCOLUMNDISPLAYSTYLE_SYNTHETIC_1",
+       "flexColumns": [
+        {
+         "musicResponsiveListItemFlexColumnRenderer": {
+          "displayPriority": "DISPLAYPRIORITY_SYNTHETIC_2",
+          "text": {
+           "runs": [
+            {
+             "text": "Rick Astley"
+            }
+           ]
+          }
+         }
+        },
+        {
+         "musicResponsiveListItemFlexColumnRenderer": {
+          "displayPriority": "DISPLAYPRIORITY_SYNTHETIC_2",
+          "text": {
+           "runs": [
+            {
+             "text": "13.6m monthly audience"
+            }
+           ]
+          }
+         }
+        }
+       ],
+       "itemHeight": "MUSIC_RESPONSIVE_LIST_ITEM_HEIGHT_MEDIUM",
+       "menu": {
+        "menuRenderer": {
+         "accessibility": {
+          "accessibilityData": {
+           "label": "Action menu"
+          }
+         },
+         "items": [
+          {
+           "toggleMenuServiceItemRenderer": {
+            "defaultIcon": {
+             "iconType": "SUBSCRIBE"
+            },
+            "defaultServiceEndpoint": {
+             "subscribeEndpoint": {
+              "channelIds": [
+               "UCuAXFkgsw1L7xaCfnd5JJOw"
+              ],
+              "params": "EgIIIhgA"
+             }
+            },
+            "defaultText": {
+             "runs": [
+              {
+               "text": "Subscribe"
+              }
+             ]
+            },
+            "toggledIcon": {
+             "iconType": "SUBSCRIBE"
+            },
+            "toggledServiceEndpoint": {
+             "unsubscribeEndpoint": {
+              "channelIds": [
+               "UCuAXFkgsw1L7xaCfnd5JJOw"
+              ],
+              "params": "GAA%3D"
+             }
+            },
+            "toggledText": {
+             "runs": [
+              {
+               "text": "Unsubscribe"
+              }
+             ]
+            }
+           }
+          },
+          {
+           "toggleMenuServiceItemRenderer": {
+            "defaultIcon": {
+             "iconType": "KEEP"
+            },
+            "defaultServiceEndpoint": {
+             "feedbackEndpoint": {
+              "feedbackToken": "FEEDBACKTOKEN_SYNTHETIC_3"
+             }
+            },
+            "defaultText": {
+             "runs": [
+              {
+               "text": "Pin to Listen again"
+              }
+             ]
+            },
+            "toggledIcon": {
+             "iconType": "KEEP_OFF"
+            },
+            "toggledServiceEndpoint": {
+             "feedbackEndpoint": {
+              "feedbackToken": "FEEDBACKTOKEN_SYNTHETIC_4"
+             }
+            },
+            "toggledText": {
+             "runs": [
+              {
+               "text": "Unpin from Listen again"
+              }
+             ]
+            }
+           }
+          }
+         ]
+        }
+       },
+       "navigationEndpoint": {
+        "browseEndpoint": {
+         "browseEndpointContextSupportedConfigs": {
+          "browseEndpointContextMusicConfig": {
+           "pageType": "MUSIC_PAGE_TYPE_ARTIST"
+          }
+         },
+         "browseId": "UCwZEU0wAwIyZb4x5G_KJp2w"
+        }
+       },
+       "thumbnail": {
+        "musicThumbnailRenderer": {
+         "thumbnail": {
+          "thumbnails": [
+           {
+            "height": 60,
+            "url": "https://yt3.googleusercontent.com/_ShEGOdg-t5YGJse14Ooq6FYBZqX_QSlhaTNjG06miYusm5lWm1UroLyVxnYtahADfRTVLtuVQ=w60-h60-l90-rj",
+            "width": 60
+           },
+           {
+            "height": 120,
+            "url": "https://yt3.googleusercontent.com/_ShEGOdg-t5YGJse14Ooq6FYBZqX_QSlhaTNjG06miYusm5lWm1UroLyVxnYtahADfRTVLtuVQ=w120-h120-l90-rj",
+            "width": 120
+           }
+          ]
+         },
+         "thumbnailCrop": "MUSIC_THUMBNAIL_CROP_CIRCLE",
+         "thumbnailScale": "MUSIC_THUMBNAIL_SCALE_ASPECT_FILL"
+        }
+       }
+      }
+     }
+    ]
+   }
+  }
+ ]
+}
