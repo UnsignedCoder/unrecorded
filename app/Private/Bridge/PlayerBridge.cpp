@@ -119,12 +119,21 @@ void PlayerBridge::Apply(const PlaybackSnapshot& NewSnapshot) {
             Next.Position = std::chrono::milliseconds{PendingSeekMs};
         }
     }
+    // Optimistic play/pause: hold the requested icon until the engine agrees, the track changes
+    // or the grace period ends.
+    if (PendingPlaying >= 0) {
+        const bool bAgrees = IsSnapshotPlaying(Next) == (PendingPlaying == 1) && Next.State != PlayerState::Loading;
+        if (bTrackChanged || bAgrees || std::chrono::steady_clock::now() > PendingPlayingUntil) {
+            PendingPlaying = -1;
+        }
+    }
     const bool bPositionChanged = Next.Position != Snapshot.Position;
     Snapshot = std::move(Next);
     if (bTrackChanged) {
         CurrentItemId = NewItem;
         TrackMap = Snapshot.Current ? Convert::ToVariant(Snapshot.Current->Song) : QVariantMap{};
         const QString Id = TrackMap.value("videoId").toString();
+        CurrentVideoId = Id;
         const QString NewLike = LikeOverrides.value(Id, TrackMap.value("like", QStringLiteral("none")).toString());
         emit trackChanged();
         if (NewLike != Like) {
@@ -203,7 +212,14 @@ QString PlayerBridge::GetState() const {
 }
 
 bool PlayerBridge::IsPlaying() const {
-    return Snapshot.State == PlayerState::Playing || Snapshot.State == PlayerState::Buffering || Snapshot.State == PlayerState::Loading;
+    if (PendingPlaying >= 0) {
+        return PendingPlaying == 1;
+    }
+    return IsSnapshotPlaying(Snapshot);
+}
+
+bool PlayerBridge::IsSnapshotPlaying(const PlaybackSnapshot& S) {
+    return S.State == PlayerState::Playing || S.State == PlayerState::Buffering || S.State == PlayerState::Loading;
 }
 
 QString PlayerBridge::GetSource() const {
@@ -217,6 +233,14 @@ QString PlayerBridge::GetLastError() const {
 // --- Transport ---
 
 void PlayerBridge::togglePause() {
+    // Optimistic (ADR-0039): the icon flips now. The command can wait behind a stream that is
+    // still resolving on the engine's worker, and the user must not see nothing happen.
+    const QString State = GetState();
+    if (State == QStringLiteral("playing") || State == QStringLiteral("paused") || State == QStringLiteral("loading") || State == QStringLiteral("buffering")) {
+        PendingPlaying = IsPlaying() ? 0 : 1;
+        PendingPlayingUntil = std::chrono::steady_clock::now() + PlayPauseGrace;
+        emit changed();
+    }
     if (EngineRef) {
         EngineRef->Playback().TogglePause();
     }

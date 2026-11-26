@@ -61,4 +61,26 @@ TestCase {
         compare(router.current.props.browseParams, "ggMP")
         verify(!router.openCard({ kind: "song", browseId: "", videoId: "x" })) // songs play, they don't navigate
     }
+
+    // ADR-0039: the clicked card's header travels with the route, so the next page can show it at once.
+    function test_openCardCarriesTheCardHeader() {
+        verify(router.openCard({ kind: "album", browseId: "MPREb_seed", title: "OCTANE", subtitle: "Album • Don Toliver", thumbnail: "https://i.ytimg.com/a.jpg" }))
+        compare(router.current.props.title, "OCTANE")
+        compare(router.current.props.subtitle, "Album • Don Toliver")
+        compare(router.current.props.thumbnail, "https://i.ytimg.com/a.jpg")
+        verify(router.openCard({ kind: "artist", browseId: "UCseed", title: "Burna Boy" }))
+        compare(router.current.props.thumbnail, "") // missing fields stay empty strings
+    }
+
+    PagePlaceholder { id: placeholder; width: 800; height: 600 }
+
+    function test_placeholderShowsTheSeedHeader() {
+        placeholder.route = { page: "album", props: { title: "OCTANE", subtitle: "Album", thumbnail: "" } }
+        verify(placeholder.hasHeader)
+        verify(!placeholder.round)
+        placeholder.route = { page: "artist", props: { title: "Burna Boy" } }
+        verify(placeholder.round)
+        placeholder.route = { page: "home", props: {} }
+        verify(!placeholder.hasHeader) // nothing known: skeleton only
+    }
 }

@@ -67,6 +67,9 @@ Window {
         anchors.bottom: banners.top
         clip: true
         focus: true
+        // Pages are built over several frames (ADR-0039): creating one in a single go blocked
+        // the GUI thread for 400-650 ms per click (debug). PagePlaceholder answers the click meanwhile.
+        asynchronous: true
         sourceComponent: {
             switch (appRouter.current.page) {
             case "home": return homePage
@@ -84,6 +87,13 @@ Window {
             }
             return homePage
         }
+    }
+
+    // The clicked card's header and skeleton rows while the page above is still being built.
+    PagePlaceholder {
+        anchors.fill: content
+        visible: content.status !== Loader.Ready
+        route: appRouter.current
     }
 
     Component { id: homePage; ShelfPage { router: appRouter; browseId: "FEmusic_home"; chipsFilterInPlace: true; onToast: (t) => toasts.show(t) } }
@@ -110,6 +120,7 @@ Window {
             router: appRouter
             kind: appRouter.current.page
             sourceId: appRouter.current.page === "album" ? (appRouter.current.props.browseId || "") : (appRouter.current.props.playlistId || "")
+            seed: appRouter.current.props
             onToast: (t) => toasts.show(t)
             onGlobalSearchRequested: (text) => appTitleBar.searchGlobally(text)
         }
@@ -160,7 +171,11 @@ Window {
         target: appRouter
         function onCurrentChanged() { PlayerUi.nowPlayingOpen = false }
     }
-    NowPlaying {
+    // Now Playing and the queue are built on first open, then kept. Built at startup, their
+    // hidden lists made delegates for every queue change and Now Playing fetched a palette on
+    // every track change, all for views nobody was looking at (ADR-0039).
+    // The surface colour slides in at once; the content pops in when built (first open only).
+    Rectangle {
         id: nowPlaying
         anchors.left: parent.left
         anchors.right: parent.right
@@ -168,17 +183,35 @@ Window {
         height: banners.y - appTitleBar.height
         y: PlayerUi.nowPlayingOpen ? appTitleBar.height : root.height
         visible: PlayerUi.nowPlayingOpen || slide.running
-        focus: PlayerUi.nowPlayingOpen
+        color: Theme.background
         Behavior on y { NumberAnimation { id: slide; duration: Theme.motion.normal; easing.type: Easing.OutCubic } }
+        Loader {
+            property bool everOpened: false
+            anchors.fill: parent
+            focus: PlayerUi.nowPlayingOpen
+            active: PlayerUi.nowPlayingOpen || everOpened
+            asynchronous: true
+            sourceComponent: NowPlaying {}
+            onLoaded: { everOpened = true; item.focus = true }
+        }
     }
-    QueuePanel {
+    Rectangle {
         id: queuePanel
         anchors.top: appTitleBar.bottom
         anchors.bottom: banners.top
-        width: implicitWidth
+        width: 380 // QueuePanel's implicitWidth
         x: PlayerUi.queueOpen ? root.width - width : root.width
         visible: PlayerUi.queueOpen || queueSlide.running
+        color: Theme.surfaceRaised
         Behavior on x { NumberAnimation { id: queueSlide; duration: Theme.motion.normal; easing.type: Easing.OutCubic } }
+        Loader {
+            property bool everOpened: false
+            anchors.fill: parent
+            active: PlayerUi.queueOpen || everOpened
+            asynchronous: true
+            sourceComponent: QueuePanel {}
+            onLoaded: everOpened = true
+        }
     }
     Loader {
         id: miniPlayer

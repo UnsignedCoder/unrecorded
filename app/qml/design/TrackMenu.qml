@@ -12,7 +12,9 @@ ContextMenu {
 
     readonly property string videoId: track.videoId || ""
     readonly property var firstArtist: (track.artists || []).find(a => a && a.id) || null
-    readonly property bool liked: track.like === "like"
+    /** The playing track's rating lives in PlayerBridge (it includes this session's changes). */
+    readonly property bool isCurrent: videoId !== "" && videoId === PlayerBridge.videoId
+    readonly property bool liked: isCurrent ? PlayerBridge.like === "like" : track.like === "like"
     readonly property bool downloaded: Actions.downloadsRevision >= 0 && Actions.isDownloaded(videoId)
     readonly property bool unavailable: track.available === false || (PlayerBridge.unavailableRevision >= 0 && PlayerBridge.isUnavailable(videoId))
 
@@ -45,6 +47,12 @@ ContextMenu {
         iconName: menu.liked ? "thumb-up-filled" : "thumb-up"
         enabled: EngineBridge.signedIn
         onTriggered: {
+            // The current track goes through PlayerBridge so the player bar's thumb flips too
+            // (optimistic, reverted with a toast on failure); others toast now, errors toast later.
+            if (menu.isCurrent) {
+                PlayerBridge.rate(menu.liked ? "none" : "like")
+                return
+            }
             EngineBridge.rateTrack(menu.videoId, menu.liked ? "none" : "like")
             EngineBridge.showToast(menu.liked ? qsTr("Removed from liked songs") : qsTr("Added to liked songs"))
         }

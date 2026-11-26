@@ -439,6 +439,7 @@ For each page, first check the matching YTM page in the browser for **informatio
   - [x] 7.12.4 Sync interval, themes/skins, hotkeys, startup behaviour, Jam server URL, logs (open folder, verbosity per category), about.
 - [x] 7.13 **Mini player:** a separate always-on-top compact window. (frameless, draggable, remembers its position; Ctrl+Shift+M)
 - [x] 7.14 **Error UX:** toasts, retry affordances, the fallback-mode banner, the region-unavailable state.
+- [x] 7.16 **Responsiveness and optimistic UI** (user report "everything is laggy", ADR-0039): every action answers in the next frame. Playback requests publish the new track as Loading at once and only the newest is resolved; play/pause, like, add to playlist and queue edits are optimistic; cards open into a placeholder with their own header; track changes no longer rebuild the queue views. Before/after numbers in `docs/PERFORMANCE.md`. Also fixed: the crash when hovering the maximise button, and a possible deadlock in the stall watchdog's stack capture.
 
 **Exit M7:** a full listening session (browse → play → queue edits → like → add to playlist → search in a playlist → settings) runs with no CLI. Screenshots of every page are in `local/` for review.
 

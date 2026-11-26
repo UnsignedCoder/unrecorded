@@ -34,7 +34,10 @@ namespace unsignedhx {
         /**
          * @brief Briefly suspends another thread of this process and returns its symbolized call
          *        stack (one frame per line, file names without folders). Used by the UI stall
-         *        detector to show what the GUI thread was doing when it froze.
+         *        detector to show what the GUI thread was doing when it froze. While the thread is
+         *        suspended only RtlVirtualUnwind and plain stack reads run (no allocation, no
+         *        dbghelp), so a lock the thread holds can't deadlock the caller; symbols are
+         *        resolved after it resumes.
          * @param ThreadId Win32 id of the thread (GetCurrentThreadId() on that thread).
          * @param MaxFrames Frames to report.
          * @return The stack, or a one-line reason if it couldn't be captured.

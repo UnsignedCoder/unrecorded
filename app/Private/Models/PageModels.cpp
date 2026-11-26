@@ -339,8 +339,27 @@ void QueueListModel::refresh() {
         return;
     }
     SeenRevision = Revision;
+    const int OldCurrent = CurrentIndex;
     CurrentIndex = NewCurrent;
     ContextTitle = Q(Queue->GetContext().Title);
+    // Same items in the same order (a track change, a repeat-mode change): flip the two
+    // "current" rows instead of resetting the model. A reset rebuilt every row and every
+    // visible delegate on each track change, which froze the UI while tracks were skipping fast.
+    bool bSameItems = static_cast<qsizetype>(Items.size()) == Rows.size();
+    for (std::size_t I = 0; bSameItems && I < Items.size(); ++I) {
+        bSameItems = Rows[static_cast<qsizetype>(I)].value("itemId").toString() == QString::number(Items[I].ItemId);
+    }
+    if (bSameItems) {
+        for (const int Index : {OldCurrent, NewCurrent}) {
+            if (Index >= 0 && Index < Rows.size() && Rows[Index].value("current").toBool() != (Index == NewCurrent)) {
+                QVariantMap Row = Rows[Index];
+                Row.insert("current", Index == NewCurrent);
+                SetRow(Index, std::move(Row));
+            }
+        }
+        emit refreshed();
+        return;
+    }
     QList<QVariantMap> NewRows;
     NewRows.reserve(static_cast<qsizetype>(Items.size()));
     for (std::size_t I = 0; I < Items.size(); ++I) {

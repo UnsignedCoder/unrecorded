@@ -14,13 +14,16 @@ namespace unsignedhx {
      *        events for longer than a threshold.
      *
      * A QTimer on the GUI thread bumps a heartbeat every 50 ms; a watcher thread checks it. When
-     * the heartbeat is older than StallThreshold, the watcher captures the GUI thread's stack
-     * once (CrashReporter::CaptureThreadStack) and, when the thread recovers, logs one Warning
-     * with how long it was stuck and where. This is how "the app is laggy" becomes a file and a
-     * line (user report 2026-11-26), and it enforces CONTRIBUTING rule 10 in the field.
+     * the heartbeat is older than StallThreshold, the watcher samples the GUI thread's stack
+     * (CrashReporter::CaptureThreadStack) every SampleInterval, up to MaxSamples, and when the
+     * thread recovers logs one Warning with how long it was stuck and where, plus the later
+     * samples at Info level (a long stall usually moves through several places). A stall that
+     * passes HangThreshold is also logged (Error) while it lasts, since a hang never recovers.
+     * This is how "the app is laggy" becomes a file and a line (user report 2026-11-26), and it
+     * enforces CONTRIBUTING rule 10 in the field.
      *
-     * @note Cheap: one timer tick per 50 ms and a thread that sleeps; stack capture only on a
-     *       stall, at most once per stall.
+     * @note Cheap: one timer tick per 50 ms and a thread that sleeps; stack capture only during
+     *       a stall.
      * @see docs/PERFORMANCE.md
      */
     class UiStallWatchdog final : public QObject {
@@ -37,6 +40,13 @@ namespace unsignedhx {
     private:
         /** Watcher thread body. */
         void Watch(std::stop_token Token);
+
+        /** Time between stack samples while a stall lasts. */
+        static constexpr std::chrono::milliseconds SampleInterval{250};
+        /** Samples kept per stall (the first is logged as a Warning, the rest as Info). */
+        static constexpr std::size_t MaxSamples = 8;
+        /** A stall this long is logged while it lasts (a hang never "recovers", so it would never be logged). */
+        static constexpr std::chrono::milliseconds HangThreshold{5000};
 
         /** Ticks on the GUI thread; each tick refreshes Heartbeat. */
         QTimer Ticker;

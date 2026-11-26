@@ -57,13 +57,13 @@ QtObject {
         switch (card.kind) {
         case "album":
         case "single":
-            go("album", { browseId: card.browseId, title: card.title })
+            go("album", { browseId: card.browseId, title: card.title, thumbnail: card.thumbnail || "", subtitle: card.subtitle || "" })
             return true
         case "playlist":
-            go("playlist", { playlistId: card.playlistId !== "" ? card.playlistId : String(card.browseId).replace(/^VL/, ""), title: card.title })
+            go("playlist", { playlistId: card.playlistId !== "" ? card.playlistId : String(card.browseId).replace(/^VL/, ""), title: card.title, thumbnail: card.thumbnail || "", subtitle: card.subtitle || "" })
             return true
         case "artist":
-            go("artist", { channelId: card.browseId, title: card.title })
+            go("artist", { channelId: card.browseId, title: card.title, thumbnail: card.thumbnail || "", subtitle: card.subtitle || "" })
             return true
         case "mood":
             if (card.browseId === "FEmusic_charts") {

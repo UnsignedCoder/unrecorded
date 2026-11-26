@@ -60,6 +60,11 @@ namespace unsignedhx {
         Q_PROPERTY(bool hasTrack READ HasTrack NOTIFY trackChanged)
         /** The current track as a map (same keys as the models' tracks). */
         Q_PROPERTY(QVariantMap track READ GetTrack NOTIFY trackChanged)
+        /**
+         * The current track's video id ("" if none). Rows compare against this, not `track.videoId`:
+         * reading `track` converts the whole map to a JS object in every delegate on each change.
+         */
+        Q_PROPERTY(QString videoId READ GetVideoId NOTIFY trackChanged)
         /** Position and length in milliseconds. */
         Q_PROPERTY(qint64 position READ GetPosition NOTIFY positionChanged)
         Q_PROPERTY(qint64 duration READ GetDuration NOTIFY changed)
@@ -122,6 +127,7 @@ namespace unsignedhx {
         bool IsPlaying() const;
         bool HasTrack() const { return Snapshot.Current.has_value(); }
         QVariantMap GetTrack() const { return TrackMap; }
+        QString GetVideoId() const { return CurrentVideoId; }
         qint64 GetPosition() const { return Snapshot.Position.count(); }
         qint64 GetDuration() const { return Snapshot.Duration.count(); }
         QVariantList GetBufferedRanges() const { return Buffered; }
@@ -209,6 +215,8 @@ namespace unsignedhx {
 
     private:
         void Poll();
+        /** Playing, buffering or loading: the states that show the pause icon. */
+        static bool IsSnapshotPlaying(const PlaybackSnapshot& S);
         void LoadSettings();
         void ScheduleSave();
         void PushVolume();
@@ -220,7 +228,14 @@ namespace unsignedhx {
         std::filesystem::path SettingsFile;
         PlaybackSnapshot Snapshot;
         QVariantMap TrackMap;
+        /** TrackMap's videoId. */
+        QString CurrentVideoId;
         QVariantList Buffered;
+        /** Optimistic play/pause: -1 none, 0 paused, 1 playing; shown until the engine agrees or the deadline passes. */
+        int PendingPlaying = -1;
+        std::chrono::steady_clock::time_point PendingPlayingUntil;
+        /** How long a play/pause request may wait for the engine (it can queue behind a stream resolve). */
+        static constexpr std::chrono::seconds PlayPauseGrace{10};
         std::uint64_t CurrentItemId = 0;
         /** Videos the engine refused as unplayable in this region (mirrors the snapshot's list). */
         QSet<QString> Unavailable;

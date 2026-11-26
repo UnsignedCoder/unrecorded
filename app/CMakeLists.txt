@@ -82,6 +82,7 @@ qt_add_qml_module(ytm_ui
             qml/design/ShelfCarousel.qml
             qml/design/Skeleton.qml
             qml/design/Slider.qml
+            qml/design/Spinner.qml
             qml/design/TabBar.qml
             qml/design/TextField.qml
             qml/design/ToastHost.qml
@@ -113,6 +114,7 @@ qt_add_qml_module(ytm_ui
             qml/pages/TrackListPage.qml
             qml/shell/Banner.qml
             qml/shell/NavItem.qml
+            qml/shell/PagePlaceholder.qml
             qml/shell/PlayerBar.qml
             qml/shell/Router.qml
             qml/shell/SearchSuggestions.qml
@@ -257,6 +259,18 @@ if (Qt6Test_FOUND AND YTM_BUILD_TESTS)
     ytm_remove_banned_plugins(ytm_page_tests)
     add_test(NAME ytm_page_tests COMMAND ytm_page_tests)
     set_tests_properties(ytm_page_tests PROPERTIES ENVIRONMENT "YTM_DESKTOP_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-home")
+
+    # Shell pieces that need a real window (WindowChrome's native filter).
+    qt_add_executable(ytm_shell_tests ${PROJECT_SOURCE_DIR}/tests/app/ShellTests.cpp)
+    target_link_libraries(ytm_shell_tests PRIVATE ytm_ui Qt6::Test)
+    add_dependencies(ytm_shell_tests ytm_page_tests) # windeployqt runs one at a time
+    add_custom_command(TARGET ytm_shell_tests POST_BUILD
+            COMMAND "${YTM_WINDEPLOYQT}" --no-translations --no-system-d3d-compiler --no-opengl-sw --no-compiler-runtime --no-quick-import ${YTM_DEPLOY_EXCLUDES}
+                    $<IF:$<CONFIG:Debug>,--debug,--release> "$<TARGET_FILE:ytm_shell_tests>"
+            VERBATIM)
+    ytm_remove_banned_plugins(ytm_shell_tests)
+    add_test(NAME ytm_shell_tests COMMAND ytm_shell_tests)
+    set_tests_properties(ytm_shell_tests PROPERTIES ENVIRONMENT "YTM_DESKTOP_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-home")
 endif ()
 
 # QML tests (Qt Quick Test): components, router, window chrome against the real module.

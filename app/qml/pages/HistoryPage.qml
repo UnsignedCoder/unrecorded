@@ -90,7 +90,7 @@ Item {
                 anchors.rightMargin: Theme.spacing.xs
                 track: entry.model
                 showAlbum: true
-                current: PlayerBridge.hasTrack && PlayerBridge.track.videoId === entry.model.videoId
+                current: PlayerBridge.videoId !== "" && PlayerBridge.videoId === entry.model.videoId
                 onPlay: history.playAt(entry.index)
                 onArtistClicked: (id) => page.router.go("artist", { channelId: id })
                 onAlbumClicked: (id) => page.router.go("album", { browseId: id })

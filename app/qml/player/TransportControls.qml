@@ -27,6 +27,7 @@ Row {
         onClicked: PlayerBridge.previous()
     }
     IconButton {
+        id: playButton
         anchors.verticalCenter: parent.verticalCenter
         iconName: PlayerBridge.playing ? "pause" : "play"
         variant: "filled"
@@ -36,6 +37,12 @@ Row {
         enabled: PlayerBridge.hasTrack
         toolTip: PlayerBridge.playing ? qsTr("Pause (Space)") : qsTr("Play (Space)")
         onClicked: PlayerBridge.togglePause()
+        // The click was taken; the stream is still on its way (ADR-0039).
+        Spinner {
+            anchors.centerIn: parent
+            size: parent.width + 6
+            visible: PlayerBridge.state === "loading" || PlayerBridge.state === "buffering"
+        }
     }
     IconButton {
         anchors.verticalCenter: parent.verticalCenter

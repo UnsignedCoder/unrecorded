@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <condition_variable>
 #include <filesystem>
 #include <map>
 #include <mutex>
@@ -23,8 +24,12 @@ namespace {
 
         const char* GetName() const override { return Name; }
         Result<void> Load(const std::string& VideoId) override {
-            std::scoped_lock Lock(Mutex);
+            std::unique_lock Lock(Mutex);
             Loads.push_back(VideoId);
+            // Hold(): loads block here (a slow stream resolve) until Release().
+            ++LoadsStarted;
+            GateCv.notify_all();
+            GateCv.wait(Lock, [&] { return !bHeld; });
             if (const auto It = Failures.find(VideoId); It != Failures.end()) {
                 return MakeError(It->second, "scripted failure");
             }
@@ -65,6 +70,11 @@ namespace {
             if (C) { C(PlayerState::Ended); }
         }
         void SetPosition(std::chrono::milliseconds P) { std::scoped_lock Lock(Mutex); Position = P; }
+        /** Makes the following loads block until Release(). */
+        void Hold() { std::scoped_lock Lock(Mutex); bHeld = true; }
+        void Release() { { std::scoped_lock Lock(Mutex); bHeld = false; } GateCv.notify_all(); }
+        /** Waits until Count loads have started (they may be blocked by Hold()). */
+        void WaitForLoads(int Count) { std::unique_lock Lock(Mutex); GateCv.wait(Lock, [&] { return LoadsStarted >= Count; }); }
         std::vector<std::string> GetLoads() const { std::scoped_lock Lock(Mutex); return Loads; }
 
         std::map<std::string, ErrorCode> Failures;
@@ -74,6 +84,9 @@ namespace {
         const char* Name;
         bool bReports;
         mutable std::mutex Mutex;
+        std::condition_variable GateCv;
+        bool bHeld = false;
+        int LoadsStarted = 0;
         std::vector<std::string> Loads;
         PlayerState State = PlayerState::Idle;
         std::chrono::milliseconds Position{0};
@@ -306,7 +319,8 @@ TEST(PlaybackController, PreviousRestartsAfterThreeSeconds) {
     PlaybackController C(Queue, {.Native = &Native});
     C.PlayCurrent();
     C.WaitIdle();
-    Native.SetPosition(10s);
+    C.Seek(10s); // Previous decides from the published position
+    C.WaitIdle();
     C.Previous();
     C.WaitIdle();
     EXPECT_EQ(Native.GetPosition(), 0ms);
@@ -314,6 +328,77 @@ TEST(PlaybackController, PreviousRestartsAfterThreeSeconds) {
     C.Previous(); // now under 3 s: go back a track
     C.WaitIdle();
     EXPECT_EQ(C.GetSnapshot().Current->Song.VideoId, "aaaaaaaaaaa");
+}
+
+TEST(PlaybackController, NextShowsTheNewTrackAsLoadingBeforeItsStreamResolves) {
+    QueueModel Queue;
+    Queue.SetQueue(Tracks({"aaaaaaaaaaa", "bbbbbbbbbbb"}), 0, {});
+    FakeBackend Native("native");
+    PlaybackController C(Queue, {.Native = &Native});
+    std::vector<std::pair<std::string, PlayerState>> Seen;
+    std::mutex SeenMutex;
+    C.SetChangeCallback([&](const PlaybackSnapshot& S) {
+        std::scoped_lock Lock(SeenMutex);
+        Seen.emplace_back(S.Current ? S.Current->Song.VideoId : "", S.State);
+    });
+    C.PlayCurrent();
+    C.WaitIdle();
+
+    Native.Hold(); // the next resolve takes "forever"
+    C.Next();
+    // Before Next() returned, the new track was published as Loading on this thread.
+    {
+        std::scoped_lock Lock(SeenMutex);
+        ASSERT_FALSE(Seen.empty());
+        EXPECT_EQ(Seen.back(), (std::pair<std::string, PlayerState>{"bbbbbbbbbbb", PlayerState::Loading}));
+    }
+    EXPECT_EQ(C.GetSnapshot().Current->Song.VideoId, "bbbbbbbbbbb");
+    EXPECT_EQ(C.GetSnapshot().State, PlayerState::Loading);
+    EXPECT_EQ(C.GetSnapshot().Duration, 200s); // from the queue item, before the backend knows
+    Native.WaitForLoads(2);
+    EXPECT_EQ(C.GetSnapshot().State, PlayerState::Loading); // ticks don't overwrite it with the old track
+    Native.Release();
+    C.WaitIdle();
+    EXPECT_EQ(C.GetSnapshot().State, PlayerState::Playing);
+    EXPECT_EQ(C.GetSnapshot().Current->Song.VideoId, "bbbbbbbbbbb");
+}
+
+TEST(PlaybackController, RapidNextsResolveOnlyTheNewestTrack) {
+    QueueModel Queue;
+    Queue.SetQueue(Tracks({"aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc", "ddddddddddd", "eeeeeeeeeee"}), 0, {});
+    FakeBackend Native("native");
+    PlaybackController C(Queue, {.Native = &Native});
+    Native.Hold();
+    C.PlayCurrent();
+    Native.WaitForLoads(1); // "a" is resolving
+    for (int I = 0; I < 4; ++I) {
+        C.Next();
+    }
+    EXPECT_EQ(C.GetSnapshot().Current->Song.VideoId, "eeeeeeeeeee"); // the bar is already on the last press
+    Native.Release();
+    C.WaitIdle();
+    // "a" finished resolving but was superseded (not played); b, c and d were never resolved.
+    EXPECT_EQ(Native.GetLoads(), (std::vector<std::string>{"aaaaaaaaaaa", "eeeeeeeeeee"}));
+    EXPECT_EQ(C.GetSnapshot().Current->Song.VideoId, "eeeeeeeeeee");
+    EXPECT_EQ(C.GetSnapshot().State, PlayerState::Playing);
+    EXPECT_EQ(Queue.GetCurrentIndex(), 4u);
+}
+
+TEST(PlaybackController, StopCancelsAQueuedLoad) {
+    QueueModel Queue;
+    Queue.SetQueue(Tracks({"aaaaaaaaaaa", "bbbbbbbbbbb"}), 0, {});
+    FakeBackend Native("native");
+    PlaybackController C(Queue, {.Native = &Native});
+    Native.Hold();
+    C.PlayCurrent();
+    Native.WaitForLoads(1);
+    C.Next();
+    C.Stop();
+    Native.Release();
+    C.WaitIdle();
+    EXPECT_EQ(Native.GetLoads(), (std::vector<std::string>{"aaaaaaaaaaa"}));
+    EXPECT_NE(C.GetSnapshot().State, PlayerState::Playing);
+    EXPECT_NE(C.GetSnapshot().State, PlayerState::Loading);
 }
 
 TEST(PlaybackController, EmitsPlayInstancesWithRenderedTimeSeeksAndEndReasons) {
