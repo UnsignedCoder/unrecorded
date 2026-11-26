@@ -51,6 +51,8 @@ namespace unsignedhx {
         Q_PROPERTY(QString logsDirectory READ GetLogsDirectory CONSTANT)
         /** App version (CMake project version). */
         Q_PROPERTY(QString appVersion READ GetAppVersion CONSTANT)
+        /** True while a diagnostic bundle is being written (9.9). */
+        Q_PROPERTY(bool diagnosticsBusy READ IsDiagnosticsBusy NOTIFY diagnosticsBusyChanged)
 
     public:
         /** @brief One allowlisted key. */
@@ -124,10 +126,38 @@ namespace unsignedhx {
         /** @brief Deletes cached tracks that aren't downloads; toast + cacheChanged follow. */
         Q_INVOKABLE void clearCache();
 
+        /**
+         * @brief Writes a redacted diagnostic bundle (DiagnosticBundle, ADR-0055) into Folder on a
+         *        worker thread, then copies the zip's path to the clipboard.
+         *
+         * Versions (app, engine, Qt, Windows), DiagnosticSettingsSummary(), the logs and crash
+         * reports, redacted again with the signed-in account's name and handle (read from the
+         * engine) and the user profile folder. diagnosticBundleSaved and a toast follow.
+         * @param Folder A local folder (from the folder picker); anything else is refused.
+         */
+        Q_INVOKABLE void saveDiagnosticBundle(const QUrl& Folder);
+
+        /**
+         * @brief One "key = value" line per allowlisted setting and log level. Free-text values
+         *        that could identify the user (output device id, Jam server, Discord id) show
+         *        only as `<set>` or `<empty>`.
+         */
+        QString DiagnosticSettingsSummary() const;
+
+        bool IsDiagnosticsBusy() const { return bDiagnosticsBusy; }
+
     signals:
         void changed();
         void outputDevicesChanged();
         void cacheChanged();
+        /** diagnosticsBusy changed. */
+        void diagnosticsBusyChanged();
+        /**
+         * A bundle finished.
+         * @param ok Written.
+         * @param pathOrError The zip's path, or why it failed.
+         */
+        void diagnosticBundleSaved(bool ok, const QString& pathOrError);
         /** A confirmation or error for the toast area. */
         void toast(const QString& message);
 
@@ -148,6 +178,8 @@ namespace unsignedhx {
         QVariantList OutputDevices;
         QVariantMap CacheInfo;
         int Revision = 0;
+        /** A bundle is being written (one at a time). */
+        bool bDiagnosticsBusy = false;
         QTimer SyncTimer;
     };
 } // namespace unsignedhx

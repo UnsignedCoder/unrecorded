@@ -15,13 +15,21 @@ GridView {
     boundsBehavior: Flickable.StopAtBounds
     reuseItems: true
     keyNavigationEnabled: true
+    // One Tab stop for the whole grid; the arrow keys move between cards (9.8).
+    activeFocusOnTab: true
+    Accessible.role: Accessible.List
 
-    delegate: Item {
+    delegate: FocusScope {
         id: cell
         required property var model
+        required property int index
         width: root.cellWidth
         height: root.cellHeight
+        focus: GridView.isCurrentItem
         Card {
+            rovingFocus: true
+            focus: true
+            onActiveFocusChanged: if (activeFocus) root.currentIndex = cell.index
             // Rows from VariantListModel expose their map keys as roles; rebuild the card map.
             card: ({ kind: cell.model.kind, title: cell.model.title, subtitle: cell.model.subtitle, browseId: cell.model.browseId,
                      playlistId: cell.model.playlistId, videoId: cell.model.videoId, thumbnail: cell.model.thumbnail })

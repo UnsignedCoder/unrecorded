@@ -55,6 +55,14 @@ Rectangle {
                 font.underline: contextHover.hovered && !!PlayerBridge.queueContext.id
                 HoverHandler { id: contextHover; enabled: !!PlayerBridge.queueContext.id; cursorShape: Qt.PointingHandCursor }
                 TapHandler { enabled: !!PlayerBridge.queueContext.id; onTapped: PlayerUi.openContext(PlayerBridge.queueContext) }
+                // A link to the playlist/album the queue came from: Tab stop, Enter opens (9.8).
+                activeFocusOnTab: !!PlayerBridge.queueContext.id
+                Accessible.role: PlayerBridge.queueContext.id ? Accessible.Link : Accessible.StaticText
+                Accessible.name: text
+                Accessible.onPressAction: if (PlayerBridge.queueContext.id) PlayerUi.openContext(PlayerBridge.queueContext)
+                Keys.onReturnPressed: PlayerUi.openContext(PlayerBridge.queueContext)
+                Keys.onEnterPressed: PlayerUi.openContext(PlayerBridge.queueContext)
+                FocusRing { shown: parent.activeFocus; radius: Theme.radius.s }
             }
             Button {
                 id: clearButton

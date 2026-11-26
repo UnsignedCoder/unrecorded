@@ -20,7 +20,9 @@ T.TextField {
     font.pixelSize: Theme.font.body
     maximumLength: 2048
     selectByMouse: true
-    Accessible.name: placeholderText
+    /** Accessible name when the visible label sits outside the control (a settings row's title), 9.8. */
+    property string accessibleName: ""
+    Accessible.name: accessibleName !== "" ? accessibleName : placeholderText
     Accessible.role: Accessible.EditableText
 
     background: Rectangle {

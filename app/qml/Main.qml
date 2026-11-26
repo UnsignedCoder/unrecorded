@@ -371,7 +371,8 @@ Window {
     Shortcut { sequence: "F5"; onActivated: EngineBridge.syncLibrary() }
     Shortcut {
         sequence: "Space"
-        enabled: !appTitleBar.searchField.activeFocus
+        // A focused button, switch, field or slider keeps Space for itself (9.8).
+        enabled: !appTitleBar.searchField.activeFocus && !A11y.handlesSpace(root.activeFocusItem)
         onActivated: PlayerBridge.togglePause()
     }
 
@@ -386,4 +387,30 @@ Window {
         // Freed once finished (later, not inside the item's own signal).
         onLoaded: item.doneChanged.connect(() => Qt.callLater(() => { startupSplash.active = false }))
     }
+
+    // --- 9.8 keyboard navigation (ADR-0057) ---
+    // Keyboard focus that lands off-screen scrolls into view in every enclosing list or page.
+    onActiveFocusItemChanged: if (A11y.keyboardNavigation) A11y.ensureVisible(activeFocusItem)
+    // Now Playing covers the sidebar and the page: Tab stays inside it, and focus goes back
+    // to the page when it closes.
+    Binding { target: sidebar; property: "enabled"; value: !PlayerUi.nowPlayingOpen }
+    Binding { target: content; property: "enabled"; value: !PlayerUi.nowPlayingOpen }
+    Connections {
+        target: PlayerUi
+        function onNowPlayingOpenChanged() { if (!PlayerUi.nowPlayingOpen) content.forceActiveFocus() }
+    }
+    // F6 / Shift+F6 cycle the regions: title bar, sidebar, page, player bar (as in Windows apps).
+    function focusRegion(step) {
+        const regions = [appTitleBar, sidebar, content, playerBar].filter(r => r.visible && r.enabled)
+        let at = regions.findIndex(r => root.activeFocusItem && (r === root.activeFocusItem || r.isAncestorOf(root.activeFocusItem)))
+        const next = regions[(at + step + regions.length) % regions.length]
+        const first = next.nextItemInFocusChain(true)
+        A11y.setKeyboardNavigation(true)
+        if (first && next.isAncestorOf(first))
+            first.forceActiveFocus(Qt.TabFocusReason)
+        else
+            next.forceActiveFocus(Qt.TabFocusReason)
+    }
+    Shortcut { sequence: "F6"; onActivated: root.focusRegion(1) }
+    Shortcut { sequence: "Shift+F6"; onActivated: root.focusRegion(-1) }
 }

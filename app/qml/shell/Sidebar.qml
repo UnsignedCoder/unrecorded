@@ -8,6 +8,8 @@ Rectangle {
     property var router
     implicitWidth: 240
     color: Theme.background
+    Accessible.role: Accessible.Pane
+    Accessible.name: qsTr("Navigation")
 
     LibraryModel { id: playlists; section: "playlists" }
 
@@ -43,6 +45,47 @@ Rectangle {
         }
     }
 
+    // Declared before Settings and Appearance: Tab follows declaration order (9.8).
+    ListView {
+        anchors.top: nav.bottom
+        anchors.topMargin: Theme.spacing.s
+        anchors.bottom: settingsNav.top
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.margins: Theme.spacing.s
+        clip: true
+        model: playlists
+        boundsBehavior: Flickable.StopAtBounds
+        // One Tab stop for the playlists; Up/Down move between them (9.8).
+        activeFocusOnTab: count > 0
+        keyNavigationEnabled: true
+        Accessible.role: Accessible.List
+        Accessible.name: qsTr("Playlists")
+        delegate: NavItem {
+            required property string title
+            required property string playlistId
+            required property string subtitle
+            required property int index
+            rovingFocus: true
+            focus: ListView.isCurrentItem
+            onActiveFocusChanged: if (activeFocus) ListView.view.currentIndex = index
+            width: ListView.view.width
+            text: title
+            secondaryText: subtitle
+            selected: side.router.current.page === "playlist" && side.router.current.props.playlistId === playlistId
+            onClicked: side.router.go("playlist", { playlistId: playlistId, title: title })
+        }
+        Label {
+            anchors.horizontalCenter: parent.horizontalCenter
+            visible: playlists.count === 0
+            width: parent.width - 24
+            wrapMode: Text.Wrap
+            role: "caption"
+            secondary: true
+            text: EngineBridge.signedIn ? qsTr("Sync your library (F5) to see your playlists.") : qsTr("Sign in to see your playlists.")
+        }
+    }
+
     NavItem {
         id: settingsNav
         anchors.left: parent.left
@@ -66,36 +109,5 @@ Rectangle {
         iconName: "explore"
         selected: side.router.current.page === "themes"
         onClicked: side.router.go("themes", {})
-    }
-
-    ListView {
-        anchors.top: nav.bottom
-        anchors.topMargin: Theme.spacing.s
-        anchors.bottom: settingsNav.top
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.margins: Theme.spacing.s
-        clip: true
-        model: playlists
-        boundsBehavior: Flickable.StopAtBounds
-        delegate: NavItem {
-            required property string title
-            required property string playlistId
-            required property string subtitle
-            width: ListView.view.width
-            text: title
-            secondaryText: subtitle
-            selected: side.router.current.page === "playlist" && side.router.current.props.playlistId === playlistId
-            onClicked: side.router.go("playlist", { playlistId: playlistId, title: title })
-        }
-        Label {
-            anchors.horizontalCenter: parent.horizontalCenter
-            visible: playlists.count === 0
-            width: parent.width - 24
-            wrapMode: Text.Wrap
-            role: "caption"
-            secondary: true
-            text: EngineBridge.signedIn ? qsTr("Sync your library (F5) to see your playlists.") : qsTr("Sign in to see your playlists.")
-        }
     }
 }

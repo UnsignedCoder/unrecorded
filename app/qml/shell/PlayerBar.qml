@@ -6,6 +6,8 @@ import YtmDesktop
 // edge; volume with mute, output device picker, queue, mini player and expand to Now Playing.
 // Skinnable slot: a skin's PlayerBar gets the same PlayerBridge and PlayerUi.
 Rectangle {
+    Accessible.role: Accessible.Pane
+    Accessible.name: qsTr("Player")
     id: bar
     implicitHeight: 84
     color: Theme.surface
@@ -52,6 +54,13 @@ Rectangle {
             HoverHandler { cursorShape: Qt.PointingHandCursor }
             Accessible.role: Accessible.Button
             Accessible.name: qsTr("Open Now Playing")
+            Accessible.onPressAction: PlayerUi.toggleNowPlaying()
+            // Keyboard: a Tab stop that opens Now Playing with Enter or Space (9.8).
+            activeFocusOnTab: true
+            Keys.onReturnPressed: PlayerUi.toggleNowPlaying()
+            Keys.onEnterPressed: PlayerUi.toggleNowPlaying()
+            Keys.onSpacePressed: PlayerUi.toggleNowPlaying()
+            FocusRing { shown: parent.activeFocus; radius: Theme.radius.s + 2 }
         }
         Column {
             anchors.verticalCenter: parent.verticalCenter

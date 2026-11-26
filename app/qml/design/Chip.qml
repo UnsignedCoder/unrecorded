@@ -13,6 +13,9 @@ T.Button {
     font.family: Theme.fontFamily
     font.pixelSize: Theme.font.body
     focusPolicy: Qt.StrongFocus
+    // Enter/Return activate like Space (Qt Quick only maps Space on Windows), plan 9.8.
+    Keys.onReturnPressed: (event) => { control.click(); event.accepted = true }
+    Keys.onEnterPressed: (event) => { control.click(); event.accepted = true }
     Accessible.name: text
     Accessible.checkable: true
     Accessible.checked: checked
@@ -28,6 +31,6 @@ T.Button {
         radius: Theme.radius.m
         color: control.checked ? Theme.textPrimary : control.hovered ? Theme.pressed : Theme.surfaceRaised
         Behavior on color { ColorAnimation { duration: Theme.motion.fast } }
-        FocusRing { visible: control.visualFocus; radius: Theme.radius.m + 2 }
+        FocusRing { shown: control.activeFocus; radius: Theme.radius.m + 2 }
     }
 }

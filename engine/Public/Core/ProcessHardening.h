@@ -14,14 +14,43 @@ namespace unsignedhx {
      *   after startup (Qt plugins, codecs, WebView2 loader).
      * - The legacy current-directory search is removed (`SetDllDirectoryW(L"")`).
      * - Heap corruption terminates the process instead of continuing.
+     * - The system DLLs that Qt's later-loaded plugins import (dwmapi, d3d9, uxtheme, winmm,
+     *   wtsapi32, mscms, uiautomationcore, ncrypt, secur32) are loaded from System32 first,
+     *   so those imports bind to them instead of a planted copy (M9-20). Images from network
+     *   shares or with a low integrity label are refused (image load policy).
      * - Environment variables that redirect code loading are removed before Qt or WebView2
      *   reads them (ClearLoaderEnvironment). Their names, never their values, are logged.
      *
-     * @note DLLs the exe imports statically are resolved before main() runs. Those get
-     *       covered at packaging time (Phase 9) with `/DEPENDENTLOADFLAG` and an app-local Qt.
-     * @see docs/SECURITY.md (M0 and M6 security passes)
+     * @note DLLs the exe imports statically are resolved before main() runs, app folder
+     *       first. The system DLLs our own code imports that aren't KnownDLLs (dbghelp,
+     *       dwmapi, bcrypt, crypt32, winhttp, wintrust, userenv, mfplat, mfreadwrite) are
+     *       therefore delay-loaded, and the delay-load hook loads them from System32 only
+     *       (M9-08, ADR-0056). The imports of Qt's own DLLs can't be changed that way; that
+     *       residual is M9-20 in docs/SECURITY.md.
+     * @see docs/SECURITY.md (M0, M6 and M9 security passes)
      */
     void HardenProcess();
+
+    /**
+     * @brief Loads a system DLL from System32 only (`LOAD_LIBRARY_SEARCH_SYSTEM32`), never
+     *        from the application folder, PATH or the current directory.
+     *
+     * The delay-load hook uses it for every delay-loaded import, so a copy of `dbghelp.dll`
+     * planted next to the exe is never picked up.
+     *
+     * @param FileName A bare file name such as `L"dbghelp.dll"`. Anything with a path
+     *        separator or a drive is refused.
+     * @return The module handle (owned by the process for its lifetime), or null.
+     * @note Returns null off Windows.
+     */
+    void* LoadSystemLibrary(std::wstring_view FileName);
+
+    /**
+     * @brief Full path of the file a loaded module came from, lower-cased; empty if the
+     *        module isn't loaded. For tests and the startup self-check.
+     * @param FileName Module name such as `L"dbghelp.dll"`.
+     */
+    std::wstring LoadedModulePath(std::wstring_view FileName);
 
     /**
      * @brief True if an environment variable of this name can redirect what the app loads

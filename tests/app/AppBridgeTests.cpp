@@ -793,6 +793,26 @@ private slots:
         QCOMPARE(T.GetAccent(), DefaultAccent);
     }
 
+    // 9.8: Windows "animations off" and contrast themes layer over any theme and come off again.
+    void ThemeSystemOverridesLayerOverTheTheme() {
+        const auto Owner = Theme::MakeStandalone();
+        Theme& T = *Owner;
+        const QColor OwnBackground = T.GetBackground();
+        QVERIFY(T.GetMotion().value("normal").toInt() > 0);
+        T.SetSystemOverrides(true, {{"background", QColor("#000000")}, {"textPrimary", QColor("#ffffff")}, {"focus", QColor("#ffff00")}});
+        QCOMPARE(T.GetMotion().value("normal").toInt(), 0);
+        QCOMPARE(T.GetMotion().value("slow").toInt(), 0);
+        QCOMPARE(T.GetBackground(), QColor("#000000"));
+        QCOMPARE(T.GetFocus(), QColor("#ffff00"));
+        QVERIFY(T.ToJson().value("motion").toObject().value("normal").toInt() > 0); // export keeps the theme's own values
+        QCOMPARE(QColor(T.ToJson().value("colors").toObject().value("background").toString()), OwnBackground);
+        T.Load(QJsonObject{{"colors", QJsonObject{{"background", "#123456"}}}});
+        QCOMPARE(T.GetBackground(), QColor("#000000")); // a theme change doesn't punch through
+        T.SetSystemOverrides(false, {});
+        QCOMPARE(T.GetBackground(), QColor("#123456"));
+        QVERIFY(T.GetMotion().value("normal").toInt() > 0);
+    }
+
     void ThemeManagerBuiltinsApplyAndPersist() {
         QTemporaryDir Dir;
         const std::filesystem::path Themes = Dir.filePath("themes").toStdWString();
@@ -1413,6 +1433,51 @@ private slots:
         SettingsBridge::ApplyLogLevels(Store); // what main() does at startup
         QCOMPARE(Logger::GetLogger().GetCategoryLevel("LogCache"), LogLevel::Debug);
         Logger::GetLogger().SetCategoryLevel("LogCache", LogLevel::Info);
+    }
+
+    // --- 9.9 diagnostic bundle ---
+
+    void DiagnosticSummaryHidesFreeTextSettings() {
+        QTemporaryDir Dir;
+        SettingsBridge Bridge(Dir.filePath("settings.json").toStdWString(), nullptr);
+        QVERIFY(Bridge.setValue("discord.client_id", "123456789012345678").isEmpty());
+        QVERIFY(Bridge.setValue("jam.server_url", "wss://jam.example.org/").isEmpty());
+        QVERIFY(Bridge.setValue("playback.quality", "low").isEmpty());
+        QVERIFY(Bridge.setValue("hotkeys.next", "Ctrl+Alt+Right").isEmpty());
+        const QString Summary = Bridge.DiagnosticSettingsSummary();
+        QVERIFY2(Summary.contains("playback.quality = low"), qPrintable(Summary));
+        QVERIFY(Summary.contains("discord.client_id = <set>"));
+        QVERIFY(Summary.contains("jam.server_url = <set>"));
+        QVERIFY(Summary.contains("playback.output_device = <empty>"));
+        QVERIFY(Summary.contains("hotkeys.next = Ctrl+Alt+Right"));
+        QVERIFY(Summary.contains("windows.prevent_sleep = true"));
+        QVERIFY(!Summary.contains("123456789012345678"));
+        QVERIFY(!Summary.contains("example.org"));
+    }
+
+    void DiagnosticBundleRefusesNonLocalFolders() {
+        QTemporaryDir Dir;
+        SettingsBridge Bridge(Dir.filePath("settings.json").toStdWString(), nullptr);
+        QSignalSpy Saved(&Bridge, &SettingsBridge::diagnosticBundleSaved);
+        Bridge.saveDiagnosticBundle(QUrl("https://example.org/upload"));
+        Bridge.saveDiagnosticBundle(QUrl("file://server/share"));
+        QCOMPARE(Saved.count(), 2);
+        QCOMPARE(Saved.at(0).at(0).toBool(), false);
+        QCOMPARE(Saved.at(1).at(0).toBool(), false);
+        QVERIFY(!Bridge.IsDiagnosticsBusy());
+    }
+
+    void DiagnosticBundleIsWrittenToThePickedFolder() {
+        QTemporaryDir Dir;
+        SettingsBridge Bridge(Dir.filePath("settings.json").toStdWString(), nullptr);
+        QSignalSpy Saved(&Bridge, &SettingsBridge::diagnosticBundleSaved);
+        Bridge.saveDiagnosticBundle(QUrl::fromLocalFile(Dir.path()));
+        QVERIFY(Bridge.IsDiagnosticsBusy());
+        QVERIFY(Saved.wait(20000));
+        QCOMPARE(Saved.at(0).at(0).toBool(), true);
+        const QString Path = Saved.at(0).at(1).toString();
+        QVERIFY2(QFileInfo(Path).isFile() && Path.endsWith(".zip"), qPrintable(Path));
+        QVERIFY(!Bridge.IsDiagnosticsBusy()); // (the clipboard part is checked live: this runner has no GUI)
     }
 
     // --- 7.14 error UX ---

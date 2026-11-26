@@ -76,5 +76,5 @@ Rectangle {
             }
         }
     }
-    FocusRing { visible: control.activeFocus; radius: Theme.radius.pill }
+    FocusRing { shown: control.activeFocus; radius: Theme.radius.pill }
 }

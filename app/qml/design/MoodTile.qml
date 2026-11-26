@@ -12,6 +12,9 @@ T.ItemDelegate {
     implicitWidth: 200
     implicitHeight: 48
     focusPolicy: Qt.StrongFocus
+    // Enter/Return activate like Space (Qt Quick only maps Space on Windows), plan 9.8.
+    Keys.onReturnPressed: (event) => { control.click(); event.accepted = true }
+    Keys.onEnterPressed: (event) => { control.click(); event.accepted = true }
     hoverEnabled: true
     Accessible.name: card.title || ""
     onClicked: opened(card)
@@ -41,6 +44,6 @@ T.ItemDelegate {
             radius: 2
             color: Theme.accent
         }
-        FocusRing { visible: control.visualFocus; radius: Theme.radius.s + 2 }
+        FocusRing { shown: control.activeFocus; radius: Theme.radius.s + 2 }
     }
 }

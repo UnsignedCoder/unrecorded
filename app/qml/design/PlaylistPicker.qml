@@ -63,7 +63,7 @@ Dialog {
                 background: Rectangle {
                     radius: Theme.radius.s
                     color: row.hovered ? Theme.hover : "transparent"
-                    FocusRing { visible: row.visualFocus; radius: Theme.radius.s + 2 }
+                    FocusRing { shown: row.activeFocus; radius: Theme.radius.s + 2 }
                 }
                 contentItem: Row {
                     spacing: Theme.spacing.m

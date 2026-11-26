@@ -51,6 +51,7 @@ qt_add_qml_module(ytm_ui
             Private/Design/Theme.cpp               Public/Design/Theme.h
             Private/Design/ThemeManager.cpp        Public/Design/ThemeManager.h
             Private/Design/SkinManager.cpp         Public/Design/SkinManager.h
+            Private/Design/AccessibilityState.cpp  Public/Design/AccessibilityState.h
             Private/Shell/WindowChrome.cpp         Public/Shell/WindowChrome.h
             Private/Shell/UiStallWatchdog.cpp      Public/Shell/UiStallWatchdog.h
             Private/Shell/StartupInfo.cpp          Public/Shell/StartupInfo.h
@@ -221,7 +222,8 @@ target_sources(ytm_ui PRIVATE
         Private/Platform/LaunchArguments.cpp   Public/Platform/LaunchArguments.h
         Private/Platform/HotkeyChord.cpp       Public/Platform/HotkeyChord.h
         Private/Platform/DiscordFrame.cpp      Public/Platform/DiscordFrame.h
-        Private/Platform/MediaSessionState.cpp Public/Platform/MediaSessionState.h)
+        Private/Platform/MediaSessionState.cpp Public/Platform/MediaSessionState.h
+        Private/Platform/SystemAccessibility.cpp Public/Platform/SystemAccessibility.h)
 if (WIN32)
     target_sources(ytm_ui PRIVATE
             Private/Platform/Win/MessageWindow.cpp     Public/Platform/Win/MessageWindow.h
@@ -236,6 +238,10 @@ if (WIN32)
     set_source_files_properties(Private/Platform/Win/SmtcSession.cpp PROPERTIES COMPILE_OPTIONS "/bigobj")
 endif ()
 target_link_libraries(ytm_ui PUBLIC ytm_engine Qt6::Quick Qt6::Network)
+if (WIN32)
+    # M9-08: WindowChrome's dwmapi.dll isn't a KnownDLL; delay-loaded from System32 like the engine's (engine/CMakeLists.txt).
+    target_link_options(ytm_ui INTERFACE /DELAYLOAD:dwmapi.dll)
+endif ()
 if (MSVC)
     target_compile_options(ytm_ui PRIVATE /wd4702)
 endif ()
