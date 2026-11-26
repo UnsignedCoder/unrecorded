@@ -11,7 +11,7 @@
 | P2 Parsers | **Code complete** (models, nav, renderers, pages, MusicApi, browse CLI; synthetic-fixture tests); real-fixture validation + 2.1.2 schema + live mutation tests pending sign-in | `phase/02-parsers` |
 | P4 Audio | **Core complete**: MF AAC decode (ADR-0014), RangeFetcher, Player, gapless/crossfade, rate control, loudness, devices. Pending: 4.3.4 exclusive mode, 4.9 PlaybackReporter, 4.10 live play (need streams) | `phase/04-audio` |
 | P5 Library/Queue/Cache | **Core complete**: QueueModel, SyncService+LibraryCacheManager (schema), SearchEngine (0.29 ms/50k), AES-GCM cache (ADR-0015), ThumbnailCache, NetworkMonitor, HistoryRecorder (SQLite). Pending: 5.6 AoT prefetch wiring + 5.7.2/5.7.3 offline UX (need playback controller/UI), 5.9.4 ATV/OMV canonicalisation, 5.9.6 backfill (need sign-in) | `phase/05-library` |
-| P3 Stream | **Native path works end to end**: sandboxed sig/n solver (ADR-0016), StreamResolver with client chain, URL lifecycle (proactive + 403 refresh), canary, `ytm-cli resolve/canary/play`. Signed out, streams are cut off after ~1 min (ADR-0017). Pending: Premium spike, 3.2.5 fixtures, 3.3 PoToken (if needed), 3.8 fallback | `phase/05-library` |
+| P3 Stream | **Native path works end to end**: sandboxed sig/n solver (ADR-0016), StreamResolver with client chain, URL lifecycle (proactive + 403 refresh), canary + backend policy, WebView2 FallbackBackend (live-verified), `ytm-cli resolve/canary/play`. Signed out, native streams are cut off after ~1 min (ADR-0017). Pending: Premium spike (3.0.2), 3.2.5 fixtures, 3.3 PoToken (if needed), 3.1.3 playbackTracking (with 4.9) | `phase/05-library` |
 | P6–P13 | Not started | |
 
 ```mermaid
@@ -270,12 +270,12 @@ ytm-desktop/
   - [x] 3.5.3 Fetch in ranged chunks of â‰¤10MB (`&range=`) to avoid throttling.
   - [x] 3.5.4 On 403, re-resolve and resume from the byte offset. (`OpenStream` wires the RangeFetcher UrlRefresher; same-range retry is unit-tested)
 - [x] 3.6 **SABR detection:** if only SABR streaming is offered, return `NeedsFallback`.
-- [ ] 3.7 **Health canary:** `ytm-cli resolve <id>` plus a startup self-test on a known track. On failure, switch to the fallback, show a non-blocking banner and log under `LogStream`. (`RunStreamCanary` with a head + deep-range probe, `ytm-cli resolve`/`canary` done; the app-startup hookup, fallback switch and banner come with 3.8 and P6.)
-- [ ] 3.8 **FallbackBackend (Windows):**
-  - [ ] 3.8.1 Hidden WebView2 with a strict navigation and request allowlist (`music.youtube.com`, `*.googlevideo.com`, `*.gstatic.com`, `*.google.com`, `*.ggpht.com`, `*.ytimg.com`).
-  - [ ] 3.8.2 Injected controller script: load(videoId), play, pause, seek, volume, plus state events through `postMessage`.
-  - [ ] 3.8.3 Implements `IPlaybackBackend`. No rate control, so Jam degrades to hard seeks.
-  - [ ] 3.8.4 Shares the WebView2 environment with LoginWindow.
+- [x] 3.7 **Health canary:** `ytm-cli resolve <id>` plus a startup self-test on a known track. On failure, switch to the fallback, show a non-blocking banner and log under `LogStream`. (`RunStreamCanary` with a head + deep-range probe, `ChooseBackend` startup policy with `bShowBanner`, per-track `ShouldRetryOnFallback`; `ytm-cli play` runs the same policy. Drawing the banner is part of the P6 shell, 6.5.3.)
+- [x] 3.8 **FallbackBackend (Windows):** (live-verified 2026-11-26, see FALLBACK_PLAYER.md)
+  - [x] 3.8.1 Hidden WebView2 with a strict navigation and request allowlist (`music.youtube.com`, `*.googlevideo.com`, `*.gstatic.com`, `*.google.com`, `*.ggpht.com`, `*.ytimg.com`).
+  - [x] 3.8.2 Injected controller script: load(videoId), play, pause, seek, volume, plus state events through `postMessage`.
+  - [x] 3.8.3 Implements `IPlaybackBackend`. No rate control, so Jam degrades to hard seeks.
+  - [x] 3.8.4 Shares the WebView2 environment with LoginWindow. (same profile folder and environment options, `WebView2Shared::MakeOptions`)
 
 **Exit M3:** 50 varied test tracks resolve, with Premium quality where available. Region-locked tracks report UNPLAYABLE cleanly. The fallback plays a track.
 

@@ -7,6 +7,7 @@
 #include <format>
 #include <string>
 
+#include "engine/Private/Platform/Win/WebView2Environment.h"
 #include "engine/Public/Core/LogCategories.h"
 
 using Microsoft::WRL::Callback;
@@ -174,7 +175,8 @@ Result<CookieJar> RunInteractiveLogin(const LoginOptions& Options) {
     std::error_code Ec;
     std::filesystem::create_directories(Options.ProfileDirectory, Ec);
 
-    const HRESULT EnvResult = CreateCoreWebView2EnvironmentWithOptions(nullptr, Options.ProfileDirectory.c_str(), nullptr,
+    const auto EnvOptions = WebView2Shared::MakeOptions(); // same profile + options as the fallback player (3.8.4)
+    const HRESULT EnvResult = CreateCoreWebView2EnvironmentWithOptions(nullptr, Options.ProfileDirectory.c_str(), EnvOptions.Get(),
         Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>([&State](HRESULT Result, ICoreWebView2Environment* Environment) -> HRESULT {
             if (FAILED(Result) || !Environment) {
                 State.FailureCode = Result;

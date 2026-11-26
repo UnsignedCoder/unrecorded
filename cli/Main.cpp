@@ -30,6 +30,9 @@
 
 using nlohmann::json;
 #include "engine/Public/Net/HttpClient.h"
+#include "engine/Public/Playback/BackendPolicy.h"
+#include "engine/Public/Playback/FallbackBackend.h"
+#include "engine/Public/Playback/NativeBackend.h"
 #include "engine/Public/Stream/CipherSolver.h"
 #include "engine/Public/Stream/JsSandbox.h"
 #include "engine/Public/Stream/StreamResolver.h"
@@ -133,8 +136,9 @@ namespace {
                     "  devices                         list audio output devices (* = default)\n"
                     "  play-file <file.m4a> [volume]   play a local MP4/AAC file through the engine\n"
                     "  resolve <videoId> [auto|normal|low]  resolve a playable stream (no audio)\n"
-                    "  canary [videoId]                stream health check: resolve + fetch the first 64 KB\n"
-                    "  play <videoId...>               stream tracks natively; keys: space pause,\n"
+                    "  canary [videoId]                stream health check: resolve, fetch the head + a deep range\n"
+                    "  play [--volume v] [--native|--fallback] <videoId...>\n"
+                    "                                  play tracks (backend chosen like the app); keys: space pause,\n"
                     "                                  left/right seek 10 s, n next, q quit\n");
     }
 } // namespace
@@ -321,76 +325,130 @@ int main(int ArgCount, char** Args) {
         return 0;
     }
     if (Command == "play" && Argv.size() >= 3) {
+        // Flags: --volume <0..1>, --native / --fallback (force a backend). Then video ids.
+        float Volume = 1.0f;
+        std::optional<BackendChoice> Forced;
+        std::size_t FirstId = 2;
+        while (FirstId < Argv.size() && Argv[FirstId].starts_with("--")) {
+            if (Argv[FirstId] == "--volume" && FirstId + 1 < Argv.size()) {
+                Volume = std::clamp(std::stof(std::string(Argv[FirstId + 1])), 0.0f, 1.0f);
+                FirstId += 2;
+            } else if (Argv[FirstId] == "--native") {
+                Forced = BackendChoice::Native;
+                ++FirstId;
+            } else if (Argv[FirstId] == "--fallback") {
+                Forced = BackendChoice::Fallback;
+                ++FirstId;
+            } else {
+                PrintUsage();
+                return 1;
+            }
+        }
         StreamStack Stack(Session);
-        if (!Session.InnerTube.HasSession()) {
+
+        // Startup decision (3.7): the same policy the app uses.
+        BackendDecision Decision;
+        if (Forced) {
+            Decision = {*Forced, "forced on the command line", false};
+        } else {
+            BackendInputs Inputs{.bSignedIn = Session.InnerTube.HasSession()};
+            if (Inputs.bSignedIn) {
+                AccountManager Accounts(Session.InnerTube);
+                if (const Result<AccountInfo> Info = Accounts.FetchAccount(); Info) {
+                    Inputs.bPremium = Info->bIsPremium;
+                }
+            }
+            if (ChooseBackend(Inputs).Choice == BackendChoice::Native) {
+                if (Result<CanaryReport> Canary = RunStreamCanary(Stack.Resolver, Session.Http); !Canary) {
+                    Inputs.CanaryError = Canary.error();
+                }
+            }
+            Decision = ChooseBackend(Inputs);
+        }
+        std::printf("backend: %s (%s)\n", Decision.Choice == BackendChoice::Native ? "native" : "fallback", Decision.Reason.c_str());
+        if (Decision.bShowBanner) {
+            std::printf("!! Playing through YouTube's own player because native streaming is broken right now.\n");
+        }
+        if (Decision.Choice == BackendChoice::Native && !Session.InnerTube.HasSession()) {
             std::printf("note: signed out. YouTube serves only about the first minute of each track without a\n"
                         "      PoToken; sign in with Premium for full playback (ADR-0017).\n");
         }
-        Player P;
-        std::size_t FirstId = 2;
-        if (Argv[2] == "--volume" && Argv.size() >= 5) {
-            P.SetVolume(std::stof(std::string(Argv[3])));
-            FirstId = 4;
-        }
+
+        NativeBackend Native(Stack.Resolver, Session.Http);
+        Native.SetVolume(Volume);
+        std::unique_ptr<FallbackBackend> Fallback;
+        // The fallback starts on first use; it shares the login window's profile (3.8.4).
+        const auto GetFallback = [&]() -> IPlaybackBackend* {
+            if (!Fallback) {
+                Fallback = std::make_unique<FallbackBackend>(FallbackOptions{.ProfileDirectory = Paths::GetLocalDir() / "webview2-login"});
+                if (const Result<void> Started = Fallback->Start(); !Started) {
+                    std::fprintf(stderr, "  fallback player unavailable: %s\n", Started.error().ToString().c_str());
+                    Fallback.reset();
+                    return nullptr;
+                }
+                Fallback->SetVolume(Volume);
+            }
+            return Fallback.get();
+        };
+
         for (std::size_t I = FirstId; I < Argv.size(); ++I) {
             const std::string VideoId(Argv[I]);
-            std::printf("[%zu/%zu] %s: resolving...\n", I - FirstId + 1, Argv.size() - FirstId, VideoId.c_str());
-            Result<OpenedStream> Opened = OpenStream(Stack.Resolver, Session.Http, VideoId);
-            if (!Opened) {
-                std::fprintf(stderr, "  skipped: %s\n", Opened.error().ToString().c_str());
-                continue;
+            std::printf("[%zu/%zu] %s: loading...\n", I - FirstId + 1, Argv.size() - FirstId, VideoId.c_str());
+            IPlaybackBackend* Backend = Decision.Choice == BackendChoice::Native ? static_cast<IPlaybackBackend*>(&Native) : GetFallback();
+            if (!Backend) {
+                return 1;
             }
-            auto Decoder = CreateMediaFoundationDecoder(Opened->Source);
-            if (!Decoder) {
-                std::fprintf(stderr, "  skipped: %s\n", Decoder.error().ToString().c_str());
-                continue;
+            Result<void> Loaded = Backend->Load(VideoId);
+            if (!Loaded && Backend == &Native && !Forced && ShouldRetryOnFallback(Loaded.error())) {
+                std::printf("  native failed (%s); retrying on the fallback player\n", Loaded.error().ToString().c_str());
+                Backend = GetFallback();
+                Loaded = Backend ? Backend->Load(VideoId) : Result<void>(MakeError(ErrorCode::InvalidState, "no fallback"));
             }
-            P.SetTrackLoudnessDb(Opened->Stream.LoudnessDb ? static_cast<float>(*Opened->Stream.LoudnessDb) : 0.0f);
-            if (const Result<void> Loaded = P.Load(std::move(*Decoder)); !Loaded) {
+            if (!Loaded) {
                 std::fprintf(stderr, "  skipped: %s\n", Loaded.error().ToString().c_str());
                 continue;
             }
-            P.Play();
-            const long long DurationS = P.GetDuration().count() / 1000;
-            std::printf("  itag %d, %lld s\n", Opened->Stream.Itag, DurationS);
+            Backend->Play();
             bool bNext = false;
             while (!bNext) {
-                const PlayerState S = P.GetState();
+                const PlayerState S = Backend->GetState();
                 if (S == PlayerState::Ended || S == PlayerState::Error) {
                     break;
                 }
                 while (_kbhit()) {
                     const int Key = _getch();
-                    const auto Position = P.GetPosition();
+                    const auto Position = Backend->GetPosition();
                     if (Key == 0 || Key == 224) {
                         const int Arrow = _getch();
                         if (Arrow == 75) {
-                            P.Seek(std::max(Position - std::chrono::milliseconds{10'000}, std::chrono::milliseconds{0}));
+                            Backend->Seek(std::max(Position - std::chrono::milliseconds{10'000}, std::chrono::milliseconds{0}));
                         } else if (Arrow == 77) {
-                            P.Seek(Position + std::chrono::milliseconds{10'000});
+                            Backend->Seek(Position + std::chrono::milliseconds{10'000});
                         }
                     } else if (Key == ' ') {
-                        if (P.GetState() == PlayerState::Paused) {
-                            P.Play();
+                        if (Backend->GetState() == PlayerState::Paused) {
+                            Backend->Play();
                         } else {
-                            P.Pause();
+                            Backend->Pause();
                         }
                     } else if (Key == 'n') {
                         bNext = true;
                     } else if (Key == 'q') {
-                        P.Stop();
+                        Backend->Stop();
                         std::printf("\n");
                         return 0;
                     }
                 }
-                const long long Pos = P.GetPosition().count() / 1000;
-                std::printf("\r  %02lld:%02lld / %02lld:%02lld  %-9s", Pos / 60, Pos % 60, DurationS / 60, DurationS % 60, PlayerStateName(P.GetState()));
+                const long long Pos = Backend->GetPosition().count() / 1000;
+                const long long Dur = Backend->GetDuration().count() / 1000;
+                const bool bAd = Backend == Fallback.get() && Fallback->IsPlayingAd();
+                std::printf("\r  %02lld:%02lld / %02lld:%02lld  %-9s %-8s %s", Pos / 60, Pos % 60, Dur / 60, Dur % 60, PlayerStateName(Backend->GetState()),
+                            Backend->GetName(), bAd ? "[ad]" : "    ");
                 std::fflush(stdout);
                 std::this_thread::sleep_for(std::chrono::milliseconds{100});
             }
-            std::printf("\n  %s (underruns: %llu, range requests: %llu)\n", PlayerStateName(P.GetState()),
-                        static_cast<unsigned long long>(P.GetUnderrunCount()), static_cast<unsigned long long>(Opened->Source->GetRequestCount()));
-            P.Stop();
+            std::printf("\n  %s\n", PlayerStateName(Backend->GetState()));
+            Backend->Stop();
         }
         return 0;
     }

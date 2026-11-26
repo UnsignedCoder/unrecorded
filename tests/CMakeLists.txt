@@ -31,6 +31,7 @@ add_executable(ytm_engine_tests
         engine/Stream/CipherSolverTests.cpp
         engine/Stream/StreamResolverTests.cpp
         engine/Stream/StreamSourceTests.cpp
+        engine/Playback/FallbackBackendTests.cpp
 )
 target_link_libraries(ytm_engine_tests PRIVATE ytm_engine GTest::gtest GTest::gtest_main unofficial::sqlite3::sqlite3)
 if (WIN32)

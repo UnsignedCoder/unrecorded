@@ -23,6 +23,10 @@ add_library(ytm_engine STATIC
         Private/Stream/CipherSolver.cpp
         Private/Stream/StreamResolver.cpp
         Private/Stream/StreamSource.cpp
+
+        Private/Playback/NativeBackend.cpp
+        Private/Playback/FallbackProtocol.cpp
+        Private/Playback/BackendPolicy.cpp
         # --- Net ---
         Private/Net/HttpClient.cpp
         # --- Auth ---
@@ -56,7 +60,7 @@ add_library(ytm_engine STATIC
 )
 
 if (WIN32)
-    target_sources(ytm_engine PRIVATE Private/Platform/Win/LoginWindow.cpp Private/Platform/Win/MfDecoder.cpp Private/Platform/Win/NetworkMonitor.cpp Private/Platform/Win/JsSandbox.cpp)
+    target_sources(ytm_engine PRIVATE Private/Platform/Win/LoginWindow.cpp Private/Platform/Win/MfDecoder.cpp Private/Platform/Win/NetworkMonitor.cpp Private/Platform/Win/JsSandbox.cpp Private/Platform/Win/FallbackBackend.cpp)
     target_link_libraries(ytm_engine PRIVATE mfplat mfreadwrite mfuuid propsys)
     find_package(unofficial-webview2 CONFIG REQUIRED)
     target_link_libraries(ytm_engine PRIVATE unofficial::webview2::webview2)

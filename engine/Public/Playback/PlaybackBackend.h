@@ -1,0 +1,57 @@
+#pragma once
+#include <chrono>
+#include <functional>
+#include <string>
+
+#include "engine/Public/Audio/Player.h"
+#include "engine/Public/Core/Result.h"
+
+namespace unsignedhx {
+    /**
+     * @brief One way of playing a track: the native engine, or the WebView2 fallback.
+     *
+     * The playback controller (queue, UI, Jam) talks only to this interface, so a switch to
+     * the fallback after a failed canary or a NeedsFallback resolve is invisible to it.
+     *
+     * Semantics follow Player: Load prepares a track without starting it, Play starts or
+     * resumes, Ended is reported once per track.
+     *
+     * @see NativeBackend, FallbackBackend, docs/engine/FALLBACK_PLAYER.md
+     */
+    class IPlaybackBackend {
+    public:
+        /** Called on a backend thread whenever the state changes. Keep it short. */
+        using StateCallback = std::function<void(PlayerState)>;
+
+        virtual ~IPlaybackBackend() = default;
+
+        /** @brief Short name for logs and the UI badge ("native", "fallback"). */
+        virtual const char* GetName() const = 0;
+        /**
+         * @brief Prepares VideoId for playback (the previous track stops).
+         * @note May block (the native backend resolves the stream); call from a worker thread.
+         */
+        virtual Result<void> Load(const std::string& VideoId) = 0;
+        /** @brief Starts or resumes playback. */
+        virtual void Play() = 0;
+        /** @brief Pauses playback. */
+        virtual void Pause() = 0;
+        /** @brief Seeks within the current track. */
+        virtual void Seek(std::chrono::milliseconds Position) = 0;
+        /** @brief Stops and unloads the current track. */
+        virtual void Stop() = 0;
+        /** @brief Volume, 0..1 (the backend applies its own curve). */
+        virtual void SetVolume(float Linear) = 0;
+
+        /** @brief Current state. */
+        virtual PlayerState GetState() const = 0;
+        /** @brief Playback position of the current track. */
+        virtual std::chrono::milliseconds GetPosition() const = 0;
+        /** @brief Length of the current track (0 if unknown yet). */
+        virtual std::chrono::milliseconds GetDuration() const = 0;
+        /** @brief Whether SetPlaybackRate-style drift correction is possible (Jam, 10.6.7). */
+        virtual bool SupportsRateControl() const = 0;
+        /** @brief Registers the state-change callback (replaces any previous one). */
+        virtual void SetStateCallback(StateCallback Callback) = 0;
+    };
+} // namespace unsignedhx
