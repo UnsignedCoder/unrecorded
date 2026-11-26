@@ -30,7 +30,7 @@ TEST(Result, HttpStatusIsIncludedInText) {
 }
 
 TEST(Result, EveryCodeHasAName) {
-    for (int Code = 0; Code <= static_cast<int>(ErrorCode::CryptoError); ++Code) {
+    for (int Code = 0; Code <= static_cast<int>(ErrorCode::WebViewOutdated); ++Code) {
         EXPECT_NE(ErrorCodeToString(static_cast<ErrorCode>(Code)), "") << Code;
     }
 }

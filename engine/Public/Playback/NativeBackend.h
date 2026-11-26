@@ -1,0 +1,66 @@
+#pragma once
+#include <memory>
+#include <mutex>
+
+#include "engine/Public/Playback/PlaybackBackend.h"
+#include "engine/Public/Stream/StreamResolver.h"
+
+namespace unsignedhx {
+    class HttpClient;
+
+    /**
+     * @brief The native backend: StreamResolver -> RangeFetcher -> Media Foundation -> Player.
+     *
+     * Load resolves the stream (OpenStream keeps the URL fresh on its own), opens a decoder on
+     * it and loads the Player. The track's loudnessDb feeds normalisation (4.6).
+     *
+     * @note The resolver and HTTP client must outlive this object.
+     * @see OpenStream, Player, FallbackBackend
+     */
+    class NativeBackend final : public IPlaybackBackend {
+    public:
+        /**
+         * @param InResolver videoId -> stream URL.
+         * @param InHttp Media range requests.
+         * @param InOptions Output options for the Player (device, null output for tests).
+         * @param InQuality Audio quality setting.
+         */
+        NativeBackend(StreamResolver& InResolver, HttpClient& InHttp, PlayerOptions InOptions = {}, AudioQuality InQuality = AudioQuality::Auto);
+
+        const char* GetName() const override { return "native"; }
+        Result<void> Load(const std::string& VideoId) override;
+        void Play() override { Output.Play(); }
+        void Pause() override { Output.Pause(); }
+        void Seek(std::chrono::milliseconds Position) override { Output.Seek(Position); }
+        void Stop() override { Output.Stop(); }
+        void SetVolume(float Linear) override { Output.SetVolume(Linear); }
+        PlayerState GetState() const override { return Output.GetState(); }
+        std::chrono::milliseconds GetPosition() const override { return Output.GetPosition(); }
+        std::chrono::milliseconds GetDuration() const override { return Output.GetDuration(); }
+        bool SupportsRateControl() const override { return true; }
+        void SetStateCallback(StateCallback Callback) override { Output.SetStateCallback(std::move(Callback)); }
+
+        Result<void> LoadSource(std::shared_ptr<IByteSource> Source) override;
+        const PlaybackTracking* GetTracking() const override { return bTrackingValid ? &CurrentStream.Tracking : nullptr; }
+
+        /** @brief The underlying player (gapless queueing, rate control, crossfade). */
+        Player& GetPlayer() { return Output; }
+
+        /** @brief The stream of the last successful Load (tracking URLs for PlaybackReporter). */
+        const ResolvedStream& GetCurrentStream() const { return CurrentStream; }
+
+    private:
+        /** Stream resolution. */
+        StreamResolver& Resolver;
+        /** Media requests. */
+        HttpClient& Http;
+        /** Quality setting for every Load. */
+        AudioQuality Quality;
+        /** Decode + output. */
+        Player Output;
+        /** Last loaded stream. */
+        ResolvedStream CurrentStream;
+        /** False after LoadSource (a cached play has no fresh tracking URLs). */
+        bool bTrackingValid = false;
+    };
+} // namespace unsignedhx

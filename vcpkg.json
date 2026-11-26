@@ -5,8 +5,21 @@
   "description": "Native YouTube Music desktop client",
   "builtin-baseline": "2ab92b4e3e752f1f9d4bf4385f840c52d211e1ef",
   "dependencies": [
+    {
+      "name": "curl",
+      "default-features": false,
+      "features": [ "ssl", "http2", "brotli" ]
+    },
+    "miniaudio",
     "nlohmann-json",
-    "valijson"
+    { "name": "quickjs-ng", "default-features": false },
+    {
+      "name": "sqlite3",
+      "default-features": false,
+      "features": [ "omit-load-extension" ]
+    },
+    "valijson",
+    { "name": "webview2", "platform": "windows" }
   ],
   "features": {
     "tests": {

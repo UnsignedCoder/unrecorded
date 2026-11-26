@@ -1,0 +1,56 @@
+import QtQuick
+import QtQuick.Templates as T
+import YtmDesktop
+
+// Modal dialog with a title, content and up to two actions. Esc closes it (= reject).
+T.Dialog {
+    id: control
+    property string acceptText: qsTr("OK")
+    property string rejectText: qsTr("Cancel")
+    property bool destructive: false
+
+    anchors.centerIn: T.Overlay.overlay
+    modal: true
+    focus: true
+    width: Math.min(480, T.Overlay.overlay ? T.Overlay.overlay.width - 48 : 480)
+    padding: Theme.spacing.xl
+    topPadding: Theme.spacing.l
+    font.family: Theme.fontFamily
+    closePolicy: T.Popup.CloseOnEscape | T.Popup.CloseOnPressOutside
+
+    header: Text {
+        textFormat: Text.PlainText // untrusted strings: never rich text (an <img> could fetch a UNC path)
+        text: control.title
+        visible: control.title !== ""
+        leftPadding: Theme.spacing.xl
+        topPadding: Theme.spacing.xl
+        color: Theme.textPrimary
+        font.family: Theme.fontFamily
+        font.pixelSize: Theme.font.title + 2
+        font.weight: Font.Bold
+    }
+    footer: Row {
+        layoutDirection: Qt.RightToLeft
+        spacing: Theme.spacing.s
+        padding: Theme.spacing.l
+        Button {
+            text: control.acceptText
+            variant: "filled"
+            onClicked: control.accept()
+        }
+        Button {
+            visible: control.rejectText !== ""
+            text: control.rejectText
+            variant: "text"
+            onClicked: control.reject()
+        }
+    }
+    background: Rectangle {
+        radius: Theme.radius.l
+        color: Theme.surfaceRaised
+        border.color: control.destructive ? Theme.danger : Theme.divider
+    }
+    T.Overlay.modal: Rectangle { color: Theme.overlay }
+    enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.motion.normal } }
+    exit: Transition { NumberAnimation { property: "opacity"; from: 1; to: 0; duration: Theme.motion.fast } }
+}

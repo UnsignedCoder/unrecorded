@@ -1,6 +1,6 @@
 # Qt Quick application. Skipped (with a message) until Qt 6.12+ is available at QT_ROOT;
 # see tools/build-qt.ps1 and docs/BUILD.md.
-find_package(Qt6 6.12 QUIET COMPONENTS Quick)
+find_package(Qt6 6.12 QUIET COMPONENTS Quick Network)
 if (NOT Qt6_FOUND)
     message(STATUS "Qt 6.12+ not found: skipping the app target (set QT_ROOT, see docs/BUILD.md)")
     return()
@@ -19,23 +19,120 @@ endif ()
 
 qt_standard_project_setup(REQUIRES 6.12)
 
-qt_add_executable(ytm-desktop WIN32
-        Private/Main.cpp
-        Private/Bridge/EngineBridge.cpp
-        Public/Bridge/EngineBridge.h
-)
-
-qt_add_qml_module(ytm-desktop
+# The UI is one static QML module ("YtmDesktop"): C++ bridges/models/theme plus the QML design
+# system and pages. The app links it; the QtTest and Qt Quick Test runners link the same one.
+qt_add_library(ytm_ui STATIC)
+qt_add_qml_module(ytm_ui
         URI YtmDesktop
         VERSION 1.0
+        # Must end in the URI so qmllint and the Quick Test runner find the module.
+        OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/YtmDesktop
+        SOURCES
+            Private/Bridge/BridgeSupport.cpp       Public/Bridge/BridgeSupport.h
+            Private/Bridge/EngineBridge.cpp        Public/Bridge/EngineBridge.h
+            Private/Bridge/PlayerBridge.cpp        Public/Bridge/PlayerBridge.h
+            Private/Bridge/Artwork.cpp             Public/Bridge/Artwork.h
+            Private/Models/VariantListModel.cpp    Public/Models/VariantListModel.h
+            Private/Models/PageModels.cpp          Public/Models/PageModels.h
+            Private/Design/Theme.cpp               Public/Design/Theme.h
+            Private/Design/ThemeManager.cpp        Public/Design/ThemeManager.h
+            Private/Design/SkinManager.cpp         Public/Design/SkinManager.h
+            Private/Shell/WindowChrome.cpp         Public/Shell/WindowChrome.h
+            Private/Shell/ExternalUrlGuard.cpp     Public/Shell/ExternalUrlGuard.h
         QML_FILES
             qml/Main.qml
+            qml/design/Artwork.qml
+            qml/design/Button.qml
+            qml/design/Card.qml
+            qml/design/CardGrid.qml
+            qml/design/Chip.qml
+            qml/design/ContextMenu.qml
+            qml/design/Dialog.qml
+            qml/design/FocusRing.qml
+            qml/design/HexField.qml
+            qml/design/Icon.qml
+            qml/design/IconButton.qml
+            qml/design/Label.qml
+            qml/design/MenuItem.qml
+            qml/design/MenuSeparator.qml
+            qml/design/SearchField.qml
+            qml/design/ShelfCarousel.qml
+            qml/design/Skeleton.qml
+            qml/design/Slider.qml
+            qml/design/TabBar.qml
+            qml/design/ToastHost.qml
+            qml/design/ToolTip.qml
+            qml/design/TrackRow.qml
+            qml/pages/LibraryPage.qml
+            qml/pages/PlaceholderPage.qml
+            qml/pages/ShelfPage.qml
+            qml/pages/ThemesPage.qml
+            qml/pages/TrackListPage.qml
+            qml/shell/Banner.qml
+            qml/shell/NavItem.qml
+            qml/shell/PlayerBar.qml
+            qml/shell/Router.qml
+            qml/shell/Sidebar.qml
+            qml/shell/TitleBar.qml
+            qml/shell/WindowButton.qml
+        RESOURCES
+            qml/design/icons/add.svg
+            qml/design/icons/arrow-back.svg
+            qml/design/icons/arrow-forward.svg
+            qml/design/icons/check.svg
+            qml/design/icons/chevron-down.svg
+            qml/design/icons/chevron-left.svg
+            qml/design/icons/chevron-right.svg
+            qml/design/icons/chevron-up.svg
+            qml/design/icons/close.svg
+            qml/design/icons/download.svg
+            qml/design/icons/downloaded.svg
+            qml/design/icons/explicit.svg
+            qml/design/icons/explore.svg
+            qml/design/icons/history.svg
+            qml/design/icons/home.svg
+            qml/design/icons/library.svg
+            qml/design/icons/lyrics.svg
+            qml/design/icons/mini-player.svg
+            qml/design/icons/more.svg
+            qml/design/icons/offline.svg
+            qml/design/icons/pause.svg
+            qml/design/icons/play.svg
+            qml/design/icons/queue.svg
+            qml/design/icons/radio.svg
+            qml/design/icons/repeat-one.svg
+            qml/design/icons/repeat.svg
+            qml/design/icons/search.svg
+            qml/design/icons/settings.svg
+            qml/design/icons/share.svg
+            qml/design/icons/shuffle.svg
+            qml/design/icons/skip-next.svg
+            qml/design/icons/skip-previous.svg
+            qml/design/icons/thumb-down-filled.svg
+            qml/design/icons/thumb-down.svg
+            qml/design/icons/thumb-up-filled.svg
+            qml/design/icons/thumb-up.svg
+            qml/design/icons/volume-mute.svg
+            qml/design/icons/volume.svg
+            qml/design/icons/window-close.svg
+            qml/design/icons/window-maximize.svg
+            qml/design/icons/window-minimize.svg
+            qml/design/icons/window-restore.svg
+            resources/themes/amoled.json
+            resources/themes/catppuccin_mocha.json
+            resources/themes/nord.json
 )
-
 # The repo root for our "app/Public/..." includes, plus every Public/ folder that holds a
 # QML_ELEMENT header: qmltyperegistrar's generated code includes those by bare file name.
-target_include_directories(ytm-desktop PRIVATE ${PROJECT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/Public/Bridge)
-target_link_libraries(ytm-desktop PRIVATE ytm_engine Qt6::Quick)
+target_include_directories(ytm_ui PUBLIC ${PROJECT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/Public/Bridge ${CMAKE_CURRENT_SOURCE_DIR}/Public/Models
+        ${CMAKE_CURRENT_SOURCE_DIR}/Public/Design ${CMAKE_CURRENT_SOURCE_DIR}/Public/Shell)
+target_link_libraries(ytm_ui PUBLIC ytm_engine Qt6::Quick Qt6::Network)
+if (MSVC)
+    target_compile_options(ytm_ui PRIVATE /wd4702)
+endif ()
+
+qt_add_executable(ytm-desktop WIN32 Private/Main.cpp)
+target_link_libraries(ytm-desktop PRIVATE ytm_ui ytm_uiplugin)
 
 # Deploy Qt next to the exe after every build, exactly as the installer will. HardenProcess()
 # removes PATH and the CWD from DLL search, so a dev run must not depend on Qt's bin folder
@@ -43,13 +140,75 @@ target_link_libraries(ytm-desktop PRIVATE ytm_engine Qt6::Quick)
 get_target_property(_ytmQmake Qt6::qmake IMPORTED_LOCATION)
 get_filename_component(_ytmQtBin "${_ytmQmake}" DIRECTORY)
 find_program(YTM_WINDEPLOYQT windeployqt HINTS "${_ytmQtBin}" NO_DEFAULT_PATH REQUIRED)
+# Image decoders are attack surface (M6, docs/BUILD.md): ship only qjpeg, qwebp and qsvg (our own
+# icons; network artwork never reaches it, DecodeImage only takes jpeg/png/webp). png is built in.
+# No QML debugger/profiler plugins (qmltooling) either.
+set(YTM_DEPLOY_EXCLUDES --exclude-plugins qgif,qico,qtga,qtiff,qwbmp,qicns,qpdf --skip-plugin-types qmltooling)
+# windeployqt never deletes: remove decoders an older build deployed, so excluded means absent.
+set(_ytmBannedPlugins "")
+foreach (_ytmP IN ITEMS qgif qico qtga qtiff qwbmp qicns qpdf)
+    list(APPEND _ytmBannedPlugins imageformats/${_ytmP}.dll imageformats/${_ytmP}d.dll)
+endforeach ()
+# Adds the "remove banned plugins" post-build step to a deployed target.
+function(ytm_remove_banned_plugins Target)
+    add_custom_command(TARGET ${Target} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E rm -f ${_ytmBannedPlugins}
+            COMMAND ${CMAKE_COMMAND} -E rm -rf qmltooling
+            WORKING_DIRECTORY $<TARGET_FILE_DIR:${Target}>
+            VERBATIM)
+endfunction ()
 add_custom_command(TARGET ytm-desktop POST_BUILD
         COMMAND "${YTM_WINDEPLOYQT}" --qmldir "${CMAKE_CURRENT_SOURCE_DIR}/qml"
-                --no-translations --no-system-d3d-compiler --no-opengl-sw --no-compiler-runtime
+                --no-translations --no-system-d3d-compiler --no-opengl-sw --no-compiler-runtime ${YTM_DEPLOY_EXCLUDES}
                 $<IF:$<CONFIG:Debug>,--debug,--release>
                 "$<TARGET_FILE:ytm-desktop>"
         COMMENT "windeployqt: deploying Qt runtime next to ytm-desktop.exe"
         VERBATIM)
+ytm_remove_banned_plugins(ytm-desktop)
+
+# The engine runs the JS sandbox from the executable's folder (installed layout).
+add_dependencies(ytm-desktop ytm-jsbox)
+add_custom_command(TARGET ytm-desktop POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:ytm-jsbox> $<TARGET_FILE_DIR:ytm-desktop>/
+        COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different $<TARGET_FILE_DIR:ytm-jsbox>/ejs $<TARGET_FILE_DIR:ytm-desktop>/ejs
+        VERBATIM)
+
+# Bridge/model tests (QtTest), no QML engine and no network.
+find_package(Qt6 6.12 QUIET COMPONENTS Test)
+if (Qt6Test_FOUND AND YTM_BUILD_TESTS)
+    qt_add_executable(ytm_app_tests ${PROJECT_SOURCE_DIR}/tests/app/AppBridgeTests.cpp)
+    target_link_libraries(ytm_app_tests PRIVATE ytm_ui Qt6::Test)
+    target_compile_definitions(ytm_app_tests PRIVATE YTM_APP_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml")
+    if (MSVC)
+        target_compile_options(ytm_app_tests PRIVATE /wd4702)
+    endif ()
+    # Same Qt runtime next to the test exe as for the app (HardenProcess-free, but keep it uniform).
+    add_custom_command(TARGET ytm_app_tests POST_BUILD
+            COMMAND "${YTM_WINDEPLOYQT}" --no-translations --no-system-d3d-compiler --no-opengl-sw --no-compiler-runtime --no-quick-import ${YTM_DEPLOY_EXCLUDES}
+                    $<IF:$<CONFIG:Debug>,--debug,--release> "$<TARGET_FILE:ytm_app_tests>"
+            VERBATIM)
+    ytm_remove_banned_plugins(ytm_app_tests)
+    add_test(NAME ytm_app_tests COMMAND ytm_app_tests)
+    set_tests_properties(ytm_app_tests PROPERTIES ENVIRONMENT "YTM_DESKTOP_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-home")
+endif ()
+
+# QML tests (Qt Quick Test): components, router, window chrome against the real module.
+find_package(Qt6 6.12 QUIET COMPONENTS QuickTest)
+if (Qt6QuickTest_FOUND AND YTM_BUILD_TESTS)
+    qt_add_executable(ytm_qml_tests ${PROJECT_SOURCE_DIR}/tests/qml/QuickTestMain.cpp)
+    target_link_libraries(ytm_qml_tests PRIVATE ytm_ui ytm_uiplugin Qt6::QuickTest)
+    target_compile_definitions(ytm_qml_tests PRIVATE QUICK_TEST_SOURCE_DIR="${PROJECT_SOURCE_DIR}/tests/qml")
+    if (MSVC)
+        target_compile_options(ytm_qml_tests PRIVATE /wd4702)
+    endif ()
+    add_custom_command(TARGET ytm_qml_tests POST_BUILD
+            COMMAND "${YTM_WINDEPLOYQT}" --qmldir "${CMAKE_CURRENT_SOURCE_DIR}/qml" --no-translations --no-system-d3d-compiler
+                    --no-opengl-sw --no-compiler-runtime ${YTM_DEPLOY_EXCLUDES} $<IF:$<CONFIG:Debug>,--debug,--release> "$<TARGET_FILE:ytm_qml_tests>"
+            VERBATIM)
+    ytm_remove_banned_plugins(ytm_qml_tests)
+    add_test(NAME ytm_qml_tests COMMAND ytm_qml_tests) # real windows platform (windeployqt ships only that one)
+    set_tests_properties(ytm_qml_tests PROPERTIES ENVIRONMENT "YTM_DESKTOP_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-home" TIMEOUT 120)
+endif ()
 
 if (MSVC)
     # C4702 (unreachable code) fires inside Qt's own inline headers (qvariant.h, qjsengine.h)

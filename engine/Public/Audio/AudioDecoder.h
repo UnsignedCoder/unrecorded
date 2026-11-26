@@ -1,0 +1,57 @@
+#pragma once
+#include <chrono>
+#include <cstdint>
+#include <memory>
+#include <vector>
+
+#include "engine/Public/Audio/ByteSource.h"
+#include "engine/Public/Core/Result.h"
+
+namespace unsignedhx {
+    /** @brief Interleaved float PCM format. */
+    struct PcmFormat {
+        std::uint32_t SampleRate = 0;
+        std::uint32_t Channels = 0;
+    };
+
+    /**
+     * @brief Compressed audio → interleaved float32 PCM.
+     *
+     * One instance per track. Not thread-safe: owned and driven by the player's decode thread.
+     *
+     * @see CreateMediaFoundationDecoder (ADR-0014)
+     */
+    class IAudioDecoder {
+    public:
+        virtual ~IAudioDecoder() = default;
+
+        /** @brief Output format (fixed for the life of the decoder). */
+        virtual PcmFormat GetFormat() const = 0;
+
+        /** @brief Total duration if known (from the container). */
+        virtual std::chrono::milliseconds GetDuration() const = 0;
+
+        /**
+         * @brief Decodes the next chunk and appends interleaved samples to Out.
+         * @return Frames appended; 0 at end of stream.
+         */
+        virtual Result<std::size_t> DecodeNext(std::vector<float>& Out) = 0;
+
+        /**
+         * @brief Seeks so the next DecodeNext starts at (or just before) Position.
+         * @return The actual start position of the next decoded chunk.
+         * @note AAC seeks land on a frame boundary (≈23ms granularity at 44.1k). The player
+         *       trims the leading samples to hit Position exactly.
+         */
+        virtual Result<std::chrono::milliseconds> Seek(std::chrono::milliseconds Position) = 0;
+    };
+
+    /**
+     * @brief Creates a Media Foundation decoder for MP4/AAC (YouTube Music itags 140/141).
+     *
+     * Reads compressed bytes from Source through an IStream adapter, so the same decoder
+     * works over files, HTTP ranges and the encrypted cache.
+     * @param Source Bytes of an MP4/M4A container (shared; the decoder keeps it alive).
+     */
+    Result<std::unique_ptr<IAudioDecoder>> CreateMediaFoundationDecoder(std::shared_ptr<IByteSource> Source);
+} // namespace unsignedhx

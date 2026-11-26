@@ -3,3 +3,5 @@
 *.bat text eol=crlf
 *.svg text
 *.png binary
+# Vendored files are hash-pinned (CipherSolver verifies SHA-256): never convert line endings.
+third_party/** -text

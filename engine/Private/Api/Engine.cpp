@@ -1,0 +1,579 @@
+#include "engine/Public/Api/EngineApi.h"
+
+#include <atomic>
+#include <fstream>
+#include <mutex>
+#include <thread>
+
+#include "engine/Public/Auth/CookieJar.h"
+#include "engine/Public/Auth/CredentialStore.h"
+#include "engine/Public/Auth/LoginWindow.h"
+#include "engine/Public/Cache/AudioCacheManager.h"
+#include "engine/Public/Cache/ThumbnailCache.h"
+#include "engine/Public/Core/AtomicFile.h"
+#include "engine/Public/Core/Json.h"
+#include "engine/Public/Core/LogCategories.h"
+#include "engine/Public/Core/Paths.h"
+#include "engine/Public/Core/TaskPool.h"
+#include "engine/Public/Core/Version.h"
+#include "engine/Public/History/HistoryRecorder.h"
+#include "engine/Public/InnerTube/AccountManager.h"
+#include "engine/Public/InnerTube/ContextBootstrap.h"
+#include "engine/Public/InnerTube/InnerTubeClient.h"
+#include "engine/Public/Library/LibraryCache.h"
+#include "engine/Public/Net/HttpClient.h"
+#include "engine/Public/Net/NetworkMonitor.h"
+#include "engine/Public/Playback/FallbackBackend.h"
+#include "engine/Public/Playback/NativeBackend.h"
+#include "engine/Public/Playback/PlaybackReporter.h"
+#include "engine/Public/Stream/CipherSolver.h"
+#include "engine/Public/Stream/JsSandbox.h"
+#include "engine/Public/Stream/StreamSource.h"
+
+namespace unsignedhx {
+
+namespace {
+    PlayEndReason ToHistoryReason(const InstanceEndReason Reason) {
+        switch (Reason) {
+            case InstanceEndReason::Completed: return PlayEndReason::Completed;
+            case InstanceEndReason::Skipped: return PlayEndReason::Skipped;
+            case InstanceEndReason::Replaced: return PlayEndReason::Replaced;
+            case InstanceEndReason::Stopped: return PlayEndReason::Stopped;
+            case InstanceEndReason::Error: return PlayEndReason::Error;
+        }
+        return PlayEndReason::Stopped;
+    }
+} // namespace
+
+/**
+ * Everything the engine owns. Declaration order is destruction order reversed: the task
+ * pool and the controller go first, so nothing runs against a destroyed component.
+ */
+struct Engine::Impl {
+    EngineOptions Options;
+    EventBus Bus;
+
+    // --- Network + account ---
+    HttpClient Http{DefaultUserAgent};
+    ContextBootstrap Bootstrap{Http, Paths::GetCacheDir() / "innertube_context.json"};
+    InnerTubeClient InnerTube{Http, Bootstrap};
+    CredentialStore Credentials{Paths::GetDataDir() / "cookies.bin"};
+    MusicApi Api{InnerTube};
+    NetworkMonitor Network;
+
+    // --- Streams ---
+    JsSandbox Sandbox{JsSandbox::DefaultExePath()};
+    CipherSolver Solver{Sandbox, CipherSolver::DefaultSolverDir(), Paths::GetCacheDir() / "player"};
+    StreamResolver Resolver{Http, InnerTube, Solver, Paths::GetCacheDir() / "player"};
+
+    // --- Caches + library ---
+    ThumbnailCache Thumbnails{Paths::GetCacheDir() / "thumbnails", [this](const std::string& Url, const std::stop_token& Token) -> Result<std::string> {
+                                  Result<HttpResponse> R = Http.Send(HttpRequest{.Url = Url, .MaxResponseBytes = 8 * 1024 * 1024}, Token);
+                                  if (!R) {
+                                      return std::unexpected(R.error());
+                                  }
+                                  if (R->Status != 200) {
+                                      return MakeError(ErrorCode::HttpError, "thumbnail fetch failed", static_cast<int>(R->Status));
+                                  }
+                                  return std::move(R->Body);
+                              }};
+    std::unique_ptr<AudioCacheManager> AudioCache;
+    LibraryCacheManager Library{Paths::GetDataDir() / "metadata.json"};
+    std::unique_ptr<ILibrarySource> LibrarySource = MakeMusicApiLibrarySource(Api);
+    SyncService Sync{*LibrarySource, Library};
+    std::unique_ptr<HistoryRecorder> History;
+
+    // --- Playback ---
+    QueueModel Queue;
+    std::unique_ptr<NativeBackend> Native;
+    /** Created on first use (GetFallback); destroyed by SignOut. Guarded by FallbackMutex. */
+    std::unique_ptr<FallbackBackend> Fallback;
+    /** Guards Fallback and bFallbackBlocked. */
+    std::mutex FallbackMutex;
+    /** True while SignOut wipes the WebView2 profile: GetFallback returns nullptr. */
+    bool bFallbackBlocked = false;
+    PlaybackReporter Reporter{[this](const std::string& Url) { return InnerTube.SendStatsPing(Url); }};
+
+    // --- State ---
+    mutable std::mutex StateMutex;
+    std::optional<AccountInfo> Account;
+    BackendDecision Decision;
+    /** The index and the snapshot its hits point into: always swapped together. */
+    std::shared_ptr<const LibrarySnapshot> SearchSnapshot = std::make_shared<LibrarySnapshot>();
+    std::shared_ptr<const SearchEngine> Search = std::make_shared<SearchEngine>(SearchSnapshot->Playlists);
+    std::atomic<std::uint64_t> LastQueueRevision{0};
+    /** Serialises SignIn and SignOut around LoginThread. */
+    std::mutex LoginMutex;
+    std::jthread LoginThread;
+
+    std::unique_ptr<PlaybackController> Controller;
+    /** Last: destroyed first, so queued work never outlives what it touches. */
+    TaskPool Pool{4};
+
+    /** Runs Work on the pool and hands its result to Done. */
+    template <typename T, typename F>
+    void Run(Completion<T> Done, F Work) {
+        Pool.Submit([Done = std::move(Done), Work = std::move(Work)](std::stop_token Token) mutable {
+            Result<T> Outcome = Work(Token);
+            if (Done) {
+                Done(std::move(Outcome));
+            }
+        });
+    }
+
+    IPlaybackBackend* GetFallback() {
+        if (!Options.bAllowFallback) {
+            return nullptr;
+        }
+        std::scoped_lock Lock(FallbackMutex);
+        if (bFallbackBlocked) {
+            return nullptr; // sign-out is wiping the profile
+        }
+        if (!Fallback) {
+            auto Created = std::make_unique<FallbackBackend>(FallbackOptions{.ProfileDirectory = Paths::GetLocalDir() / "webview2-login"});
+            if (Result<void> Started = Created->Start(); !Started) {
+                YTM_LOG(LogFallback, Error, "Fallback player unavailable: {}", Started.error().ToString());
+                return nullptr;
+            }
+            Fallback = std::move(Created);
+        }
+        return Fallback.get();
+    }
+
+    void OnLibrary(std::shared_ptr<const LibrarySnapshot> Snapshot) {
+        auto Rebuilt = std::make_shared<SearchEngine>(Snapshot->Playlists);
+        {
+            std::scoped_lock Lock(StateMutex);
+            SearchSnapshot = Snapshot;
+            Search = std::move(Rebuilt);
+        }
+        Bus.Publish(Events::LibraryUpdated{std::move(Snapshot)});
+    }
+
+    void OnInstance(const PlaybackInstanceEvent& E) {
+        if (History) {
+            switch (E.Type) {
+                case PlaybackInstanceEvent::Kind::Started:
+                    if (E.Item) {
+                        History->OnInstanceStarted(E.InstanceId, E.Item->Song,
+                                                   PlayContext{.Source = E.Item->Source.empty() ? "context" : E.Item->Source,
+                                                               .bOffline = !Network.IsOnline(),
+                                                               .ClockSource = E.Source == "fallback" ? "fallback-estimated" : "native"});
+                    }
+                    break;
+                case PlaybackInstanceEvent::Kind::Progress:
+                    History->OnProgress(E.InstanceId, E.DeltaMs);
+                    break;
+                case PlaybackInstanceEvent::Kind::Ended:
+                    History->OnEnded(E.InstanceId, ToHistoryReason(E.Reason));
+                    break;
+                case PlaybackInstanceEvent::Kind::Paused:
+                case PlaybackInstanceEvent::Kind::Resumed:
+                case PlaybackInstanceEvent::Kind::Seeked:
+                    break; // the recorder counts rendered time only, which Progress carries
+            }
+        }
+        Bus.Publish(Events::PlaybackInstance{E});
+    }
+
+    /** Reads the account, then decides the backend (3.7). Blocking: pool only. */
+    void DecideBackend(const std::stop_token& Token) {
+        BackendInputs Inputs{.bSignedIn = InnerTube.HasSession()};
+        if (Inputs.bSignedIn) {
+            AccountManager Accounts(InnerTube);
+            if (Result<AccountInfo> Info = Accounts.FetchAccount(Token); Info) {
+                Inputs.bPremium = Info->bIsPremium;
+                {
+                    std::scoped_lock Lock(StateMutex);
+                    Account = *Info;
+                }
+                Bus.Publish(Events::AccountChanged{true, *Info});
+            } else {
+                YTM_LOG(LogAuth, Warning, "Could not read the account: {}", Info.error().ToString());
+                Bus.Publish(Events::AccountChanged{true, {}});
+            }
+        } else {
+            {
+                std::scoped_lock Lock(StateMutex);
+                Account.reset();
+            }
+            Bus.Publish(Events::AccountChanged{false, {}});
+        }
+        if (Options.bRunCanary && ChooseBackend(Inputs).Choice == BackendChoice::Native) {
+            if (Result<CanaryReport> Canary = RunStreamCanary(Resolver, Http); !Canary) {
+                Inputs.CanaryError = Canary.error();
+            }
+        }
+        BackendDecision Chosen = ChooseBackend(Inputs);
+        if (!Options.bAllowFallback && Chosen.Choice == BackendChoice::Fallback) {
+            Chosen = {BackendChoice::Native, "fallback disabled by options", false};
+        }
+        YTM_LOG(LogCore, Info, "Backend: {} ({})", Chosen.Choice == BackendChoice::Native ? "native" : "fallback", Chosen.Reason);
+        {
+            std::scoped_lock Lock(StateMutex);
+            Decision = Chosen;
+        }
+        Controller->SetBackendChoice(Chosen.Choice);
+        Bus.Publish(Events::BackendChanged{Chosen});
+    }
+
+    /**
+     * Restores queue.json. A malformed or type-confused file (M6: a string where an array was
+     * expected used to throw out of nlohmann and kill startup) is moved to `queue.json.corrupt`
+     * and the app starts with an empty queue, as Settings does.
+     */
+    void LoadQueue() {
+        const auto File = Paths::GetDataDir() / "queue.json";
+        std::error_code Ec;
+        constexpr std::uintmax_t MaxQueueBytes = 16ull * 1024 * 1024;
+        const std::uintmax_t Size = std::filesystem::file_size(File, Ec);
+        if (Ec) {
+            return; // no saved queue
+        }
+        Result<void> Loaded = MakeError(ErrorCode::InvalidArgument, "queue.json too large");
+        if (Size <= MaxQueueBytes) {
+            std::ifstream In(File, std::ios::binary);
+            const std::string Text{std::istreambuf_iterator<char>(In), std::istreambuf_iterator<char>()};
+            Result<nlohmann::json> Saved = ParseJson(Text, JsonLimits{.MaxDepth = 64, .MaxBytes = MaxQueueBytes});
+            Loaded = Saved ? Queue.FromJson(*Saved) : Result<void>(std::unexpected(Saved.error()));
+        }
+        if (Loaded) {
+            return;
+        }
+        std::filesystem::path Quarantine = File;
+        Quarantine += ".corrupt";
+        std::filesystem::rename(File, Quarantine, Ec);
+        YTM_LOG(LogQueue, Error, "Saved queue was unreadable ({}); moved to queue.json.corrupt and starting empty", Loaded.error().ToString());
+    }
+
+    void SaveQueue() {
+        const std::string Text = Queue.ToJson().dump();
+        const std::span<const std::uint8_t> Bytes(reinterpret_cast<const std::uint8_t*>(Text.data()), Text.size());
+        if (Result<void> Written = WriteFileAtomic(Paths::GetDataDir() / "queue.json", Bytes); !Written) {
+            YTM_LOG(LogQueue, Warning, "Queue not saved: {}", Written.error().ToString());
+        }
+    }
+};
+
+Engine::Engine() : Pimpl(std::make_unique<Impl>()) {}
+
+Engine::~Engine() {
+    if (Pimpl->Controller) {
+        Pimpl->Controller->Stop();
+        Pimpl->Controller->WaitIdle();
+    }
+    Pimpl->SaveQueue();
+    Pimpl->Reporter.Flush();
+}
+
+Result<std::unique_ptr<Engine>> Engine::Create(const EngineOptions& Options) {
+    if (Result<void> Init = Paths::Initialise(); !Init) {
+        return std::unexpected(Init.error());
+    }
+    std::unique_ptr<Engine> Self(new Engine());
+    Impl& I = *Self->Pimpl;
+    I.Options = Options;
+
+    if (Result<CookieJar> Jar = I.Credentials.Load(); Jar) {
+        I.InnerTube.SetCookies(std::move(*Jar));
+    } else if (Jar.error().Code != ErrorCode::NotSignedIn) {
+        YTM_LOG(LogAuth, Warning, "Stored session unusable: {}", Jar.error().ToString());
+    }
+    if (auto Cache = AudioCacheManager::Create(Paths::GetCacheDir() / "audio", Paths::GetDataDir() / "audio_cache_key.bin", Options.AudioCacheBytes); Cache) {
+        I.AudioCache = std::move(*Cache);
+    } else {
+        YTM_LOG(LogCache, Warning, "Audio cache unavailable: {}", Cache.error().ToString());
+    }
+    if (auto History = HistoryRecorder::Open(Paths::GetDataDir() / "listening.db", EngineVersion); History) {
+        I.History = std::move(*History);
+    } else {
+        YTM_LOG(LogCore, Warning, "Listening history unavailable: {}", History.error().ToString());
+    }
+    I.LoadQueue();
+
+    I.Native = std::make_unique<NativeBackend>(I.Resolver, I.Http, PlayerOptions{.bNullOutput = Options.bNullAudio, .bExclusive = Options.bExclusiveAudio},
+                                               Options.Quality);
+    const bool bSignedIn = I.InnerTube.HasSession();
+    I.Decision = bSignedIn || !Options.bAllowFallback ? BackendDecision{BackendChoice::Native, "starting", false}
+                                                      : BackendDecision{BackendChoice::Fallback, "signed out", false};
+    I.Controller = std::make_unique<PlaybackController>(
+        I.Queue, PlaybackController::Dependencies{
+                     .Native = I.Native.get(),
+                     .GetFallback = [&I] { return I.GetFallback(); },
+                     .Choice = I.Decision.Choice,
+                     .Cache = I.AudioCache.get(),
+                     .Reporter = &I.Reporter,
+                     .IsOnline = [&I] { return I.Network.IsOnline(); },
+                     // No prefetch signed out: streams are cut off after ~1 min (ADR-0017).
+                     .Download = [&I](const std::string& Id, const std::stop_token& Token) -> Result<DownloadedTrack> {
+                         if (!I.InnerTube.HasSession()) {
+                             return MakeError(ErrorCode::NotSignedIn, "prefetch needs a signed-in session");
+                         }
+                         return DownloadStream(I.Resolver, I.Http, Id, Token);
+                     },
+                     .OnInstance = [&I](const PlaybackInstanceEvent& E) { I.OnInstance(E); },
+                 });
+    I.Controller->SetChangeCallback([&I](const PlaybackSnapshot& S) {
+        I.Bus.Publish(Events::PlaybackChanged{S});
+        if (const std::uint64_t Revision = I.Queue.GetRevision(); I.LastQueueRevision.exchange(Revision) != Revision) {
+            I.Bus.Publish(Events::QueueChanged{Revision});
+        }
+    });
+    I.Network.SetChangeCallback([&I](bool bOnline) { I.Bus.Publish(Events::NetworkChanged{bOnline}); });
+    I.Library.SetUpdatedCallback([&I](std::shared_ptr<const LibrarySnapshot> Snapshot) { I.OnLibrary(std::move(Snapshot)); });
+
+    // Background startup: warm library from disk, then account + backend decision.
+    I.Pool.Submit([&I](std::stop_token Token) {
+        if (Result<void> Loaded = I.Library.LoadFromDisk(); !Loaded && Loaded.error().Code != ErrorCode::NotFound) {
+            YTM_LOG(LogLibrary, Warning, "Library warm start skipped: {}", Loaded.error().ToString());
+        }
+        I.OnLibrary(I.Library.GetLibrary());
+        I.DecideBackend(Token);
+    });
+    YTM_LOG(LogCore, Info, "Engine API v{} up ({})", EngineApiVersion, bSignedIn ? "signed in" : "signed out");
+    return Self;
+}
+
+EventBus& Engine::Events() {
+    return Pimpl->Bus;
+}
+
+// --- Account ---
+
+bool Engine::IsSignedIn() const {
+    return Pimpl->InnerTube.HasSession();
+}
+
+std::optional<AccountInfo> Engine::GetAccount() const {
+    std::scoped_lock Lock(Pimpl->StateMutex);
+    return Pimpl->Account;
+}
+
+BackendDecision Engine::GetBackendDecision() const {
+    std::scoped_lock Lock(Pimpl->StateMutex);
+    return Pimpl->Decision;
+}
+
+void Engine::SignIn(Completion<AccountInfo> Done) {
+    Impl& I = *Pimpl;
+    std::scoped_lock LoginLock(I.LoginMutex);
+    if (I.LoginThread.joinable()) {
+        I.LoginThread.join(); // a previous window already closed
+    }
+    // The login window needs its own STA thread with a message loop; never the GUI thread.
+    I.LoginThread = std::jthread([&I, Done = std::move(Done)](std::stop_token Token) {
+        Result<CookieJar> Jar = RunInteractiveLogin(LoginOptions{.ProfileDirectory = Paths::GetLocalDir() / "webview2-login", .StopToken = Token});
+        if (Jar && Token.stop_requested()) {
+            Jar = MakeError(ErrorCode::Cancelled, "sign-out requested while signing in"); // never resurrect the session
+        }
+        if (!Jar) {
+            if (Done) { Done(std::unexpected(Jar.error())); }
+            return;
+        }
+        if (Result<void> Saved = I.Credentials.Save(*Jar); !Saved) {
+            if (Done) { Done(std::unexpected(Saved.error())); }
+            return;
+        }
+        I.InnerTube.SetCookies(std::move(*Jar));
+        I.DecideBackend(Token);
+        std::optional<AccountInfo> Account;
+        {
+            std::scoped_lock Lock(I.StateMutex);
+            Account = I.Account;
+        }
+        if (Done) {
+            Done(Account ? Result<AccountInfo>(*Account) : Result<AccountInfo>(MakeError(ErrorCode::Unknown, "signed in, but the account could not be read")));
+        }
+    });
+}
+
+void Engine::SignOut(Completion<void> Done) {
+    Impl& I = *Pimpl;
+    I.Run<void>(std::move(Done), [&I](const std::stop_token& Token) -> Result<void> {
+        // 1. Close an open sign-in window first, so it can't save a session after we clear it.
+        {
+            std::scoped_lock LoginLock(I.LoginMutex);
+            if (I.LoginThread.joinable()) {
+                I.LoginThread.request_stop();
+                I.LoginThread.join();
+            }
+        }
+        if (Result<void> Cleared = I.Credentials.Clear(); !Cleared) {
+            return Cleared;
+        }
+        I.InnerTube.SetCookies(CookieJar{});
+        I.Bootstrap.Invalidate();
+
+        // 2. Tear down the fallback player: it has the Google session in its WebView2 profile
+        //    and would keep the folder locked. Nothing may re-create it until the wipe is done.
+        std::unique_ptr<FallbackBackend> Retired;
+        {
+            std::scoped_lock Lock(I.FallbackMutex);
+            I.bFallbackBlocked = true;
+            Retired = std::move(I.Fallback);
+        }
+        I.Controller->DetachFallback();
+        Retired.reset(); // joins its STA thread; the controller no longer points at it
+
+        // 3. Clear the profile's browsing data and delete the folder (docs/engine/AUTH.md, Sign-out).
+        Result<void> Wiped = DeleteLoginProfile(Paths::GetLocalDir() / "webview2-login");
+        {
+            std::scoped_lock Lock(I.FallbackMutex);
+            I.bFallbackBlocked = false;
+        }
+        I.DecideBackend(Token);
+        if (!Wiped) {
+            // Signed out in every other respect; the caller must still learn the cookies may survive on disk.
+            YTM_LOG(LogAuth, Warning, "Signed out, but the WebView2 profile could not be deleted: {}", Wiped.error().ToString());
+            return MakeError(ErrorCode::IoError, "signed out, but the browser profile could not be deleted: " + Wiped.error().Message);
+        }
+        return {};
+    });
+}
+
+// --- Browse / search ---
+
+void Engine::Browse(const std::string& BrowseId, Completion<ShelfPage> Done) {
+    Pimpl->Run<ShelfPage>(std::move(Done), [this, BrowseId](const std::stop_token& T) { return Pimpl->Api.GetShelfPage(BrowseId, {}, T); });
+}
+
+void Engine::Browse(const std::string& BrowseId, const std::string& Params, Completion<ShelfPage> Done) {
+    Pimpl->Run<ShelfPage>(std::move(Done), [this, BrowseId, Params](const std::stop_token& T) { return Pimpl->Api.GetShelfPage(BrowseId, Params, T); });
+}
+
+void Engine::BrowseContinuation(const std::string& Token, Completion<ShelfPage> Done) {
+    Pimpl->Run<ShelfPage>(std::move(Done), [this, Token](const std::stop_token& T) { return Pimpl->Api.GetContinuation(Token, T); });
+}
+
+void Engine::GetPlaylist(const std::string& PlaylistId, Completion<Playlist> Done) {
+    Pimpl->Run<Playlist>(std::move(Done), [this, PlaylistId](const std::stop_token& T) { return Pimpl->Api.GetPlaylist(PlaylistId, 5000, T); });
+}
+
+void Engine::GetAlbum(const std::string& BrowseId, Completion<Album> Done) {
+    Pimpl->Run<Album>(std::move(Done), [this, BrowseId](const std::stop_token& T) { return Pimpl->Api.GetAlbum(BrowseId, T); });
+}
+
+void Engine::GetArtist(const std::string& ChannelId, Completion<Artist> Done) {
+    Pimpl->Run<Artist>(std::move(Done), [this, ChannelId](const std::stop_token& T) { return Pimpl->Api.GetArtist(ChannelId, T); });
+}
+
+void Engine::Search(const std::string& Query, const std::string& ChipParams, Completion<Pages::SearchResults> Done) {
+    Pimpl->Run<Pages::SearchResults>(std::move(Done), [this, Query, ChipParams](const std::stop_token& T) { return Pimpl->Api.Search(Query, ChipParams, T); });
+}
+
+void Engine::GetSearchSuggestions(const std::string& Partial, Completion<std::vector<std::string>> Done) {
+    Pimpl->Run<std::vector<std::string>>(std::move(Done), [this, Partial](const std::stop_token& T) { return Pimpl->Api.GetSearchSuggestions(Partial, T); });
+}
+
+std::vector<LibraryHit> Engine::SearchLibrary(const std::string& Query, const std::string& PlaylistId, const std::size_t MaxResults) const {
+    // Hold the snapshot while reading: hits point into it until they're copied out below.
+    std::shared_ptr<const LibrarySnapshot> Snapshot;
+    std::shared_ptr<const SearchEngine> Index;
+    {
+        std::scoped_lock Lock(Pimpl->StateMutex);
+        Snapshot = Pimpl->SearchSnapshot;
+        Index = Pimpl->Search;
+    }
+    std::vector<LibraryHit> Out;
+    for (const SearchHit& Hit : PlaylistId.empty() ? Index->SearchLibraryWide(Query, MaxResults) : Index->SearchInScope(Query, PlaylistId, MaxResults)) {
+        if (Hit.Item) {
+            Out.push_back(LibraryHit{*Hit.Item, Hit.PlaylistId, Hit.Position, Hit.Score});
+        }
+    }
+    return Out;
+}
+
+// --- Library ---
+
+std::shared_ptr<const LibrarySnapshot> Engine::GetLibrary() const {
+    return Pimpl->Library.GetLibrary();
+}
+
+void Engine::SyncLibrary(Completion<int> Done) {
+    Impl& I = *Pimpl;
+    I.Run<int>(std::move(Done), [&I](const std::stop_token& Token) {
+        Result<int> Refetched = I.Sync.RunOnce(Token, [&I](const SyncProgress& P) {
+            I.Bus.Publish(Events::LibrarySyncProgress{.Stage = P.Stage, .Done = P.Done, .Total = P.Total});
+        });
+        I.Bus.Publish(Events::LibrarySyncProgress{.bFinished = true, .Error = Refetched ? std::string() : Refetched.error().ToString()});
+        return Refetched;
+    });
+}
+
+// --- Playback ---
+
+void Engine::PlayTracks(const std::vector<Track>& Tracks, const std::size_t StartIndex, QueueContext Context) {
+    Pimpl->Queue.SetQueue(Tracks, StartIndex, std::move(Context));
+    Pimpl->Controller->PlayCurrent();
+}
+
+void Engine::PlayRadio(const std::string& VideoId, Completion<void> Done) {
+    Impl& I = *Pimpl;
+    I.Run<void>(std::move(Done), [&I, VideoId](const std::stop_token& T) -> Result<void> {
+        Result<Pages::WatchNext> Next = I.Api.GetWatchNext(VideoId, {}, T);
+        if (!Next) {
+            return std::unexpected(Next.error());
+        }
+        if (Next->Queue.empty()) {
+            return MakeError(ErrorCode::NotFound, "no radio for this track");
+        }
+        QueueContext Context;
+        Context.Type = QueueContext::Kind::Radio;
+        Context.RadioPlaylistId = Next->PlaylistId;
+        I.Queue.SetQueue(Next->Queue, 0, std::move(Context));
+        I.Controller->PlayCurrent();
+        return {};
+    });
+}
+
+PlaybackController& Engine::Playback() {
+    return *Pimpl->Controller;
+}
+
+QueueModel& Engine::Queue() {
+    return Pimpl->Queue;
+}
+
+// --- Mutations ---
+
+void Engine::RateTrack(const std::string& VideoId, const LikeStatus Rating, Completion<void> Done) {
+    Pimpl->Run<void>(std::move(Done), [this, VideoId, Rating](const std::stop_token& T) { return Pimpl->Api.RateTrack(VideoId, Rating, T); });
+}
+
+void Engine::CreatePlaylist(const std::string& Title, const std::string& Description, const std::string& Privacy, Completion<std::string> Done) {
+    Pimpl->Run<std::string>(std::move(Done),
+                            [this, Title, Description, Privacy](const std::stop_token& T) { return Pimpl->Api.CreatePlaylist(Title, Description, Privacy, {}, T); });
+}
+
+void Engine::DeletePlaylist(const std::string& PlaylistId, Completion<void> Done) {
+    Pimpl->Run<void>(std::move(Done), [this, PlaylistId](const std::stop_token& T) { return Pimpl->Api.DeletePlaylist(PlaylistId, T); });
+}
+
+void Engine::EditPlaylist(const std::string& PlaylistId, const std::vector<PlaylistEdit>& Edits, Completion<void> Done) {
+    Pimpl->Run<void>(std::move(Done), [this, PlaylistId, Edits](const std::stop_token& T) { return Pimpl->Api.EditPlaylist(PlaylistId, Edits, T); });
+}
+
+void Engine::SetSubscribed(const std::string& ChannelId, const bool bSubscribe, Completion<void> Done) {
+    Pimpl->Run<void>(std::move(Done), [this, ChannelId, bSubscribe](const std::stop_token& T) { return Pimpl->Api.SetSubscribed(ChannelId, bSubscribe, T); });
+}
+
+// --- Lyrics / images ---
+
+void Engine::GetLyrics(const std::string& VideoId, Completion<std::optional<Pages::PlainLyrics>> Done) {
+    Pimpl->Run<std::optional<Pages::PlainLyrics>>(std::move(Done), [this, VideoId](const std::stop_token& T) -> Result<std::optional<Pages::PlainLyrics>> {
+        Result<Pages::WatchNext> Next = Pimpl->Api.GetWatchNext(VideoId, {}, T);
+        if (!Next) {
+            return std::unexpected(Next.error());
+        }
+        if (Next->LyricsBrowseId.empty()) {
+            return std::optional<Pages::PlainLyrics>{};
+        }
+        return Pimpl->Api.GetLyrics(Next->LyricsBrowseId, T);
+    });
+}
+
+void Engine::GetThumbnail(const std::string& Url, const int SizePx, Completion<std::string> Done) {
+    Pimpl->Run<std::string>(std::move(Done), [this, Url, SizePx](const std::stop_token& T) { return Pimpl->Thumbnails.Get(Url, SizePx, T); });
+}
+
+} // namespace unsignedhx

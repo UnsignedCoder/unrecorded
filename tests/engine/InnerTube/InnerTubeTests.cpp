@@ -1,0 +1,134 @@
+#include <gtest/gtest.h>
+
+#include <nlohmann/json.hpp>
+
+#include "engine/Public/Auth/LoginWindow.h"
+#include "engine/Public/DevTools/FixtureScrubber.h"
+#include "engine/Public/InnerTube/AccountManager.h"
+#include "engine/Public/InnerTube/ContextBootstrap.h"
+#include "engine/Public/InnerTube/InnerTubeClient.h"
+#include "engine/Public/Net/HttpClient.h"
+
+using namespace unsignedhx;
+using nlohmann::json;
+
+namespace {
+    // Shape mirrors the real page (recon 2026-11-25); values are fake.
+    constexpr const char* FakePage = R"HTML(<html><script>
+        ytcfg.set({"INNERTUBE_API_KEY":"AIzaFAKE","INNERTUBE_CLIENT_NAME":"WEB_REMIX","INNERTUBE_CLIENT_VERSION":"1.20261124.13.00",
+                   "INNERTUBE_CONTEXT_CLIENT_NAME":67,"HL":"en-GB","GL":"NG","LOGGED_IN":true,"SESSION_INDEX":0});
+        window.other = {"tricky":"ytcfg.set({ not json"};
+        ytcfg.set({"VISITOR_DATA":"CgtWaXNpdG9y","IS_SUBSCRIBER":true,"DATASYNC_ID":"abc||",
+                   "WEB_PLAYER_CONTEXT_CONFIGS":{"WEB_PLAYER_CONTEXT_CONFIG_ID_MUSIC_WATCH":{"jsUrl":"/s/player/b485e332/player_es6.vflset/en_GB/base.js","note":"a } brace in a string"}}});
+        ytcfg.set("SINGLE_KEY", 1);
+    </script></html>)HTML";
+} // namespace
+
+TEST(ContextBootstrap, ExtractsAndMergesEveryYtcfgBlock) {
+    const auto Config = ContextBootstrap::ExtractYtcfg(FakePage);
+    ASSERT_TRUE(Config) << Config.error().ToString();
+    EXPECT_EQ(Config->ClientName, "WEB_REMIX");
+    EXPECT_EQ(Config->ClientVersion, "1.20261124.13.00");
+    EXPECT_EQ(Config->ClientNameId, 67);
+    EXPECT_EQ(Config->Hl, "en-GB");
+    EXPECT_EQ(Config->Gl, "NG");
+    EXPECT_TRUE(Config->bLoggedIn);
+    EXPECT_TRUE(Config->bIsSubscriber);
+    EXPECT_EQ(Config->SessionIndex, "0") << "numeric SESSION_INDEX is normalised to a string";
+    EXPECT_EQ(Config->VisitorData, "CgtWaXNpdG9y");
+    EXPECT_EQ(Config->PlayerId, "b485e332");
+}
+
+TEST(ContextBootstrap, MissingClientVersionIsParseError) {
+    const auto Config = ContextBootstrap::ExtractYtcfg("<html>no config here</html>");
+    ASSERT_FALSE(Config);
+    EXPECT_EQ(Config.error().Code, ErrorCode::ParseError);
+}
+
+TEST(ContextBootstrap, ConfigJsonRoundTrip) {
+    auto Config = ContextBootstrap::ExtractYtcfg(FakePage);
+    ASSERT_TRUE(Config);
+    Config->FetchedAtUnix = 123;
+    const InnerTubeConfig Back = InnerTubeConfig::FromJson(Config->ToJson());
+    EXPECT_EQ(Back.ClientVersion, Config->ClientVersion);
+    EXPECT_EQ(Back.PlayerId, "b485e332");
+    EXPECT_EQ(Back.FetchedAtUnix, 123);
+    EXPECT_TRUE(Back.bIsSubscriber);
+}
+
+TEST(InnerTubeClient, ContextHasClientIdentityAndNoSecrets) {
+    const auto Config = ContextBootstrap::ExtractYtcfg(FakePage);
+    ASSERT_TRUE(Config);
+    const json Context = InnerTubeClient::BuildContext(*Config, "UA");
+    EXPECT_EQ(Context["client"]["clientName"], "WEB_REMIX");
+    EXPECT_EQ(Context["client"]["clientVersion"], "1.20261124.13.00");
+    EXPECT_EQ(Context["client"]["visitorData"], "CgtWaXNpdG9y");
+    EXPECT_EQ(Context["client"]["platform"], "DESKTOP");
+    EXPECT_TRUE(Context["client"].contains("utcOffsetMinutes"));
+    EXPECT_EQ(Context.dump().find("SAPISID"), std::string::npos);
+}
+
+TEST(InnerTubeClient, StatusMapping) {
+    EXPECT_EQ(InnerTubeClient::MapStatus(200, ""), ErrorCode::None);
+    EXPECT_EQ(InnerTubeClient::MapStatus(401, ""), ErrorCode::AuthExpired);
+    EXPECT_EQ(InnerTubeClient::MapStatus(403, "Our systems have detected unusual traffic"), ErrorCode::BotCheck);
+    EXPECT_EQ(InnerTubeClient::MapStatus(403, "{}"), ErrorCode::Forbidden);
+    EXPECT_EQ(InnerTubeClient::MapStatus(404, ""), ErrorCode::NotFound);
+    EXPECT_EQ(InnerTubeClient::MapStatus(429, ""), ErrorCode::RateLimited);
+    EXPECT_EQ(InnerTubeClient::MapStatus(500, ""), ErrorCode::HttpError);
+}
+
+TEST(AccountManager, ParsesAccountMenu) {
+    const json Menu = json::parse(R"({"actions":[{"openPopupAction":{"popup":{"multiPageMenuRenderer":{"header":{"activeAccountHeaderRenderer":{
+        "accountName":{"runs":[{"text":"Test User"}]},"channelHandle":{"runs":[{"text":"@testuser"}]},
+        "accountPhoto":{"thumbnails":[{"url":"https://example.invalid/s48.jpg"},{"url":"https://example.invalid/s88.jpg"}]}}}}}}}]})");
+    const auto Info = AccountManager::ParseAccountMenu(Menu);
+    ASSERT_TRUE(Info) << Info.error().ToString();
+    EXPECT_EQ(Info->Name, "Test User");
+    EXPECT_EQ(Info->Handle, "@testuser");
+    EXPECT_EQ(Info->PhotoUrl, "https://example.invalid/s88.jpg");
+}
+
+TEST(AccountManager, UnknownShapeIsParseError) {
+    EXPECT_FALSE(AccountManager::ParseAccountMenu(json::parse(R"({"actions":[]})")));
+}
+
+TEST(FixtureScrubber, RemovesIdentityEverywhereAndKeepsCatalogueData) {
+    json Doc = json::parse(R"({
+        "header":{"activeAccountHeaderRenderer":{"accountName":{"runs":[{"text":"Jane Q Listener"}]},"channelHandle":{"runs":[{"text":"@janeq"}]},
+                  "accountPhoto":{"thumbnails":[{"url":"https://lh3.googleusercontent.com/real-face"}]}}},
+        "responseContext":{"visitorData":"CgtSEALVISITOR"},
+        "contents":[{"title":"Jane Q Listener's Mix"},{"title":"Song by Real Artist"},{"subtitle":"@janeq liked this"}],
+        "debug":"Cookie: SAPISID=supersecret; other=1"})");
+    FixtureScrubber Scrubber;
+    Scrubber.Scrub(Doc);
+    const std::string Out = Doc.dump();
+    EXPECT_EQ(Out.find("Jane Q Listener"), std::string::npos) << Out;
+    EXPECT_EQ(Out.find("@janeq"), std::string::npos) << Out;
+    EXPECT_EQ(Out.find("real-face"), std::string::npos) << Out;
+    EXPECT_EQ(Out.find("CgtSEALVISITOR"), std::string::npos) << Out;
+    EXPECT_EQ(Out.find("supersecret"), std::string::npos) << Out;
+    EXPECT_NE(Out.find("Song by Real Artist"), std::string::npos) << "public catalogue data is kept";
+}
+
+TEST(LoginWindow, NavigationAllowlist) {
+    EXPECT_TRUE(IsAllowedLoginNavigation(L"https://accounts.google.com/ServiceLogin?x=1"));
+    EXPECT_TRUE(IsAllowedLoginNavigation(L"https://music.youtube.com/"));
+    EXPECT_TRUE(IsAllowedLoginNavigation(L"https://accounts.youtube.com/accounts/SetSID"));
+    EXPECT_FALSE(IsAllowedLoginNavigation(L"http://accounts.google.com/")) << "plain http";
+    EXPECT_FALSE(IsAllowedLoginNavigation(L"https://google.com.evil.example/"));
+    EXPECT_FALSE(IsAllowedLoginNavigation(L"https://notyoutube.com/"));
+    EXPECT_FALSE(IsAllowedLoginNavigation(L"https://accounts.google.com@evil.example/")) << "userinfo trick";
+    EXPECT_FALSE(IsAllowedLoginNavigation(L"javascript:alert(1)"));
+    EXPECT_FALSE(IsAllowedLoginNavigation(L"file:///C:/Windows"));
+}
+
+TEST(ContextBootstrap, LIVE_SignedOutPageYieldsConfig) {
+    HttpClient Http(DefaultUserAgent);
+    ContextBootstrap Bootstrap(Http, std::filesystem::temp_directory_path() / "ytm-live-context.json", std::chrono::seconds(0));
+    const auto Config = Bootstrap.Get(nullptr, true);
+    ASSERT_TRUE(Config) << Config.error().ToString();
+    EXPECT_EQ(Config->ClientName, "WEB_REMIX");
+    EXPECT_TRUE(Config->ClientVersion.starts_with("1.")) << Config->ClientVersion;
+    EXPECT_FALSE(Config->PlayerId.empty());
+}

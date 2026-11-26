@@ -31,10 +31,10 @@ ctest --preset win-debug
 | `cli/` | `ytm-cli`, a headless engine driver for development and tests |
 | `server/jam/`, `protocol/jam/` | The Jam server and its protocol |
 | `tests/` | Unit tests and scrubbed fixtures |
-| `docs/` | Architecture and feature docs (start at `CLAUDE.md`) |
+| `docs/` | Architecture and feature docs (start at [`CONTRIBUTING.md`](CONTRIBUTING.md)) |
 
 The TypeScript/CSS web UI lives on the `ui/web` branch.
 
 ## License
 
-MIT. See [`LICENSE`](LICENSE).
+[PolyForm Noncommercial 1.0.0](LICENSE). You may use, fork, modify and share it for any **noncommercial** purpose (personal use, study, hobby projects, research, nonprofits). **Commercial use is not permitted.** Third-party components keep their own licenses (see `docs/DEPENDENCIES.md`).

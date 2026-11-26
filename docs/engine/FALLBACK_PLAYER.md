@@ -1,69 +1,105 @@
 # Fallback player
 
-> **When to read this:** touching the hidden WebView2 fallback backend, its allowlist or controller script, or the shared WebView2 environment used by the login window.
+> **When to read this:** touching the hidden WebView2 fallback backend, its allowlists or controller script, the backend-choice policy, or the WebView2 profile shared with the login window.
 
-**Status:** Planned (Phase 3)
+**Status:** Implemented (3.7 policy, 3.8.1 to 3.8.4), 2026-11-26. Live-verified: plays, seeks and pauses `dQw4w9WgXcQ` (muted), and `ytm-cli play` chooses it when signed out, including a YouTube ad flagged as such.
 
-## When it activates
+## When it activates (`ChooseBackend`, `ShouldRetryOnFallback`)
 
 ```mermaid
 flowchart TD
-    A["Play request"] --> B{"Premium account?"}
-    B -- no --> F["FallbackBackend<br/>ads intact"]
-    B -- yes --> C{"startup canary OK?"}
-    C -- no --> F
-    C -- yes --> D{"resolve stream"}
-    D -- OK --> N["NativeBackend"]
-    D -- "SABR only / BotCheck /<br/>NeedsFallback" --> F
-    F --> BAN["non-blocking banner<br/>LogFallback"]
+    A["Startup"] --> S{"signed in?"}
+    S -- no --> F["FallbackBackend<br/>(expected, no banner)"]
+    S -- yes --> B{"Premium?"}
+    B -- "no (free)" --> F
+    B -- "yes / unknown" --> C{"RunStreamCanary<br/>head + deep range"}
+    C -- fails --> FB["FallbackBackend + banner"]
+    C -- OK --> N["NativeBackend"]
+    N -- "track: NeedsFallback / BotCheck /<br/>Forbidden / Unplayable / DecodeError" --> R["retry that track on the fallback"]
+    N -- "RegionRestricted / NotFound" --> X["report: YouTube's player would fail too"]
 ```
+
+Free accounts never go native (doc §8.1: their ads must play). Signed out, native streams are cut off after about a minute anyway (ADR-0017).
 
 ## Control path
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant E as Engine
+    participant E as Engine (any thread)
     participant FB as FallbackBackend
+    participant UI as Fallback UI thread<br/>(STA + message loop)
     participant WV as Hidden WebView2<br/>music.youtube.com
-    participant CS as Controller script<br/>injected
+    participant CS as Controller script
     E->>FB: Load(videoId)
-    FB->>WV: navigate, allowlisted hosts only
-    FB->>CS: postMessage load videoId
-    CS-->>FB: state event: playing, position
-    FB-->>E: PlaybackStateChanged
-    E->>FB: Seek(pos)
-    FB->>CS: postMessage seek
-    Note over E,CS: no rate control: Jam degrades to hard seeks
+    FB->>UI: queued command (PostMessage)
+    UI->>WV: Navigate watch?v=id
+    WV->>CS: document created, script injected
+    CS-->>UI: {"type":"state",...} via postMessage
+    UI->>UI: ParsePageMessage (fixed shape) + source check
+    UI-->>E: state callback, atomic snapshot
+    E->>FB: Seek(60 s)
+    FB->>UI: queued
+    UI->>CS: {"cmd":"seek","ms":60000}
 ```
 
-## Design decisions
+Public methods never block on the page. They queue a command for the UI thread and read an atomic snapshot (state, position, duration, ad flag).
 
-- **Same interface:** implements `IPlaybackBackend`, so the rest of the engine doesn't care which backend is live.
-- **Strict navigation and request allowlist:** `music.youtube.com`, `*.googlevideo.com`, `*.gstatic.com`, `*.google.com`, `*.ggpht.com`, `*.ytimg.com`. Everything else is blocked.
-- **Controller script:** `load(videoId)`, play, pause, seek, volume, plus state events through `postMessage`.
-- **Limits:** no rate control (Jam runs in hard-seek-only mode, flagged in the UI), no encrypted cache, no loudness or crossfade from our pipeline.
-- **Shared environment:** the WebView2 environment is shared with `LoginWindow` (see `AUTH.md`).
-- **Free accounts** always use this backend, so YouTube's ads still play (doc §8.1).
+## Lockdown
 
-## Tasks (from the plan)
+| Layer | Rule |
+|---|---|
+| Top-level navigation | https `music.youtube.com`, `consent.youtube.com`, `accounts.google.com`, or `about:blank`. Everything else is cancelled and logged by host |
+| Sub-frames | must pass the request allowlist |
+| Runtime version | `WebView2Runtime::CheckInstalled()` before the environment is created: below `157.0.4341.46` (CVE-2026-125350 fix) or with no runtime, `Start()` returns `WebViewOutdated` and no WebView2 starts (ADR-0022) |
+| Every request (`WebResourceRequested`, all contexts **and all source kinds**: documents, service workers, shared workers, via `ICoreWebView2_22`; the plain filter, which workers bypass, is only a logged fallback) | https and a host under `youtube.com`, `googlevideo.com`, `ytimg.com`, `ggpht.com`, `googleusercontent.com`, `gstatic.com`, `google.com`, `googleapis.com` (BotGuard/PoToken), `doubleclick.net`, `googleadservices.com`, `googlesyndication.com`, or a Google country domain (`google.com.ng`, `google.de`). Others get a synthetic 403 and the host is logged once. Analytics such as `googletagmanager.com` stay blocked |
+| Inbound channel | only web messages whose source is `https://music.youtube.com/...`, each validated by `ParsePageMessage`: exactly six keys, a known state, integer ms within 0 to 24 h, a boolean ad flag, an 11-character id or empty. Anything else is dropped and logged |
+| Outbound | a fixed command set (`play`, `pause`, `seek`, `volume`) built by the engine. The script range-checks arguments again |
+| Denied | new windows, downloads, every permission (mic, camera, notifications…), script dialogs, context menus, browser accelerator keys, password and autofill saving |
+| Off | DevTools, host objects |
+| Logging | hosts only, never full URLs (query strings can carry tokens) |
 
-- [ ] 3.7 Health canary switches to fallback and shows the banner
-- [ ] 3.8.1 Hidden WebView2 with navigation and request allowlist
-- [ ] 3.8.2 Injected controller script
-- [ ] 3.8.3 `IPlaybackBackend` implementation (no rate control)
-- [ ] 3.8.4 Shared WebView2 environment with LoginWindow
-- [ ] 10.6.7 Jam hard-seek-only mode with the fallback backend
+Ad hosts are allowed on purpose: blocking them would make this an ad blocker for free accounts, which the product promises not to be.
 
-## Security rules
+## Controller script
 
-- Messages from the page are untrusted data: validate every `postMessage` payload against a fixed shape.
-- No host objects exposed to the page beyond the minimal message channel.
-- New-window requests and downloads are denied.
+Injected with `AddScriptToExecuteOnDocumentCreated`. It runs only in the top-level `music.youtube.com` document.
+- It observes `document`, not `documentElement`, because `<html>` doesn't exist yet when the script runs. Observing `documentElement` was the first bug found live: the script died silently.
+- It attaches to the `<video>` element and reports state on media events, and on `timeupdate` at most every 500 ms.
+- It reports the `v=` of the page. When YouTube Music autoplays its own next track, the engine sees a different id, treats its track as ended and pauses the page. After `ended`, the script also holds the element paused.
+- The ad flag comes from `.ad-showing` / `.ad-interrupting`.
+- It never uses `eval` or `innerHTML` (checked by a unit test).
 
-## Open questions / to fill in during implementation
+The first page event after a Load reconciles the page with the engine: the volume is applied, and play or pause follows the last Play/Pause call, since the page may autoplay on its own.
 
-- Which DOM/player hooks the controller script uses (record from recon), and how we detect when they change.
-- How the fallback gets the queue context (load a watch URL with a playlist, or one video at a time).
-- Whether the fallback window ever needs to be shown (e.g. a consent or bot-check page).
-- Can the native backend be retried automatically after a later canary passes?
+## Consent
+
+A fresh profile is redirected to `consent.youtube.com`, which a hidden window can't answer. Measured: the first live run sat there forever.
+- At startup, if no `SOCS` cookie exists, store **reject all** (`SOCS=CAI`), the same choice the engine's API calls send and the most privacy-preserving one. `CONSENT=PENDING+…` is what the consent page sets while unanswered, so it doesn't count as a choice.
+- If a navigation still heads to the consent page, cancel it, store reject-all and retry the track once per Load.
+
+## Shared profile (3.8.4)
+
+The fallback uses the login window's profile folder (`<local>/webview2-login`), so it plays with the session the user signed in with. WebView2 refuses to open one profile twice with different options, so both build their environment from `WebView2Shared::MakeOptions()`. The only relaxed setting is autoplay without a user gesture, because the hidden window is never clicked.
+
+The profile is **not** split into an ephemeral fallback profile: the fallback exists to play as the signed-in user (free accounts, native breakage), and a separate profile would play signed out (ADR-0021). Instead, sign-out tears the fallback down: `Engine::SignOut` blocks `GetFallback`, calls `PlaybackController::DetachFallback()` (stops it if active, removes its state callback), destroys the `FallbackBackend` (its STA thread joins), then `DeleteLoginProfile` clears and deletes the folder (docs/engine/AUTH.md, Sign-out). The next signed-out play creates a fresh fallback on an empty profile.
+
+## Limits
+
+- No rate control: `SupportsRateControl()` is false, so the Jam runs hard-seek-only on this backend (10.6.7).
+- No encrypted cache, loudness normalisation or crossfade from our pipeline.
+- Position resolution is about 500 ms (throttled `timeupdate`).
+- One video per Load (the queue stays ours). YouTube Music's own autoplay is ignored.
+
+## Tests
+
+- `FallbackProtocol.*`: the message shape (11 malformed variants rejected), allowlists (path, suffix, label, userinfo and backslash tricks; http, wss and file schemes), script scope.
+- `BackendPolicy.*`: the startup decision table and per-track retry rules.
+- `WebView2Runtime.*`: version parsing (channel suffixes, malformed and overflowing parts), numeric (not lexical) comparison, the minimum, and that `CheckInstalled` agrees with the pure check on this machine.
+- `FallbackBackend.LIVE_PlaysPausesAndSeeks`: real YouTube Music, muted. Waits through any ad, then checks duration, seek accuracy and that pause holds.
+
+## Open questions
+
+- YTM's "Video paused. Continue watching?" prompt after long idle listening: not handled yet. The page pauses, and the engine sees Paused while it wants Playing. Decide whether to surface it in the UI or answer it.
+- Showing the window for a bot check (`bVisible`) needs a UI affordance (P6/P7).
+- Retry native automatically when a later canary passes (P6 playback controller).

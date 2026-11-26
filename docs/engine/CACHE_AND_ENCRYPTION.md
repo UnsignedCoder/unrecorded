@@ -2,43 +2,62 @@
 
 > **When to read this:** touching the audio, thumbnail or lyrics caches, the `.ytmc` file format, eviction, offline pins or offline mode.
 
-**Status:** Planned (Phase 5)
+**Status:** Implemented on `phase/05-library`, hardened in the M6 security pass (keyed file names, video id bound into the AAD, orphan sweep, atomic key/inventory writes, thumbnail trimming). As-built details: ADR-0015 (format v1), ADR-0023 (v2), `engine/Public/Cache`.
 
 ## Cache write and read
 
 ```mermaid
 flowchart TD
-    RF["RangeFetcher chunk"] --> ENC["Encrypt<br/>AES-256-GCM via CNG"]
-    PF["AoT prefetch<br/>next 2–3 queue tracks"] --> ENC
+    RF["RangeFetcher chunk"] --> ENC["Encrypt per 64 KiB chunk<br/>AES-256-GCM via CNG<br/>AAD = header, index, last, videoId"]
+    PF["AoT prefetch<br/>next 2-3 queue tracks"] --> ENC
     PIN["Pinned download<br/>playlist / album"] --> ENC
-    ENC --> F[("cache/audio/<br/>SHA256 videoId .ytmc")]
-    F --> INV["inventory JSON"]
+    ENC --> TMP["name.ytmc.tmp<br/>flush, MoveFileEx WRITE_THROUGH"]
+    TMP --> F[("cache/audio/<br/>hex HMAC-SHA256(NameKey, videoId).ytmc")]
+    F --> INV["inventory.bin<br/>sealed JSON, AAD inventory.v2"]
     INV --> LRU{"over size limit?"}
     LRU -- yes --> EV["evict LRU<br/>pinned exempt"]
-    F --> DEC["decrypt-on-read stream"]
-    DEC --> DECODER["Decoder AVIO<br/>plaintext never on disk"]
+    F --> DEC["decrypt-on-read stream<br/>chunk 0 authenticated at open"]
+    DEC --> DECODER["Decoder<br/>plaintext never on disk"]
 ```
 
 ## Key handling
 
 ```mermaid
 flowchart LR
-    RNG["random 32-byte key"] --> DP["DPAPI protect<br/>machine + user bound"]
-    SALT["install_salt.bin<br/>per installation"] --> K
-    DP --> K["key in memory"]
-    K --> GCM["AES-256-GCM"]
-    GCM --> FMT["[12B nonce][ciphertext][16B tag]"]
+    RNG["BCryptGenRandom<br/>32 bytes, status checked"] --> DP["DPAPI protect<br/>user bound"]
+    DP --> KF["audio_cache_key.bin<br/>temp + flush + MoveFileEx"]
+    KF --> K["cache key in memory"]
+    K --> GCM["AES-256-GCM<br/>file chunks + inventory"]
+    K --> NK["NameKey = HMAC-SHA256(key,<br/>ytm-desktop.cache.name.v1)"]
+    NK --> NAME["file name = hex HMAC(NameKey, videoId)"]
+```
+
+## Startup
+
+```mermaid
+flowchart TD
+    S["AudioCacheManager::Create"] --> KEY{"key unseals?"}
+    KEY -- no --> WIPE["new key; delete every .ytmc + inventory"]
+    KEY -- yes --> INV{"inventory format"}
+    INV -- v2 --> LOAD["load rows whose file exists"]
+    INV -- "v1 (empty AAD, bare array)" --> MIG["pinned: decrypt v1, re-seal as v2 under the HMAC name<br/>unpinned: drop (only cache)"]
+    WIPE --> SW
+    LOAD --> SW["sweep: delete every .tmp and every .ytmc<br/>the inventory doesn't reference"]
+    MIG --> SW
+    SW --> TRIM["evict to MaxBytes"] --> SAVE["save inventory v2"]
 ```
 
 ## Design decisions
 
-- **File format:** `[12B nonce][ciphertext][16B tag]`, AES-256-GCM through Windows CNG.
-- **Key:** random 32-byte key protected by DPAPI (machine + user bound), plus a per-installation salt.
-- **ADR:** this deviates from the doc's CBC + PBKDF2(machine id). GCM adds tamper detection; DPAPI gives stronger binding with less code. The intent-barrier disclaimer stays.
-- **Naming:** `SHA256(videoId).ytmc`.
+- **File format v2** (`EncryptedFile.h`): 28-byte header (`YTMC`, version 2, chunk size, plaintext size, 8-byte random nonce prefix), then 64 KiB plaintext chunks, each `ciphertext || 16B tag`. Nonce = prefix || chunk index. AAD = header || index || is_last || u16 len || **videoId**. The header carries the magic and version, so the AAD pins the format too. Reordered chunks, transplanted chunks, truncation, extension, and **a file renamed or copied onto another track's name** all fail authentication. `EncryptedByteSource::Open` authenticates chunk 0 immediately, so a swapped file is rejected (and dropped from the inventory) before playback starts.
+- **Naming:** `hex(HMAC-SHA256(NameKey, videoId)).ytmc`, where NameKey = HMAC-SHA256(cache key, `"ytm-desktop.cache.name.v1"`). v1 used `SHA256(videoId)`, which let anyone with file access check whether a given track was cached by hashing its id. NameKey is derived from the DPAPI-protected key, so without the user's DPAPI context the names reveal nothing.
+- **Key:** random 32-byte key (BCryptGenRandom, whose status is checked: a failed RNG is a `CryptoError`, never zero bytes) protected by DPAPI (user bound). Written with `AtomicFileWriter`: temp file, `FlushFileBuffers`, `MoveFileExW(REPLACE_EXISTING | WRITE_THROUGH)`. A torn key would silently wipe the cache on the next start.
+- **Inventory:** `inventory.bin` = nonce || AES-GCM(`{"format":2,"entries":[{v,b,t,p,i}]}`), AAD `ytm-desktop.inventory.v2`, written atomically. Every row is type-checked on load.
+- **Migration (v1 to v2):** a v1 inventory (empty AAD, bare array) is recognised at startup. Pinned rows are decrypted from the old SHA256 name (plaintext in memory only, wiped after) and re-sealed as v2 under the HMAC name. Unpinned rows are dropped and re-fetched on the next play, which keeps a 2 GB cache from stalling startup. Files that can't be mapped to an inventory row are deleted by the sweep.
+- **Orphan sweep:** at every start, every `*.tmp` (crash mid-write) and every `*.ytmc` the inventory doesn't reference is deleted. Other files in the folder are left alone.
 - **Decrypt-on-read:** cached audio streams into the decoder and is never written to disk as plaintext.
-- **Eviction:** LRU to a size limit, tracked in an inventory JSON. Pinned offline downloads are exempt.
-- **ThumbnailCache:** disk + memory LRU, size variants through URL params (`=w544-h544`).
+- **Eviction:** LRU to a size limit, after every Store and at startup (the limit may have been lowered while the app was closed). Pinned offline downloads are exempt.
+- **ThumbnailCache:** disk + memory LRU, size variants through URL params (`=w544-h544`), host allowlist. Disk files are written atomically. At construction, `.tmp` leftovers are deleted and the disk is trimmed to its cap. After that, every insert adds to a running total and trims again once the total passes the cap. A file trimmed between lookup and read is re-fetched rather than served empty.
 - **LyricsCache:** stores provider results with source attribution (see `LYRICS.md`).
 
 ## Offline mode
@@ -58,21 +77,20 @@ stateDiagram-v2
 
 ## Tasks (from the plan)
 
-- [ ] 5.5 Encryption (CNG GCM, DPAPI key, salt, file format, ADR)
-- [ ] 5.6.1 `SHA256(videoId).ytmc` naming
-- [ ] 5.6.2 AoT prefetch of the next 2–3 tracks
-- [ ] 5.6.3 Played-song cache
-- [ ] 5.6.4 LRU eviction + inventory JSON
-- [ ] 5.6.5 Pinned offline downloads, exempt from eviction
-- [ ] 5.6.6 Decrypt-on-read streaming
-- [ ] 5.7 Offline mode: network detection, library from `metadata.json`, uncached tracks greyed
-- [ ] 5.8 ThumbnailCache
+- [x] 5.5 Encryption (CNG GCM, DPAPI key, file format, ADR-0015)
+- [x] 5.6.1 File naming (now `HMAC-SHA256(NameKey, videoId).ytmc`, ADR-0023)
+- [x] 5.6.2 AoT prefetch of the next 2-3 tracks
+- [x] 5.6.3 Played-song cache
+- [x] 5.6.4 LRU eviction + inventory
+- [x] 5.6.5 Pinned offline downloads, exempt from eviction
+- [x] 5.6.6 Decrypt-on-read streaming
+- [x] 5.7 Offline mode: network detection, library from `metadata.json`, uncached tracks greyed
+- [x] 5.8 ThumbnailCache
+- [x] M6 hardening: keyed names, id-bound AAD, v1 migration, orphan sweep, atomic key/inventory writes, checked RNG, thumbnail trimming
 
 **Exit M5:** with the network disconnected, the app browses the library and plays cached and pinned tracks.
 
-## Open questions / to fill in during implementation
+## Open questions
 
-- Chunking inside a `.ytmc`: one GCM message per file, or per-chunk framing so seeks and partial files work?
-- Default cache size limit.
-- How to detect network state on Windows (NLM API vs. failed requests).
-- Inventory JSON schema and how it recovers from a crash mid-write.
+- Default cache size limit (currently 2 GiB, `EngineOptions::AudioCacheBytes`).
+- Whether to also migrate unpinned v1 entries in the background instead of dropping them (only matters for users upgrading from a pre-M6 build).

@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Unrecorded Dev Board</title>
+<link rel="stylesheet" href="board.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <span class="brand-mark" aria-hidden="true"></span>
+    <div>
+      <h1>Unrecorded <span class="brand-sub">dev board</span></h1>
+      <p class="brand-line" id="headline">Loading the latest export…</p>
+    </div>
+  </div>
+  <div class="status">
+    <span class="chip" id="branch">branch</span>
+    <span class="chip mono" id="head">—</span>
+    <span class="live" id="live"><span class="live-dot"></span><span id="live-text">waiting for data</span></span>
+  </div>
+</header>
+
+<main>
+  <section class="strip" aria-label="Summary">
+    <article class="meter" id="m-tests">
+      <h2>Tests</h2>
+      <p class="big"><span data-count id="t-pass">0</span><span class="of">/<span id="t-total">0</span></span></p>
+      <div class="segbar" id="t-bar"></div>
+      <p class="note" id="t-note">—</p>
+    </article>
+    <article class="meter" id="m-sec">
+      <h2>Security findings</h2>
+      <p class="big"><span data-count id="s-fixed">0</span><span class="of">/<span id="s-total">0</span> closed</span></p>
+      <div class="segbar" id="s-bar"></div>
+      <p class="note" id="s-note">—</p>
+    </article>
+    <article class="meter" id="m-road">
+      <h2>Roadmap</h2>
+      <p class="big"><span data-count id="r-pct">0</span><span class="of">% done</span></p>
+      <div class="segbar" id="r-bar"></div>
+      <p class="note" id="r-note">—</p>
+    </article>
+    <article class="meter" id="m-commits">
+      <h2>Commits</h2>
+      <p class="big"><span data-count id="c-total">0</span><span class="of"> total</span></p>
+      <svg class="spark" id="c-spark" viewBox="0 0 200 36" preserveAspectRatio="none" aria-hidden="true"></svg>
+      <p class="note" id="c-note">—</p>
+    </article>
+  </section>
+
+  <section class="panel" id="roadmap">
+    <div class="panel-head">
+      <h2>Roadmap channels</h2>
+      <p class="hint">Each strip is a phase. Lit segments are ticked items. Pick a strip to see its checklist.</p>
+    </div>
+    <div class="channels" id="channels"></div>
+    <div class="phase-detail" id="phase-detail" hidden>
+      <div class="phase-detail-head">
+        <h3 id="pd-title">—</h3>
+        <span class="chip" id="pd-milestone"></span>
+      </div>
+      <ul class="checklist" id="pd-list"></ul>
+    </div>
+  </section>
+
+  <section class="panel" id="tests">
+    <div class="panel-head">
+      <h2>Test wall</h2>
+      <div class="filters" role="group" aria-label="Test kind">
+        <button class="filter is-on" data-kind="all">All</button>
+        <button class="filter" data-kind="unit">Unit</button>
+        <button class="filter" data-kind="fixture">Recorded data</button>
+        <button class="filter" data-kind="live">Live account</button>
+      </div>
+    </div>
+    <p class="hint" id="tested-at">—</p>
+    <div class="wall" id="wall"></div>
+    <div class="legend">
+      <span><i class="led ok"></i>passed</span><span><i class="led bad"></i>failed</span><span><i class="led skip"></i>skipped</span>
+      <span><i class="led ok ring"></i>live account</span><span><i class="led ok dot"></i>recorded data</span>
+    </div>
+    <div class="two">
+      <div>
+        <h3>Tests written over time</h3>
+        <div class="chart" id="growth"></div>
+      </div>
+      <div>
+        <h3>Slowest tests</h3>
+        <ol class="slow" id="slow"></ol>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel" id="security">
+    <div class="panel-head">
+      <h2>Security</h2>
+      <div class="filters" role="group" aria-label="Milestone">
+        <button class="filter is-on" data-ms="all">All passes</button>
+        <button class="filter" data-ms="M0">M0</button>
+        <button class="filter" data-ms="M6">M6</button>
+      </div>
+    </div>
+    <p class="hint">Rows are severity, columns are status. Pick a cell to filter the list; pick it again to clear.</p>
+    <div class="matrix-wrap"><table class="matrix" id="matrix"></table></div>
+    <ul class="findings" id="findings"></ul>
+  </section>
+
+  <section class="panel" id="activity">
+    <div class="panel-head"><h2>Activity</h2></div>
+    <div class="two">
+      <div>
+        <h3>Commits per day</h3>
+        <div class="chart" id="cadence"></div>
+        <div class="legend" id="type-legend"></div>
+      </div>
+      <div>
+        <h3>Running in parallel</h3>
+        <div id="work"></div>
+        <h3>Latest commits</h3>
+        <ul class="commits" id="commits"></ul>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel" id="deps">
+    <div class="panel-head">
+      <h2>Dependencies</h2>
+      <p class="hint">Every pin went through the CVE and provenance gate in docs/DEPENDENCIES.md.</p>
+    </div>
+    <div class="table-wrap"><table class="deps" id="deps-table">
+      <thead><tr><th>Dependency</th><th>Pinned</th><th>Verdict</th><th>Audited</th></tr></thead>
+      <tbody></tbody>
+    </table></div>
+  </section>
+
+  <footer class="foot">
+    <p>Refresh the data with <code>.\tools\devboard\refresh.ps1</code>, add <code>-RunTests</code> to run the suites, or <code>-Watch 20</code> to keep it live. This page reads only <code>data.js</code> next to it and makes no network requests.</p>
+  </footer>
+</main>
+
+<div class="tip" id="tip" hidden></div>
+<script src="board.js"></script>
+</body>
+</html>

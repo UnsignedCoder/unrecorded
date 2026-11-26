@@ -1,4 +1,4 @@
-﻿//
+//
 // Created by HX on 11/2/2025.
 //
 
@@ -378,8 +378,8 @@ void Logger::WriteLine(const LogCategory& Category, const LogLevel Level, const 
     if (LogFile.is_open()) {
         LogFile << Line;
         CurrentFileBytes += Line.size();
-        if (Level >= LogLevel::Error) {
-            // Errors are what we read after a crash, so don't leave them in the buffer.
+        if (Level >= LogLevel::Warning) {
+            // Warnings and errors are what we read after a crash, so don't leave them in the buffer.
             LogFile.flush();
         }
         if (CurrentFileBytes >= MaxBytesPerFile) {

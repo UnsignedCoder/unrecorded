@@ -2,7 +2,7 @@
 
 > **When to read this:** working in `app/`: the EngineBridge, list models, routing, QML components or pages.
 
-**Status:** Planned (Phase 6). Pages and the player UI land in Phase 7.
+**Status:** 6.2 bridge + models implemented (2026-11-26). Design system, shell and pages follow (6.3 to 6.8, Phase 7).
 
 ## Bridge and models
 
@@ -95,3 +95,123 @@ Context menus everywhere: play next, add to queue, add to playlist, start radio,
 - Palette extraction algorithm and caching per artwork.
 - Mini player: separate `QQuickWindow` sharing models, or its own bridge instance?
 - Keyboard shortcut map (shared with accessibility work in Phase 9).
+
+## As built: bridges and models (6.2)
+
+```mermaid
+flowchart LR
+    subgraph Engine threads
+        EV["EventBus events"]
+        CB["Completion callbacks"]
+    end
+    subgraph GUI thread
+        EB["EngineBridge (singleton)<br/>account · backend · online · sync"]
+        PB["PlayerBridge (singleton)<br/>now playing · transport · 250 ms poll"]
+        M["TrackListModel · ShelfPageModel<br/>QueueListModel · LibraryModel"]
+        QML["QML pages / skins"]
+    end
+    EV -- "PostToGui (queued, QPointer-guarded)" --> EB & PB & M
+    CB -- "PostToGui" --> M
+    EB & PB & M --> QML
+    QML -- "Q_INVOKABLE commands" --> EB & PB & M
+```
+
+| Type | QML | What it does |
+|---|---|---|
+| `EngineBridge` | singleton | `signedIn`, `accountName/Handle/Photo`, `premium`, `backend` + `backendReason` + `showFallbackBanner`, `online`, `syncing` + `syncStatus`, `libraryRevision`; `signIn()`, `signOut()`, `syncLibrary()`, `searchLibrary(q, playlistId)`, `playTracks(tracks, i, title)`, `playRadio(id)`, `rateTrack(id, like/dislike/none)`, `isPlayable(id)`; `toast(message)` signal |
+| `PlayerBridge` | singleton | `state`, `playing`, `hasTrack`, `track` (map), `position`/`duration` (ms), `source` (native/fallback/cache), `ad`, `lastError`, `volume`; `togglePause/next/previous/seek/stop/setVolume` |
+| `TrackListModel` | element | `kind` (playlist/album/liked) + `sourceId` → rows of tracks, `header` map, `loading`/`error`; `playAt(i)`, `shuffleAll()` |
+| `ShelfPageModel` | element | `browseId` (home, explore, ...) → rows of shelves (title, strapline, moreBrowseId, cards[], tracks[]); `chips`, `topResult`; `search(q, chip)`; continuations via `canFetchMore`/`fetchMore` |
+| `QueueListModel` | element | queue rows (track keys + itemId, userAdded, source, current), `currentIndex`, `shuffle`, `repeat`, `contextTitle`; `playIndex/remove/move/clearUpcoming/playNext/addToQueue` |
+| `LibraryModel` | element | `section` (playlists with Liked music first, albums, artists, subscriptions) → cards; live on LibraryUpdated |
+
+Rules, as built:
+- **One row convention:** every model is a `VariantListModel`, whose rows are maps and whose keys are the roles, with the same keys as `Convert::ToVariant`. Delegates and skins read `model.title` and so on, and `get(i)` returns a whole row (to pass back to `playTracks`).
+- **Threading:** nothing touches a bridge property off the GUI thread. Every callback or event goes through `PostToGui(Guard, work)`. The `QPointer` guard is created **on the GUI thread when the request is made** (captured as `Self` in the callback), the work is posted to the application object, and the guard is checked only on the GUI thread. The first version built the guard from `this` on the worker thread, which is undefined behaviour if the object was already deleted (a closed page, or an EventBus listener called from a publish snapshot just after unsubscribing). It was fixed in 6.3 and the regression is tested.
+- **Stale replies:** each load carries a generation number, so switching playlists mid-load never shows the old one (tested with out-of-order worker replies).
+- **Lifetime:** `main()` creates the Engine, sets `AppContext`, then creates and destroys QML inside a scope, so every bridge subscription is gone before the Engine shuts down.
+- **Tests:** `ytm_app_tests` (QtTest, offline, injected loaders): 8 cases, all passing.
+- **Live check (2026-11-26):** the app started signed out, the backend event reached QML ("fallback, signed out"), and home loaded 0.8 to 1.4 s after start (screenshot in `local/`). Five fresh-profile launches all loaded home and exited with code 0. The very first launch showed home still loading after 14 s and an empty log. It hadn't crashed (it was still running later; Info lines were simply still buffered), and the slow first load did not reproduce. The logger now flushes warnings too, so a real crash leaves its last warnings on disk; minidumps arrive with 9.9.
+
+## Artwork and palette (6.3)
+
+```mermaid
+flowchart LR
+    QML["Image { source: EngineBridge.artUrl(url, 226) }"] --> P["image://thumb provider<br/>(async response)"]
+    P --> E["Engine::GetThumbnail<br/>ThumbnailCache: host allowlist,<br/>disk + memory LRU"]
+    E --> D["DecodeImage on the worker<br/>≤4096 px, ≤64 MB decoded,<br/>scaled while decoding"]
+    D --> T["texture on the GUI thread"]
+    PX["PaletteExtractor { source: url }"] --> E
+    D --> PAL["ExtractPalette: 48 px, 4-bit buckets<br/>dominant · vibrant · muted · dark (7:1 for white text)"]
+```
+
+- **Provider:** `image://thumb/<sizePx>/<percent-encoded https URL>`. Only https is accepted, and the engine's ThumbnailCache enforces the image-host allowlist. Decoding runs on the worker thread, never on the GUI thread.
+- **Decompression bombs:** `DecodeImage` reads the header first and refuses anything over 4096 px per side, then decodes with a 64 MB allocation limit and scales during decode. Tested with a 5000 px PNG and with garbage bytes.
+- **Palette:** dominant is the largest colour bucket. Vibrant favours saturation (score S²·V·√share, buckets under 0.5 % ignored). Muted is low saturation. Dark keeps the dominant hue and darkens it until white text has at least 7:1 contrast (WCAG AAA), which Now Playing, lyrics and share cards rely on.
+- **Bug found by the test:** vibrant first excluded colours with value ≥ 0.98, which dropped the brightest saturated accents (the test's orange). Near-whites already fail the saturation test, so the cap was removed.
+- **Live check:** on Explore, album cards load artwork through the provider, and each card gets its own dark backdrop and vibrant swatch (`local/reference/app/6.3-artwork-palette.png`).
+- **Screenshot gotcha:** Qt Quick stops rendering while its window isn't exposed, so `PrintWindow` returns the last frame. Two apparent "home never loaded" runs were stale frames; the model log showed home applied 1.5 s after start. Bring the window to the foreground before capturing.
+
+## Design system (6.4)
+
+```mermaid
+flowchart TB
+    T["Theme (C++ singleton)<br/>colours · font · spacing · radius · motion<br/>allowlisted JSON tokens"] --> C
+    I["design/icons/*.svg<br/>own set, white, 42 glyphs"] --> IC["Icon.qml<br/>MultiEffect colorization"]
+    IC --> C
+    subgraph C["Components (QtQuick.Templates)"]
+        B["Button · IconButton · Chip · TabBar"]
+        S["Slider (buffered ranges, hover time)"]
+        K["Card · Artwork (masked) · TrackRow"]
+        L["ShelfCarousel · CardGrid"]
+        M["ContextMenu/MenuItem · Dialog · ToolTip · ToastHost · Skeleton · Label · FocusRing"]
+    end
+```
+
+- **Module:** the UI is a static QML module `YtmDesktop` (`ytm_ui`): bridges, models, Theme, the components and icons. The app links it with `Q_IMPORT_QML_PLUGIN(YtmDesktopPlugin)`, and the test runners link the same library.
+- **Accessibility:** every interactive component is a Templates control, so it gets keyboard activation and an `Accessible` name (icon buttons use their tooltip). `FocusRing` draws only for keyboard focus (`visualFocus`).
+- **Theme tokens** (`Theme.*`): colours `background`, `surface`, `surfaceRaised`, `overlay`, `textPrimary/Secondary/Disabled`, `accent`, `accentText`, `divider`, `hover`, `pressed`, `focus`, `danger`, `success`; `fontFamily`; `font.{caption,body,title,headline,display}`; `spacing.{xs..xxl}`; `radius.{s,m,l,pill}`; `motion.{fast,normal,slow}` (0 = reduced motion). Validation: hex colours only, numbers in range, the font is a plain name, unknown keys are reported (unit test with 8 malicious or invalid entries).
+- **Gotchas found while building it (all fixed):**
+  - The `Qt` global (`Qt.size`, `Qt.resolvedUrl`) fails at runtime in this compiled static module ("Qt was a singleton at compile time..."). Components use relative urls and per-axis `sourceSize` instead.
+  - The icon generator emitted a duplicate `stroke-width` (invalid XML, blank icon). It now validates every SVG.
+  - Qt's own messages were not in our log. `main()` now routes them to LogUI, which is how both issues above were found.
+  - A `Behavior` fade on artwork froze half-way when the window wasn't exposed, leaving it dimmed. It was removed. Rounded corners are verified by pixel sampling (corner = background, inside = full-brightness art).
+  - The mood/genre parser put browse params in `Card::Subtitle`, so the UI showed a base64 token. Moved to `Card::BrowseParams` (engine API v2), with a regression test.
+- **Live check:** a gallery of every component on real Explore and Home data (`local/reference/app/6.4-design-system.png`).
+
+## App shell (6.5)
+
+```mermaid
+flowchart TB
+    subgraph Window["Window (frameless to Qt, native caption/resize styles to Windows)"]
+        TB["TitleBar: back · forward · SearchField · account · min / max / close"]
+        SB["Sidebar: Home · Explore · Library · playlists (LibraryModel)"]
+        PG["Loader ← Router.current: ShelfPage · TrackListPage · LibraryPage · ..."]
+        BN["Banners: offline · fallback player"]
+        PB["PlayerBar: transport · seek (buffered) · now playing · volume"]
+    end
+    WC["WindowChrome (C++ native event filter)"] -- "WM_NCHITTEST: caption / HTMAXBUTTON / edges / client" --> Window
+```
+
+**WindowChrome (6.5.1).** The window stays frameless to Qt but keeps `WS_CAPTION | WS_THICKFRAME | WS_MAXIMIZEBOX`, so Windows provides resize, Aero Snap, the shadow, rounded corners and animations. `WM_NCCALCSIZE` removes the system title bar (maximised windows are inset by the frame size). `WM_NCHITTEST` answers per point:
+
+| Where | Answer | Effect |
+|---|---|---|
+| window edges and corners (not maximised) | `HTLEFT` ... `HTBOTTOMRIGHT` | native resize |
+| the QML maximise button | `HTMAXBUTTON` | **Windows 11 Snap Layouts flyout on hover**; the click and hover state are handled in C++ (`WM_NC*BUTTON*`) and exposed as `maximizeHovered` / `maximizePressed` |
+| title bar, outside `interactiveItems` | `HTCAPTION` | drag, double-click to maximise, system menu |
+| everything else | `HTCLIENT` | normal QML input |
+
+Verified live by sending `WM_NCHITTEST` to the running window at 9 probe points (all as expected), and by `tst_windowchrome.qml`.
+
+Bugs found while building the shell (all fixed):
+- `nativeEventFilter` called `winId()` per message. After Qt destroyed the native window during close, that re-created it mid-teardown and crashed (0xC0000409). The HWND is now cached once and dropped on `WM_NCDESTROY`.
+- `windows.h` defines `IsMaximized`, which renamed our method. It's now `IsWindowMaximized`.
+- Stale QML build output from the old module layout shadowed the compiled module ("Component is not a type"). See BUILD.md.
+- `id: router` plus `router: router` bound each page's property to itself (qmllint `id-shadows-member`). The window-level ids are now `appRouter`, `windowChrome` and `appTitleBar`.
+
+**Routing (6.5.2).** `Router.qml` holds `current`, `backStack` and `forwardStack` (bounded to 50). `go()` clears forward history, and a repeat of the current destination is ignored. `openCard()` maps card kinds to routes: album/single → album, playlist → playlist (VL prefix stripped), artist → artist, mood → browse with params. Pages are rebuilt on navigation, so their models reload. Back and forward work from mouse buttons 4/5, Alt+Left/Right and the title-bar arrows. Ctrl+L, Ctrl+F or `/` focus search; F5 syncs the library; Space plays or pauses.
+
+**Slots (6.5.3).** Below the content sit the offline banner (`EngineBridge.online`) and the "playing through YouTube's own player" banner (`showFallbackBanner`, plan 3.7), then the PlayerBar, which Phase 7.1 completes.
+
+**Pages wired so far:** `ShelfPage` (Home, Explore, mood/More pages, search results with chips and top result; continuations on scroll), `TrackListPage` (playlist/album/liked: header with play and shuffle), `LibraryPage` (tabs + grid), and a placeholder for artists (7.8).

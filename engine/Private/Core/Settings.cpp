@@ -1,11 +1,67 @@
 #include "engine/Public/Core/Settings.h"
 
+#include <algorithm>
 #include <fstream>
+#include <string_view>
 
 #include "engine/Public/Core/Json.h"
 #include "engine/Public/Core/LogCategories.h"
 
 namespace unsignedhx {
+
+namespace {
+    /** True for an array whose every element is a string. */
+    bool IsStringArray(const nlohmann::json& Node) {
+        return Node.is_array() && std::ranges::all_of(Node, [](const nlohmann::json& E) { return E.is_string(); });
+    }
+
+    /** A known key and the type check its value must pass. Add every new settings key here. */
+    struct KnownKey {
+        std::string_view Path;
+        bool (*IsValid)(const nlohmann::json&);
+    };
+
+    constexpr KnownKey KnownKeys[] = {
+        {"schema_version", [](const nlohmann::json& N) { return N.is_number_integer(); }},
+        {"ui.theme", [](const nlohmann::json& N) { return N.is_string(); }},
+        {"ui.skin", [](const nlohmann::json& N) { return N.is_string(); }},
+        {"ui.skins.trusted", IsStringArray},
+    };
+
+    /**
+     * Checks every known key: each segment on its path, if present, must be an object, and the
+     * leaf, if present, must have its type. Code reading settings through nlohmann (value(),
+     * get<>(), at()) would throw on a mismatch, so a type-confused file is refused at Load().
+     */
+    bool IsWellTyped(const nlohmann::json& Document) {
+        for (const KnownKey& Key : KnownKeys) {
+            const nlohmann::json* Node = &Document;
+            std::size_t Start = 0;
+            bool bPresent = true;
+            while (true) {
+                const std::size_t Dot = Key.Path.find('.', Start);
+                const std::string Segment(Key.Path.substr(Start, Dot == std::string_view::npos ? std::string_view::npos : Dot - Start));
+                if (!Node->is_object()) {
+                    return false; // a scalar where an object belongs
+                }
+                const auto It = Node->find(Segment);
+                if (It == Node->end()) {
+                    bPresent = false;
+                    break;
+                }
+                Node = &*It;
+                if (Dot == std::string_view::npos) {
+                    break;
+                }
+                Start = Dot + 1;
+            }
+            if (bPresent && !Key.IsValid(*Node)) {
+                return false;
+            }
+        }
+        return true;
+    }
+} // namespace
 
 Result<void> Settings::Load(const std::filesystem::path& InFilePath) {
     std::scoped_lock Lock(Mutex);
@@ -36,11 +92,11 @@ Result<void> Settings::Load(const std::filesystem::path& InFilePath) {
     Result<nlohmann::json> Parsed = (Ec || FileSize > MaxSettingsBytes)
         ? Result<nlohmann::json>(MakeError(ErrorCode::InvalidArgument, "settings file too large"))
         : ParseJson(Text, JsonLimits{.MaxDepth = 64, .MaxBytes = MaxSettingsBytes});
-    if (!Parsed || !Parsed->is_object()) {
+    if (!Parsed || !Parsed->is_object() || !IsWellTyped(*Parsed)) {
         std::filesystem::path Quarantine = FilePath;
         Quarantine += ".corrupt";
         std::filesystem::rename(FilePath, Quarantine, Ec);
-        YTM_LOG(LogCore, Error, "Settings file was corrupt; moved to {} and reset to defaults", Quarantine.string());
+        YTM_LOG(LogCore, Error, "Settings file was corrupt or had wrongly typed values; moved to settings.json.corrupt and reset to defaults");
         Document["schema_version"] = CurrentSchemaVersion;
         return {};
     }

@@ -1,4 +1,4 @@
-# ytm_engine — the YouTube Music engine. Pure C++23, no Qt: shared by the Qt app (main)
+# ytm_engine â€” the YouTube Music engine. Pure C++23, no Qt: shared by the Qt app (main)
 # and the WebView2 web-shell (ui/web branch).
 
 add_library(ytm_engine STATIC
@@ -13,16 +13,83 @@ add_library(ytm_engine STATIC
         Private/Core/SchemaValidator.cpp
         Private/Core/Json.cpp
         Private/Core/ProcessHardening.cpp
+        Private/Core/AtomicFile.cpp
+        # --- Crypto ---
+        Private/Crypto/Hash.cpp
+        Private/Crypto/AesGcm.cpp
+        # --- Cache ---
+        Private/Cache/EncryptedFile.cpp
+        Private/Cache/AudioCacheManager.cpp
+        Private/Cache/ThumbnailCache.cpp
+        Private/Stream/CipherSolver.cpp
+        Private/Stream/StreamResolver.cpp
+        Private/Stream/StreamSource.cpp
+
+        Private/Playback/NativeBackend.cpp
+        Private/Playback/FallbackProtocol.cpp
+        Private/Playback/BackendPolicy.cpp
+        Private/Playback/PlaybackReporter.cpp
+        Private/Playback/PlaybackController.cpp
+
+        Private/Api/Engine.cpp
+        # --- Net ---
+        Private/Net/HttpClient.cpp
+        # --- Auth ---
+        Private/Auth/CookieJar.cpp
+        Private/Auth/SapisidHash.cpp
+        Private/Auth/CredentialStore.cpp
+        # --- InnerTube ---
+        Private/InnerTube/ContextBootstrap.cpp
+        Private/InnerTube/InnerTubeClient.cpp
+        Private/InnerTube/AccountManager.cpp
+        Private/InnerTube/MusicApi.cpp
+        Private/InnerTube/Parsers/Nav.cpp
+        Private/InnerTube/Parsers/Renderers.cpp
+        Private/InnerTube/Parsers/Pages.cpp
+        # --- Audio ---
+        Private/Audio/ByteSource.cpp
+        Private/Audio/MiniaudioImpl.cpp
+        Private/Audio/Player.cpp
+        Private/Audio/RangeFetcher.cpp
+        # --- History ---
+        Private/History/HistoryRecorder.cpp
+        # --- Queue ---
+        Private/Queue/QueueModel.cpp
+        # --- Library ---
+        Private/Library/SearchEngine.cpp
+        Private/Library/LibraryCache.cpp
+        # --- Model ---
+        Private/Model/Models.cpp
+        # --- DevTools ---
+        Private/DevTools/FixtureScrubber.cpp
 )
+
+if (WIN32)
+    target_sources(ytm_engine PRIVATE Private/Platform/Win/LoginWindow.cpp Private/Platform/Win/MfDecoder.cpp Private/Platform/Win/NetworkMonitor.cpp Private/Platform/Win/JsSandbox.cpp Private/Platform/Win/FallbackBackend.cpp Private/Platform/Win/WebView2Runtime.cpp)
+    target_link_libraries(ytm_engine PRIVATE mfplat mfreadwrite mfuuid propsys)
+    find_package(unofficial-webview2 CONFIG REQUIRED)
+    target_link_libraries(ytm_engine PRIVATE unofficial::webview2::webview2)
+endif ()
+
+# Embed the metadata schema (single source of truth: Private/Library/metadata_schema.json).
+file(READ ${CMAKE_CURRENT_SOURCE_DIR}/Private/Library/metadata_schema.json YTM_METADATA_SCHEMA)
+file(WRITE ${PROJECT_BINARY_DIR}/generated/generated/MetadataSchema.h
+     "#pragma once\n// Generated from engine/Private/Library/metadata_schema.json\ninline constexpr const char* EmbeddedMetadataSchema = R\"schema(${YTM_METADATA_SCHEMA})schema\";\n")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/Private/Library/metadata_schema.json)
 
 find_package(nlohmann_json CONFIG REQUIRED)
 find_package(valijson CONFIG REQUIRED)
+find_package(CURL REQUIRED)
+find_package(unofficial-sqlite3 CONFIG REQUIRED)
+target_link_libraries(ytm_engine PRIVATE unofficial::sqlite3::sqlite3)
+find_path(MINIAUDIO_INCLUDE_DIR miniaudio.h REQUIRED)
+target_include_directories(ytm_engine SYSTEM PRIVATE ${MINIAUDIO_INCLUDE_DIR})
 
 target_include_directories(ytm_engine PUBLIC ${PROJECT_BINARY_DIR}/generated)
 target_link_libraries(ytm_engine
         PUBLIC ytm_compile_options nlohmann_json::nlohmann_json
-        PRIVATE valijson)
+        PRIVATE valijson CURL::libcurl)
 
 if (WIN32)
-    target_link_libraries(ytm_engine PUBLIC shell32 ole32)
+    target_link_libraries(ytm_engine PUBLIC shell32 ole32 PRIVATE bcrypt crypt32 winhttp)
 endif ()

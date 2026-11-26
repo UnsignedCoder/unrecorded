@@ -43,6 +43,9 @@ namespace unsignedhx {
         DeviceError,
         // --- Crypto ---
         CryptoError,
+        // --- Platform ---
+        /** The WebView2 runtime is missing or older than the minimum we accept (update Edge WebView2). */
+        WebViewOutdated,
     };
 
     /** @brief Stable display name for an ErrorCode (used in logs and the UI). */

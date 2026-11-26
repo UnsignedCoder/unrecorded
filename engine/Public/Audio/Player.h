@@ -1,0 +1,202 @@
+#pragma once
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "engine/Public/Audio/AudioDecoder.h"
+#include "engine/Public/Audio/SpscRing.h"
+#include "engine/Public/Audio/VariableRateResampler.h"
+#include "engine/Public/Core/Result.h"
+
+namespace unsignedhx {
+    /** @brief Player state machine (docs/engine/AUDIO_PIPELINE.md). */
+    enum class PlayerState : std::uint8_t {
+        Idle,
+        Loading,
+        Buffering,
+        Playing,
+        Paused,
+        Ended,
+        Error,
+    };
+
+    const char* PlayerStateName(PlayerState State);
+
+    /** @brief An audio output device. */
+    struct OutputDevice {
+        std::string Id;      ///< Opaque, stable for the session (hex of the backend device id)
+        std::string Name;    ///< Friendly name ("Speakers (Realtek...)")
+        bool bIsDefault = false;
+    };
+
+    /** @brief Enumerates playback devices (WASAPI). Empty on failure. */
+    std::vector<OutputDevice> ListOutputDevices();
+
+    /** @brief Output options. */
+    struct PlayerOptions {
+        /** Use miniaudio's null backend (no audio device): tests and CI. */
+        bool bNullOutput = false;
+        /** Device Id from ListOutputDevices(); empty = system default (follows default-device changes). */
+        std::string DeviceId;
+        /**
+         * WASAPI exclusive mode (plan 4.3.4): bit-exact output that bypasses the Windows
+         * mixer; other apps go silent while it plays. Falls back to shared mode (and logs it)
+         * if the device refuses. Exclusive streams don't follow default-device changes.
+         */
+        bool bExclusive = false;
+        /** Ring buffer size (the jitter buffer). 2s matches the Jam doc §10.3. */
+        std::chrono::milliseconds BufferLength{2000};
+    };
+
+    /**
+     * @brief Plays one track at a time: decode thread → SpscRing → miniaudio (WASAPI) callback.
+     *
+     * Threads:
+     * - **caller** (engine worker): Load/Play/Pause/Seek/Stop. Returns quickly.
+     * - **decode thread** (owned): pulls PCM from the decoder into the ring and handles seeks.
+     * - **audio callback** (miniaudio, real-time): reads the ring, applies volume, counts
+     *   frames. No locks, allocation or logging there.
+     *
+     * Position is sample-accurate: the base position of the last seek plus frames actually
+     * delivered to the device since then. The lyrics sync (P8) and the Jam drift
+     * controller (P10) read this clock.
+     *
+     * @note Phase 4 scope so far: single track. Gapless/crossfade (4.5), loudness (4.6) and
+     *       rate control (4.7) build on this.
+     */
+    class Player {
+    public:
+        using StateCallback = std::function<void(PlayerState)>;
+
+        explicit Player(PlayerOptions InOptions = {});
+        ~Player();
+
+        Player(const Player&) = delete;
+        Player& operator=(const Player&) = delete;
+
+        /** @brief Opens a track and starts buffering. Doesn't start output until Play(). */
+        Result<void> Load(std::unique_ptr<IAudioDecoder> Decoder);
+
+        /**
+         * @brief Queues the track that follows the current one (gapless / crossfade).
+         *
+         * The decode thread starts writing it into the buffer as soon as the current track's
+         * data ends (or, with crossfade, CrossfadeLength before the end). The position clock
+         * and the TrackChanged callback switch at the exact sample where it becomes audible.
+         * Must have the same sample rate and channel count as the current track.
+         */
+        Result<void> QueueNext(std::unique_ptr<IAudioDecoder> Next);
+
+        /** @brief 0 = gapless (default). Up to 12 s (plan 4.5). Equal-power curves. */
+        void SetCrossfade(std::chrono::milliseconds Length);
+
+        /** @brief Called (on the decode thread) when the queued track becomes audible. Keep it fast. */
+        void SetTrackChangedCallback(std::function<void()> Callback);
+        /** @brief Starts or resumes output. */
+        void Play();
+        /** @brief Pauses output; the decode buffer stays filled. */
+        void Pause();
+        /** @brief Jumps to Position; buffered audio is discarded. */
+        void Seek(std::chrono::milliseconds Position);
+        /** @brief Stops and unloads. */
+        void Stop();
+
+        /**
+         * @brief Playback rate for drift correction (The Jam, doc §10.2: ±2%). Clamped to [0.5, 2.0].
+         * Applied in the audio callback, so it takes effect within one device period.
+         * Pitch follows the rate, which is inaudible at ±2%.
+         */
+        void SetPlaybackRate(double Rate);
+        double GetPlaybackRate() const { return PlaybackRate.load(); }
+
+        /**
+         * @brief Loudness normalisation from the track's `loudnessDb` (YTM's "stable volume").
+         * Positive values (louder than reference) are attenuated to match; quiet tracks are
+         * boosted at most +6 dB. Pass 0 to disable for this track.
+         */
+        void SetTrackLoudnessDb(float LoudnessDb);
+
+        /** @brief 0..1 linear slider value; a perceptual (cubic) curve is applied. */
+        void SetVolume(float Linear);
+        float GetVolume() const { return Volume.load(); }
+
+        PlayerState GetState() const { return State.load(); }
+        /** @brief Sample-accurate playback position. */
+        std::chrono::milliseconds GetPosition() const;
+        std::chrono::milliseconds GetDuration() const { return std::chrono::milliseconds{DurationMs.load()}; }
+        /** @brief Callback-thread underruns since Load (diagnostics; should stay 0). */
+        std::uint64_t GetUnderrunCount() const { return Underruns.load(); }
+        /** @brief True if the open device runs in WASAPI exclusive mode. */
+        bool IsExclusive() const { return bExclusiveActive.load(); }
+
+        /** @brief Called on every state change, from whichever thread caused it. Keep it fast. */
+        void SetStateCallback(StateCallback Callback);
+
+        /** @brief miniaudio data callback trampoline target. Public only for the C callback; not API. */
+        void RenderAudio(float* Out, std::uint32_t FrameCount);
+
+    private:
+        void DecodeLoop(std::stop_token Token);
+        /** Decode thread: writes Samples into the ring, waiting while full. False if interrupted by stop/seek. */
+        bool WriteAll(const std::stop_token& Token, const float* Samples, std::size_t Count);
+        void SetState(PlayerState NewState);
+        void StartDevice(const PcmFormat& Format);
+        void StopDevice();
+
+        PlayerOptions Options;
+
+        // --- Shared with the audio callback (atomics only) ---
+        std::atomic<PlayerState> State{PlayerState::Idle};
+        std::atomic<bool> bOutputRunning{false};
+        std::atomic<float> Volume{1.0f};
+        std::atomic<float> Gain{1.0f};
+        std::atomic<float> NormalisationGain{1.0f};
+        std::atomic<double> PlaybackRate{1.0};
+        /** Callback-thread only (created in Load before the device starts). */
+        std::unique_ptr<VariableRateResampler> Resampler;
+        std::uint64_t SeenFlushes = 0;
+        std::atomic<std::uint64_t> FramesSinceBase{0};
+        std::atomic<long long> BasePositionMs{0};
+        std::atomic<long long> DurationMs{0};
+        std::atomic<std::uint64_t> Underruns{0};
+        std::atomic<bool> bDecodeFinished{false};
+        std::atomic<std::uint32_t> Channels{2};
+        std::atomic<std::uint32_t> SampleRate{44100};
+
+        // --- Track transitions (gapless / crossfade) ---
+        /** Ring frame index (since last flush) where the next track starts; UINT64_MAX = none. Written by decode thread, read by callback. */
+        std::atomic<std::uint64_t> PendingBoundary{UINT64_MAX};
+        /** Set by the callback when it crosses PendingBoundary; consumed by the decode thread. */
+        std::atomic<bool> bTrackChanged{false};
+        /** Callback-only: source frames consumed since the last flush. */
+        std::uint64_t ConsumedSinceFlush = 0;
+        std::atomic<long long> CrossfadeMs{0};
+        std::function<void()> OnTrackChanged;
+
+        // --- Decode thread control ---
+        std::mutex ControlMutex;
+        std::condition_variable_any ControlCv;
+        std::unique_ptr<IAudioDecoder> Decoder;
+        /** Queued next track (not yet started). */
+        std::unique_ptr<IAudioDecoder> NextDecoder;
+        /** Track whose audio is still audible after the decode thread moved on (kept for seeks before the boundary). */
+        std::unique_ptr<IAudioDecoder> PreviousDecoder;
+        long long PendingSeekMs = -1;
+        /** Whether the current device actually opened exclusive (it can fall back to shared). */
+        std::atomic<bool> bExclusiveActive{false};
+        std::unique_ptr<SpscRing> Ring;
+        std::jthread DecodeThread;
+
+        StateCallback OnState;
+        std::mutex CallbackMutex;
+
+        /** Opaque miniaudio device (ma_device*). */
+        void* Device = nullptr;
+    };
+} // namespace unsignedhx

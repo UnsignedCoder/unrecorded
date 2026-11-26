@@ -1,0 +1,318 @@
+# AI & MCP: listening intelligence (plan v2, audited)
+
+> **When to read this:** working on listening history, stats/Liner Notes, the MCP server, the in-app assistant, or anything that lets an AI read data or act in the app. **The rules in this doc are mandatory. The audit closed specific loopholes, and each rule says which.**
+
+**Status:** Planned. The recorder lands in **Phase 5 (5.9)** so history accrues early; everything else is **Phase 13**.
+**History:** v1 draft (2026-11-25) → strict principal-engineer audit (5 blockers, 16 major, 10 minor) → **v2 (this doc)**, with every finding addressed. Audit IDs (B1…, M1…, m1…) are cited inline.
+
+## What the user asked for
+
+Connect the app to an AI of the user's choice. The app keeps a database of what they play (tracks, artists, playtime), and through MCP the AI can:
+- generate a year-in-review (**"Liner Notes"**: a neutral name, because "Wrapped" is Spotify's and "Recap"/"Rewind" are YouTube's (M16); trademark clearance with 9.11.1)
+- find new artists and songs that suit their taste
+- control the queue with songs it picks
+
+## Threat model, stated honestly (B1)
+
+Every title, artist name, playlist name, description and search result comes from untrusted third parties, so **an AI that reads them can be prompt-injected.** We can't make an external model ignore injected text. What we can do:
+- **limit what any AI is able to do:** no account writes in the MVP, budgets, validation
+- **make everything visible:** consent shows app-computed effects; an activity log records every call
+- **make it reversible:** one-step undo of every AI write
+
+An external client's model may also pass our tool output to its other tools (web fetch and so on). We disclose that and can't control it (B2).
+
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph App["Unrecorded app process"]
+        PB["Audio engine<br/>rendered media clock"] -->|"History events<br/>(instance id, media ms)"| HR["HistoryRecorder<br/>(P5.9)"]
+        HR -->|single writer thread| DB[("listening.db<br/>SQLite, WAL")]
+        DB --> ST["StatsService"]
+        ST --> TL["Tool layer<br/>schema-validated,<br/>sanitised output"]
+        IT["InnerTube<br/>AI token buckets"] --> TL
+        Q["QueueModel<br/>revisioned"] <--> TL
+        TL --> GATE{"ConsentGate<br/>budgets, diff,<br/>undo snapshot"}
+        GATE <--> UI["Qt consent dialog,<br/>activity panel, undo"]
+        TL --> MCP["MCP core<br/>JSON-RPC 2.0,<br/>pinned spec"]
+        MCP <--> PIPE["Named pipe<br/>FIRST_PIPE_INSTANCE,<br/>DACL, no remote"]
+        AST["Built-in assistant<br/>(MCP host, P13.7)"] <--> MCP
+    end
+    SHIM["unrecorded-mcp.exe<br/>verifies server PID,<br/>image + signer"] <--> PIPE
+    EXT["External AI client<br/>(paired, revocable)"] <-->|stdio| SHIM
+    AST <-->|"HTTPS or loopback only,<br/>no redirects"| LLM[("Provider<br/>(per-provider consent)")]
+```
+
+## 1. Listening history (Phase 5.9)
+
+### Definition of a play (M6)
+
+```mermaid
+stateDiagram-v2
+    [*] --> Open: PlaybackStarted (new play-instance id)
+    Open --> Open: Progress (+rendered media ms)
+    Open --> Open: Checkpoint every 15s (crash durability)
+    Open --> Paused: Paused / device lost / system suspend
+    Paused --> Open: Resumed
+    Open --> Closed: Ended / Skipped / Replaced / Stopped
+    Paused --> Closed: Stopped or idle > 30 min
+    Closed --> [*]: classify: completed / skipped / sampled
+```
+
+- **Key:** a **play-instance id**, never `video_id`, so repeat-one and replays don't merge.
+- **`listened_ms`** = media time actually **rendered to the device** for that instance:
+  - Crossfade: each track counts its own overlap.
+  - RateController (±2%): counts media time, not wall time.
+  - Jam hard seeks: not counted as user seeks.
+  - Device lost, silence or suspend (`PBT_APMSUSPEND`): counting stops.
+- **Clocks:** durations use a **monotonic** clock. Each row stores the UTC start **and** the local UTC offset, so "day" and "late-night" stats survive DST and travel. Wall-clock jumps are ignored.
+- **Classification** (tested):
+  - **completed:** ≥ 80% of duration, or reached the natural end
+  - **sampled:** < min(30s, 50% of duration), a relative rule so short tracks aren't penalised
+  - **skipped:** user skip before completion
+- **Flags per row:** `source_context` (playlist/album/radio/search/**AI:<client id>** (m9)/Jam), `offline`, `jam`, `clock_source` (native or fallback-estimated: fallback uses reported position deltas capped by wall time), `app_version`.
+- **Crash durability:** the in-progress row is checkpointed every 15s and closed on next start (`closed_by = recovery`).
+- **Identity (M10):**
+  - Canonicalise ATV and OMV counterparts (song vs. music video ids) using the `next` counterpart mapping.
+  - Multi-artist tracks give **full credit to each artist**; "Various Artists" is excluded from top artists.
+  - Titles are stored latest-wins, plus `first_seen`.
+- **Privacy:**
+  - **Incognito plays and paused-recording periods are never written** (B2). A test proves no tool can return them.
+- **Backfill (M11):**
+  - One-time import of `FEmusic_history`, only before recording starts, into a separate `imported_history` table (timestamps are just buckets like "Today").
+  - Excluded from playtime and Liner Notes by default, and labelled.
+
+### Storage: SQLite (ADR-0011, M7, M9)
+
+- **Pinned amalgamation** from sqlite.org, SHA3-256 verified, through the dependency gate.
+- **Build flags:** `SQLITE_DQS=0`, `SQLITE_OMIT_LOAD_EXTENSION`, `SQLITE_DEFAULT_FOREIGN_KEYS=1`, `SQLITE_OMIT_DEPRECATED`, `SQLITE_OMIT_SHARED_CACHE`, `SQLITE_DEFAULT_MEMSTATUS=0`, `SQLITE_LIKE_DOESNT_MATCH_BLOBS`, a reduced `SQLITE_MAX_EXPR_DEPTH`, `SQLITE_TRUSTED_SCHEMA=0`. No FTS, session or rtree.
+- **Runtime:** `SQLITE_DBCONFIG_DEFENSIVE=1`, `sqlite3_limit` on SQL length, prepared statements only. **Never opens a user-supplied database file.**
+- **Single writer thread** (never audio or GUI). WAL, `synchronous=NORMAL`, `busy_timeout`.
+- **Migrations:**
+  - Schema version lives in `user_version`, with a `VACUUM INTO` backup before each transactional migration.
+  - A schema newer than the app knows opens read-only.
+- **Corruption:** `quick_check` at startup. On failure, quarantine the file, start fresh, and **tell the user**.
+- **Indexes:** `plays(started_at)`, `plays(canonical_video_id, started_at)`. Stats read rollups.
+- **Budget:** Liner Notes computed in **< 200 ms for 100k plays** (perf test). Size cap with a warning.
+- **Encryption at rest (M9):** decision in ADR-0011. **Accept plaintext** under the user-profile ACL, the same as the browser history this data mirrors. Mitigations:
+  - BitLocker guidance in Settings
+  - excluded from diagnostic bundles and crash dumps
+  - revisit SQLCipher (via the gate) if users ask
+
+### Retention, deletion, export (M8, m7)
+
+| Data | Default retention | On "delete range or all" |
+|---|---|---|
+| Raw `plays` | 2 years (setting) | Deleted (single play, range or all) |
+| In-memory open plays | Until the play ends | Dropped, so a 15 s checkpoint can't write the deleted play back |
+| `tracks` / `artists` / `track_artists` | While a play references them | Rows no remaining play references are deleted |
+| Daily rollups | Coarsened to **monthly per-artist** after the raw period (own setting) | Rebuilt from what remains, orphans deleted |
+| `ai_actions` audit log | 90 days | Deleted |
+| Migration backups (`listening.db.v<N>.bak`) | Last 2 | Deleted on every deletion |
+| Quarantined copy (`listening.db.corrupt`, `-wal`, `-shm`) | Until the user deletes history | Deleted on every deletion |
+| Chat transcripts | **Not stored** (opt-in, 30 days) | Deleted |
+
+After any deletion (M6 pass): orphan purge, then WAL checkpoint, `VACUUM`, checkpoint again (so the WAL doesn't keep old pages), with `secure_delete` on. The `.bak`/`.corrupt` copies still hold the deleted plays, so they go too. `VACUUM INTO` binds its path as a parameter, and the database path reaches SQLite as UTF-8. Export is JSON/CSV with a documented schema.
+
+```mermaid
+flowchart LR
+    DEL["DeletePlay / DeleteRange / DeleteAll"] --> OPEN["drop matching open plays<br/>(in memory)"]
+    OPEN --> PLAYS["delete plays<br/>rebuild touched rollups"]
+    PLAYS --> ORPH["delete orphan tracks,<br/>track_artists, artists, rollups"]
+    ORPH --> VAC["checkpoint, VACUUM,<br/>checkpoint (secure_delete)"]
+    VAC --> FILES["delete .corrupt and .bak copies"]
+```
+
+**Defaults:**
+- **Recording is ON**, with a clear first-run notice and one-click off.
+- **MCP is OFF.**
+- **The assistant is OFF.**
+
+## 2. MCP server (Phase 13)
+
+### Protocol (M4, M5, ADR-0012)
+
+- **Implementation:** our own JSON-RPC 2.0 + MCP. It reuses `ParseJson` (1 MB per message, depth 64) and valijson, is **fuzzed** (libFuzzer `/fsanitize=fuzzer`) and passes **golden conformance transcripts** in ctest. The MCP Inspector / conformance suite runs in a sandboxed CI job; it's a CI-only tool, but still pinned and audited (m8).
+- **Spec:** pinned to one revision (the latest stable at implementation, recorded in the ADR). Version negotiation: reply with ours, or close.
+- **Supported:**
+  - `ping`
+  - `notifications/cancelled` (actually aborts InnerTube work)
+  - progress tokens for slow tools
+  - opaque-cursor pagination
+  - `resources/templates/list`
+  - tool results use `structuredContent` + `outputSchema`; failures return `isError: true`; protocol errors use −326xx codes
+- **Not supported:**
+  - JSON-RPC batching
+  - **sampling, elicitation, roots and experimental features.** Sampling would amplify injection, and consent never goes through a client-mediated UI.
+- **Limits:**
+  - 4 concurrent connections
+  - per-connection request rate limit
+  - every tool call runs on the TaskPool, never on the GUI thread
+
+### Transport and pairing (B3, M15, ADR-0013)
+
+```mermaid
+sequenceDiagram
+    participant C as AI client
+    participant S as unrecorded-mcp.exe (shim)
+    participant A as App (pipe server)
+    participant U as User
+    C->>S: spawn (stdio)
+    S->>A: connect \\.\pipe\unrecorded-mcp-<SID>
+    S->>S: GetNamedPipeServerProcessId → verify image path, same session, Authenticode signer
+    S->>A: hello {pairing credential or none, parent process image + signer}
+    alt first time
+        A->>U: "New AI client: <verified parent image, signer>. Allow?"
+        U-->>A: Approve (or deny)
+        A-->>S: per-client credential (DPAPI-stored by shim, revocable)
+    end
+    A-->>S: session open (MCP initialize proceeds)
+```
+
+- **Server:**
+  - The pipe is created with `FILE_FLAG_FIRST_PIPE_INSTANCE`, an explicit DACL (owner SID only; Network, Anonymous and Everyone denied), `PIPE_REJECT_REMOTE_CLIENTS`, and a medium-IL label.
+  - **If creation fails because the pipe already exists, that's a squatting security event:** alert the user, no silent fallback.
+- **Shim:**
+  - Verifies the server process before sending a byte.
+  - Never starts the app itself; it returns a clear MCP error.
+  - Built without Qt, with static CRT, `HardenProcess()` and `/DEPENDENTLOADFLAG`. Never loads DLLs from its CWD. Signed. Per-user install, **not on PATH**.
+  - The client config snippet uses an absolute path.
+- **Identity:** `clientInfo.name` is self-reported, so it's a display hint only. Consent and the activity log show the **verified parent-process identity**. Pairing is per client and revocable.
+- **Honest limit:** same-user malware can replace the shim or talk to the app directly. Pairing raises the bar; it doesn't make that impossible.
+- **"Disconnect all AI" (m3):** closes the listener, revokes every pairing and cancels in-flight calls. There's also a per-client off switch.
+
+### Tools (MVP)
+
+| Tool | Kind | Notes |
+|---|---|---|
+| `get_listening_summary(period)` | read | `period` enum. Stats from rollups |
+| `get_top_artists(period, limit)` / `get_top_tracks(period, limit)` | read | `limit` 1–50 |
+| `get_recent_plays(limit)` | read | Never includes incognito plays |
+| `get_library_overview()` | read | **Counts only.** Playlist names only if the user opts in (m2) |
+| `search_catalog(query, type)` | read | ≤ 100 chars, plain text (control and zero-width chars rejected), per-turn and per-minute caps on a dedicated bucket under the global RateLimiter, every query shown in the activity log. No-history search if InnerTube supports it (B2, M12) |
+| `get_related_artists(artist_id, exclude_known)` / `get_artist_top_songs(artist_id, exclude_known)` | read | `exclude_known` filtered on our side (m6) |
+| `get_now_playing()` / `get_queue()` | read | `get_queue` returns a `revision` |
+| `queue_add(video_ids, position, expected_revision)` | **write** | ≤ 50 ids, position within bounds |
+| `queue_replace(video_ids, expected_revision)` | **write** | **Never session-grantable** |
+| `playback_control(action)` | **write** | play/pause/next/previous |
+
+- **Removed from the MVP (B2):** `create_playlist`, `like_track`. They're exfiltration channels (a public playlist with a free-text title) and account writes.
+- **If they ever return (post-MVP):**
+  - privacy is **always PRIVATE**, not a parameter
+  - the title is an app template the user edits in the consent dialog
+  - no description field
+  - ≤ 200 items, 5 per day
+  - like/unlike capped per day
+
+**Input validation (M2):**
+- Every input is validated with valijson against the exact schema published as `inputSchema`.
+- `video_id` must match `^[A-Za-z0-9_-]{11}$`. Browse and artist ids must match an allowlisted prefix pattern.
+- Before a write, every id is **resolved and confirmed to be a playable music track**. Unknown ids are rejected and never forwarded.
+
+**Output sanitisation (M1):**
+- Third-party strings appear only in **structured fields**, never in prose we write.
+- They're stripped of control, bidi-override and zero-width characters, newlines are collapsed, and length is capped (titles 200).
+- **No lyrics or descriptions in the MVP.**
+- Tool descriptions state that field values are untrusted data.
+- Annotations (`readOnlyHint` and others) are set correctly, but treated as hints, not controls.
+- Results are paginated and capped at about 8 KB each.
+
+**Prompts:** `liner_notes(period)`, `discover_artists(count)`, `discover_songs(mood)`, `build_queue(vibe, minutes)`.
+**Resources:** `unrecorded://stats/{period}`, `unrecorded://liner-notes/{year}`.
+
+### Consent gate (B1, m4, m5)
+
+```mermaid
+flowchart TD
+    W[AI write call] --> V{Schema valid,<br/>ids resolved,<br/>revision matches?}
+    V -- no --> R[Reject with error]
+    V -- yes --> J{In a Jam?}
+    J -- guest --> R
+    J -- host --> G
+    J -- no --> G{Active grant for<br/>this tool + client<br/>with budget left?}
+    G -- yes, queue_add only --> X[Snapshot queue, apply, log, toast with Undo]
+    G -- no --> P{Pending prompts<br/>for client < 1?}
+    P -- no --> R
+    P -- yes --> D["Consent dialog<br/>app-computed diff (canonical titles)<br/>Deny default, 700ms button lock,<br/>timeout = deny"]
+    D -- Deny --> C{3 denials in 5 min?}
+    C -- yes --> SUS[Suspend client until re-enabled]
+    C -- no --> R
+    D -- Allow once / budgeted grant --> X
+```
+
+- **Session grants:** one tool, one client, with a budget (e.g. `queue_add` ≤ 30 tracks per 15 min). **No grant is offered for `queue_replace` or for anything that would empty the queue.**
+- **The dialog shows the app's own computed effect:** the track list from canonical metadata, the count, and the before/after queue diff. **Never the AI's free text as a reason.**
+- **Jam (M3):** guests can't use AI writes. For a host, the dialog warns that the change affects all participants. `playback_control` is refused for guests.
+- **Concurrency (M3):** writes need `expected_revision`, so a stale AI view can't clobber the user's edits.
+- **Undo:** every AI write snapshots the queue first, with one-step undo from the toast and the activity panel.
+- **Minimised or tray:** a toast opens the dialog. **A toast button never approves.**
+- **Accessibility:** full keyboard support and `Accessible.name` on the dialog and the panel.
+- **Recommendations (M12):** a setting, on by default, stops AI-sourced plays from being reported to YTM ("AI sessions don't train my recommendations"). AI plays can also be excluded from Liner Notes.
+- **Logs (m1):** only the method and tool name by default. Never arguments or results, because they contain history.
+
+## 3. Built-in assistant (Phase 13.7) (B4, M13, M14)
+
+- **Off by default.** A per-provider **data consent screen** before first use. It lists exactly what's sent (history summaries, now playing, library counts) and links the provider's retention policy (API retention and ZDR aren't defaults).
+- **"Local only" mode:** loopback endpoints only (Ollama, LM Studio).
+- **Adapters:**
+  - Anthropic Messages
+  - OpenAI-compatible (covers OpenAI, OpenRouter, Ollama `/v1` and LM Studio)
+- **Transport:**
+  - the engine's curl `HttpClient` on its own pool
+  - **HTTPS only, except literal loopback IPs**
+  - **redirects disabled**, so the key can't follow a redirect to another host
+  - a custom base URL needs an explicit warning
+  - our own SSE parser, with line and event size caps, **fuzzed**
+- **Keys:**
+  - DPAPI, never passed to QML
+  - redacted in logs (`sk-`, `sk-ant-`, `Bearer` patterns added to `Logger::Redact`, with tests)
+  - excluded from bundles and dumps
+- **Cost and loop controls:**
+  - ≤ 8 tool calls per turn
+  - a token cap per turn
+  - a session and monthly spend meter with a **hard stop** (pricing table documented with its source)
+  - a cancel button
+  - timeouts: 10s to connect, 60s of stream idle
+  - 429/529 backoff that honours `retry-after`
+- **Rendering:** plain text or a sanitised Markdown subset. **No images or auto-loaded resources** (QML RichText would fetch `<img>` URLs, a zero-click leak). Links open only after a confirmation that shows the full URL.
+- The assistant goes through **the same ConsentGate** as external clients.
+
+## 4. Liner Notes (Phase 13.8)
+
+- **Stats:** computed locally and deterministically by StatsService:
+  - top artists and tracks
+  - total minutes
+  - streaks and the most-played day
+  - discovery rate
+  - listening personality (time of day, repeat vs. explore)
+- **AI narrative:** optional; the stats work without an AI.
+- **UI:** animated story cards in QML, rendered with the share-card renderer from Phase 8, so the shareable images are generated locally.
+
+## 5. Engine API additions (before the 6.1 freeze) (B5)
+
+History events: `PlaybackInstanceStarted{instance_id, canonical_video_id, source_context, media_ms}`, `PlaybackInstanceProgress{instance_id, rendered_media_ms_delta}`, `PlaybackInstancePaused/Resumed`, `PlaybackInstanceSeeked{from, to, by_user}`, `PlaybackInstanceEnded{reason: completed|skipped|replaced|stopped|error}`. Queue `revision` on `QueueChanged`.
+
+## 6. Testing (audit testability section)
+
+- **Conformance:** golden JSON-RPC transcripts (initialize/negotiation, ping, cancel, pagination, errors).
+- **Fuzzing:** the JSON-RPC framing, the SSE parser, `ParseJson`.
+- **Prompt-injection fixture catalogue:** hostile titles, artists and playlist names (instructions, bidi characters, zero-width characters, 10k-character strings, fake JSON, fake tool calls). Deterministic invariant tests:
+  - outputs are sanitised
+  - writes always pass the ConsentGate
+  - budgets hold
+  - no public-playlist path exists
+  - incognito never leaks
+  - search caps hold
+
+  An optional LIVE red-team run against real models is scored but doesn't gate merges.
+- **Recorder:** simulated-clock tests covering crossfade, repeat-one, seek, suspend, crash recovery, DST change, Jam drift and the fallback backend.
+- **Pipe:** a squatting-server test, a wrong-signer test and a remote-client rejection test.
+- **SQLite:** migration with backup, a corruption → quarantine test, the 100k-play perf budget.
+
+## 7. Security research topics added (m10)
+
+LLM tool injection and MCP server attacks · named-pipe squatting · SSE and stream parser bugs · provider key leakage through redirects or logs. These are added to SECURITY.md's milestone research list.
+
+## Roadmap
+
+See `docs/ROADMAP.md` **5.9** (recorder) and **Phase 13** (13.1–13.10).

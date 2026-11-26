@@ -1,0 +1,69 @@
+#pragma once
+#include <cstdint>
+#include <memory>
+#include <string>
+
+#include "engine/Public/InnerTube/AccountManager.h"
+#include "engine/Public/Library/LibraryCache.h"
+#include "engine/Public/Playback/BackendPolicy.h"
+#include "engine/Public/Playback/PlaybackController.h"
+
+/**
+ * Engine API v1 events (docs/ENGINE_API.md, "Event catalogue").
+ *
+ * Published on Engine::Events() from engine threads. Listeners must be short and must not
+ * call back into the engine synchronously: UI adapters queue them to their own thread
+ * (Qt: queued invoke to the GUI thread; ui/web: JSON-RPC notifications).
+ */
+namespace unsignedhx::Events {
+    /** Signed-in account changed (sign-in, sign-out, Premium status read). */
+    struct AccountChanged {
+        /** True if a session is loaded. */
+        bool bSignedIn = false;
+        /** The account; empty when signed out or not fetched yet. Never contains secrets. */
+        AccountInfo Account;
+    };
+
+    /** Native vs. fallback decision (startup, or a later canary). */
+    struct BackendChanged {
+        BackendDecision Decision;
+    };
+
+    /** Anything about playback changed (state, track, position tick ~1 Hz). */
+    struct PlaybackChanged {
+        PlaybackSnapshot Snapshot;
+    };
+
+    /** One play-instance event (history, AI, Jam). */
+    struct PlaybackInstance {
+        PlaybackInstanceEvent Event;
+    };
+
+    /** The queue changed; `Revision` backs optimistic concurrency (AI_AND_MCP §5). */
+    struct QueueChanged {
+        std::uint64_t Revision = 0;
+    };
+
+    /** Network went offline or came back. */
+    struct NetworkChanged {
+        bool bOnline = true;
+    };
+
+    /** A new library snapshot is live (`library-updated`). */
+    struct LibraryUpdated {
+        std::shared_ptr<const LibrarySnapshot> Library;
+    };
+
+    /** Library sync progress. */
+    struct LibrarySyncProgress {
+        /** What is being synced ("playlists", "albums", ...). */
+        std::string Stage;
+        /** Finished items so far and the total (0 if unknown). */
+        int Done = 0;
+        int Total = 0;
+        /** True on the final event. */
+        bool bFinished = false;
+        /** Error text if the sync failed. */
+        std::string Error;
+    };
+} // namespace unsignedhx::Events

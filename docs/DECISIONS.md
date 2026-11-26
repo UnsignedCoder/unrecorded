@@ -43,5 +43,110 @@
 - QtNetwork is never used for untrusted traffic; the engine's curl client is.
 **Consequences:** Phase 3's JsRuntime becomes an IPC helper process (`ytm-jsbox.exe`) instead of in-process. Full details are in `docs/DEPENDENCIES.md`.
 
+### ADR-0015: Chunked AES-256-GCM cache format (`.ytmc` v1) + encrypted inventory (2026-11-26)
+**Context:** the plan said `[12B nonce][ciphertext][16B tag]` per file. That isn't random-access: a seek would need the whole file decrypted (plaintext in memory) or written somewhere (forbidden).
+**Decision:** 64 KiB plaintext chunks, each sealed separately. Nonce = per-file random 8-byte prefix + chunk index. AAD = header + index + is-last flag, which blocks reorder, cross-file transplant and truncation. A file-size check blocks extension. Key: random 256-bit, DPAPI-protected (`cache_key.bin`). The inventory (video ids, play times, pins) is itself AES-GCM sealed (`inventory.bin`), so the cache reveals nothing about listening history. All crypto goes through CNG.
+**Consequences:** seeks decrypt only the chunks they touch, with the same intent-barrier stance as before (DISCLAIMER). Verified by the NIST vector plus tamper/truncation/extension/swap/transplant tests.
+
+### ADR-0014: Decode with Windows Media Foundation (AAC), not FFmpeg (2026-11-26)
+**Context:** the plan called for a minimal FFmpeg build (WebM/Opus + MP4/AAC). FFmpeg is the largest third-party C attack surface in the design (2026 demuxer CVEs in the components we'd use), and vcpkg's port can't select individual demuxers or decoders. YouTube Music serves **AAC in MP4 to every client** (itag 140 at 128k; **itag 141 at 256k for Premium**), and Media Foundation decodes that natively on every supported Windows, patched by Windows Update.
+**Decision:** Phase 4 decodes MP4/AAC with Media Foundation (`IMFSourceReader` over our own `IMFByteStream`, which wraps the range fetcher or the encrypted cache). FormatSelector prefers 141, then 140. Opus/WebM (251/774) is not used. FFmpeg is dropped from the dependency plan. miniaudio stays for output (WASAPI, device changes), with `MA_NO_DECODING`/`MA_NO_ENCODING`.
+**Consequences:** no third-party decoder. Same top quality for Premium (256k AAC). Windows-only decode path, which macOS/Linux ports replace with AudioToolbox/GStreamer behind the same `IAudioDecoder` interface. Re-check if YouTube ever stops serving AAC.
+
+### ADR-0011: SQLite for listening history, plaintext at rest (2026-11-26)
+**Context:** listening history needs indexed time-range queries, durability through crashes, and migrations. The MCP plan audit (M7, M9) required explicit build hardening and an at-rest decision.
+**Decision:** a pinned SQLite amalgamation (SHA3-verified) with hardened compile flags (`DQS=0`, no load_extension, `TRUSTED_SCHEMA=0`, …) and `DBCONFIG_DEFENSIVE`. One writer thread, WAL. **Plaintext at rest** under the user-profile ACL, the same posture as browser history. Excluded from diagnostic bundles and dumps. BitLocker guidance. SQLCipher reconsidered on user demand.
+**Consequences:** fast local stats. A same-user attacker can read history, which is documented in SECURITY.md.
+
+### ADR-0012: Own MCP / JSON-RPC implementation, no sampling or elicitation (2026-11-26)
+**Decision:** implement MCP ourselves (small surface, auditable, reuses `ParseJson` + valijson, fuzzed, golden conformance transcripts) instead of a third-party SDK. Pin one spec revision. Do not declare sampling, elicitation or roots: sampling amplifies prompt injection, and consent must only ever happen in our own UI.
+
+### ADR-0013: MCP transport is a named pipe + stdio shim, no TCP (2026-11-26)
+**Decision:** no localhost HTTP listener, which avoids DNS-rebinding and browser-CSRF classes. The pipe is created with `FIRST_PIPE_INSTANCE`, an owner-only DACL and `PIPE_REJECT_REMOTE_CLIENTS`; squatting raises an alert. The shim verifies the server process and signer. Clients are paired per client and revocable; identity comes from the verified parent process, not the self-reported `clientInfo`.
+**Consequences:** works with every stdio MCP client. Same-user malware remains out of scope to fully prevent (documented).
+
 ### ADR-0009: Dependency security gate and milestone security pass (2026-11-25)
 **Decision:** every dependency is CVE-checked and provenance-verified before install (we write our own when in doubt), and every milestone gets a security review plus research into real-world exploits of comparable software. See `docs/DEPENDENCIES.md` and `docs/SECURITY.md`.
+
+### ADR-0015a: QuickJS sandbox limits are measured, not guessed (2026-11-26)
+**Context:** the first limits (128 MB JS heap, 1 MB JS stack, default 1 MB native stack) were picked before running the real workload. Preprocessing a real 2.7 MB `base.js` crashed the box (native stack overflow) and then ran out of heap (QuickJS reports OOM as a thrown `null`).
+**Decision:** a 32 MB native stack (`/STACK`) with the QuickJS stack check at 16 MB, a 384 MB JS heap and a 512 MB job cap. The measured peak is 176 MB. The box always links the **release** `qjs.lib`, even in Debug builds: debug QuickJS took more than 30 s where release takes 5.6 s.
+**Consequences:** the job cap still bounds a malicious script to 512 MB per box, and the box is killed and respawned on any breach.
+
+### ADR-0016: Solve sig / n challenges with the vendored yt-dlp-ejs solver, inside the sandbox (2026-11-26)
+**Context:** the 3.0 spike showed every audio URL arrives as `signatureCipher`, and YouTube's n-parameter throttling applies too. Regex extraction of the transform functions (plan 3.2.3) breaks on every player refactor. yt-dlp moved to an AST-based solver (`yt-dlp/ejs`) for exactly this reason.
+**Decision:** vendor **yt-dlp-ejs 0.8.0** (Unlicense; bundles meriyah 6.1.4 ISC and astring MIT) in `third_party/yt-dlp-ejs/0.8.0/`:
+- Provenance: the PyPI wheel SHA-256 matches, and PyPI attests it was built by GitHub Actions `yt-dlp/ejs` `release.yml`.
+- Review: `core.min.js` read in full; `lib.min.js` scanned for host or network APIs.
+- Runtime: `CipherSolver` checks both files' SHA-256 before loading, and runs them **only inside ytm-jsbox** (ADR-0010). It never runs in the engine process.
+- Caching: a preprocessed player is cached per player id (in the sandbox and on disk), so each track costs one small solve call (about 0.3 s).
+
+This replaces the regex plan for 3.2.3 and 3.2.4.
+**Consequences:**
+- A player change that breaks the solver is fixed by re-vendoring a newer ejs release (new folder, new hashes, new review), not by editing our own regexes.
+- Third-party solver code runs, but only behind the low-integrity, job-confined, host-API-free boundary.
+- The solver's output is parsed as untrusted JSON.
+
+### ADR-0017: Signed-out streams are cut off after ~1 minute; the native engine stays Premium-only (2026-11-26)
+**Context:** the first signed-out spike fetched the first 64 KB of two tracks and concluded that no PoToken was needed. Playing a whole track through `ytm-cli play` showed that conclusion was wrong. A probe across offsets (`LIVE_SPIKE_RangeReachabilityWithoutPoToken`) found that googlevideo serves only about the **first 65 to 80 seconds** of audio (around 1 to 1.3 MB of itag 140) and returns HTTP 403 for every later range, even after a fresh resolve. Enforcement is **bucketed per resolve**: some resolves (URLs with a different `fexp`) serve the whole file. `ANDROID_VR`, listed publicly (yt-dlp PO Token Guide, edited 2026-07-12) as needing no GVS PoToken, was cut off at the same point here. Sending the client's own User-Agent made no difference. The same guide states that **YouTube Premium subscribers need no GVS PoToken on any client.**
+**Decision:**
+- The native path stays **Premium-only**, as already planned (1.7.2). Signed-out and free users get the fallback player. Full signed-out native playback would need BotGuard PoToken minting (3.3), which stays deferred until the Premium spike shows it is needed.
+- Client-strategy chain (3.1.1): signed in, `WEB_REMIX` only, since it carries the account and the account must never go through a client that doesn't use it. Signed out, `WEB_REMIX` then `ANDROID_VR` (backstop for SABR-only or unplayable answers). `ClientProfile.bSupportsCookies = false` means the session is never sent.
+- The stream canary (3.7) probes a range three quarters into the file as well as the head, so an early cut-off can't pass as healthy again.
+**Consequences:**
+- Signed-out LIVE tests only exercise the first minute (the play test seeks to 40 s).
+- `ytm-cli play` warns when signed out.
+- Media Foundation reads the end of the file while opening, so a signed-out stream can fail to open altogether when the cut-off lands before the tail.
+
+### ADR-0018: Engine API v1 is a facade with completion callbacks (2026-11-26)
+**Context:** two UIs (Qt on `main`, TypeScript on `ui/web`) must drive one engine with no Qt types, and the web side talks JSON-RPC.
+**Decision:** a single `Engine` facade (`engine/Public/Api/EngineApi.h`). Async commands take a `Completion<T>` called on a worker thread. Ongoing state is typed events on `EventBus` (`Events.h`). Playback goes through the non-blocking `PlaybackController`, and the queue is the thread-safe `QueueModel`. Versioning is an integer `EngineApiVersion` (1).
+**Consequences:** a JSON-RPC request maps directly to a completion, and an event to a notification. The Qt bridge must queue every callback and event to the GUI thread. No secret (cookies, tokens, stream URLs) is reachable through the facade.
+
+### ADR-0019: Own SVG icon set and the system UI font instead of bundled Material Symbols + Inter (2026-11-26)
+**Context:** the plan (6.4.3) called for Material Symbols and a bundled Inter font. Both are font binaries parsed by the OS font engine. Font parsers are a recurring exploitation target (FreeType CVE-2025-27363 was exploited in the wild), every bundled binary falls under the dependency gate, and the icon font alone is several MB for the ~40 glyphs we use.
+**Decision:**
+- **Icons:** our own 24×24 SVG set (`app/qml/design/icons/`, 42 glyphs), generated by `tools/icons/make_icons.py`, which also XML-validates every file. The glyphs are white and recoloured by `Icon.qml` (MultiEffect colorization), so they're crisp at any DPI, original (no YouTube or Google assets) and replaceable by skins.
+- **Font:** the theme token `fontFamily`, defaulting to Windows 11's **Segoe UI Variable** (Segoe UI on Windows 10). Nothing is bundled. Themes may name any installed font, but never a file (THEMING_AND_SKINS rules).
+**Consequences:** no new dependency and no font binaries to audit. Inter can still be added later through the gate if a cross-platform build needs a consistent font.
+
+### ADR-0010b: The JS sandbox is a capability-less AppContainer with process mitigations (2026-11-26, M6 security pass)
+**Context:** the M6 review found ADR-0010's "low-integrity/AppContainer" was only low integrity in code. Low integrity blocks *writes up*, but an escaped script could still read `cookies.bin`, call DPAPI as the user and open sockets: full account takeover after one QuickJS memory bug.
+**Decision:** `ytm-jsbox` runs in an AppContainer (`unsignedhx.unrecorded.jsbox`) with **zero capabilities** (no network, no user-profile access, implicitly low integrity), launched `DETACHED_PROCESS` with mitigations: Microsoft-signed DLLs only, no remote/low-label image loads, extension points disabled, strict handle checks, **no child processes** (a console app with `CREATE_NO_WINDOW` still spawns conhost.exe, which that policy blocks: exit 0xC0000142, hence detached), plus a 300 s per-process CPU limit in the job. The exe ACL grants ALL APPLICATION PACKAGES read/execute (Program Files already does). Fail closed: no AppContainer means no native resolution, so the fallback player plays. `JsSandbox::Inspect()` reads the real token/mitigations and a test asserts them.
+**Consequences:** a sandbox escape now yields code in a process that can't reach the network or the user's files. Replies are parsed as hostile (type-checked; every requested challenge must be answered; a malformed reply drops the prepared player and its disk cache), and writes to the box time out.
+
+### ADR-0020: PolyForm Noncommercial 1.0.0 instead of MIT; AI-assistant files kept out of the repo (2026-11-26)
+**Context:** the owners want anyone to be able to fork, remix and share the app, but not to use it commercially. MIT allows commercial use. Separately, the AI coding assistant's instruction file (`CLAUDE.md`) was committed, which the owners don't want in the repository.
+**Decision:** license the project under **PolyForm Noncommercial 1.0.0** (a software license: use, modify, fork and distribute for any noncommercial purpose, with the `Required Notice` line kept). Creative Commons NC licenses were rejected because CC advises against them for software. `CLAUDE.md` was removed from every commit of our branches and tags by a history rewrite; the contributor rules and doc map it held now live in `CONTRIBUTING.md`, and `CLAUDE.md`, `CLAUDE.local.md` and `.claude/` are gitignored.
+**Consequences:** copies obtained while the project was MIT-licensed (published commits before this change) keep the MIT grant for those versions; the new license applies from this commit on. Third-party components keep their own licenses (Qt and FFmpeg LGPL, the MIT-licensed palettes and astring, etc.), which are compatible with distributing our code noncommercially. Changing the license needs the agreement of every copyright holder listed in the Required Notice.
+
+### ADR-0023: Audio cache v2: keyed file names, video id bound into the AAD, v1 migration (2026-11-26, M6 security pass)
+**Context:** the M6 review found that `SHA256(videoId).ytmc` names let anyone with file access confirm whether a given track is cached (hash the id, look for the file), and that v1's AAD didn't include the video id, so a ciphertext file copied over another track's name decrypted fine.
+**Decision:**
+- File name = `hex(HMAC-SHA256(NameKey, videoId))`, NameKey = HMAC-SHA256(cache key, `"ytm-desktop.cache.name.v1"`). The AES-GCM key itself stays the DPAPI-protected master key, so v1 files remain decryptable for migration. The HMAC label keeps the two uses apart.
+- `.ytmc` v2 appends `u16 len || videoId` to every chunk's AAD. The header (magic + version) was already in the AAD, so the version is pinned too. Chunk 0 is authenticated at open, so a swapped file is dropped from the inventory instead of failing mid-play.
+- Inventory v2 = `{"format":2,"entries":[...]}` sealed with AAD `ytm-desktop.inventory.v2`. A v1 inventory (bare array, empty AAD) triggers a one-time migration: **pinned** entries are re-sealed as v2 under their new name, **unpinned** entries are dropped, because they are only cache and re-encrypting up to 2 GB at startup would stall it. Then every `.tmp` and every unreferenced `.ytmc` is deleted.
+- Key, inventory and `.ytmc` files are written through `AtomicFileWriter` (temp, `FlushFileBuffers`, `MoveFileExW(REPLACE_EXISTING | WRITE_THROUGH)`). `AesGcm::RandomBytes` returns `Result` and fails on any `BCryptGenRandom` error.
+**Consequences:** upgrading from a pre-M6 build keeps offline downloads and loses the plain play cache once. Names and inventory reveal nothing without the user's DPAPI context (an infostealer running as the user still can, as with cookies; see SECURITY threat model).
+
+### ADR-0021: Sign-out wipes the shared WebView2 profile; the fallback keeps sharing it (2026-11-26, M6 security pass)
+**Context:** sign-out deleted `cookies.bin` and called `remove_all` on `<local>/webview2-login`, ignoring the error. The fallback player kept that profile open on its own STA thread and Chromium keeps files locked, so the delete failed silently and Google's session cookies survived sign-out. The pass also asked whether the fallback should get its own ephemeral profile.
+**Decision:**
+- `DeleteLoginProfile` returns `Result<void>`. It clears all browsing data through a short-lived hidden WebView2 (`ICoreWebView2Profile2::ClearBrowsingDataAll`), closes it, waits for `ICoreWebView2Environment5::BrowserProcessExited` (15 s cap), then deletes the folder with bounded retries (`RemoveProfileDirectory`, 20 x 250 ms). Clearing first means a folder that still can't be deleted holds no session.
+- `Engine::SignOut` first stops and joins an open login window (`LoginOptions::StopToken`), blocks `GetFallback`, detaches the fallback from the controller (`PlaybackController::DetachFallback`) and destroys it, then wipes. A failure is returned as `IoError` after everything else is signed out, and logged as a Warning.
+- **No ephemeral fallback profile.** The fallback exists to play *as the signed-in user* (free accounts must get their ads and account; Premium falls back when native breaks), which needs the login cookies. An ephemeral profile would mean either playing signed out or copying cookies into a second profile, which doubles the on-disk session and the wipe surface. Sharing one profile and tearing everything down on sign-out keeps exactly one place to wipe.
+**Consequences:** sign-out blocks a pool thread for up to ~20 s in the worst case (never the GUI). On a runtime below ADR-0022's minimum the clear step is skipped and only the folder is deleted.
+
+### ADR-0022: A minimum WebView2 runtime version, enforced before any environment exists (2026-11-26, M6 security pass)
+**Context:** the login window and the fallback player load google.com and youtube.com in a profile that holds the user's Google session, and the login window is where the password is typed. The WebView2 runtime is the user's Evergreen install, which can lag behind or be pinned by policy. CVE-2026-125350 (Chromium XML use-after-free, exploited in the wild, CISA KEV 2026-11-10) is fixed in Edge Stable 157.0.4341.46. The dev machine had 149.0.4022.80.
+**Decision:**
+- `WebView2Runtime::MinimumVersion` = `157.0.4341.46`. `CheckInstalled()` runs right before every `CreateCoreWebView2EnvironmentWithOptions` (login window, fallback player, sign-out profile wipe). Below the minimum, or with no runtime, it returns the new `ErrorCode::WebViewOutdated` and nothing WebView2 starts. The UI maps that code to "update Microsoft Edge WebView2". Signed-in Premium playback (native) is unaffected.
+- The comparison is our own pure parser (four decimal parts, an optional letters-only channel suffix, unit-tested) **and** the loader's `CompareBrowserVersions`; both must agree. Unparseable versions fail closed.
+- The request filter uses `ICoreWebView2_22::AddWebResourceRequestedFilterWithRequestSourceKinds(..., SOURCE_KINDS_ALL)`, so service-worker and shared-worker fetches hit the allowlist too. The plain filter is the logged fallback for a runtime without `_22`, which in practice can't pass the version gate.
+**Consequences:** users on an old runtime lose sign-in and the fallback player until they update; cookie import (`login-import`) still works. The minimum is raised at every milestone pass (SECURITY.md checklist). `HardenProcess` removes `WEBVIEW2_*` variables, so the version checked is the machine's real Evergreen runtime and not a planted `WEBVIEW2_BROWSER_EXECUTABLE_FOLDER`.
+
+### ADR-0025: Skin consent is bound to a content digest; live reload of changed skins is a developer mode (2026-11-26, M6 security pass)
+**Context:** consent was remembered per skin name, so files swapped after consent (a synced or shared folder, a skin-pack updater, an archive extracted over the folder) ran new code without a prompt. Hot reload made that instant.
+**Decision:** consent stores a SHA-256 over the sorted (relative path, size, bytes) of the whole skin folder (`ui.skins.consent: {id: digest}`). Any difference means "not consented": restore stays built-in, `activate()` prompts, and `trust()` refuses if the folder changed since the prompt it answers. A change to the **active** skin stops it and prompts, unless `ui.skins.devMode` is set, in which case consent follows the edits (the editor is the author). Developer mode is settings-only so a running skin can't turn it on. Skins may not contain native code at all (no consent overrides that), and `Qt.openUrlExternally` goes through a per-scheme `QDesktopServices` handler on every registered URL protocol, because Qt has no "all schemes" hook (`QQmlGuiProvider` is private).
+**Consequences:** skin authors set developer mode once; users see a re-prompt after any update. Old name-only trust is dropped on upgrade (one extra prompt). The URL guard costs ~100 ms at startup for the registry walk.
+

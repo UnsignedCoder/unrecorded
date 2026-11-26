@@ -69,6 +69,11 @@ flowchart LR
 
 Qt is LGPL and dynamically linked; FFmpeg is an LGPL build. Notices go in About.
 
+**Packaging security requirements (M6, for 9.10):**
+- windeployqt with the same flags as the dev build (`YTM_DEPLOY_EXCLUDES`, `docs/BUILD.md`): imageformats only `qjpeg`, `qwebp`, `qsvg`; no `qmltooling`; run the deploy test against the staged folder.
+- **Never ship an absolute-path `qt.conf`.** None is needed (relocatable Qt); if one is added, it uses relative paths only.
+- Every URL the app opens externally goes through `ExternalUrlGuard` (https allowlist). The 9.5 protocol handler must not widen it.
+
 ## Tasks (from the plan)
 
 - [ ] 9.1 SMTC

@@ -1,4 +1,4 @@
-﻿# Performance
+# Performance
 
 > **When to read this:** doing performance work, adding something to the startup or playback path, or recording a measurement before a release.
 
@@ -47,6 +47,7 @@ Related targets from other phases:
 | Date | Commit | Build | Machine | Warm start | RAM playing | CPU minimised | Installer | Notes |
 |---|---|---|---|---|---|---|---|---|
 | 2026-11-25 | Phase 0 | RelWithDebInfo | dev box (Win 11) | n/a | 66 MB working set / 81 MB private (Hello-Qt window, idle, nothing playing) | n/a | n/a | Baseline: Qt Quick window + engine core only. Every later feature is measured against this. |
+| 2026-11-26 | phase/05 | RelWithDebInfo | dev box (Win 11) | n/a | n/a | n/a | n/a | **SearchEngine: 0.29 ms/query over 50k tracks** (budget 5 ms; debug 6.95 ms). First version was 83 ms (debug): per-candidate hash-map vectors replaced by flat score arrays + partial sort |
 
 ## Tasks (from the plan)
 

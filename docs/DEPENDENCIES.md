@@ -1,8 +1,8 @@
-﻿# Dependencies
+# Dependencies
 
 > **When to read this:** before adding, upgrading or installing ANY dependency or tool, and at every milestone security pass (re-check every row).
 
-**Rule (CLAUDE.md #2):** pin an exact version, check for CVEs (NVD, GHSA, OSV.dev, vendor), verify provenance, and write our own implementation if anything is suspicious or unverifiable. Update the tables below with the date and the result.
+**Rule ([CONTRIBUTING.md](../CONTRIBUTING.md) #2):** pin an exact version, check for CVEs (NVD, GHSA, OSV.dev, vendor), verify provenance, and write our own implementation if anything is suspicious or unverifiable. Update the tables below with the date and the result.
 
 ```mermaid
 flowchart LR
@@ -79,3 +79,24 @@ Research only; nothing installed. Sources: vendor security pages, GitHub release
 7. **Verify signatures** for FFmpeg (PGP), curl (GPG) and zlib, and the hashes for nlohmann `json.hpp` and the vcpkg-tool attestation. Never use `--UNSAFE-ignore-hash`.
 8. **Set up an ongoing OSV/Dependabot-style scan** of the vcpkg manifest and re-run this audit before each release. Several "clean" results above only mean OSV hasn't indexed those tags yet.
 
+
+## Audit 2026-11-26: SQLite (Phase 5.9 listening history)
+
+| Dependency | Pin | CVE status | Provenance | Verdict |
+|---|---|---|---|---|
+| **sqlite3** | **3.54.1** (vcpkg baseline 2ab92b4e) | 3.54.1 is the fixed release for the 2026 FTS5 heap overflow / OOB read, the COLLATE-chain expression-depth stack exhaustion, and the Session-extension NULL derefs (USN-8565-1). One low-severity pending issue (authorizer bypass in `lookupName()` with RIGHT/FULL JOIN USING) doesn't apply: we don't use the authorizer. | Port downloads the official autoconf amalgamation from sqlite.org, SHA-512 pinned in the portfile | **USE WITH CONDITIONS:** no default features (no json1), `omit-load-extension`; triplet flags `SQLITE_DQS=0`, `OMIT_DEPRECATED`, `OMIT_SHARED_CACHE`, `TRUSTED_SCHEMA=0`, `MAX_EXPR_DEPTH=100`, …; runtime `DBCONFIG_DEFENSIVE`, SQL length limit, prepared statements only, never opens user-supplied DB files |
+
+Sources: SUSE CVE tracker (CVE-2026-119373/119374/119376/119377), Ubuntu USN-8565-1, Debian tracker CVE-2026-50812/50813.
+
+## Audit 2026-11-26: quickjs-ng 0.18.0 build + yt-dlp-ejs 0.8.0 (Phase 3.2)
+
+| Dependency | Pin | Source | CVE status | Provenance | Verdict |
+|---|---|---|---|---|---|
+| **quickjs-ng** | **v0.18.0** = commit `d7215b0ad3fc2c562e8317fd9bca058fd4863804`, overlay port `ports/quickjs-ng` | github.com/quickjs-ng/quickjs | As in the 2026-11-25 audit: all known CVEs and GHSAs fixed by 0.18.0. There's no CVE feed; check commits monthly. | The tag resolves to the commit above (`git ls-remote`). The archive SHA-512 `0163688b…5198923` was computed by vcpkg and cross-checked with `Get-FileHash` on the downloaded tarball. Built without the `libc` feature, so no `std`/`os` modules. | **USE**: only in `ytm-jsbox.exe`. Low integrity, job object (512 MB, 1 process, UI limits), explicit handle list. Isolation is verified by tests (RID 0x1000, `IsProcessInJob`). |
+| **yt-dlp-ejs** | **0.8.0** (2026-03-17), vendored JS files | PyPI `yt-dlp-ejs` → github.com/yt-dlp/ejs | OSV: no advisories for 0.8.0. | Wheel SHA-256 `79300e5f…24f4bdb4` matches PyPI. A PyPI provenance attestation shows it was published by GitHub Actions, repo `yt-dlp/ejs`, workflow `release.yml`. License: Unlicense, bundling meriyah 6.1.4 (ISC) and astring (MIT). `core.min.js` (6.9 KB) read in full: it AST-matches the URL-builder function, wraps it, and stubs `location`/`document`/`navigator` with empty objects. It makes no network or host calls; the two `XMLHttpRequest` hits are stub definitions. `lib.min.js` (151 KB, meriyah and astring) was scanned for host APIs; the `import(` hits are parser token handling. File hashes are recorded in `third_party/yt-dlp-ejs/0.8.0/README.md`. | **USE**: hash-pinned in `CipherSolver`. Runs only inside ytm-jsbox (ADR-0016). |
+
+## Audit 2026-11-26: quickjs-ng re-pin past v0.18.0 (M6 security pass)
+
+| Dependency | Pinned | Source | CVE / advisory check | Provenance | Verdict |
+|---|---|---|---|---|---|
+| **quickjs-ng** | master **`e74f897174b5326485a8365bba3a842797cbef5b`** (2026-11-25) = v0.18.0 + 49 commits; overlay port `0.18.0#1` | github.com/quickjs-ng/quickjs | No CVE feed (upstream stopped issuing them). Commits since v0.18.0 fix memory-safety bugs that no release contains yet: UAFs in `Map/Set.prototype.clear`, `FinalizationRegistry.prototype.unregister`, generators captured in their prologue, modules with pending TLA and failed resolution (2026-11-15); stale typed-array length in the C API; plus limits on closure/captured variables and object property count, and keyed/seeded hashing (hash-flooding hardening). | `gh api compare v0.18.0...e74f897`: no build-system or CI-script changes that reach our build (only `.github/workflows/ci.yml` upstream, unused). The 174 KB diff was scanned for process/network/file/dynamic-load calls: the only hits are `LoadLibraryA("advapi32.dll")` + `RtlGenRandom` for OS-entropy seeding (Microsoft-signed, allowed by the box's signed-DLL policy) and `fopen` in the `qjs` CLI (not linked). Authors are the core maintainers and regular contributors. Archive SHA-512 `8ece65aa…7c57a09` computed with `Get-FileHash` and enforced by vcpkg on download. | **USE**: only inside `ytm-jsbox.exe`, now a capability-less AppContainer (ADR-0010b). Move to the next tagged release when it ships. |
