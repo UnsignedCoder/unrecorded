@@ -1,8 +1,8 @@
 {
   "name": "unrecorded-jam-server",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "Unrecorded Jam single-node server (Phase 10): orchestrator and gateway in one process.",
+  "description": "Unrecorded Jam server: single process (Phase 10) or split gateway/orchestrator deployables on Redis and Postgres (Phase 11).",
   "license": "SEE LICENSE IN ../../LICENSE",
   "type": "module",
   "engines": {
@@ -10,10 +10,17 @@
   },
   "scripts": {
     "start": "node src/main.ts",
+    "start:gateway": "node src/gateway-main.ts",
+    "start:orchestrator": "node src/orchestrator-main.ts",
+    "start:persist": "node src/persist-main.ts",
+    "migrate": "node src/persist/migrate-main.ts",
     "gen": "node ../../protocol/jam/tools/gen-types.ts",
     "gen:check": "node ../../protocol/jam/tools/gen-types.ts --check",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "node --test --test-concurrency=1 \"test/**/*.test.ts\""
+    "test": "node --test --test-concurrency=1 \"test/**/*.test.ts\"",
+    "test:split": "node test/split/run.ts",
+    "load": "node loadtest/harness.ts",
+    "chaos": "node chaos/run.ts"
   },
   "dependencies": {
     "postgres": "3.4.9",

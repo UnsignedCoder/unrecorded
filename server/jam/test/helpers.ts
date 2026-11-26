@@ -14,6 +14,7 @@ import { startJamServer, type JamServer } from '../src/server.ts';
 import type { JamConfig } from '../src/config.ts';
 import { Protocol } from '../src/protocol/Protocol.ts';
 import { setLogLevel } from '../src/util/log.ts';
+import { startSplit, testRedis } from './split/topology.ts';
 import type {
   ClientCommandMap, ClientCommandType, CreateRoomResponse, ServerEventMap, ServerEventType, ServerMessage, Track,
 } from '../../../protocol/jam/generated/jam-types.ts';
@@ -35,9 +36,19 @@ export const TEST_CONFIG: Partial<JamConfig> = {
   validateOutgoing: true,
 };
 
-/** Starts a server with the test defaults plus overrides. */
+/** True when the suite runs against the split deployment on Redis (npm run test:split). */
+export const SPLIT = process.env['JAM_TEST_TOPOLOGY'] === 'split';
+
+/** Starts a server with the test defaults plus overrides (the split topology under test:split). */
 export async function startServer(overrides: Partial<JamConfig> = {}): Promise<JamServer> {
-  const s = await startJamServer({ ...TEST_CONFIG, ...overrides });
+  let s: JamServer;
+  if (SPLIT) {
+    const redis = testRedis();
+    if (!redis) throw new Error('JAM_TEST_TOPOLOGY=split needs JAM_TEST_REDIS');
+    s = await startSplit({ ...TEST_CONFIG, ...overrides }, redis);
+  } else {
+    s = await startJamServer({ ...TEST_CONFIG, ...overrides });
+  }
   live.add(s);
   const close = s.close;
   s.close = async () => {

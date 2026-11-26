@@ -1033,6 +1033,7 @@ export class Orchestrator {
     const cutoff = now - this.Config.idleTtlMs;
     const ids = this.Store.ListIdleRoomIds ? await this.Store.ListIdleRoomIds(cutoff) : await this.Store.ListRoomIds();
     for (const id of ids) {
+      // One room that can't be closed right now (lock busy, store hiccup) must not hold up the rest.
       await this.Locks.Run(id, async () => {
         const room = await this.Store.GetRoom(id);
         if (!room || room.lastActivityMs > cutoff) return;
@@ -1054,7 +1055,7 @@ export class Orchestrator {
             this.Metrics?.SummariesEmitted.inc({ result: 'failed' });
           }
         }
-      });
+      }).catch((e: unknown) => log('warn', 'room.expire_failed', { session: id, err: String(e).slice(0, 120) }));
     }
     return closed;
   }

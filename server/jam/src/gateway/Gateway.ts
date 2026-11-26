@@ -129,7 +129,11 @@ export class Gateway {
   Stop(): void {
     this.Unsubscribe?.();
     if (this.Heartbeat) clearInterval(this.Heartbeat);
-    for (const c of this.Conns.values()) c.ws.terminate();
+    for (const c of this.Conns.values()) {
+      // Tell the orchestrator, so a clean stop never waits for the reaper.
+      if (c.phase === 'attached' && c.participantId) this.BusRef.Publish(TOPIC_ORCHESTRATOR, { kind: 'disconnect', connId: c.id, sessionId: c.sessionId, participantId: c.participantId });
+      c.ws.terminate();
+    }
     this.Conns.clear();
     this.Rooms.clear();
     this.Wss.close();
