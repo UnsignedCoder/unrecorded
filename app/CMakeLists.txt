@@ -39,6 +39,7 @@ qt_add_qml_module(ytm_ui
             Private/Bridge/Artwork.cpp             Public/Bridge/Artwork.h
             Private/Bridge/ActionBridge.cpp        Public/Bridge/ActionBridge.h
             Private/Bridge/SettingsBridge.cpp      Public/Bridge/SettingsBridge.h
+            Private/Bridge/UpdateBridge.cpp        Public/Bridge/UpdateBridge.h
             Private/Models/VariantListModel.cpp    Public/Models/VariantListModel.h
             Private/Models/PageModels.cpp          Public/Models/PageModels.h
             Private/Models/SearchModels.cpp        Public/Models/SearchModels.h

@@ -21,12 +21,13 @@
 #include "engine/Public/Playback/PlaybackController.h"
 #include "engine/Public/Queue/QueueModel.h"
 #include "engine/Public/Stream/StreamResolver.h"
+#include "engine/Public/Update/UpdateChecker.h"
 
 namespace unsignedhx {
     class ThumbnailCache;
 
     /** @brief Engine API level. Bumped on every change to this header or Events.h (ENGINE_API.md changelog). */
-    inline constexpr int EngineApiVersion = 4;
+    inline constexpr int EngineApiVersion = 5;
 
     /** @brief Completion of an async command. Runs on an engine worker thread, never the caller's. */
     template <typename T>
@@ -225,6 +226,16 @@ namespace unsignedhx {
         void SetLyricsOffset(const std::string& VideoId, std::int64_t OffsetMs);
         /** @brief LRCLIB on or off (`lyrics.lrclib`, v4). Off: no request goes to lrclib.net. */
         void SetLrclibEnabled(bool bEnabled);
+
+        // --- Updates (v5, plan 9.10.3) ---
+        /**
+         * @brief Asks GitHub Releases whether a newer version exists, on a worker. Notify only:
+         *        nothing is downloaded or run (UpdateChecker, ADR-0061).
+         * @param bForce False for the daily check (skipped if the last one was under 24 h ago),
+         *        true for "Check now".
+         * @param Done The result; Update is set when a newer release exists.
+         */
+        void CheckForUpdate(bool bForce, Completion<UpdateCheckResult> Done);
         /**
          * @brief Position of the current track from the audio sample clock (v4, plan 8.3.1).
          *

@@ -559,6 +559,20 @@ Flickable {
         Section {
             title: qsTr("About")
             Label { text: qsTr("Unrecorded %1 · engine API v%2").arg(AppSettings.appVersion).arg(EngineBridge.apiVersion) }
+            Label { secondary: true; text: qsTr("© 2026 Odetunde Mubarak and Okpeta Daniel") }
+            // 9.10.3: notify only; nothing is ever downloaded or installed by the app.
+            Toggle {
+                width: parent.width
+                text: qsTr("Check for updates once a day (asks GitHub for the latest release; nothing is downloaded)")
+                checked: page.setting("updates.check") === true
+                onToggled: page.save("updates.check", checked)
+            }
+            Row {
+                spacing: Theme.spacing.s
+                Button { variant: "tonal"; text: qsTr("Check now"); enabled: !Updates.checking; onClicked: Updates.check(true) }
+                Button { visible: Updates.available; text: qsTr("View release"); onClicked: Updates.openReleasePage() }
+                Label { anchors.verticalCenter: parent.verticalCenter; secondary: true; text: Updates.status }
+            }
             Label {
                 width: parent.width
                 wrapMode: Text.Wrap

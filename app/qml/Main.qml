@@ -160,6 +160,28 @@ Window {
             iconName: "radio"
             text: qsTr("Playing through YouTube's own player: native streaming is unavailable right now.")
         }
+        // 9.10.3: notify only. The button opens the GitHub release page in the browser.
+        Banner {
+            width: parent.width
+            visible: Updates.available
+            iconName: "download"
+            text: qsTr("Unrecorded %1 is available.").arg(Updates.latestVersion)
+            Row {
+                anchors.right: parent.right
+                anchors.rightMargin: Theme.spacing.s
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: Theme.spacing.xs
+                Button { text: qsTr("View release"); onClicked: Updates.openReleasePage() }
+                IconButton { iconName: "close"; Accessible.name: qsTr("Dismiss"); onClicked: Updates.dismiss() }
+            }
+        }
+    }
+    // The daily update check (the engine skips it if the last one was under 24 h ago).
+    Timer {
+        interval: 30000 // after startup has settled
+        repeat: true
+        running: AppSettings.revision >= 0 && AppSettings.value("updates.check") === true
+        onTriggered: { interval = 6 * 3600 * 1000; Updates.check(false) }
     }
 
     Loader {

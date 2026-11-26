@@ -71,6 +71,8 @@ add_library(ytm_engine STATIC
         Private/Lyrics/LyricsCache.cpp
         Private/Lyrics/LyricsOffsetStore.cpp
         Private/Lyrics/LyricsService.cpp
+        # --- Update ---
+        Private/Update/UpdateChecker.cpp
         # --- Model ---
         Private/Model/Models.cpp
         # --- DevTools ---
