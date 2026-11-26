@@ -213,3 +213,37 @@ TEST(Renderers, MoodButtonKeepsParamsOutOfTheSubtitle) {
     EXPECT_EQ(Parsed->Cards[0].BrowseParams, "ggMPOg1uX1JPeUtwVk9vUmVvVlFl");
     EXPECT_TRUE(Parsed->Cards[0].Subtitle.empty());
 }
+
+// Unfiltered search, late-2026 shape (synthetic, modelled on a signed-out capture): no category
+// shelves, one itemSectionRenderer per mixed-type row. The rows are grouped by kind in order.
+TEST(Pages, FlatSearchResultsAreGroupedByKind) {
+    const json Response = json::parse(R"({"contents":{"tabbedSearchResultsRenderer":{"tabs":[{"tabRenderer":{"content":{"sectionListRenderer":{
+      "contents":[
+        {"itemSectionRenderer":{"contents":[{"musicResponsiveListItemRenderer":{
+          "navigationEndpoint":{"browseEndpoint":{"browseId":"MPREb_album1","browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_ALBUM"}}}},
+          "flexColumns":[{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Night Album"}]}}},
+                         {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Album"},{"text":" • "},{"text":"Some Band","navigationEndpoint":{"browseEndpoint":{"browseId":"UCband"}}}]}}}]}}]}},
+        {"itemSectionRenderer":{"contents":[{"musicResponsiveListItemRenderer":{
+          "flexColumns":[{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"First Song","navigationEndpoint":{"watchEndpoint":{"videoId":"song0000001"}}}]}}},
+                         {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Song"},{"text":" • "},{"text":"Some Band","navigationEndpoint":{"browseEndpoint":{"browseId":"UCband"}}},{"text":" • "},{"text":"3:21"}]}}}]}}]}},
+        {"itemSectionRenderer":{"contents":[{"musicResponsiveListItemRenderer":{
+          "flexColumns":[{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"A Video","navigationEndpoint":{"watchEndpoint":{"videoId":"video000001"}}}]}}},
+                         {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Video"},{"text":" • "},{"text":"Someone"}]}}}]}}]}},
+        {"itemSectionRenderer":{"contents":[{"musicResponsiveListItemRenderer":{
+          "flexColumns":[{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Second Song","navigationEndpoint":{"watchEndpoint":{"videoId":"song0000002"}}}]}}},
+                         {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Song"},{"text":" • "},{"text":"Other"}]}}}]}}]}}],
+      "header":{"chipCloudRenderer":{"chips":[{"chipCloudChipRenderer":{"text":{"runs":[{"text":"Songs"}]},"navigationEndpoint":{"searchEndpoint":{"params":"pSongs"}}}}]}}
+    }}}}]}}})");
+    const auto R = Pages::ParseSearch(Response);
+    ASSERT_TRUE(R);
+    ASSERT_EQ(R->Page.Shelves.size(), 3u);
+    EXPECT_EQ(R->Page.Shelves[0].Title, "Albums");
+    ASSERT_EQ(R->Page.Shelves[0].Cards.size(), 1u);
+    EXPECT_EQ(R->Page.Shelves[0].Cards[0].BrowseId, "MPREb_album1");
+    EXPECT_EQ(R->Page.Shelves[1].Title, "Songs");
+    ASSERT_EQ(R->Page.Shelves[1].Tracks.size(), 2u); // both songs, though a video sat between them
+    EXPECT_EQ(R->Page.Shelves[1].Tracks[0].VideoId, "song0000001");
+    EXPECT_EQ(R->Page.Shelves[1].Tracks[0].DurationSeconds, 201);
+    EXPECT_EQ(R->Page.Shelves[2].Title, "Videos");
+    EXPECT_EQ(R->Page.Chips.at(0).second, "pSongs");
+}

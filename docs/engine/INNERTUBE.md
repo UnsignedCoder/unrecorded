@@ -67,7 +67,7 @@ Once a day the engine fetches the music.youtube.com HTML and parses `ytcfg.set({
 | Playlist | `browse` `VL…`, >5000 tracks via continuations | 2.3.6 |
 | Album | `browse` `MPREb…` | 2.3.7 |
 | Artist | `browse` `UC…` (top songs, albums, singles, videos, similar) | 2.3.8 |
-| Search | `search` with filter params, plus suggestions | 2.3.9 |
+| Search | `search` with filter params, plus suggestions. Unfiltered results arrive as a flat run of `itemSectionRenderer` rows (late 2026) and are grouped by kind (ADR-0030); a filtered search is one `musicShelfRenderer` | 2.3.9 |
 | Watch | `next` (up next, related browseId, lyrics browseId) | 2.3.10 |
 | Lyrics | `browse` `MPLYt…` | 2.3.11 |
 | Queue | `music/get_queue` | 2.3.12 |
