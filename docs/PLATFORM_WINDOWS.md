@@ -95,6 +95,40 @@ stateDiagram-v2
 | Track-change notification | Tray balloon (`NIF_INFO`, `NIIF_RESPECT_QUIET_TIME`), shown by Windows as a toast; only when a new track plays and the window isn't active (ADR-0047) | `windows.track_toasts` (off) |
 | Discord Rich Presence | Own client over `\\.\pipe\discord-ipc-0..9` (ADR-0050): handshake opcode 0, frames opcode 1, JSON; only title, artist and timestamps; at most one update per 4 s; retries every 15 s | `discord.enabled` (off), `discord.client_id` (empty: the user creates a Discord application and pastes its id) |
 
+## Crash handling and the diagnostic bundle (9.9)
+
+```mermaid
+flowchart LR
+    subgraph CRASH["crashing thread"]
+        AV["access violation<br/>stack overflow (64 KB guarantee)"] --> F["SetUnhandledExceptionFilter<br/>OnCrash"]
+        AB["abort() / std::terminate<br/>pure virtual call<br/>invalid CRT parameter"] -->|"RaiseException<br/>0xE0A60001..3"| F
+    end
+    F -->|"StackWalk64 + dbghelp<br/>(preloaded from System32)"| R["logs/crash-&lt;time&gt;.txt<br/>version, code, frames<br/>file names only"]
+    F --> WER["Windows Error Reporting<br/>(unchanged)"]
+    subgraph BUNDLE["Settings > Logs > Save diagnostic bundle"]
+        P["FolderDialog"] --> SB["SettingsBridge<br/>saveDiagnosticBundle<br/>(QThreadPool)"]
+        SB --> DB["DiagnosticBundle::Write"]
+        L["ytm.log, ytm.N.log<br/>(last 2 MB, line start)"] --> RD
+        R --> RD["BundleRedactor<br/>Logger::Redact + cookies, tokens,<br/>e-mails, account, %USERPROFILE%"]
+        A["versions + settings summary"] --> RD
+        RD --> DB --> Z["unrecorded-diagnostics-&lt;time&gt;.zip<br/>(stored, own ZipWriter)"]
+        Z --> CB["path on the clipboard + toast"]
+    end
+```
+
+- **Reports, not dumps (ADR-0054).** `CrashReporter` writes `crash-<time>.txt` next to the logs: app version, exception code and its meaning, address, and the faulting thread's frames as `module!function (file:line)` with file names only. No minidump, not even a stack-only one: stack memory of the HTTP, login and stream threads holds cookie and `SAPISIDHASH` headers and tokenised URLs. WER still records the crash; a user can enable WER LocalDumps themselves.
+- **What reaches the handler.** Unhandled SEH exceptions, plus C runtime failures turned into our own codes: `0xE0A60001` abort/terminate, `0xE0A60002` pure virtual call, `0xE0A60003` invalid parameter. The CRT's own abort dialog is turned off. Not covered: `__fastfail` and a crash inside the handler.
+- **Crash test.** There is no crash button or switch in the app. `CrashReporterTests` re-runs the test exe as a child (`--gtest_filter=CrashReporter.CrashChild` with two environment variables), crashes it by access violation, abort, terminate and invalid parameter with error dialogs suppressed, and checks each report (code, meaning, symbolized frames, no folders).
+- **Bundle (ADR-0055).** Settings > Logs > **Save diagnostic bundle** asks for a folder, writes the zip on a worker thread and copies its path to the clipboard. Contents: `README.txt`, `about.txt` (app, engine, Qt and Windows versions, build type, signed in yes/no, and a summary of every allowlisted setting and log level; free-text values such as the output device, Jam server and Discord id appear only as `<set>`/`<empty>`), `logs/` (the last 2 MB of each log, cut at a line start) and `crashes/` (the ten newest reports). Never included: settings.json, cookies.bin, caches, library and history databases.
+- **Redaction on the way out.** `BundleRedactor` runs the Logger's filter again, then masks credential keys in any case and quoting (`Cookie`, `Set-Cookie`, `Authorization`, `X-Goog-Visitor-Id`, `visitorData`, `SAPISID*`, `__Secure-*`, `*_token`, `poToken`/`pot`, `datasyncId`, ...), auth schemes (`Bearer`, `SAPISIDHASH`, `SAPISID1PHASH`, `SAPISID3PHASH`), `ya29.` and `1//` token shapes, e-mail addresses, the signed-in account's name and handle (from `Engine::GetAccount()`, whole words, case-insensitive), and every path under the user profile (backslash, slash and JSON-escaped spellings, plus any `X:\Users\<name>`) as `%USERPROFILE%`. All scans are linear (`HostileInputStaysLinearAndSafe`).
+
+## DLL loading (M9-08, ADR-0056)
+
+- System DLLs our own code imports that aren't KnownDLLs (`dbghelp`, `dwmapi`, `bcrypt`, `crypt32`, `winhttp`, `wintrust`, `userenv`, `mfplat`, `mfreadwrite`) are `/DELAYLOAD`ed; the delay-load hook loads them with `LOAD_LIBRARY_SEARCH_SYSTEM32`. The list is `YTM_DELAYLOAD_SYSTEM_DLLS` in `engine/CMakeLists.txt` (dwmapi is on ytm_ui).
+- `HardenProcess` preloads from System32 the system DLLs that Qt plugins loaded after `main()` import (dwmapi, d3d9, uxtheme, winmm, wtsapi32, mscms, uiautomationcore, ncrypt, secur32), so those imports bind to the loaded copies.
+- Still resolved app-folder-first: the load-time imports of Qt6Core/Gui/Network and libcurl (M9-20). The 9.10 installer has to keep the install folder written by the installer only.
+- Re-check after adding a dependency: `dumpbin /dependents` over every exe and DLL in the deployed folder, minus KnownDLLs (`HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\KnownDLLs`), API sets and files we ship.
+
 ## Features
 
 | Feature | Detail |
@@ -107,7 +141,7 @@ stateDiagram-v2
 | Extras | Autostart option, prevent sleep while playing, optional Discord Rich Presence, optional track-change notifications |
 | Snap Layouts | Custom title bar handles `WM_NCHITTEST` on the maximize button (see `ui/QT_UI.md`) |
 | Accessibility | Full keyboard navigation, focus rings, `Accessible.name` |
-| Crash handling | Minidumps plus a "copy diagnostic bundle" button with redacted logs |
+| Crash handling | Text crash reports (no minidump, ADR-0054) plus a "Save diagnostic bundle" button with redacted logs |
 
 ## Packaging
 
@@ -136,7 +170,7 @@ Qt is LGPL and dynamically linked; FFmpeg is an LGPL build. Notices go in About.
 - [x] 9.5 Single instance, link and protocol handlers
 - [x] 9.6 Autostart, prevent sleep, Discord Rich Presence, toasts
 - [ ] 9.8 Accessibility
-- [ ] 9.9 Crash handling and diagnostic bundle
+- [x] 9.9 Crash handling and diagnostic bundle
 - [ ] 9.10 Packaging: windeployqt, Inno Setup, update check, release CI, version stamping
 
 **Exit M9:** clean-VM install, sign in, play, uninstall. `v1.0.0` drafted.
@@ -147,4 +181,4 @@ Qt is LGPL and dynamically linked; FFmpeg is an LGPL build. Notices go in About.
 - ~~Hotkey conflicts~~: shown per action in Settings; media keys go through SMTC only.
 - Not yet seen with real playback on the dev machine (needs the signed-in account): the taskbar thumbnail toolbar and progress, track-change toasts and keep-awake. SMTC is covered end to end by a test; the rest by code review and unit tests of the mapping.
 - Update check: how releases are verified before prompting (signature, HTTPS pinning) to avoid update-channel hijacking.
-- DLL search-order hardening for the installed app.
+- ~~DLL search-order hardening~~: our imports are fixed (above); Qt and curl load-time imports remain for the installer (M9-20).

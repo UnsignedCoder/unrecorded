@@ -690,6 +690,42 @@
       "technique": "A stub planted next to the exe is resolved by the static imports of Qt and libcurl before main() runs: userenv/version/winmm/netapi32/mpr/authz (Qt6Core), dwmapi/d3d9/uxtheme/winmm/wtsapi32/mscms/uiautomationcore (qwindows, Qt6Gui), winhttp/dnsapi/iphlpapi/secur32 (Qt6Network), bcrypt/iphlpapi/secur32 (libcurl). Reproduced 2026-11-26: planted userenv.dll stopped startup with 0xc000007b; planted winhttp.dll and bcrypt.dll were loaded from the app folder",
       "fix": "Plugins Qt loads after main() (qwindows, qschannelbackend, native style) are covered: HardenProcess preloads their system imports (dwmapi, d3d9, uxtheme, winmm, wtsapi32, mscms, uiautomationcore, ncrypt, secur32) from System32 so the imports bind to those (test PlantedCopyNextToTheExeLosesToSystem32). PreferSystem32Images set at runtime was measured to have no effect. Residual: the load-time imports of Qt6Core/Gui/Network and libcurl, which need write access to the install folder (same-user code execution). 9.10: installer-only folder, never run from Downloads, evaluate rebuilding Qt/curl with /DEPENDENTLOADFLAG",
       "commit": "phase/09-a11y-crash"
+    },
+    {
+      "id": "M9-21",
+      "milestone": "M9",
+      "area": "Diagnostics",
+      "severity": "medium",
+      "status": "fixed",
+      "kind": "review",
+      "title": "Secrets in a shared diagnostic bundle",
+      "technique": "Logs attached to public bug reports leaking cookies, tokens, e-mails, the account name or profile paths, including lines written before a redaction rule existed",
+      "fix": "BundleRedactor second pass (Logger filter + case/quoting-insensitive credential keys, auth schemes, token shapes, e-mails, account name/handle from the engine, %USERPROFILE%); settings as a summary; no settings.json/cookies/databases; nothing uploaded",
+      "commit": "phase/09-a11y-crash"
+    },
+    {
+      "id": "M9-22",
+      "milestone": "M9",
+      "area": "Diagnostics",
+      "severity": "low",
+      "status": "fixed",
+      "kind": "review",
+      "title": "Zip slip / unexpected output location",
+      "technique": "Archive entry names with .., absolute or drive paths escaping the extraction folder; writing a bundle to a share",
+      "fix": "ZipWriter refuses unsafe and duplicate names; output only to a local folder the user picked, written atomically",
+      "commit": "phase/09-a11y-crash"
+    },
+    {
+      "id": "M9-23",
+      "milestone": "M9",
+      "area": "Crash",
+      "severity": "medium",
+      "status": "fixed",
+      "kind": "research",
+      "title": "Crash dumps carrying the session",
+      "technique": "Minidumps (even stack-only) copy stack memory where cookie and SAPISIDHASH headers and tokenised URLs live; full source paths name the user",
+      "fix": "Text crash reports only (ADR-0054), file names without folders; CRT failures routed to the same writer; no crash trigger in the app",
+      "commit": "phase/09-a11y-crash"
     }
   ]
 }

@@ -5,11 +5,16 @@
 #include <dbghelp.h>
 
 #include <array>
+#include <csignal>
 #include <cstdio>
+#include <cstdlib>
+#include <exception>
 #include <format>
 #include <mutex>
 #include <string>
 #include <vector>
+
+#include "engine/Public/Core/Version.h"
 
 #pragma comment(lib, "dbghelp.lib")
 
@@ -18,6 +23,21 @@ namespace unsignedhx::CrashReporter {
 namespace {
     /** Where reports go; fixed at Install() so the handler doesn't touch std::filesystem. */
     std::array<wchar_t, MAX_PATH> ReportDirectory{};
+
+    /**
+     * Turns a C runtime failure (abort, std::terminate, a pure virtual call, an invalid
+     * parameter) into a non-continuable SEH exception with our own code. Nothing in the app
+     * catches SEH, so it reaches OnCrash like an access violation would, on the same thread,
+     * with the failing call still on the stack. The CRT never gets to show its own dialog.
+     */
+    [[noreturn]] void RaiseCrash(const unsigned long Code) {
+        RaiseException(Code, EXCEPTION_NONCONTINUABLE, 0, nullptr);
+        std::_Exit(3); // unreachable: RaiseException with a non-continuable code doesn't return
+    }
+
+    void OnAbortSignal(int) { RaiseCrash(AbortCode); }
+    void OnPureCall() { RaiseCrash(PureCallCode); }
+    void OnInvalidParameter(const wchar_t*, const wchar_t*, const wchar_t*, unsigned int, uintptr_t) { RaiseCrash(InvalidParameterCode); }
 
     void WriteText(HANDLE File, const std::string& Text) {
         DWORD Written = 0;
@@ -163,9 +183,25 @@ std::string CaptureThreadStack(const unsigned long ThreadId, const int MaxFrames
     return Out.empty() ? std::string("no frames") : Out;
 }
 
+std::string_view DescribeCode(const unsigned long Code) {
+    switch (Code) {
+        case EXCEPTION_ACCESS_VIOLATION: return "access violation";
+        case EXCEPTION_STACK_OVERFLOW: return "stack overflow";
+        case EXCEPTION_ILLEGAL_INSTRUCTION: return "illegal instruction";
+        case EXCEPTION_INT_DIVIDE_BY_ZERO: return "integer division by zero";
+        case EXCEPTION_IN_PAGE_ERROR: return "in-page error (file or disk read failed)";
+        case 0xC0000374ul: return "heap corruption"; // STATUS_HEAP_CORRUPTION (ntstatus.h)
+        case 0xC0000409ul: return "stack buffer overrun (security check)"; // STATUS_STACK_BUFFER_OVERRUN
+        case AbortCode: return "abort() or std::terminate()";
+        case PureCallCode: return "pure virtual function call";
+        case InvalidParameterCode: return "invalid parameter passed to the C runtime";
+        default: return "unhandled exception";
+    }
+}
+
 std::string FormatHeader(const unsigned long Code, const void* Address) {
-    return std::format("Unrecorded crashed: exception 0x{:08x} at {}\r\nOnly the call stack is recorded; no memory, cookies or files.\r\n\r\n",
-                       Code, Address);
+    return std::format("Unrecorded {} crashed: exception 0x{:08x} ({}) at {}\r\nOnly the call stack is recorded; no memory, cookies or files.\r\n\r\n",
+                       EngineVersion, Code, DescribeCode(Code), Address);
 }
 
 void Install(const std::filesystem::path& Directory) {
@@ -177,6 +213,17 @@ void Install(const std::filesystem::path& Directory) {
     // to enter the loader in a crashed process.
     LoadSystemLibrary(L"dbghelp.dll");
     SetUnhandledExceptionFilter(&OnCrash);
+    // C runtime failures become reports too (they never reach the filter on their own: the
+    // CRT shows a dialog or calls __fastfail).
+    std::signal(SIGABRT, &OnAbortSignal);
+    std::set_terminate([] { RaiseCrash(AbortCode); });
+    _set_purecall_handler(&OnPureCall);
+    _set_invalid_parameter_handler(&OnInvalidParameter);
+    _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+    // A stack overflow leaves no stack for the handler; keep 64 KB in reserve on this (the
+    // main) thread, where the GUI and most deep recursion run.
+    ULONG Guarantee = 64 * 1024;
+    SetThreadStackGuarantee(&Guarantee);
 }
 
 } // namespace unsignedhx::CrashReporter

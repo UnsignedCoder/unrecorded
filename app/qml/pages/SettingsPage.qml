@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Dialogs
 import YtmDesktop
 
 // Settings (plan 7.12). Every control is bound to one AppSettings key (settings.json through the
@@ -531,6 +532,19 @@ Flickable {
                 note: AppSettings.logsDirectory
                 Button { variant: "tonal"; iconName: "folder"; text: qsTr("Open"); onClicked: if (!AppSettings.openLogsFolder()) EngineBridge.showToast(qsTr("Couldn't open the logs folder")) }
             }
+            // 9.9: a redacted zip for bug reports (ADR-0055). Nothing is uploaded.
+            Row2 {
+                title: qsTr("Diagnostic bundle")
+                note: qsTr("Saves a zip with versions, a settings summary, recent logs and crash reports, redacted again (cookies, tokens, e-mails, your account name and profile folder). Nothing is uploaded; the path goes to the clipboard.")
+                Button {
+                    variant: "tonal"
+                    iconName: "download"
+                    text: AppSettings.diagnosticsBusy ? qsTr("Saving…") : qsTr("Save diagnostic bundle")
+                    enabled: !AppSettings.diagnosticsBusy
+                    Accessible.description: qsTr("Choose a folder for a redacted zip of logs and crash reports")
+                    onClicked: bundleFolder.open()
+                }
+            }
             Label { role: "caption"; secondary: true; text: qsTr("Detail per area. Logs never contain cookies or tokens.") }
             Flow {
                 width: parent.width
@@ -602,6 +616,11 @@ Flickable {
         destructive: true
         Label { width: 420; wrapMode: Text.Wrap; text: qsTr("This deletes the stored session from this PC. Downloads stay, but full songs need you to sign in again.") }
         onAccepted: EngineBridge.signOut()
+    }
+    FolderDialog {
+        id: bundleFolder
+        title: qsTr("Save the diagnostic bundle in")
+        onAccepted: AppSettings.saveDiagnosticBundle(selectedFolder)
     }
     Dialog {
         id: clearConfirm

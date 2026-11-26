@@ -1,6 +1,9 @@
 #include "app/Public/Bridge/SettingsBridge.h"
 
+#include <QClipboard>
 #include <QDesktopServices>
+#include <QDir>
+#include <QGuiApplication>
 #include <QQmlEngine>
 #include <QThreadPool>
 #include <QUrl>
@@ -13,6 +16,7 @@
 #include "engine/Public/Core/Paths.h"
 #include "engine/Public/Core/Settings.h"
 #include "engine/Public/Core/Version.h"
+#include "engine/Public/Diagnostics/DiagnosticBundle.h"
 
 namespace unsignedhx {
 
@@ -418,6 +422,88 @@ void SettingsBridge::clearCache() {
         PostToGui(Self, [this, bOk = R.has_value(), M = R ? QString() : Q(R.error().Message)] {
             refreshCache();
             emit toast(bOk ? tr("Cache cleared. Downloads were kept.") : tr("Couldn't clear the cache: %1").arg(M));
+        });
+    });
+}
+
+QString SettingsBridge::DiagnosticSettingsSummary() const {
+    QStringList Lines;
+    for (const Spec& S : Specs()) {
+        const QString Key = QLatin1String(S.Key);
+        const QVariant V = Values.value(Key, S.Default);
+        QString Shown;
+        switch (S.Type) {
+            case Spec::Kind::Bool: Shown = V.toBool() ? QStringLiteral("true") : QStringLiteral("false"); break;
+            case Spec::Kind::Int: Shown = QString::number(V.toInt()); break;
+            case Spec::Kind::String:
+                // Choices and hotkey chords are vocabulary; other free text (device id, Jam
+                // server, Discord id) could identify the user or their setup.
+                if (!S.Choices.isEmpty() || Key.startsWith(QStringLiteral("hotkeys."))) {
+                    Shown = V.toString().isEmpty() ? QStringLiteral("<empty>") : V.toString();
+                } else {
+                    Shown = V.toString().isEmpty() ? QStringLiteral("<empty>") : QStringLiteral("<set>");
+                }
+                break;
+        }
+        Lines << QStringLiteral("%1 = %2").arg(Key, Shown);
+    }
+    for (auto It = Values.begin(); It != Values.end(); ++It) {
+        if (It.key().startsWith(QLatin1String(LogLevelsPrefix))) {
+            Lines << QStringLiteral("%1 = %2").arg(It.key(), It.value().toString());
+        }
+    }
+    return Lines.join(QLatin1Char('\n'));
+}
+
+void SettingsBridge::saveDiagnosticBundle(const QUrl& Folder) {
+    if (bDiagnosticsBusy) {
+        return;
+    }
+    if (!Folder.isLocalFile() || Folder.toLocalFile().startsWith(QStringLiteral("//"))) {
+        emit diagnosticBundleSaved(false, tr("Pick a folder on this computer."));
+        return;
+    }
+    DiagnosticBundle::Request Request;
+    Request.LogsDir = Paths::GetLogsDir();
+    Request.OutputFolder = std::filesystem::path(Folder.toLocalFile().toStdWString());
+    Request.About = {{"App", EngineVersion},
+                     {"Engine", EngineVersion},
+                     {"Qt", qVersion()},
+#ifdef QT_DEBUG
+                     {"Build", "debug"},
+#else
+                     {"Build", "release"},
+#endif
+                     {"Operating system", DiagnosticBundle::OperatingSystem()},
+                     {"Signed in", EngineRef && EngineRef->IsSignedIn() ? "yes" : "no"}};
+    Request.SettingsSummary = S(DiagnosticSettingsSummary());
+    // Who to scrub comes from the account the engine knows, never from a constant.
+    if (EngineRef) {
+        if (const std::optional<AccountInfo> Account = EngineRef->GetAccount(); Account) {
+            Request.Redaction.AccountIdentifiers = {Account->Name, Account->Handle};
+        }
+    }
+    Request.Redaction.UserProfileDir = S(QDir::toNativeSeparators(QDir::homePath()));
+    Logger::GetLogger().Flush(); // the live ytm.log, up to this moment
+
+    bDiagnosticsBusy = true;
+    emit diagnosticsBusyChanged();
+    QThreadPool::globalInstance()->start([Guard = QPointer<QObject>(this), Self = QPointer<SettingsBridge>(this), Request = std::move(Request)] {
+        Result<std::filesystem::path> Written = DiagnosticBundle::Write(Request);
+        const bool bOk = Written.has_value();
+        const QString Detail = bOk ? QString::fromStdWString(Written->wstring()) : Q(Written.error().Message);
+        PostToGui(Guard, [Self, bOk, Detail] {
+            Self->bDiagnosticsBusy = false;
+            emit Self->diagnosticsBusyChanged();
+            if (bOk) {
+                if (qobject_cast<QGuiApplication*>(QCoreApplication::instance())) { // GUI-less test runners have no clipboard
+                    QGuiApplication::clipboard()->setText(QDir::toNativeSeparators(Detail));
+                }
+                emit Self->toast(tr("Diagnostic bundle saved. Its path is on the clipboard."));
+            } else {
+                emit Self->toast(tr("Couldn't save the diagnostic bundle: %1").arg(Detail));
+            }
+            emit Self->diagnosticBundleSaved(bOk, Detail);
         });
     });
 }

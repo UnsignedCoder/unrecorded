@@ -13,6 +13,8 @@ add_executable(ytm_engine_tests
         engine/Core/SchemaValidatorTests.cpp
         engine/Core/JsonTests.cpp
         engine/Core/ProcessHardeningTests.cpp
+        engine/Core/CrashReporterTests.cpp
+        engine/Diagnostics/DiagnosticsTests.cpp
         engine/Auth/AuthTests.cpp
         engine/Auth/WebView2RuntimeTests.cpp
         engine/Auth/LoginProfileTests.cpp

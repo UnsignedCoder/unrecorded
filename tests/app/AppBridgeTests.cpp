@@ -1415,6 +1415,51 @@ private slots:
         Logger::GetLogger().SetCategoryLevel("LogCache", LogLevel::Info);
     }
 
+    // --- 9.9 diagnostic bundle ---
+
+    void DiagnosticSummaryHidesFreeTextSettings() {
+        QTemporaryDir Dir;
+        SettingsBridge Bridge(Dir.filePath("settings.json").toStdWString(), nullptr);
+        QVERIFY(Bridge.setValue("discord.client_id", "123456789012345678").isEmpty());
+        QVERIFY(Bridge.setValue("jam.server_url", "wss://jam.example.org/").isEmpty());
+        QVERIFY(Bridge.setValue("playback.quality", "low").isEmpty());
+        QVERIFY(Bridge.setValue("hotkeys.next", "Ctrl+Alt+Right").isEmpty());
+        const QString Summary = Bridge.DiagnosticSettingsSummary();
+        QVERIFY2(Summary.contains("playback.quality = low"), qPrintable(Summary));
+        QVERIFY(Summary.contains("discord.client_id = <set>"));
+        QVERIFY(Summary.contains("jam.server_url = <set>"));
+        QVERIFY(Summary.contains("playback.output_device = <empty>"));
+        QVERIFY(Summary.contains("hotkeys.next = Ctrl+Alt+Right"));
+        QVERIFY(Summary.contains("windows.prevent_sleep = true"));
+        QVERIFY(!Summary.contains("123456789012345678"));
+        QVERIFY(!Summary.contains("example.org"));
+    }
+
+    void DiagnosticBundleRefusesNonLocalFolders() {
+        QTemporaryDir Dir;
+        SettingsBridge Bridge(Dir.filePath("settings.json").toStdWString(), nullptr);
+        QSignalSpy Saved(&Bridge, &SettingsBridge::diagnosticBundleSaved);
+        Bridge.saveDiagnosticBundle(QUrl("https://example.org/upload"));
+        Bridge.saveDiagnosticBundle(QUrl("file://server/share"));
+        QCOMPARE(Saved.count(), 2);
+        QCOMPARE(Saved.at(0).at(0).toBool(), false);
+        QCOMPARE(Saved.at(1).at(0).toBool(), false);
+        QVERIFY(!Bridge.IsDiagnosticsBusy());
+    }
+
+    void DiagnosticBundleIsWrittenToThePickedFolder() {
+        QTemporaryDir Dir;
+        SettingsBridge Bridge(Dir.filePath("settings.json").toStdWString(), nullptr);
+        QSignalSpy Saved(&Bridge, &SettingsBridge::diagnosticBundleSaved);
+        Bridge.saveDiagnosticBundle(QUrl::fromLocalFile(Dir.path()));
+        QVERIFY(Bridge.IsDiagnosticsBusy());
+        QVERIFY(Saved.wait(20000));
+        QCOMPARE(Saved.at(0).at(0).toBool(), true);
+        const QString Path = Saved.at(0).at(1).toString();
+        QVERIFY2(QFileInfo(Path).isFile() && Path.endsWith(".zip"), qPrintable(Path));
+        QVERIFY(!Bridge.IsDiagnosticsBusy()); // (the clipboard part is checked live: this runner has no GUI)
+    }
+
     // --- 7.14 error UX ---
 
     void PlayerBridgeReportsRegionUnavailableTracksAndErrors() {

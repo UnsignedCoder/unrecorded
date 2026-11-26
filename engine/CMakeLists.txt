@@ -74,6 +74,10 @@ add_library(ytm_engine STATIC
         Private/Model/Models.cpp
         # --- DevTools ---
         Private/DevTools/FixtureScrubber.cpp
+        # --- Diagnostics (9.9) ---
+        Private/Diagnostics/BundleRedactor.cpp
+        Private/Diagnostics/ZipWriter.cpp
+        Private/Diagnostics/DiagnosticBundle.cpp
 )
 
 if (WIN32)
