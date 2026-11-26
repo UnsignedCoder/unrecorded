@@ -215,3 +215,9 @@ This replaces the regex plan for 3.2.3 and 3.2.4.
 - Buffered ranges are the fetcher's merged byte ranges divided by the stream size. Audio streams are near-constant bitrate, so that's accurate enough for an indicator; cached tracks report the whole range, and the fallback (YouTube's own player) reports none rather than guessing.
 - `RelatedModel` fetches only while the Related tab is visible, once per video id, keeps at most one request in flight, and never retries an error on its own (Retry button).
 **Consequences:** a device switch during exclusive mode reopens exclusive (or falls back to shared, as at load). The indicator can be off by a few percent on VBR streams.
+
+### ADR-0036: Unrecorded Connect is built on the Jam server (2026-11-26, plan 10.10)
+**Context:** the user asked for Spotify Connect–style playback: move the current song between their own devices and control one device from another. The Jam (Phase 10) already needs a real-time server, a sync protocol, clock sync, a transition handshake and device identity.
+**Decision:** Connect is a private, single-user "group" on the same server and protocol, not a separate service. Group membership comes from pairing devices (QR or one-time code), because the server can't verify a Google account. Each device streams with its own YouTube Music session; nothing account-related travels through the server. The phone gets a remote-control web app first; playback on a phone waits for a mobile client.
+**Consequences:** one server to host and secure, and Connect reuses the drift controller and transition handshake for smooth handoffs. It lands with Phase 10, after the Jam core.
+

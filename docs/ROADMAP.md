@@ -567,8 +567,16 @@ For each page, first check the matching YTM page in the browser for **informatio
   - [ ] 10.8.2 `tools/drift-meter`: captures loopback from two instances and cross-correlates to measure real audio drift. Target p95 under 300ms; aim for under 50ms.
   - [ ] 10.8.3 Chaos-lite: kill the host process, drop the network for 2s at a transition.
 - [ ] 10.9 **Deploy single node:** Dockerfile and a deploy guide. **Decision point:** ask the user where to host (VPS, Fly.io, home server) before deploying.
+- [ ] 10.10 **Unrecorded Connect (cross-device playback, requested 2026-11-26, ADR-0036):** Spotify Connect–style control of one listener's own devices, reusing the Jam server, protocol and sync code.
+  - [ ] 10.10.1 Device pairing: a private "Connect group" per user. A new device joins by scanning a QR code or typing a short one-time code shown on a device already in the group (the server can't verify Google accounts, so pairing, not the YouTube login, decides who's in the group). Per-device Ed25519 keys (10.3.1); remove a device from any other.
+  - [ ] 10.10.2 Presence: every running device in the group shows up (name, type, now playing, volume); stale devices drop after a heartbeat timeout.
+  - [ ] 10.10.3 Transfer playback: move the current track, position, queue and shuffle/repeat state to another device with a gapless-feeling handoff (the target pre-resolves, starts at the sender's position at an agreed server time, the sender fades out).
+  - [ ] 10.10.4 Remote control: play/pause, seek, next/previous, volume, queue edits and "play this here" from any device to any other; the playing device stays the authority.
+  - [ ] 10.10.5 Desktop UI: a devices button in the player bar (list, transfer, control), and a "Playing on <device>" bar when another device plays.
+  - [ ] 10.10.6 Phone: a remote-control web app (PWA) served by the Connect server, so a phone can control and pick devices without a native app. Playing *on* the phone needs a mobile client, which is out of scope until one exists (noted for later).
+  - [ ] 10.10.7 Security: pairing codes single-use and short-lived, group tokens never in URLs, rate limits as for the Jam, and the same milestone security pass. Each device streams with its own YouTube Music session, never a forwarded one.
 
-**Exit M10:** 3+ clients on different machines stay audibly in sync, every FR test passes, failover completes in under 2s.
+**Exit M10:** 3+ clients on different machines stay audibly in sync, every FR test passes, failover completes in under 2s. Connect: playback moves between two PCs in under 1 s of silence, and a phone browser controls both.
 
 ---
 
