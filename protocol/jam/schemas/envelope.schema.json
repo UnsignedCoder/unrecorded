@@ -5,7 +5,7 @@
   "description": "Every WebSocket text frame in either direction is one envelope. The envelope is validated first, then payload is validated against the definition named by type in events.schema.json (server to client) or commands.schema.json (client to server). Unknown types are rejected.",
   "definitions": {
     "ServerEnvelope": {
-      "description": "seq is the room's broadcast counter, assigned by the gateway. Broadcasts advance it by exactly one. Private messages (challenge, welcome, ack, pong, error, host_granted, join_token_rotated, and a resync state_snapshot) carry the latest broadcast seq without advancing it. A client that sees seq > last_seq + 1 has missed a broadcast and sends resync. ts is server time (common ServerTimeMs) when the message was sent.",
+      "description": "seq is the room's broadcast counter, assigned by the gateway. State broadcasts advance it by exactly one. Volatile broadcasts (playhead, reaction_burst) and private messages (challenge, welcome, ack, pong, error, host_granted, join_token_rotated, and a resync state_snapshot) carry the latest broadcast seq without advancing it. The first state_snapshot sets the baseline; after it, a client that sees seq > last_seq + 1 has missed a state broadcast and sends resync. ts is server time (common ServerTimeMs) when the message was sent.",
       "type": "object",
       "additionalProperties": false,
       "required": ["type", "seq", "ts", "payload"],

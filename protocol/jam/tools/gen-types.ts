@@ -185,7 +185,8 @@ function main(): void {
   out += `export const CLIENT_COMMAND_TYPES = ${JSON.stringify(clientTypes.map(([k]) => k))} as const;\n`;
 
   if (process.argv.includes('--check')) {
-    const current = existsSync(outPath) ? readFileSync(outPath, 'utf8') : '';
+    // Line endings follow the checkout (.gitattributes text=auto), so compare them normalised.
+    const current = existsSync(outPath) ? readFileSync(outPath, 'utf8').replace(/\r\n/g, '\n') : '';
     if (current !== out) {
       process.stderr.write('protocol/jam/generated/jam-types.ts is out of date: run npm run gen in server/jam\n');
       process.exit(1);

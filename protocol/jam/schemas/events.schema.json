@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "events.schema.json",
   "title": "Jam protocol v1: server to client event payloads",
-  "description": "Each key under definitions is an envelope type; its schema is that message's payload. Private = sent to one connection, seq not advanced. Broadcast = sent to the room, seq + 1.",
+  "description": "Each key under definitions is an envelope type; its schema is that message's payload. Private = sent to one connection, seq not advanced. Broadcast = sent to the room, seq + 1. Volatile broadcast (playhead, reaction_burst) = sent to the room, ephemeral, seq not advanced.",
   "definitions": {
     "challenge": {
       "description": "Private. First message on every connection. The client must answer with hello within the handshake timeout (10 s).",
@@ -230,7 +230,7 @@
       }
     },
     "playhead": {
-      "description": "Broadcast to everyone except the host. The host's 1 s pulse: pos_ms was the host's sample-clock position at sampled_at_server_ms (the host's estimate of server time); server_received_ms is when the server got it.",
+      "description": "Volatile broadcast (seq not advanced) to everyone except the host. The host's 1 s pulse: pos_ms was the host's sample-clock position at sampled_at_server_ms (the host's estimate of server time); server_received_ms is when the server got it.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -259,7 +259,7 @@
       }
     },
     "reaction_burst": {
-      "description": "Broadcast. Reactions aggregated over window_ms (FR-07).",
+      "description": "Volatile broadcast (seq not advanced). Reactions aggregated over window_ms (FR-07).",
       "type": "object",
       "additionalProperties": false,
       "required": [

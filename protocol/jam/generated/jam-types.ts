@@ -111,7 +111,7 @@ export interface Limits {
 
 // ---- envelope.schema.json ----
 
-/** seq is the room's broadcast counter, assigned by the gateway. Broadcasts advance it by exactly one. Private messages (challenge, welcome, ack, pong, error, host_granted, join_token_rotated, and a resync state_snapshot) carry the latest broadcast seq without advancing it. A client that sees seq > last_seq + 1 has missed a broadcast and sends resync. ts is server time (common ServerTimeMs) when the message was sent. */
+/** seq is the room's broadcast counter, assigned by the gateway. State broadcasts advance it by exactly one. Volatile broadcasts (playhead, reaction_burst) and private messages (challenge, welcome, ack, pong, error, host_granted, join_token_rotated, and a resync state_snapshot) carry the latest broadcast seq without advancing it. The first state_snapshot sets the baseline; after it, a client that sees seq > last_seq + 1 has missed a state broadcast and sends resync. ts is server time (common ServerTimeMs) when the message was sent. */
 export interface ServerEnvelope {
   type: string;
   seq: number;
@@ -191,7 +191,7 @@ export interface DeltaPlayback {
   playback: Playback;
 }
 
-/** Broadcast to everyone except the host. The host's 1 s pulse: pos_ms was the host's sample-clock position at sampled_at_server_ms (the host's estimate of server time); server_received_ms is when the server got it. */
+/** Volatile broadcast (seq not advanced) to everyone except the host. The host's 1 s pulse: pos_ms was the host's sample-clock position at sampled_at_server_ms (the host's estimate of server time); server_received_ms is when the server got it. */
 export interface PlayheadEvent {
   item_id: ItemId;
   pos_ms: DurationMs;
@@ -200,7 +200,7 @@ export interface PlayheadEvent {
   playing: boolean;
 }
 
-/** Broadcast. Reactions aggregated over window_ms (FR-07). */
+/** Volatile broadcast (seq not advanced). Reactions aggregated over window_ms (FR-07). */
 export interface ReactionBurstEvent {
   window_ms: number;
   reactions: Array<{

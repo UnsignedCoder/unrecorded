@@ -1,8 +1,22 @@
 # Jam protocol
 
-> **When to read this:** changing anything in `protocol/jam` (the envelope, events, client commands or REST contracts), or the identity handshake.
+> **When to read this:** changing anything in `protocol/jam` (the envelope, events, client commands or REST contracts), the identity handshake, or writing a client (the engine's `JamClient`, 10.6).
 
-**Status:** Planned (Phase 10)
+**Status:** v1 implemented (Phase 10.1, 10.3, 2026-11-26). Schemas: `protocol/jam/schemas/`. Generated TypeScript: `protocol/jam/generated/jam-types.ts`. Example frames for client tests: `protocol/jam/examples/`. Server: [JAM_SERVER.md](JAM_SERVER.md).
+
+```mermaid
+flowchart LR
+    subgraph C["client (engine JamClient)"]
+        K["per-install Ed25519 key"]
+    end
+    C -- "REST: CreateRoom, ResolveJoin,<br/>AddToQueue, Skip, TransferHost, /meta" --> S["Jam server"]
+    C <-- "WebSocket /v1/rooms/{session_id}/ws<br/>{type, seq, ts, payload}" --> S
+    S -- "challenge (nonce)" --> C
+    K -. "signs hello" .-> C
+    SCH[("protocol/jam/schemas<br/>JSON Schema, closed subset")] -. "validates" .-> S
+    SCH -. "valijson" .-> C
+    SCH -. "gen-types.ts" .-> TS["jam-types.ts"]
+```
 
 ## Join and late-join snapshot
 
@@ -13,24 +27,29 @@ sequenceDiagram
     participant REST as Jam REST
     participant GW as Gateway
     participant OR as Orchestrator
-    participant H as Host engine
-    G->>REST: resolve join link, 128-bit token
-    REST-->>G: session_id + WS endpoint
-    G->>GW: WS connect, handshake signed with Ed25519 key
-    GW->>OR: validate identity, denylist check
-    OR-->>GW: accepted
-    GW-->>G: state_snapshot within 1s, FR-11
-    GW-->>G: last 50 chat messages
-    GW-->>H: participant_joined
-    loop every 1s
-        H->>GW: playhead pos_ms
-        GW-->>G: playhead, seq n
+    participant O as Others in the room
+    G->>REST: GET /v1/join/{join_token}
+    REST-->>G: session_id, room_name, ws_path
+    G->>GW: WebSocket upgrade (no Origin, or an allowlisted one)
+    GW-->>G: challenge {nonce, protocol: 1, server_time_ms}
+    G->>G: sign "unrecorded-jam-v1\nhello\n" + session_id + "\n" + nonce + "\n" + public_key
+    G->>GW: hello {join_token, public_key, signature, display_name, avatar_url?, channel_id?}
+    GW->>GW: verify Ed25519, burn the nonce
+    GW->>OR: join (Bus)
+    OR->>OR: join token, denylist, capacity, clean the claims
+    OR-->>GW: attach + welcome {participant_id, participant_token, is_host, limits}
+    GW-->>O: participant_joined (seq n+1)
+    GW-->>G: state_snapshot (seq n+1) incl. last 50 chat messages, within 1 s (FR-11)
+    loop about every second
+        O->>GW: playhead (from the host)
+        GW-->>G: playhead (volatile, seq unchanged)
     end
-    G->>G: seq gap detected
-    G->>GW: request snapshot resync
+    G->>G: seq > last + 1 on a state broadcast
+    G->>GW: resync
+    GW-->>G: state_snapshot (private)
 ```
 
-## Host failover
+## Host failover (FR-09)
 
 ```mermaid
 sequenceDiagram
@@ -40,59 +59,163 @@ sequenceDiagram
     participant OR as Orchestrator
     participant E as Earliest joiner
     participant O as Other guests
-    H-xGW: connection lost
-    GW->>OR: host disconnected
-    Note over OR: 5s grace period, FR-09
-    OR->>OR: pick earliest joiner
-    OR-->>GW: host_changed
-    GW-->>E: host_changed, "You're the DJ now"
-    GW-->>O: host_changed
-    E->>GW: playhead pulses resume
+    H-xGW: connection lost (or missed heartbeat)
+    GW->>OR: disconnect
+    OR-->>O: participant_left {reason: disconnected}
+    Note over OR: host_id still names the host for the grace period (5 s, configurable)
+    alt host reconnects with the same key in time
+        H->>GW: new socket, signed hello
+        OR-->>O: participant_joined, host unchanged
+    else grace expires
+        OR->>OR: earliest first-join among connected participants
+        OR-->>O: host_changed {host_id: E, reason: failover}
+        OR-->>E: host_changed + host_granted {host_token, message: "You're the DJ now"}
+        E->>GW: playhead pulses resume
+    end
 ```
+
+A host that sends `leave` hands over immediately (`reason: host_left`), with no grace period. If nobody is left, `host_id` becomes null and the next participant to join becomes host (`reason: claimed`).
 
 ## Envelope
 
-Every message is `{type, seq, ts, payload}`. `seq` is per room and assigned by the gateway; clients use gaps to trigger a snapshot resync.
+Every WebSocket text frame, in both directions, is one JSON object `{type, seq, ts, payload}` with no other keys (`envelope.schema.json`). Binary frames close the socket (4002).
 
-| Server → client event | Purpose |
+| Field | Server → client | Client → server |
+|---|---|---|
+| `type` | event name (`events.schema.json`) | command name (`commands.schema.json`) |
+| `seq` | the room's broadcast counter (below) | the client's own counter, from 1; echoed as `re_seq` |
+| `ts` | server time in ms when sent | client wall clock in ms (never trusted) |
+| `payload` | validated against the definition named by `type` | same |
+
+**Server time** is epoch milliseconds from a monotonic clock anchored once at server start: it never steps backwards when NTP corrects the wall clock (ADR-0066). Every `*_ms` timestamp in payloads (`at_server_ms`, `server_time_ms`, `joined_at_ms`, …) is server time.
+
+**seq rule (ADR-0066):**
+
+| Kind | Messages | seq |
+|---|---|---|
+| State broadcast | `state_delta`, `chat_message`, `host_changed`, `participant_joined`, `participant_left`, `room_closed` | **+1** per message, per room |
+| Volatile broadcast | `playhead`, `reaction_burst` | current value, not advanced |
+| Private | `challenge`, `welcome`, `host_granted`, `state_snapshot`, `ack`, `pong`, `error`, `join_token_rotated` | current value, not advanced |
+
+The client's first `state_snapshot` sets its baseline. After that, a message with `seq > last + 1` means a state broadcast was missed: send `resync` and replace local state with the snapshot that comes back.
+
+## Server → client events
+
+| Event | Kind | Payload (see `events.schema.json` for every field) |
+|---|---|---|
+| `challenge` | private | `nonce` (32 bytes, base64url), `protocol: 1`, `server_time_ms` |
+| `welcome` | private | `session_id`, `participant_id`, `participant_token`, `is_host`, `server_time_ms`, `limits` |
+| `host_granted` | private | `host_token` (new; the old one is revoked), `reason`, `message` ("You're the DJ now") |
+| `state_snapshot` | private | `room`: `session_id`, `name`, `host_id`, `participants`, `now_playing`, `queue` (≤ 200), `playback`, `recent_chat` (≤ 50, oldest first), `created_at_ms` |
+| `state_delta` | state | one of `queue_add {item, index}`, `queue_remove {item_id}`, `queue_move {item_id, to_index}`, `now_playing {now_playing, playback}`, `playback {playback}` |
+| `playhead` | volatile | `item_id`, `pos_ms`, `sampled_at_server_ms`, `server_received_ms`, `playing`; never sent back to the host |
+| `reaction_burst` | volatile | `window_ms`, `reactions: [{emoji, count, from (≤ 10 ids)}]` |
+| `chat_message` | state | `message: {message_id, participant_id, display_name, text, sent_at_ms}` |
+| `host_changed` | state | `host_id` (or null), `previous_host_id`, `reason`: transfer, failover, host_left, claimed |
+| `participant_joined` | state | `participant` (not sent to the joiner itself) |
+| `participant_left` | state | `participant_id`, `reason`: left, disconnected, kicked |
+| `ack` | private | `re_seq` |
+| `pong` | private | `ping_id`, `client_ts` (echo), `server_time_ms`, `server_wall_ms`, `server_mono_ms` |
+| `error` | private | `code`, `message`, `re_seq?`, `retry_after_ms?` |
+| `room_closed` | state | `reason`: expired, shutdown; sockets close with 4004 right after |
+| `join_token_rotated` | private | `join_token` (to the host) |
+
+**Playback** is `{status, item_id, pos_ms, at_server_ms}`. While `playing`, the position at server time t is `pos_ms + (t − at_server_ms)`. An `at_server_ms` in the future is a scheduled start: play, seek and skip start `limits.transition_lead_ms` (750 ms by default, at least 500 ms) after the server received them. A skip arrives as `queue_remove` (the head) followed by `now_playing`.
+
+## Client → server commands
+
+| Command | Who | Payload | Answer |
+|---|---|---|---|
+| `hello` | first frame only | `protocol`, `join_token`, `public_key`, `signature`, `display_name`, `avatar_url?`, `channel_id?`, `host_token?` | `welcome` + `state_snapshot`, or `error` + close |
+| `ping` | anyone | `ping_id`, `client_ts` (local monotonic ms) | `pong` (answered by the gateway) |
+| `resync` | anyone | `{}` | `state_snapshot` |
+| `queue_add` | anyone (FR-04) | `track: {video_id, title, artist, album?, duration_ms, thumbnail_url?}` | `ack`; `queue_full` at 200 (FR-13) |
+| `queue_remove` | host (FR-05) | `item_id` | `ack` |
+| `queue_move` | host (FR-05) | `item_id`, `to_index` (clamped) | `ack` |
+| `playback` | host (FR-05/06) | `action`: play, pause, seek, skip; `pos_ms?`; `from_item_id?` (skip only if that item is current) | `ack` |
+| `playhead` | host | `item_id`, `pos_ms`, `sampled_at_server_ms`, `playing` | none (ignored if `item_id` isn't current) |
+| `reaction` | anyone (FR-07) | `emoji` from the fixed set of 12 | none; `rate_limited` past 10 burst / 3 per s |
+| `chat` | anyone (FR-08) | `text` (1 to 500 characters) | `ack`; `rate_limited` past 5 burst / 1 per s |
+| `transfer_host` | host | `to_participant_id` | `ack` |
+| `kick` | host (FR-14) | `participant_id` | `ack`; the target gets `error denied` and close 4003 |
+| `rotate_join_token` | host | `{}` | `ack` + `join_token_rotated` |
+| `leave` | anyone (FR-12) | `{}` | close 1000 |
+
+Host-only commands from anyone else get `error forbidden`. A frame that fails validation after the handshake gets `error bad_request` and the socket stays open; before the handshake it closes the socket.
+
+## Close codes
+
+| Code | Meaning |
 |---|---|
-| `state_delta` | incremental room state change |
-| `state_snapshot` | full state for late joiners and resyncs |
-| `playhead` | host pulse with `pos_ms` |
-| `reaction_burst` | aggregated reactions |
-| `chat_message` | chat |
-| `host_changed` | failover or transfer |
-| `participant_joined` / `participant_left` | presence |
-| `error` | typed error |
+| 1000 | left |
+| 1009 | frame over 16 KiB |
+| 4000 | no hello within the handshake timeout (10 s) |
+| 4001 | handshake failed (bad signature, wrong host token, room full, unsupported protocol, invalid hello) |
+| 4002 | protocol violation (binary frame) |
+| 4003 | kicked, or denylisted on rejoin |
+| 4004 | room closed or not found (also a wrong join token: the two are indistinguishable on purpose) |
+| 4005 | replaced by a newer connection with the same key |
+| 4008 | frame flood (per-socket budget, 60 burst / 30 per s) |
 
-Client → server commands are defined alongside these in doc §9.
+## REST contracts
 
-**REST contracts:** CreateRoom, AddToQueue, Skip, TransferHost, Meta (`GET /meta`, FR-15).
+JSON over HTTPS, bodies at most 16 KiB, `Content-Type: application/json`, `Authorization: Bearer <token>` where needed. No CORS headers are ever sent, and a request carrying an `Origin` outside the configured allowlist gets 403 `origin_denied`. Errors are `{error: {code, message, retry_after_ms?}}` (`rest.schema.json#ErrorResponse`).
+
+| Call | Auth | Request → response | Status |
+|---|---|---|---|
+| `POST /v1/rooms` (CreateRoom, FR-01) | none, 5 per IP then 1 per minute | `{room_name?}` → `{session_id, join_token, host_token, ws_path, join_path, idle_ttl_ms}` | 201 |
+| `GET /v1/join/{join_token}` (FR-02) | the token | → `{session_id, room_name, ws_path, participant_count, protocol}` | 200 / 404 |
+| `POST /v1/rooms/{id}/queue` (AddToQueue, FR-04) | participant or host token | `{track}` → `{item}` | 201 / 409 queue_full |
+| `POST /v1/rooms/{id}/skip` (FR-05) | host token | `{from_item_id?}` → `{now_playing, playback}` | 200 / 403 |
+| `POST /v1/rooms/{id}/transfer-host` | host token | `{to_participant_id}` → `{host_id}` | 200 / 404 |
+| `GET /meta` (FR-15) | none | → `{service, server_version, protocol_versions, server_time_ms, limits, reactions}` | 200 |
+| `GET /healthz` | none | → `{ok: true}` | 200 |
+
+Share links are `unrecorded://jam/{join_token}` (ADR-0048). The `session_id` is not a secret but is useless without the join token.
 
 ## Identity and security
 
-- Per-install **Ed25519 keypair**, plus the YTM display name, avatar and channelId. The handshake is signed.
-- `host_token` proves host authority.
-- **Join links are 128-bit random tokens, separate from `session_id`.**
-- Room denylist (FR-14): kicked participants can't rejoin.
-- Token buckets: reactions **10 burst / 3 per second**, chat **5 burst / 1 per second** (doc §13).
-- ADR: there is no "YTM Auth Service", so identity is self-asserted plus key continuity.
+- **Per-install Ed25519 key** (ADR-0063). The public key is sent raw (32 bytes, base64url); the server proves possession with the signed challenge and derives `participant_id = base64url(SHA-256("jam-pid\n" + session_id + "\n" + public_key)[0..16])`.
+- **Signed input:** `unrecorded-jam-v1\nhello\n{session_id}\n{nonce}\n{public_key}` (UTF-8, `\n` = 0x0A). The nonce is single-use and dies with the connection; binding the session id stops cross-room replay.
+- **Self-asserted claims:** display name (cleaned, 1 to 64 code points), avatar URL (kept only for https on `*.ytimg.com` / `*.ggpht.com`), channel id (kept only as `UC` + 22). Show them as claims.
+- **`host_token`** (256-bit) from CreateRoom; the creator presents it in its first hello to claim the seat, which binds it to that key. It is rotated on every transfer and failover. **`participant_token`** (256-bit, per connection) authorises REST calls as that participant. Only hashes are stored server-side.
+- **Join links** are 128-bit random tokens, separate from `session_id`, rotatable by the host.
+- **Denylist (FR-14):** kick denylists the key in that room. A new key can still use the link, hence `rotate_join_token`.
+- **Rate limits** (doc §13): reactions 10 burst / 3 per s, chat 5 burst / 1 per s, queue adds 10 burst / 1 per 2 s, host pulses 5 burst / 4 per s, pings 20 burst / 10 per s, any frame 60 burst / 30 per s, REST 30 burst / 5 per s per IP.
+- Server-side hardening (compression off, size caps, timeouts, Origin checks, …): SECURITY.md, "M10 (server)".
 
 ## Schemas and codegen
 
-- JSON Schemas in `protocol/jam/` for the envelope, every event, the commands and REST bodies.
-- TypeScript types are generated for the server; C++ validates with valijson.
+The schemas are draft-07 using a **closed keyword subset** (ADR-0065): `type`, `properties`, `required`, `additionalProperties`, `items`, `minItems`, `maxItems`, `enum`, `const`, `minLength`, `maxLength`, `pattern`, `minimum`, `maximum`, `oneOf`, `$ref` to `#/definitions/…` (same file or `common.schema.json#/definitions/…`), plus `$schema`, `$id`, `title`, `description`. Every object is closed (`additionalProperties: false`). In `events.schema.json` and `commands.schema.json`, lower snake_case definition keys are message types; PascalCase keys are helpers.
+
+```powershell
+cd server\jam
+npm run gen          # regenerate protocol/jam/generated/jam-types.ts after a schema change
+npm run gen:check    # fails if the generated file is stale (also runs in npm test)
+```
+
+### C++ validation with valijson (for 10.6, not implemented yet)
+
+The engine already links valijson. The plan for `JamClient`:
+
+1. Load the five schema files at startup (embed them as resources at build time, from `protocol/jam/schemas/`), one `valijson::Schema` per definition the client needs. Use `valijson::SchemaParser` (draft 7) with a fetch callback that resolves `common.schema.json` and `envelope.schema.json` from the embedded set, and nothing else (no file or network fetches).
+2. Inbound frame: parse with the engine's bounded `ParseJson` (depth and size limits), validate against `envelope.schema.json#/definitions/ServerEnvelope`, look `type` up in a fixed table of event names (the keys in `SERVER_EVENT_TYPES` of `jam-types.ts`), then validate `payload` against `events.schema.json#/definitions/<type>`. Unknown types are dropped and logged by name only.
+3. Outbound commands: validate against `commands.schema.json` in debug builds and tests, so a client bug shows up before the server rejects it.
+4. Tests: every frame in `protocol/jam/examples/server-valid.json` must pass and every `client-invalid.json` frame must fail the client's own outbound check, the same examples the server tests use.
+5. If valijson rejects something the server accepts (it implements the full spec), the schema is wrong: fix the schema, regenerate, and both sides follow.
+
+### Versioning
+
+`hello.protocol` carries the client's version; this server speaks 1 and answers anything else with `error unsupported_protocol` and close 4001. `GET /meta` lists `protocol_versions`, so a client can check before connecting. A breaking change bumps the number and the server keeps both until old clients are gone; additive optional fields don't need a bump on the server side, but because every object is closed, **clients must be updated before the server sends a new field** (or the server adds fields only under a new protocol version).
 
 ## Tasks (from the plan)
 
-- [ ] 10.1.1 Schemas for envelope, events and commands
-- [ ] 10.1.2 REST contracts
-- [ ] 10.1.3 TS type generation, valijson validation in C++
-- [ ] 10.3 Identity and security (keypair, `host_token`, join tokens, denylist, rate limits, ADR)
+- [x] 10.1.1 Schemas for envelope, events and commands
+- [x] 10.1.2 REST contracts
+- [x] 10.1.3 TS type generation (`gen-types.ts`); valijson validation in C++ is specified above and lands with 10.6
+- [x] 10.3 Identity and security (keypair handshake, `host_token`, join tokens, denylist, rate limits, ADR-0063)
 
-## Open questions / to fill in during implementation
+## Open questions
 
-- Exact payload fields of each event (copy from doc §9 as schemas land).
-- Handshake challenge format (what is signed, nonce, replay window).
-- Schema versioning and how old clients are rejected.
-- `ts` units and clock (server time in ms?).
+- Payload fields come from our reading of the doc's §9 (the design doc itself is not in the repository); review them against it if it resurfaces.
+- Whether display names should carry a short key fingerprint in the UI to make impersonation visible (UI decision, 10.7).
