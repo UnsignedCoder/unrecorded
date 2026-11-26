@@ -93,7 +93,9 @@ struct Engine::Impl {
     mutable std::mutex StateMutex;
     std::optional<AccountInfo> Account;
     BackendDecision Decision;
-    std::shared_ptr<const SearchEngine> Search = std::make_shared<SearchEngine>(std::vector<Playlist>{});
+    /** The index and the snapshot its hits point into: always swapped together. */
+    std::shared_ptr<const LibrarySnapshot> SearchSnapshot = std::make_shared<LibrarySnapshot>();
+    std::shared_ptr<const SearchEngine> Search = std::make_shared<SearchEngine>(SearchSnapshot->Playlists);
     std::atomic<std::uint64_t> LastQueueRevision{0};
     std::jthread LoginThread;
 
@@ -132,6 +134,7 @@ struct Engine::Impl {
         auto Rebuilt = std::make_shared<SearchEngine>(Snapshot->Playlists);
         {
             std::scoped_lock Lock(StateMutex);
+            SearchSnapshot = Snapshot;
             Search = std::move(Rebuilt);
         }
         Bus.Publish(Events::LibraryUpdated{std::move(Snapshot)});
@@ -392,13 +395,22 @@ void Engine::GetSearchSuggestions(const std::string& Partial, Completion<std::ve
     Pimpl->Run<std::vector<std::string>>(std::move(Done), [this, Partial](const std::stop_token& T) { return Pimpl->Api.GetSearchSuggestions(Partial, T); });
 }
 
-std::vector<SearchHit> Engine::SearchLibrary(const std::string& Query, const std::string& PlaylistId, const std::size_t MaxResults) const {
+std::vector<LibraryHit> Engine::SearchLibrary(const std::string& Query, const std::string& PlaylistId, const std::size_t MaxResults) const {
+    // Hold the snapshot while reading: hits point into it until they're copied out below.
+    std::shared_ptr<const LibrarySnapshot> Snapshot;
     std::shared_ptr<const SearchEngine> Index;
     {
         std::scoped_lock Lock(Pimpl->StateMutex);
+        Snapshot = Pimpl->SearchSnapshot;
         Index = Pimpl->Search;
     }
-    return PlaylistId.empty() ? Index->SearchLibraryWide(Query, MaxResults) : Index->SearchInScope(Query, PlaylistId, MaxResults);
+    std::vector<LibraryHit> Out;
+    for (const SearchHit& Hit : PlaylistId.empty() ? Index->SearchLibraryWide(Query, MaxResults) : Index->SearchInScope(Query, PlaylistId, MaxResults)) {
+        if (Hit.Item) {
+            Out.push_back(LibraryHit{*Hit.Item, Hit.PlaylistId, Hit.Position, Hit.Score});
+        }
+    }
+    return Out;
 }
 
 // --- Library ---

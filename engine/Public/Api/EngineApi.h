@@ -29,6 +29,18 @@ namespace unsignedhx {
     template <typename T>
     using Completion = std::function<void(Result<T>)>;
 
+    /** @brief A local library search result, by value (safe to keep across library syncs). */
+    struct LibraryHit {
+        /** The matching track. */
+        Track Song;
+        /** Playlist it was found in ("LM" = liked songs). */
+        std::string PlaylistId;
+        /** Index in that playlist ("play from here"). */
+        int Position = 0;
+        /** Relevance (higher first). */
+        double Score = 0.0;
+    };
+
     /** @brief How the engine starts. Defaults are what the app uses. */
     struct EngineOptions {
         /** Audio quality for native playback. */
@@ -100,7 +112,7 @@ namespace unsignedhx {
         void Search(const std::string& Query, const std::string& ChipParams, Completion<Pages::SearchResults> Done);
         void GetSearchSuggestions(const std::string& Partial, Completion<std::vector<std::string>> Done);
         /** @brief Local library search (synchronous: under 5 ms). Empty PlaylistId = library-wide. */
-        std::vector<SearchHit> SearchLibrary(const std::string& Query, const std::string& PlaylistId = {}, std::size_t MaxResults = 50) const;
+        std::vector<LibraryHit> SearchLibrary(const std::string& Query, const std::string& PlaylistId = {}, std::size_t MaxResults = 50) const;
 
         // --- Library ---
         /** @brief Current library snapshot (never null). */
