@@ -14,6 +14,7 @@ Item {
     HistoryModel {
         id: history
         onDeleted: (ok, message) => page.toast(message)
+        onImportFinished: (ok, message) => page.toast(message)
     }
 
     Column {
@@ -40,6 +41,31 @@ Item {
             secondary: true
             role: "caption"
             text: qsTr("Kept only on this computer. Removing a play deletes it for good, backups included.")
+        }
+        // 5.9.6: the one-time import of YouTube Music's own history. Only on a click; the rows stay
+        // apart from plays and never count towards stats or Liner Notes (ADR-0120).
+        Row {
+            objectName: "historyImport"
+            spacing: Theme.spacing.m
+            visible: history.importState !== "unavailable" && EngineBridge.signedIn
+            Button {
+                objectName: "historyImportButton"
+                visible: history.importState !== "done"
+                enabled: history.importState !== "running"
+                variant: "tonal"
+                iconName: "history"
+                text: history.importState === "interrupted" ? qsTr("Finish importing YouTube Music history") : qsTr("Import YouTube Music history (one time)")
+                Accessible.name: text
+                onClicked: history.importFromYouTube()
+            }
+            Label {
+                anchors.verticalCenter: parent.verticalCenter
+                secondary: true
+                role: "caption"
+                text: history.importState === "running" ? qsTr("Importing…")
+                    : history.importState === "done" ? qsTr("%1 songs imported from YouTube Music, kept apart and not counted in stats").arg(history.importedCount)
+                    : qsTr("Copies the list once. It has no play times, so it isn't counted in stats")
+            }
         }
     }
 

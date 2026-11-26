@@ -17,6 +17,7 @@
 #include "engine/Public/Core/Paths.h"
 #include "engine/Public/Core/TaskPool.h"
 #include "engine/Public/Core/Version.h"
+#include "engine/Public/History/HistoryBackfill.h"
 #include "engine/Public/History/HistoryRecorder.h"
 #include "engine/Public/InnerTube/AccountManager.h"
 #include "engine/Public/InnerTube/ContextBootstrap.h"
@@ -129,6 +130,8 @@ struct Engine::Impl {
     std::shared_ptr<const LibrarySnapshot> SearchSnapshot = std::make_shared<LibrarySnapshot>();
     std::shared_ptr<const SearchEngine> Search = std::make_shared<SearchEngine>(SearchSnapshot->Playlists);
     std::atomic<std::uint64_t> LastQueueRevision{0};
+    /** A history import is running (only one at a time). */
+    std::atomic<bool> bHistoryImportRunning{false};
     /** Serialises SignIn and SignOut around LoginThread. */
     std::mutex LoginMutex;
     std::jthread LoginThread;
@@ -698,6 +701,63 @@ void Engine::ClearListeningHistory(Completion<void> Done) {
             return MakeError(ErrorCode::InvalidState, "listening history is unavailable");
         }
         return Pimpl->History->DeleteAll();
+    });
+}
+
+// --- One-time YouTube Music history import (v6) ---
+
+namespace {
+    HistoryImportStatus ToStatus(const BackfillProgress& P, const bool bRunning) {
+        return HistoryImportStatus{.State = P.State, .Pages = P.PagesFetched, .Rows = P.RowsImported, .bHitPageCap = P.bHitPageCap,
+                                   .FinishedAtUtc = P.FinishedAtUtc, .bRunning = bRunning};
+    }
+} // namespace
+
+void Engine::GetHistoryImportStatus(Completion<HistoryImportStatus> Done) {
+    Pimpl->Run<HistoryImportStatus>(std::move(Done), [this](const std::stop_token&) -> Result<HistoryImportStatus> {
+        if (!Pimpl->History) {
+            return MakeError(ErrorCode::InvalidState, "listening history is unavailable");
+        }
+        return ToStatus(Pimpl->History->GetBackfillProgress(), Pimpl->bHistoryImportRunning.load());
+    });
+}
+
+void Engine::ImportYouTubeHistory(Completion<HistoryImportStatus> Done) {
+    Pimpl->Run<HistoryImportStatus>(std::move(Done), [this](const std::stop_token& Token) -> Result<HistoryImportStatus> {
+        if (!Pimpl->History) {
+            return MakeError(ErrorCode::InvalidState, "listening history is unavailable");
+        }
+        if (!Pimpl->InnerTube.HasSession()) {
+            return MakeError(ErrorCode::NotSignedIn, "the history import needs a signed-in session");
+        }
+        if (Pimpl->bHistoryImportRunning.exchange(true)) {
+            return MakeError(ErrorCode::InvalidState, "the history import is already running");
+        }
+        HistoryBackfill Backfill(*Pimpl->History, HistoryBackfill::FromMusicApi(Pimpl->Api));
+        Result<BackfillProgress> Outcome = Backfill.Run(Token);
+        Pimpl->bHistoryImportRunning.store(false);
+        if (!Outcome) {
+            return std::unexpected(Outcome.error());
+        }
+        return ToStatus(*Outcome, false);
+    });
+}
+
+void Engine::GetImportedHistory(const int Limit, Completion<std::vector<ImportedHistoryEntry>> Done) {
+    Pimpl->Run<std::vector<ImportedHistoryEntry>>(std::move(Done), [this, Limit](const std::stop_token&) -> Result<std::vector<ImportedHistoryEntry>> {
+        if (!Pimpl->History) {
+            return std::vector<ImportedHistoryEntry>{};
+        }
+        return Pimpl->History->GetImportedHistory(Limit);
+    });
+}
+
+void Engine::DeleteImportedHistory(Completion<void> Done) {
+    Pimpl->Run<void>(std::move(Done), [this](const std::stop_token&) -> Result<void> {
+        if (!Pimpl->History) {
+            return MakeError(ErrorCode::InvalidState, "listening history is unavailable");
+        }
+        return Pimpl->History->DeleteImportedHistory();
     });
 }
 

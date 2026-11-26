@@ -100,6 +100,7 @@ flowchart LR
 | `LiveParsers.LIVE_LibraryTabs` (2.3.3) | 5 | read only |
 | `LiveParsers.LIVE_LikedSongsFirstPage` (2.3.4) | 1 | read only |
 | `LiveParsers.LIVE_HistoryRowsHaveRemoveTokens` (2.3.5) | 1 | read only |
+| `HistoryBackfillLive.LIVE_ImportsTheAccountHistoryOnce` (5.9.6) | 1 (cap 3) | read only; imports into a scratch `listening.db` in `%TEMP%`, never the real one. 2026-11-26: 200 rows, one page (YTM sent no continuation) |
 | `LiveParsers.LIVE_LargePlaylistFollowsThreeContinuations` (2.3.6) | 4 | read only; a public 4,805-track playlist, 3 continuation batches (the full walk is CollectionStore's and LibrarySync's) |
 | `LiveParsers.LIVE_Album` / `LIVE_Artist` (2.3.7, 2.3.8) | 1 + 1 | read only |
 | `LiveParsers.LIVE_SearchFilterAndSuggestions` (2.3.9) | 3 | read only |

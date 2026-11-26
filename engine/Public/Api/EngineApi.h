@@ -27,7 +27,7 @@ namespace unsignedhx {
     class ThumbnailCache;
 
     /** @brief Engine API level. Bumped on every change to this header or Events.h (ENGINE_API.md changelog). */
-    inline constexpr int EngineApiVersion = 5;
+    inline constexpr int EngineApiVersion = 6;
 
     /** @brief Completion of an async command. Runs on an engine worker thread, never the caller's. */
     template <typename T>
@@ -67,6 +67,22 @@ namespace unsignedhx {
         int CrossfadeSeconds = 0;
         /** v4: ask LRCLIB for lyrics (`lyrics.lrclib`; sends title/artist/album/duration to lrclib.net). SetLrclibEnabled() changes it live. */
         bool bLyricsLrclib = true;
+    };
+
+    /** @brief The one-time history import as the UI sees it (v6). The continuation token stays in the engine. */
+    struct HistoryImportStatus {
+        /** Not started, in progress (interrupted) or done. */
+        BackfillState State = BackfillState::NotStarted;
+        /** Pages fetched. */
+        int Pages = 0;
+        /** Rows imported. */
+        int Rows = 0;
+        /** Stopped at the page cap (older history was not imported). */
+        bool bHitPageCap = false;
+        /** When it finished, Unix seconds (0 until done). */
+        std::int64_t FinishedAtUtc = 0;
+        /** An import is running right now. */
+        bool bRunning = false;
     };
 
     /** @brief The audio cache as the settings page shows it (v3). No file names or keys. */
@@ -260,6 +276,22 @@ namespace unsignedhx {
         void DeleteHistoryPlay(const std::string& InstanceId, Completion<void> Done);
         /** @brief Wipes all listening history, including backup and quarantined copies. v3. */
         void ClearListeningHistory(Completion<void> Done);
+
+        // --- One-time YouTube Music history import (v6, plan 5.9.6) ---
+        /** @brief Where the import stands (no network). */
+        void GetHistoryImportStatus(Completion<HistoryImportStatus> Done);
+        /**
+         * @brief Imports YouTube Music's own history page once into `imported_history`, which no
+         *        stat reads (HistoryBackfill, ADR-0120). The user starts it (Settings); it is never
+         *        started by itself. Pages one rate-limited request at a time, at most
+         *        HistoryBackfill::HardPageCap pages; resumes if interrupted.
+         * @param Done NotSignedIn without a session; InvalidState if it already ran or is running.
+         */
+        void ImportYouTubeHistory(Completion<HistoryImportStatus> Done);
+        /** @brief Imported rows, most recent first (labelled "from YouTube Music" in the UI). */
+        void GetImportedHistory(int Limit, Completion<std::vector<ImportedHistoryEntry>> Done);
+        /** @brief Deletes the imported rows; the import stays done. */
+        void DeleteImportedHistory(Completion<void> Done);
 
         // --- Images ---
         /** @brief Thumbnail bytes at a size (allowlisted image hosts only). */

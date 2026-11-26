@@ -43,6 +43,54 @@ namespace unsignedhx {
         bool bExplicit = false;
     };
 
+    /**
+     * @brief One row of the one-time YouTube Music history import (`imported_history`, plan 5.9.6).
+     *
+     * YTM's history page has no timestamps, only section labels, so a row carries the label as
+     * its bucket. Rows live in their own table and never reach `plays`, rollups or any stat
+     * (AI_AND_MCP §1 "Backfill", M11).
+     */
+    struct ImportedHistoryEntry {
+        /** 11-character video id. */
+        std::string VideoId;
+        /** Title as YTM showed it (control characters removed, at most 200 bytes). */
+        std::string Title;
+        /** Credited artist names joined with ", " (same limits). */
+        std::string Artists;
+        /** Album name, if YTM showed one. */
+        std::string Album;
+        /** YTM's section label ("Today", "Last week", "March 2026"): the only time information there is. */
+        std::string Bucket;
+        /** Position in the whole import, 0 = most recent. */
+        int Ordinal = 0;
+        /** The same track also has a play recorded by this app (the History page can de-duplicate). */
+        bool bAlsoRecorded = false;
+    };
+
+    /** @brief Where the one-time history import stands. Done is final: it is never repeated automatically. */
+    enum class BackfillState : std::uint8_t { NotStarted, InProgress, Done };
+
+    /**
+     * @brief Persisted progress of the history import, stored in `meta` in the same transaction
+     *        as each page's rows, so a crash or cancel resumes exactly where it stopped.
+     */
+    struct BackfillProgress {
+        /** Current state. */
+        BackfillState State = BackfillState::NotStarted;
+        /** Pages fetched so far (the first page counts). */
+        int PagesFetched = 0;
+        /** Rows inserted so far (duplicates are not counted). */
+        int RowsImported = 0;
+        /** Opaque YTM continuation for the next page (empty: start from the first page). Engine-internal, never shown. */
+        std::string NextContinuation;
+        /** Section label in effect at the end of the last page (a continuation can continue a section). */
+        std::string LastBucket;
+        /** True if the run stopped at the hard page cap rather than at the end of the history. */
+        bool bHitPageCap = false;
+        /** When it finished, Unix seconds (0 until Done). */
+        std::int64_t FinishedAtUtc = 0;
+    };
+
     /** @brief Context recorded with each play (AI_AND_MCP §1 row flags). */
     struct PlayContext {
         std::string Source = "context"; ///< playlist/album/radio/search/ai:<client>/jam
@@ -121,6 +169,23 @@ namespace unsignedhx {
         std::vector<PlayRecord> GetRecentPlays(int Limit);
         /** @brief Total listened ms in [FromUtc, ToUtc), from rollups. */
         std::int64_t GetListenedMs(std::int64_t FromUtc, std::int64_t ToUtc);
+
+        // --- One-time YTM history import (5.9.6; HistoryBackfill drives it) ---
+        /** @brief The import's stored progress (NotStarted on a fresh database). Blocks on the writer thread. */
+        BackfillProgress GetBackfillProgress();
+        /**
+         * @brief Stores one fetched page: inserts its rows (a row already imported for the same
+         *        video and bucket is skipped) and saves After as the progress, in one transaction.
+         * @param Rows The page's rows.
+         * @param After The progress to persist once the rows are in (RowsImported is increased by
+         *        the rows actually inserted before it is stored).
+         * @return Rows actually inserted.
+         */
+        Result<int> StoreImportedPage(const std::vector<ImportedHistoryEntry>& Rows, const BackfillProgress& After);
+        /** @brief Imported rows, most recent first (clamped to 1..5000). Never mixed into GetRecentPlays. */
+        std::vector<ImportedHistoryEntry> GetImportedHistory(int Limit);
+        /** @brief Deletes the imported rows. The import stays recorded as done, so it never comes back by itself. */
+        Result<void> DeleteImportedHistory();
 
         /** @brief Plays recovered from a crash at Open(). */
         int GetRecoveredOnOpen() const { return RecoveredOnOpen; }

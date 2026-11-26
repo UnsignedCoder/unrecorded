@@ -10,7 +10,7 @@
 | P1 Auth + InnerTube | **Code complete**; live sign-in check pending (user must sign in in the login window) | merged to `main` |
 | P2 Parsers | **Done (2026-11-26)**: recorded scrubbed fixtures for every read parser, one LIVE_ smoke test per family, self-reverting LIVE_ mutation tests (all passed live, account restored) | `phase/02-live-tests`, merged into `phase/09-windows` |
 | P4 Audio | **Code complete**: MF AAC decode (ADR-0014), RangeFetcher, Player, gapless/crossfade, rate control, loudness, devices, exclusive mode, PlaybackReporter, `ytm-cli play`. Pending: M4 exit check with the Premium session (full tracks, plays in YTM history) | merged to `main` |
-| P5 Library/Queue/Cache | **Done except 5.9.6**: QueueModel, SyncService+LibraryCacheManager (schema), SearchEngine (0.29 ms/50k), AES-GCM cache (ADR-0015), ThumbnailCache, NetworkMonitor, HistoryRecorder (SQLite), **PlaybackController** (cache-first playback, prefetch of the next 2, offline skip, fallback retry, reporting). Pending: 5.9.6 history backfill (needs sign-in) | merged to `main` |
+| P5 Library/Queue/Cache | **Done** (5.9.6 history import on `phase/13-assistant`): QueueModel, SyncService+LibraryCacheManager (schema), SearchEngine (0.29 ms/50k), AES-GCM cache (ADR-0015), ThumbnailCache, NetworkMonitor, HistoryRecorder (SQLite), **PlaybackController** (cache-first playback, prefetch of the next 2, offline skip, fallback retry, reporting). | merged to `main` |
 | P3 Stream | **Native path works end to end**: sandboxed sig/n solver (ADR-0016), StreamResolver with client chain, URL lifecycle (proactive + 403 refresh), canary + backend policy, WebView2 FallbackBackend (live-verified), `ytm-cli resolve/canary/play`. Signed out, native streams are cut off after ~1 min (ADR-0017). **Premium verified 2026-11-26**: AAC 256 kbps (itag 141), full tracks, no PoToken (ADR-0035) | merged to `main` |
 | P6 Qt foundations | **Code complete (M6 exit criteria met 2026-11-26)**: engine API v2 + Qt bridge/models, artwork + palette, design system (20 components, own icons), shell with Snap Layouts + router, themes (4 built-ins, safe import, live editor), skins (consent, offline QML, hot reload), 42 UI tests. **M1 to M6 security pass done 2026-11-26** (35 findings, all closed except 2 planned for packaging) | merged to `main` |
 | P7 Pages + player UI | **Code complete**; M7 sign-off waits for the user's listening session in the Release build | `phase/07-pages` |
@@ -368,7 +368,7 @@ ytm-desktop/
   - [x] 5.9.3 Play-instance recorder on rendered media time (crossfade, rate, Jam, fallback, suspend, DST, 15s checkpoints)
   - [x] 5.9.4 ATV/OMV canonicalisation, multi-artist credit
   - [x] 5.9.5 Privacy: incognito, pause recording, delete range/all (rollups, audit, backups, VACUUM), export JSON/CSV, retention + monthly coarsening, first-run notice
-  - [ ] 5.9.6 One-time `FEmusic_history` backfill into `imported_history` (excluded from stats)
+  - [x] 5.9.6 One-time `FEmusic_history` backfill into `imported_history` (excluded from stats): `HistoryBackfill`, user-triggered from the History page or `ytm-cli history-import`, one request at a time, 20-page cap, resumable (progress committed per page), done is final (ADR-0120). Live 2026-11-26: 200 rows in 1 request
   - [x] 5.9.7 Simulated-clock recorder tests + 100k-play perf budget
 **Exit M5:**
 - With the network disconnected, the app browses the library and plays cached and pinned tracks.
