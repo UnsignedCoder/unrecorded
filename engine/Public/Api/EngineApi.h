@@ -68,7 +68,7 @@ namespace unsignedhx {
      * - **Playback** commands go through Playback() (already non-blocking). The queue is
      *   Queue() (thread-safe).
      * - **Secrets never cross this boundary:** no cookies, tokens or stream URLs are handed out
-     *   (CLAUDE.md rule 5).
+     *   (CONTRIBUTING.md rule 5).
      *
      * Startup, on a worker: load the stored session, warm-start the library from disk, read the
      * account, then choose the backend (ChooseBackend, plus the canary when native is possible).

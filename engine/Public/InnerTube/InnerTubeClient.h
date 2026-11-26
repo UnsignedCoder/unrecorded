@@ -108,7 +108,7 @@ namespace unsignedhx {
         mutable std::mutex CookieMutex;
         /** Session cookies (secrets; never exposed). */
         CookieJar Cookies;
-        /** Account-safety throttle for every InnerTube call (CLAUDE.md rule 6). */
+        /** Account-safety throttle for every InnerTube call (CONTRIBUTING.md rule 6). */
         RateLimiter Limiter{5, 1.0, std::chrono::milliseconds{400}};
     };
 } // namespace unsignedhx

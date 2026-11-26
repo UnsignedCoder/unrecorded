@@ -51,7 +51,7 @@ ctest --preset win-debug
 
 ## Adding a dependency
 
-1. Go through the **security gate** first (`CLAUDE.md` rule 2): check CVEs and provenance, and record the result in `docs/DEPENDENCIES.md`.
+1. Go through the **security gate** first ([`CONTRIBUTING.md`](../CONTRIBUTING.md) rule 2): check CVEs and provenance, and record the result in `docs/DEPENDENCIES.md`.
 2. Add it to `vcpkg.json` (versions come from `builtin-baseline`; use `overrides` only to pin past the baseline).
 3. Use `find_package(... CONFIG REQUIRED)` in the relevant `CMakeLists.txt`. Link PRIVATE unless it appears in a public header.
 4. Never vendor code without recording the exact commit and hash in `DEPENDENCIES.md`.

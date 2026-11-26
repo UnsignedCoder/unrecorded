@@ -2,7 +2,7 @@
 
 > **When to read this:** before adding, upgrading or installing ANY dependency or tool, and at every milestone security pass (re-check every row).
 
-**Rule (CLAUDE.md #2):** pin an exact version, check for CVEs (NVD, GHSA, OSV.dev, vendor), verify provenance, and write our own implementation if anything is suspicious or unverifiable. Update the tables below with the date and the result.
+**Rule ([CONTRIBUTING.md](../CONTRIBUTING.md) #2):** pin an exact version, check for CVEs (NVD, GHSA, OSV.dev, vendor), verify provenance, and write our own implementation if anything is suspicious or unverifiable. Update the tables below with the date and the result.
 
 ```mermaid
 flowchart LR

@@ -63,3 +63,8 @@ Thumbs.db
 
 # Legacy native sub-project leftovers (pre-restructure CLion build)
 src/native/
+
+# AI-assistant files stay local (never in the repo or its history)
+CLAUDE.md
+CLAUDE.local.md
+.claude/
