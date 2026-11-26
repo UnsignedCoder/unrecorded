@@ -3,6 +3,7 @@
 #include <windows.h>
 #include <dbghelp.h>
 
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <format>
@@ -88,7 +89,56 @@ namespace {
     }
 } // namespace
 
+namespace {
+    /**
+     * Unwinds a suspended thread's stack into PCs without taking any user-mode lock: only
+     * RtlLookupFunctionEntry/RtlVirtualUnwind (the image's .pdata) and plain stack reads, inside
+     * SEH. dbghelp (StackWalk64 + SymFunctionTableAccess64) loads symbols and allocates on the way,
+     * and if the suspended thread held the heap or loader lock that deadlocked both threads: the
+     * GUI thread stayed suspended forever (the app started with no window, 2026-11-26).
+     * @return Number of PCs written to Out.
+     */
+    int UnwindSuspended(CONTEXT Context, DWORD64* Out, const int MaxFrames, const DWORD64 StackLow, const DWORD64 StackHigh) {
+        int Count = 0;
+        __try {
+            while (Count < MaxFrames && Context.Rip != 0) {
+                Out[Count++] = Context.Rip;
+                DWORD64 ImageBase = 0;
+                PRUNTIME_FUNCTION Function = RtlLookupFunctionEntry(Context.Rip, &ImageBase, nullptr);
+                if (Function) {
+                    PVOID HandlerData = nullptr;
+                    DWORD64 EstablisherFrame = 0;
+                    RtlVirtualUnwind(UNW_FLAG_NHANDLER, ImageBase, Context.Rip, Function, &Context, &HandlerData, &EstablisherFrame, nullptr);
+                } else {
+                    // A leaf function (or code without unwind data, like JIT output): the return
+                    // address is on top of the stack. Only trust it inside the thread's stack.
+                    if (Context.Rsp < StackLow || Context.Rsp + sizeof(DWORD64) > StackHigh) {
+                        break;
+                    }
+                    Context.Rip = *reinterpret_cast<const DWORD64*>(Context.Rsp);
+                    Context.Rsp += sizeof(DWORD64);
+                }
+                if (Context.Rsp < StackLow || Context.Rsp >= StackHigh) {
+                    break;
+                }
+            }
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            // A bad frame ends the walk; what we have so far is still useful.
+        }
+        return Count;
+    }
+} // namespace
+
 std::string CaptureThreadStack(const unsigned long ThreadId, const int MaxFrames) {
+    // Everything that allocates or takes locks happens before the thread is suspended or after
+    // it is resumed: a suspended thread may hold the heap, loader or dbghelp lock.
+    const HANDLE Process = GetCurrentProcess();
+    static std::once_flag SymbolsReady;
+    std::call_once(SymbolsReady, [Process] {
+        SymSetOptions(SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS | SYMOPT_LOAD_LINES);
+        SymInitialize(Process, nullptr, TRUE);
+    });
+    std::vector<DWORD64> Frames(static_cast<std::size_t>(std::max(MaxFrames, 1)));
     const HANDLE Thread = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, ThreadId);
     if (!Thread) {
         return "cannot open the thread";
@@ -105,31 +155,18 @@ std::string CaptureThreadStack(const unsigned long ThreadId, const int MaxFrames
         CloseHandle(Thread);
         return "cannot read the thread context";
     }
-    // Walk while suspended (the stack must not change under us), but symbolize afterwards:
-    // symbol loading can take locks the suspended thread might hold.
-    const HANDLE Process = GetCurrentProcess();
-    static std::once_flag SymbolsReady;
-    std::call_once(SymbolsReady, [Process] {
-        SymSetOptions(SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS | SYMOPT_LOAD_LINES);
-        SymInitialize(Process, nullptr, TRUE);
-    });
-    std::vector<DWORD64> Frames;
-    STACKFRAME64 Frame{};
-    Frame.AddrPC.Offset = Context.Rip;
-    Frame.AddrPC.Mode = AddrModeFlat;
-    Frame.AddrFrame.Offset = Context.Rbp;
-    Frame.AddrFrame.Mode = AddrModeFlat;
-    Frame.AddrStack.Offset = Context.Rsp;
-    Frame.AddrStack.Mode = AddrModeFlat;
-    for (int Depth = 0; Depth < MaxFrames; ++Depth) {
-        if (!StackWalk64(IMAGE_FILE_MACHINE_AMD64, Process, Thread, &Frame, &Context, nullptr, SymFunctionTableAccess64, SymGetModuleBase64, nullptr) ||
-            Frame.AddrPC.Offset == 0) {
-            break;
-        }
-        Frames.push_back(Frame.AddrPC.Offset);
+    // The stack's reserved region bounds every read (VirtualQuery is a plain system call).
+    MEMORY_BASIC_INFORMATION Region{};
+    DWORD64 StackLow = 0;
+    DWORD64 StackHigh = 0;
+    if (VirtualQuery(reinterpret_cast<LPCVOID>(Context.Rsp), &Region, sizeof(Region)) != 0) {
+        StackLow = reinterpret_cast<DWORD64>(Region.AllocationBase);
+        StackHigh = reinterpret_cast<DWORD64>(Region.BaseAddress) + Region.RegionSize;
     }
+    const int Count = StackHigh > StackLow ? UnwindSuspended(Context, Frames.data(), static_cast<int>(Frames.size()), StackLow, StackHigh) : 0;
     ResumeThread(Thread);
     CloseHandle(Thread);
+    Frames.resize(static_cast<std::size_t>(Count));
     alignas(SYMBOL_INFO) std::byte SymbolBuffer[sizeof(SYMBOL_INFO) + MAX_SYM_NAME];
     for (const DWORD64 Address : Frames) {
         auto* Symbol = reinterpret_cast<SYMBOL_INFO*>(SymbolBuffer);
