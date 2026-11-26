@@ -192,6 +192,12 @@ Flickable {
                 checked: page.setting("playback.gapless") === true
                 onToggled: page.save("playback.gapless", checked)
             }
+            Toggle {
+                width: parent.width
+                text: qsTr("Find synced lyrics on LRCLIB (sends the title and artist to lrclib.net)")
+                checked: page.setting("lyrics.lrclib") === true
+                onToggled: page.save("lyrics.lrclib", checked)
+            }
             Row2 {
                 title: qsTr("Crossfade")
                 note: Number(page.setting("playback.crossfade_seconds")) === 0 ? qsTr("Off") : qsTr("%1 s").arg(page.setting("playback.crossfade_seconds"))

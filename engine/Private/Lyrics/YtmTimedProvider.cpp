@@ -40,6 +40,13 @@ std::optional<Document> ParseYtmTimedLyrics(const json& Response, const std::int
     if (!Cues || !Cues->is_array() || Cues->empty()) {
         return std::nullopt;
     }
+    // YouTube sometimes answers with lines but no cue ranges at all (seen live 2026-11-26 for a
+    // track that had timings earlier the same day): that is an untimed answer, not drift, so the
+    // chain moves on (LRCLIB, then plain lyrics) without a warning.
+    if (std::none_of(Cues->begin(), Cues->end(), [](const json& Cue) { return Cue.is_object() && Cue.contains("cueRange"); })) {
+        YTM_LOG(LogLyrics, Info, "YouTube Music sent lyrics without timings");
+        return std::nullopt;
+    }
     std::vector<Detail::TimedLine> Lines;
     Lines.reserve(std::min<std::size_t>(Cues->size(), Limits::MaxLines));
     std::size_t Skipped = 0;

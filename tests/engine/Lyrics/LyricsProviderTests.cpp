@@ -62,6 +62,14 @@ TEST(YtmTimedLyrics, ParsesTheAndroidMusicFixture) {
     EXPECT_TRUE(Intro.bInGap) << "18 s instrumental intro";
 }
 
+TEST(YtmTimedLyrics, LinesWithoutAnyCueRangeAreAnUntimedAnswer) {
+    // Shape seen live 2026-11-26: timedLyricsData with lyricLine only.
+    Result<nlohmann::json> Response = ParseJson(
+        R"({"contents":{"elementRenderer":{"newElement":{"type":{"componentType":{"model":{"timedLyricsModel":{"lyricsData":{"timedLyricsData":[{"lyricLine":"Line one"},{"lyricLine":"Line two"}]}}}}}}}}})");
+    ASSERT_TRUE(Response);
+    EXPECT_FALSE(ParseYtmTimedLyrics(*Response, 214'000).has_value());
+}
+
 TEST(YtmTimedLyrics, OtherShapesAndHostileCuesAreHandled) {
     EXPECT_FALSE(ParseYtmTimedLyrics(nlohmann::json::object(), 0));
     EXPECT_FALSE(ParseYtmTimedLyrics(nlohmann::json::parse(R"({"contents":{"sectionListRenderer":{}}})"), 0)) << "plain-lyrics shape";

@@ -82,6 +82,9 @@ const std::vector<SettingsBridge::Spec>& SettingsBridge::Specs() {
         {"jam.server_url", K::String, QString()},
         // ADR-0038: a playlist page's search with no match goes on to a YouTube Music search by itself.
         {"search.playlistFallbackToGlobal", K::Bool, false},
+        // 8.4.5: lyrics text size (the lyrics view's text-size button).
+        {"lyrics.lrclib", K::Bool, true},
+    {"lyrics.font_size", K::String, QStringLiteral("medium"), 0, 0, {QStringLiteral("small"), QStringLiteral("medium"), QStringLiteral("large")}},
     };
     return All;
 }
@@ -132,6 +135,7 @@ void SettingsBridge::ApplyToEngineOptions(const Settings& Store, EngineOptions& 
     Options.bExclusiveAudio = Store.Get<bool>("playback.exclusive", false);
     Options.bNormalizeLoudness = Store.Get<bool>("playback.normalize", true);
     Options.CrossfadeSeconds = std::clamp(Store.Get<int>("playback.crossfade_seconds", 0), 0, 12);
+    Options.bLyricsLrclib = Store.Get<bool>("lyrics.lrclib", true);
     const QString Device = Q(Store.Get<std::string>("playback.output_device", ""));
     Options.OutputDeviceId = Device.size() <= 1024 && IsHex(Device) ? S(Device) : std::string();
     const int CacheMb = std::clamp(Store.Get<int>("cache.max_mb", 2048), 256, 102400);
@@ -292,6 +296,8 @@ void SettingsBridge::ApplyLive(const QString& Key, const QVariant& Value) {
         EngineRef->SetOutputDevice(S(Value.toString())); // reopens the device mid-track (7.1.4)
     } else if (Key == QLatin1String("playback.normalize")) {
         EngineRef->SetLoudnessNormalization(Value.toBool());
+    } else if (Key == QLatin1String("lyrics.lrclib")) {
+        EngineRef->SetLrclibEnabled(Value.toBool());
     } else if (Key == QLatin1String("playback.crossfade_seconds")) {
         EngineRef->SetCrossfadeSeconds(Value.toInt());
     } else if (Key == QLatin1String("cache.max_mb")) {

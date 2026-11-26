@@ -461,27 +461,27 @@ For each page, first check the matching YTM page in the browser for **informatio
   - [x] 8.3.2 Binary-search the active line. (`Lyrics::Locate`: pure, allocation-free, applies the user offset)
   - [x] 8.3.3 Word-level fill when the data has it, otherwise a smooth per-line progress fill. (engine side: `Cursor::WordProgress` / `LineProgress`)
   - [x] 8.3.4 Instrumental-gap indicator. (engine side: `Cursor::bInGap` / `GapProgress`, intro included)
-- [ ] 8.4 **Lyrics view (QML):**
-  - [ ] 8.4.1 Full-screen and side-panel modes, with the album-palette animated gradient background.
-  - [ ] 8.4.2 Active line bright and scaled, past lines dimmed, upcoming lines muted.
-  - [ ] 8.4.3 Smooth eased auto-scroll; click a line to seek.
-  - [ ] 8.4.4 Scrolling manually pauses auto-scroll and shows a "Back to now" pill.
-  - [ ] 8.4.5 Font-size setting; karaoke-style word wipe when word timing exists.
-- [ ] 8.5 **Share mode:**
-  - [ ] 8.5.1 "Share lyrics" enters selection mode. Click, shift-click and drag select any lines, and a "select verse" shortcut picks a whole verse. **No line limit.**
-  - [ ] 8.5.2 Live card preview and templates:
+- [x] 8.4 **Lyrics view (QML):** (merged with the engine half 2026-11-26: `MakeEngineLyricsBackend` uses `GetSyncedLyrics`, `SetLyricsOffset`, `GetPlaybackPosition` and `Lyrics::Locate`; ADR-0044)
+  - [x] 8.4.1 Full-screen and side-panel modes, with the album-palette animated gradient background.
+  - [x] 8.4.2 Active line bright and scaled, past lines dimmed, upcoming lines muted.
+  - [x] 8.4.3 Smooth eased auto-scroll; click a line to seek.
+  - [x] 8.4.4 Scrolling manually pauses auto-scroll and shows a "Back to now" pill.
+  - [x] 8.4.5 Font-size setting; karaoke-style word wipe when word timing exists.
+- [x] 8.5 **Share mode:** (ADR-0046: auto-fit 32 → 16 units on a 360-unit card (96 → 48 px exported), then tall card or pages)
+  - [x] 8.5.1 "Share lyrics" enters selection mode. Click, shift-click and drag select any lines, and a "select verse" shortcut picks a whole verse. **No line limit.**
+  - [x] 8.5.2 Live card preview and templates:
     - Blurred album art plus a dark gradient
     - Palette gradient
     - Solid colour from the colour picker
     - Minimal light/dark
     - Animated-mesh still
-  - [ ] 8.5.3 Aspect ratios 1:1, 4:5 and 9:16 (story).
-  - [ ] 8.5.4 Auto-fit typography. Very long selections switch to a tall layout or split into multiple pages, and the user picks.
-  - [ ] 8.5.5 Footer with artwork thumbnail, title, artist and an optional small app mark.
-- [ ] 8.6 **ShareCardRenderer:**
-  - [ ] 8.6.1 Offscreen `QQuickItem::grabToImage` at 3× scale.
-  - [ ] 8.6.2 Actions: **Save PNG** (file dialog), **Copy image** (clipboard), **Share** (Windows share sheet via `IDataTransferManagerInterop`).
-  - [ ] 8.6.3 Tests: render a golden image and compare it with a tolerance.
+  - [x] 8.5.3 Aspect ratios 1:1, 4:5 and 9:16 (story).
+  - [x] 8.5.4 Auto-fit typography. Very long selections switch to a tall layout or split into multiple pages, and the user picks.
+  - [x] 8.5.5 Footer with artwork thumbnail, title, artist and an optional small app mark.
+- [x] 8.6 **ShareCardRenderer:** (ADR-0045: share sheet through C++/WinRT, nothing written to disk)
+  - [x] 8.6.1 Offscreen `QQuickItem::grabToImage` at 3× scale.
+  - [x] 8.6.2 Actions: **Save PNG** (file dialog), **Copy image** (clipboard), **Share** (Windows share sheet via `IDataTransferManagerInterop`).
+  - [x] 8.6.3 Tests: render a golden image and compare it with a tolerance.
 
 **Exit M8:** on a 30-track test set, highlighting stays within ±100ms by ear and the drift-meter. A multi-verse selection produces a saved PNG and the Windows share sheet opens.
 

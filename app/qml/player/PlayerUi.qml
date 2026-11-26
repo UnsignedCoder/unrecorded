@@ -12,13 +12,24 @@ QtObject {
     property bool nowPlayingOpen: false
     /** Now Playing tab: 0 Up next, 1 Lyrics, 2 Related. */
     property int nowPlayingTab: 0
+    /** Lyrics fill Now Playing (8.4.1 full-screen mode). */
+    property bool lyricsFullScreen: false
+    /** The share card editor is open over Now Playing (8.5). */
+    property bool lyricsShareOpen: false
     /** The queue drawer is open. */
     property bool queueOpen: false
     /** The always-on-top mini player window is shown. */
     property bool miniPlayerOpen: false
 
     // Now Playing has its own Up next tab, so the drawer gives way to it.
-    onNowPlayingOpenChanged: if (nowPlayingOpen) queueOpen = false
+    onNowPlayingOpenChanged: {
+        if (nowPlayingOpen) {
+            queueOpen = false
+        } else {
+            lyricsFullScreen = false
+            lyricsShareOpen = false
+        }
+    }
     onQueueOpenChanged: if (queueOpen) nowPlayingOpen = false
 
     function toggleNowPlaying() { nowPlayingOpen = !nowPlayingOpen }
