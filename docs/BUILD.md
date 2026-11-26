@@ -38,6 +38,8 @@ powershell -ExecutionPolicy Bypass -File tools\build-qt.ps1   # 1–2 hours, ~15
 
 **WebView2 runtime.** Sign-in and the fallback player need WebView2 157.0.4341.46 or newer. If the machine's Edge updater is broken, download Microsoft's Fixed Version runtime CAB and run `.\tools\webview2-fixed.ps1 -Cab <path to the CAB>` after the first build. It verifies Microsoft's signature on the CAB and on every binary, extracts it into `local\webview2-fixed\`, and links it as `WebView2Runtime` next to the app, CLI and test executables (ADR-0034). Re-run it without `-Cab` after deleting a build folder.
 
+> **Warning: the build folders reach the runtime through junctions.** Windows PowerShell 5.1's `Remove-Item -Recurse` (and some cleanup scripts) follows a junction and deletes the *target's* files, emptying the one shared copy in `local/webview2-fixed` for every build and worktree. That happened on 2026-11-26. Remove a build folder's `WebView2Runtime` link with `cmd /c rmdir <path>` (removes only the link) before deleting the folder, and if sign-in or the fallback suddenly reports an old runtime, re-run `tools\webview2-fixed.ps1 -Cab <cab>` after deleting the empty runtime folder.
+
 ## Everyday
 
 ```powershell
