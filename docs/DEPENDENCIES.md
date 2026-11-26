@@ -16,6 +16,41 @@ flowchart LR
     G --> H[Re-check every milestone]
 ```
 
+## Audit 2026-11-26: Jam server npm packages (Phase 10, `server/jam`)
+
+**Runtime:** Node **25.9.0** (the version installed here; the Docker image pins the same release by digest). Node 25 runs `.ts` files directly (type stripping), so there is **no build step and no bundler**. Tests use the built-in `node:test`; HTTP, crypto (Ed25519, SHA-256, random tokens) and `fetch` in tests are built-ins too. Node 25 has a WebSocket *client* only (undici), no server, so one WebSocket server package is unavoidable.
+
+**Install rules:** `server/jam/.npmrc` sets `ignore-scripts=true` and `save-exact=true`; every version in `package.json` is exact and `package-lock.json` is committed with `resolved` + `integrity` (all from `https://registry.npmjs.org/`). `npm ci --ignore-scripts` reproduces it. The lockfile has no `hasInstallScript` entry.
+
+```mermaid
+flowchart LR
+    subgraph RT["runtime (ships in the image)"]
+        WS["ws 8.23.0<br/>0 dependencies"]
+    end
+    subgraph DEV["dev only (typecheck)"]
+        TS["typescript 6.0.3<br/>0 dependencies"]
+        TN["@types/node 25.9.9"] --> UT["undici-types 7.24.6"]
+        TW["@types/ws 8.18.2"] --> TN
+    end
+```
+
+| Package | Pin | Role | CVE check (npm audit, OSV.dev, GHSA) | Provenance | Verdict |
+|---|---|---|---|---|---|
+| **ws** | **8.23.0** | WebSocket server (runtime) | OSV lists 7 advisories for `ws`, all fixed before 8.23.0: GHSA-2mhh-w6q8-5hxw, GHSA-6663-c963-2gqg, GHSA-5v72-xg48-5rpm (all < 3.x), GHSA-6fc8-4gx4-v693 (ReDoS, ≤ 7.4.5), GHSA-3h5v-q93c-6h6q (CVE-2024-37890, many headers, fixed 8.17.1), GHSA-58qx-3vcg-4xpx (CVE-2026-45736, uninitialised memory, fixed 8.20.1), GHSA-96hv-2xvq-fx4p (CVE-2026-48779, tiny-fragment memory exhaustion, fixed 8.21.0). **8.23.0 (2026-11-12) fixes a further remote memory-exhaustion DoS** (Ping flood while not reading, buffered auto-Pongs; new `maxPendingAutoPongs` option), released together with 7.5.14 / 6.2.7 / 5.2.8, not yet in OSV. That fix is why we pin 8.23.0 rather than an older line, and we set `maxPendingAutoPongs: 8`. `npm audit`: 0. | Registry `ws`, repo github.com/websockets/ws, sole maintainer lpinca (maintainer since 2016, no ownership change). Registry signature verified (`npm audit signatures`). **0 dependencies**; the two optional native add-ons (`bufferutil`, `utf-8-validate`) are **not installed**, and `WS_NO_BUFFER_UTIL=1` / `WS_NO_UTF_8_VALIDATE=1` are set before ws loads so a planted copy is never `require`d. No install scripts (only lint/test scripts). `lib/` (13 files, ~5,000 lines) scanned: no `eval`, `new Function`, `child_process` or computed `require`; the only non-relative requires are Node built-ins and the two guarded optional add-ons. MIT. | **USE** with `perMessageDeflate: false`, `maxPayload` 16 KiB, `maxFragments`, `maxPendingAutoPongs`, `clientTracking: false`, `noServer` (we own the HTTP server, Origin checks and limits). |
+| **typescript** | **6.0.3** (2026-04-16) | `tsc --noEmit` type checking only | OSV: no advisories. `npm audit`: 0. | Microsoft, repo github.com/microsoft/TypeScript, registry signature verified. **0 dependencies, no install scripts.** We stay on 6.0 (the last JavaScript compiler): **7.0.x is the Go port and pulls 20 platform-specific native binary packages** as optional dependencies, which this gate would have to vet one by one for no gain. | **USE** (dev only, never in the image). |
+| **@types/node** | **25.9.9** (2026-10-01) | Node type declarations | OSV: none. | DefinitelyTyped, published by the `types` bot (Microsoft). Declarations only (`.d.ts`), nothing executes. Deliberately **not** the newest 25.9.12 (published the day before this audit): an 8-week-old pin is a cheap hedge against a fresh malicious publish. | **USE** (dev only). |
+| **undici-types** | **7.24.6** (transitive of @types/node) | Declarations for Node's fetch/undici | OSV: none (undici's own CVEs are runtime code; this package is `.d.ts` only). | nodejs/undici, maintainers matteo.collina and ethan_arrowood; **npm provenance attestation verified** (SLSA, GitHub Actions). | **USE** (dev only). |
+| **@types/ws** | **8.18.2** (2026-09-29) | ws type declarations | OSV: none. | DefinitelyTyped, depends only on `@types/node`. Lacks the 8.23 options (`maxPendingAutoPongs`, `maxFragments`), which we pass through a typed cast. | **USE** (dev only). |
+
+**Rejected:**
+
+| Candidate | Why not |
+|---|---|
+| **uWebSockets.js** (roadmap's first choice) | `npm view uWebSockets.js` is a 404: the project distributes only through GitHub. Installing means pulling a git tag (latest v20.72.0, 2026-11-24, two days old) whose tree is 15 **prebuilt `.node` binaries** (5 to 7 MB each; darwin, linux and win32 for Node ABIs 127, 137 and 147) next to a `source_commit` file. The GitHub release has **no assets, no checksums, no signatures and no build attestation** tying a binary to that source; `npm audit` and OSV don't cover it. **There is no binary for Node 25 at all** (ABI 141), so it would not even load on the runtime installed here. A native module runs with full process privileges, so an unverifiable binary is unverifiable code on the Jam host. **Fails the gate** (ADR-0064). The Phase 11 load test decides whether `ws` is fast enough; if not, building uWS from source with a pinned commit is the fallback. |
+| **ajv** 8.20.0 | Clean CVE record, but it **compiles schemas to JavaScript with `new Function`**, which our "no eval" rule forbids, and adds 4 packages (fast-deep-equal, fast-uri, json-schema-traverse, require-from-string) for features we don't use. Replaced by our own ~250-line validator for the keyword subset we use (`server/jam/src/protocol/validator.ts`, ADR-0065). |
+| **vitest** 5.1.2 | 13 direct dependencies (chai, tinyexec, picomatch, magic-string, es-module-lexer, …) plus vite's tree with native binaries (esbuild/rollup platform packages, some with install scripts). `node:test` gives us `test`, `assert`, `--test` discovery and TypeScript through type stripping with zero packages (ADR-0064). |
+| JSON-Schema-to-TS generators (json-schema-to-typescript and similar) | Each brings a dependency tree (lodash, prettier, …). Our generator is `protocol/jam/tools/gen-types.ts`, ~200 lines, and refuses unknown keywords (ADR-0065). |
+
 ## Phase 8 UI (2026-11-26): nothing new installed
 
 - **Qt ShaderTools 6.12.1** (`qsb`, `qt_add_shaders`): part of the already pinned and audited Qt 6.12.1 build, used at **build time only** to compile `app/shaders/meshgradient.frag` to `.qsb`. Nothing new ships.

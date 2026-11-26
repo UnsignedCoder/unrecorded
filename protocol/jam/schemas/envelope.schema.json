@@ -1,0 +1,32 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "envelope.schema.json",
+  "title": "Jam protocol v1: WebSocket envelope",
+  "description": "Every WebSocket text frame in either direction is one envelope. The envelope is validated first, then payload is validated against the definition named by type in events.schema.json (server to client) or commands.schema.json (client to server). Unknown types are rejected.",
+  "definitions": {
+    "ServerEnvelope": {
+      "description": "seq is the room's broadcast counter, assigned by the gateway. Broadcasts advance it by exactly one. Private messages (challenge, welcome, ack, pong, error, host_granted, join_token_rotated, and a resync state_snapshot) carry the latest broadcast seq without advancing it. A client that sees seq > last_seq + 1 has missed a broadcast and sends resync. ts is server time (common ServerTimeMs) when the message was sent.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "seq", "ts", "payload"],
+      "properties": {
+        "type": { "type": "string", "pattern": "^[a-z_]{1,32}$" },
+        "seq": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+        "ts": { "$ref": "common.schema.json#/definitions/ServerTimeMs" },
+        "payload": { "type": "object" }
+      }
+    },
+    "ClientEnvelope": {
+      "description": "seq is the client's own counter for this connection (start at 1, +1 per command). The server echoes it as re_seq in ack and error. ts is the client's wall clock in ms; the server never trusts it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "seq", "ts", "payload"],
+      "properties": {
+        "type": { "type": "string", "pattern": "^[a-z_]{1,32}$" },
+        "seq": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+        "ts": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+        "payload": { "type": "object" }
+      }
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "unrecorded-jam-protocol",
+  "private": true,
+  "description": "Jam protocol v1: JSON Schemas, generated TypeScript types and the generator. No dependencies.",
+  "type": "module"
+}

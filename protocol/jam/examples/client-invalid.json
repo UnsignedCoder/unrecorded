@@ -1,0 +1,18 @@
+[
+  { "why": "unknown command type", "frame": { "type": "eval", "seq": 1, "ts": 0, "payload": {} } },
+  { "why": "extra envelope field", "frame": { "type": "resync", "seq": 1, "ts": 0, "payload": {}, "admin": true } },
+  { "why": "missing seq", "frame": { "type": "resync", "ts": 0, "payload": {} } },
+  { "why": "negative seq", "frame": { "type": "resync", "seq": -1, "ts": 0, "payload": {} } },
+  { "why": "fractional seq", "frame": { "type": "resync", "seq": 1.5, "ts": 0, "payload": {} } },
+  { "why": "payload not an object", "frame": { "type": "resync", "seq": 1, "ts": 0, "payload": [] } },
+  { "why": "__proto__ key in payload", "frame": { "type": "resync", "seq": 1, "ts": 0, "payload": { "__proto__": { "polluted": true } } } },
+  { "why": "free-text reaction", "frame": { "type": "reaction", "seq": 1, "ts": 0, "payload": { "emoji": "<script>" } } },
+  { "why": "chat too long (501 characters)", "frame": { "type": "chat", "seq": 1, "ts": 0, "payload": { "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" } } },
+  { "why": "empty chat", "frame": { "type": "chat", "seq": 1, "ts": 0, "payload": { "text": "" } } },
+  { "why": "bad video id", "frame": { "type": "queue_add", "seq": 1, "ts": 0, "payload": { "track": { "video_id": "../../etc", "title": "x", "artist": "y", "duration_ms": 1 } } } },
+  { "why": "duration over 24 h", "frame": { "type": "queue_add", "seq": 1, "ts": 0, "payload": { "track": { "video_id": "dQw4w9WgXcQ", "title": "x", "artist": "y", "duration_ms": 86400001 } } } },
+  { "why": "unknown playback action", "frame": { "type": "playback", "seq": 1, "ts": 0, "payload": { "action": "delete_room" } } },
+  { "why": "short public key", "frame": { "type": "hello", "seq": 1, "ts": 0, "payload": { "protocol": 1, "join_token": "2flzG2b_lvlpJcFGnwALMA", "public_key": "abc", "signature": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "display_name": "Ada" } } },
+  { "why": "item id in the wrong format", "frame": { "type": "queue_remove", "seq": 1, "ts": 0, "payload": { "item_id": "1; DROP" } } },
+  { "why": "queue index past the cap", "frame": { "type": "queue_move", "seq": 1, "ts": 0, "payload": { "item_id": "q1", "to_index": 200 } } }
+]

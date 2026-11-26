@@ -1,0 +1,395 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "common.schema.json",
+  "title": "Jam protocol v1: shared definitions",
+  "description": "Building blocks shared by events, commands and REST bodies. Every object is closed (additionalProperties false). Only the keyword subset listed in docs/jam/JAM_PROTOCOL.md is used, so the server's own validator and valijson on the C++ side read these files the same way.",
+  "definitions": {
+    "B64Id": {
+      "description": "128-bit random identifier, base64url without padding (22 characters).",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{22}$"
+    },
+    "B64Secret": {
+      "description": "256-bit random secret, base64url without padding (43 characters). Never logged.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{43}$"
+    },
+    "ParticipantId": {
+      "description": "Stable per room and per public key: base64url of the first 16 bytes of SHA-256(session_id, public_key).",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{22}$"
+    },
+    "ItemId": {
+      "description": "Server-assigned queue item id, unique within a room.",
+      "type": "string",
+      "pattern": "^q[0-9]{1,12}$"
+    },
+    "MessageId": {
+      "description": "Server-assigned chat message id, unique within a room.",
+      "type": "string",
+      "pattern": "^m[0-9]{1,12}$"
+    },
+    "ServerTimeMs": {
+      "description": "Server time in milliseconds: a monotonic clock anchored to the Unix epoch when the server started. It never jumps backwards.",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "DurationMs": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 86400000
+    },
+    "VideoId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{11}$"
+    },
+    "ImageUrl": {
+      "description": "https URL on an allowlisted image host (*.ytimg.com, *.ggpht.com). Anything else is dropped by the server, not rejected.",
+      "type": "string",
+      "minLength": 9,
+      "maxLength": 512
+    },
+    "ChannelId": {
+      "description": "Self-asserted YouTube channel id (ADR-0063). Dropped if it doesn't match.",
+      "type": "string",
+      "pattern": "^UC[A-Za-z0-9_-]{22}$"
+    },
+    "DisplayName": {
+      "description": "Self-asserted. The server strips control and bidi-override characters, NFC-normalises and trims; 1 to 64 code points remain.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "ReactionEmoji": {
+      "description": "Reactions are a fixed set, never free text.",
+      "type": "string",
+      "enum": [
+        "🔥",
+        "❤️",
+        "😂",
+        "👏",
+        "🎉",
+        "😮",
+        "😢",
+        "🙌",
+        "💃",
+        "🤘",
+        "👍",
+        "🎶"
+      ]
+    },
+    "Track": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "video_id",
+        "title",
+        "artist",
+        "duration_ms"
+      ],
+      "properties": {
+        "video_id": {
+          "$ref": "#/definitions/VideoId"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "artist": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "album": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "duration_ms": {
+          "$ref": "#/definitions/DurationMs"
+        },
+        "thumbnail_url": {
+          "$ref": "#/definitions/ImageUrl"
+        }
+      }
+    },
+    "QueueItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "item_id",
+        "track",
+        "added_by",
+        "added_at_ms"
+      ],
+      "properties": {
+        "item_id": {
+          "$ref": "#/definitions/ItemId"
+        },
+        "track": {
+          "$ref": "#/definitions/Track"
+        },
+        "added_by": {
+          "$ref": "#/definitions/ParticipantId"
+        },
+        "added_at_ms": {
+          "$ref": "#/definitions/ServerTimeMs"
+        }
+      }
+    },
+    "Participant": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "participant_id",
+        "display_name",
+        "joined_at_ms"
+      ],
+      "properties": {
+        "participant_id": {
+          "$ref": "#/definitions/ParticipantId"
+        },
+        "display_name": {
+          "$ref": "#/definitions/DisplayName"
+        },
+        "avatar_url": {
+          "$ref": "#/definitions/ImageUrl"
+        },
+        "channel_id": {
+          "$ref": "#/definitions/ChannelId"
+        },
+        "joined_at_ms": {
+          "$ref": "#/definitions/ServerTimeMs"
+        }
+      },
+      "description": "A connected participant. During the failover grace period host_id can name a participant who is not in the list (the host is reconnecting)."
+    },
+    "Playback": {
+      "description": "Where playback is. While playing, the position at server time t is pos_ms + (t - at_server_ms); if t < at_server_ms the item hasn't started yet and starts exactly at at_server_ms (the transition handshake, lead at least 500 ms).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "item_id",
+        "pos_ms",
+        "at_server_ms"
+      ],
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "playing",
+            "paused",
+            "stopped"
+          ]
+        },
+        "item_id": {
+          "oneOf": [
+            {
+              "$ref": "#/definitions/ItemId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pos_ms": {
+          "$ref": "#/definitions/DurationMs"
+        },
+        "at_server_ms": {
+          "$ref": "#/definitions/ServerTimeMs"
+        }
+      }
+    },
+    "ChatMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "message_id",
+        "participant_id",
+        "display_name",
+        "text",
+        "sent_at_ms"
+      ],
+      "properties": {
+        "message_id": {
+          "$ref": "#/definitions/MessageId"
+        },
+        "participant_id": {
+          "$ref": "#/definitions/ParticipantId"
+        },
+        "display_name": {
+          "$ref": "#/definitions/DisplayName"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "sent_at_ms": {
+          "$ref": "#/definitions/ServerTimeMs"
+        }
+      }
+    },
+    "RoomState": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "session_id",
+        "name",
+        "host_id",
+        "participants",
+        "now_playing",
+        "queue",
+        "playback",
+        "recent_chat",
+        "created_at_ms"
+      ],
+      "properties": {
+        "session_id": {
+          "$ref": "#/definitions/B64Id"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "host_id": {
+          "oneOf": [
+            {
+              "$ref": "#/definitions/ParticipantId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "participants": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "$ref": "#/definitions/Participant"
+          }
+        },
+        "now_playing": {
+          "oneOf": [
+            {
+              "$ref": "#/definitions/QueueItem"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "queue": {
+          "description": "Upcoming items, FR-13 cap 200.",
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "$ref": "#/definitions/QueueItem"
+          }
+        },
+        "playback": {
+          "$ref": "#/definitions/Playback"
+        },
+        "recent_chat": {
+          "description": "The last 50 chat messages, oldest first (FR-08 backfill).",
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "$ref": "#/definitions/ChatMessage"
+          }
+        },
+        "created_at_ms": {
+          "$ref": "#/definitions/ServerTimeMs"
+        }
+      }
+    },
+    "ErrorCode": {
+      "type": "string",
+      "enum": [
+        "bad_request",
+        "unauthorized",
+        "forbidden",
+        "not_found",
+        "rate_limited",
+        "queue_full",
+        "room_full",
+        "denied",
+        "unsupported_protocol",
+        "handshake_failed",
+        "conflict",
+        "payload_too_large",
+        "origin_denied",
+        "internal"
+      ]
+    },
+    "Limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "queue_max",
+        "chat_backfill",
+        "chat_max_chars",
+        "participants_max",
+        "max_message_bytes",
+        "reaction_burst",
+        "reaction_per_sec",
+        "chat_burst",
+        "chat_per_sec",
+        "failover_grace_ms",
+        "idle_ttl_ms",
+        "transition_lead_ms"
+      ],
+      "properties": {
+        "queue_max": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "chat_backfill": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "chat_max_chars": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "participants_max": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_message_bytes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "reaction_burst": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "reaction_per_sec": {
+          "type": "number",
+          "minimum": 0
+        },
+        "chat_burst": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "chat_per_sec": {
+          "type": "number",
+          "minimum": 0
+        },
+        "failover_grace_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "idle_ttl_ms": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "transition_lead_ms": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    }
+  }
+}
