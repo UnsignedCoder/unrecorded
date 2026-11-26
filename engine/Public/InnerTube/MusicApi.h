@@ -83,7 +83,15 @@ namespace unsignedhx {
         Result<std::vector<Track>> GetQueueTracks(const std::vector<std::string>& VideoIds, const std::stop_token& Token = {});
 
         // --- Mutations (2.4) ---
+        /** @brief Like, dislike or clear the rating of a track (2.4.1). Indifferent = remove-like. */
         Result<void> RateTrack(const std::string& VideoId, LikeStatus Rating, const std::stop_token& Token = {});
+        /**
+         * @brief Rates a playlist. For an album's audio playlist (Album::AudioPlaylistId,
+         *        "OLAK5uy_…") Like saves the album to the library and Indifferent removes it (2.4.4):
+         *        the same likeEndpoint the album header's "Save to library" toggle carries.
+         * @param PlaylistId Without the "VL" prefix (a "VL" prefix is stripped).
+         */
+        Result<void> RatePlaylist(const std::string& PlaylistId, LikeStatus Rating, const std::stop_token& Token = {});
         /** @return The new playlist id. */
         Result<std::string> CreatePlaylist(const std::string& Title, const std::string& Description, const std::string& Privacy,
                                            const std::vector<std::string>& VideoIds = {}, const std::stop_token& Token = {});

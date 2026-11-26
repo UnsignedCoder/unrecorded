@@ -1,0 +1,2744 @@
+{
+ "contents": {
+  "singleColumnBrowseResultsRenderer": {
+   "tabs": [
+    {
+     "tabRenderer": {
+      "endpoint": {
+       "browseEndpoint": {
+        "browseId": "FEmusic_home"
+       }
+      },
+      "icon": {
+       "iconType": "TAB_HOME"
+      },
+      "selected": true,
+      "tabIdentifier": "FEmusic_home",
+      "title": "Home"
+     }
+    }
+   ]
+  }
+ },
+ "continuationContents": {
+  "sectionListContinuation": {
+   "contents": [
+    {
+     "musicCarouselShelfRenderer": {
+      "contents": [
+       {
+        "musicTwoRowItemRenderer": {
+         "aspectRatio": "ASPECTRATIO_SYNTHETIC_1",
+         "navigationEndpoint": {
+          "browseEndpoint": {
+           "browseEndpointContextSupportedConfigs": {
+            "browseEndpointContextMusicConfig": {
+             "pageType": "MUSIC_PAGE_TYPE_PLAYLIST"
+            }
+           },
+           "browseId": "VLRDTMAK5uy_kset8DisdE7LSD4TNjEVvrKRTmG7a56sY",
+           "params": "ggMEgAKCBA%3D%3D"
+          }
+         },
+         "subtitle": {
+          "runs": [
+           {
+            "text": "Roddy Ricch"
+           },
+           {
+            "text": ", "
+           },
+           {
+            "text": "Jack Harlow"
+           },
+           {
+            "text": ", "
+           },
+           {
+            "text": "J. Cole"
+           },
+           {
+            "text": ", "
+           },
+           {
+            "text": "Skepta"
+           }
+          ]
+         },
+         "thumbnailOverlay": {
+          "musicItemThumbnailOverlayRenderer": {
+           "background": {
+            "verticalGradient": {
+             "gradientLayerColors": [
+              "2147483648",
+              "0",
+              "0"
+             ]
+            }
+           },
+           "content": {
+            "musicPlayButtonRenderer": {
+             "accessibilityPauseData": {
+              "accessibilityData": {
+               "label": "Pause My Supermix"
+              }
+             },
+             "accessibilityPlayData": {
+              "accessibilityData": {
+               "label": "Play My Supermix"
+              }
+             },
+             "activeBackgroundColor": 4278190080,
+             "activeScaleFactor": 1.2,
+             "backgroundColor": 2566914048,
+             "buttonSize": "MUSIC_PLAY_BUTTON_SIZE_MEDIUM",
+             "iconColor": 4294967295,
+             "iconLoadingColor": 1308622847,
+             "loadingIndicatorColor": 14745645,
+             "pauseIcon": {
+              "iconType": "PAUSE"
+             },
+             "playIcon": {
+              "iconType": "PLAY_ARROW"
+             },
+             "playNavigationEndpoint": {
+              "watchPlaylistEndpoint": {
+               "params": "wAEB",
+               "playlistId": "RDTMAK5uy_kset8DisdE7LSD4TNjEVvrKRTmG7a56sY"
+              }
+             },
+             "playingIcon": {
+              "iconType": "VOLUME_UP"
+             },
+             "rippleTarget": "MUSIC_PLAY_BUTTON_RIPPLE_TARGET_SELF"
+            }
+           },
+           "contentPosition": "CONTENTPOSITION_SYNTHETIC_2",
+           "displayStyle": "DISPLAYSTYLE_SYNTHETIC_3"
+          }
+         },
+         "thumbnailRenderer": {
+          "musicThumbnailRenderer": {
+           "thumbnail": {
+            "thumbnails": [
+             {
+              "height": 200,
+              "url": "https://music.youtube.com/image/mixart?r=EMgBGMgBMjgIARoNL2cvMTFmaHZ4ZGgxZhoNL2cvMTFmajMyY3d3ZxoKL20vMDY1emgybBoKL20vMDNmMXk2cGIICgYKBAoCZW4",
+              "width": 200
+             },
+             {
+              "height": 600,
+              "url": "https://music.youtube.com/image/mixart?r=ENgEGNgEMjgIARoNL2cvMTFmaHZ4ZGgxZhoNL2cvMTFmajMyY3d3ZxoKL20vMDY1emgybBoKL20vMDNmMXk2cGIICgYKBAoCZW4",
+              "width": 600
+             }
+            ]
+           },
+           "thumbnailCrop": "MUSIC_THUMBNAIL_CROP_UNSPECIFIED",
+           "thumbnailScale": "MUSIC_THUMBNAIL_SCALE_ASPECT_FILL"
+          }
+         },
+         "title": {
+          "runs": [
+           {
+            "navigationEndpoint": {
+             "browseEndpoint": {
+              "browseEndpointContextSupportedConfigs": {
+               "browseEndpointContextMusicConfig": {
+                "pageType": "MUSIC_PAGE_TYPE_PLAYLIST"
+               }
+              },
+              "browseId": "VLRDTMAK5uy_kset8DisdE7LSD4TNjEVvrKRTmG7a56sY",
+              "params": "ggMEgAKCBA%3D%3D"
+             }
+            },
+            "text": "My Supermix"
+           }
+          ]
+         }
+        }
+       },
+       {
+        "musicTwoRowItemRenderer": {
+         "aspectRatio": "ASPECTRATIO_SYNTHETIC_1",
+         "navigationEndpoint": {
+          "browseEndpoint": {
+           "browseEndpointContextSupportedConfigs": {
+            "browseEndpointContextMusicConfig": {
+             "pageType": "MUSIC_PAGE_TYPE_PLAYLIST"
+            }
+           },
+           "browseId": "VLRDTMAK5uy_lfZhS7zmIcmUhsKtkWylKzc0EN0LW90-s",
+           "params": "ggMEgAKCBA%3D%3D"
+          }
+         },
+         "subtitle": {
+          "runs": [
+           {
+            "text": "Sepia Lounge"
+           },
+           {
+            "text": ", "
+           },
+           {
+            "text": "Paul Desmond"
+           },
+           {
+            "text": ", "
+           },
+           {
+            "text": "The Buddy DeFranco Quartet"
+           },
+           {
+            "text": ", "
+           },
+           {
+            "text": "Gerry Mulligan"
+           }
+          ]
+         },
+         "thumbnailOverlay": {
+          "musicItemThumbnailOverlayRenderer": {
+           "background": {
+            "verticalGradient": {
+             "gradientLayerColors": [
+              "2147483648",
+              "0",
+              "0"
+             ]
+            }
+           },
+           "content": {
+            "musicPlayButtonRenderer": {
+             "accessibilityPauseData": {
+              "accessibilityData": {
+               "label": "Pause Velvet Nights and Smooth Brass"
+              }
+             },
+             "accessibilityPlayData": {
+              "accessibilityData": {
+               "label": "Play Velvet Nights and Smooth Brass"
+              }
+             },
+             "activeBackgroundColor": 4278190080,
+             "activeScaleFactor": 1.2,
+             "backgroundColor": 2566914048,
+             "buttonSize": "MUSIC_PLAY_BUTTON_SIZE_MEDIUM",
+             "iconColor": 4294967295,
+             "iconLoadingColor": 1308622847,
+             "loadingIndicatorColor": 14745645,
+             "pauseIcon": {
+              "iconType": "PAUSE"
+             },
+             "playIcon": {
+              "iconType": "PLAY_ARROW"
+             },
+             "playNavigationEndpoint": {
+              "watchPlaylistEndpoint": {
+               "params": "wAEB",
+               "playlistId": "RDTMAK5uy_lfZhS7zmIcmUhsKtkWylKzc0EN0LW90-s"
+              }
+             },
+             "playingIcon": {
+              "iconType": "VOLUME_UP"
+             },
+             "rippleTarget": "MUSIC_PLAY_BUTTON_RIPPLE_TARGET_SELF"
+            }
+           },
+           "contentPosition": "CONTENTPOSITION_SYNTHETIC_2",
+           "displayStyle": "DISPLAYSTYLE_SYNTHETIC_3"
+          }
+         },
+         "thumbnailRenderer": {
+          "musicThumbnailRenderer": {
+           "thumbnail": {
+            "thumbnails": [
+             {
+              "height": 200,
+              "url": "https://music.youtube.com/image/mixart?r=EMgBGMgBMh0ICBAFGg0vZy8xMXo0dndodm5fGggvbS8wNjB4M2IICgYKBAoCZW4",
+              "width": 200
+             },
+             {
+              "height": 600,
+              "url": "https://music.youtube.com/image/mixart?r=ENgEGNgEMh0ICBAFGg0vZy8xMXo0dndodm5fGggvbS8wNjB4M2IICgYKBAoCZW4",
+              "width": 600
+             }
+            ]
+           },
+           "thumbnailCrop": "MUSIC_THUMBNAIL_CROP_UNSPECIFIED",
+           "thumbnailScale": "MUSIC_THUMBNAIL_SCALE_ASPECT_FILL"
+          }
+         },
+         "title": {
+          "runs": [
+           {
+            "navigationEndpoint": {
+             "browseEndpoint": {
+              "browseEndpointContextSupportedConfigs": {
+               "browseEndpointContextMusicConfig": {
+                "pageType": "MUSIC_PAGE_TYPE_PLAYLIST"
+               }
+              },
+              "browseId": "VLRDTMAK5uy_lfZhS7zmIcmUhsKtkWylKzc0EN0LW90-s",
+              "params": "ggMEgAKCBA%3D%3D"
+             }
+            },
+            "text": "Velvet Nights and Smooth Brass"
+           }
+          ]
+         }
+        }
+       },
+       {
+        "musicTwoRowItemRenderer": {
+         "aspectRatio": "ASPECTRATIO_SYNTHETIC_1",
+         "navigationEndpoint": {
+          "browseEndpoint": {
+           "browseEndpointContextSupportedConfigs": {
+            "browseEndpointContextMusicConfig": {
+             "pageType": "MUSIC_PAGE_TYPE_PLAYLIST"
+            }
+           },
+           "browseId": "VLRDTMAK5uy_k78ni6Y4fyyl0r2eiKkBEICh9Q5wJdfXk",
+           "params": "ggMEgAKCBA%3D%3D"
+          }
+         },
+         "subtitle": {
+          "runs": [
+           {
+            "text": "Lana Del Rey"
+           },
+           {
+            "text": ", "
+           },
+           {
+            "text": "Obongjayar"
+           },
+           {
+            "text": ", "
+           },
+           {
+            "text": "Stromae"
+           },
+           {
+            "text": ", "
+           },
+           {
+            "text": "Pixies"
+           }
+          ]
+         },
+         "thumbnailOverlay": {
+          "musicItemThumbnailOverlayRenderer": {
+           "background": {
+            "verticalGradient": {
+             "gradientLayerColors": [
+              "2147483648",
+              "0",
+              "0"
+             ]
+            }
+           },
+           "content": {
+            "musicPlayButtonRenderer": {
+             "accessibilityPauseData": {
+              "accessibilityData": {
+               "label": "Pause Melancholy Melodies and Global Soul"
+              }
+             },
+             "accessibilityPlayData": {
+              "accessibilityData": {
+               "label": "Play Melancholy Melodies and Global Soul"
+              }
+             },
+             "activeBackgroundColor": 4278190080,
+             "activeScaleFactor": 1.2,
+             "backgroundColor": 2566914048,
+             "buttonSize": "MUSIC_PLAY_BUTTON_SIZE_MEDIUM",
+             "iconColor": 4294967295,
+             "iconLoadingColor": 1308622847,
+             "loadingIndicatorColor": 14745645,
+             "pauseIcon": {
+              "iconType": "PAUSE"
+             },
+             "playIcon": {
+              "iconType": "PLAY_ARROW"
+             },
+             "playNavigationEndpoint": {
+              "watchPlaylistEndpoint": {
+               "params": "wAEB",
+               "playlistId": "RDTMAK5uy_k78ni6Y4fyyl0r2eiKkBEICh9Q5wJdfXk"
+              }
+             },
+             "playingIcon": {
+              "iconType": "VOLUME_UP"
+             },
+             "rippleTarget": "MUSIC_PLAY_BUTTON_RIPPLE_TARGET_SELF"
+            }
+           },
+           "contentPosition": "CONTENTPOSITION_SYNTHETIC_2",
+           "displayStyle": "DISPLAYSTYLE_SYNTHETIC_3"
+          }
+         },
+         "thumbnailRenderer": {
+          "musicThumbnailRenderer": {
+           "thumbnail": {
+            "thumbnails": [
+             {
+              "height": 200,
+              "url": "https://music.youtube.com/image/mixart?r=EMgBGMgBMh8ICBAGGgovbS8waDYydF9zGg0vZy8xMWZod2tyNmRuYggKBgoECgJlbg",
+              "width": 200
+             },
+             {
+              "height": 600,
+              "url": "https://music.youtube.com/image/mixart?r=ENgEGNgEMh8ICBAGGgovbS8waDYydF9zGg0vZy8xMWZod2tyNmRuYggKBgoECgJlbg",
+              "width": 600
+             }
+            ]
+           },
+           "thumbnailCrop": "MUSIC_THUMBNAIL_CROP_UNSPECIFIED",
+           "thumbnailScale": "MUSIC_THUMBNAIL_SCALE_ASPECT_FILL"
+          }
+         },
+         "title": {
+          "runs": [
+           {
+            "navigationEndpoint": {
+             "browseEndpoint": {
+              "browseEndpointContextSupportedConfigs": {
+               "browseEndpointContextMusicConfig": {
+                "pageType": "MUSIC_PAGE_TYPE_PLAYLIST"
+               }
+              },
+              "browseId": "VLRDTMAK5uy_k78ni6Y4fyyl0r2eiKkBEICh9Q5wJdfXk",
+              "params": "ggMEgAKCBA%3D%3D"
+             }
+            },
+            "text": "Melancholy Melodies and Global Soul"
+           }
+          ]
+         }
+        }
+       },
+       {
+        "musicTwoRowItemRenderer": {
+         "aspectRatio": "ASPECTRATIO_SYNTHETIC_1",
+         "navigationEndpoint": {
+          "browseEndpoint": {
+           "browseEndpointContextSupportedConfigs": {
+            "browseEndpointContextMusicConfig": {
+             "pageType": "MUSIC_PAGE_TYPE_PLAYLIST"
+            }
+           },
+           "browseId": "VLRDTMAK5uy_lz2owBgwWf1mjzyn_NbxzMViQzIg8IAIg",
+           "params": "ggMEgAKCBA%3D%3D"
+          }
+         },
+         "subtitle": {
+          "runs": [
+           {
+            "text": "James Arthur"
+           },
+           {
+            "text": ", "
+           },
+           {
+            "text": "Adele"
+           },
+           {
+            "text": ", "
+           },
+           {
+            "text": "Lewis Capaldi"
+           },
+           {
+            "text": ", "
+           },
+           {
+            "text": "Conor Maynard"
+           }
+          ]
+         },
+         "thumbnailOverlay": {
+          "musicItemThumbnailOverlayRenderer": {
+           "background": {
+            "verticalGradient": {
+             "gradientLayerColors": [
+              "2147483648",
+              "0",
+              "0"
+             ]
+            }
+           },
+           "content": {
+            "musicPlayButtonRenderer": {
+             "accessibilityPauseData": {
+              "accessibilityData": {
+               "label": "Pause Echoes of a Broken Heart"
+              }
+             },
+             "accessibilityPlayData": {
+              "accessibilityData": {
+               "label": "Play Echoes of a Broken Heart"
+              }
+             },
+             "activeBackgroundColor": 4278190080,
+             "activeScaleFactor": 1.2,
+             "backgroundColor": 2566914048,
+             "buttonSize": "MUSIC_PLAY_BUTTON_SIZE_MEDIUM",
+             "iconColor": 4294967295,
+             "iconLoadingColor": 1308622847,
+             "loadingIndicatorColor": 14745645,
+             "pauseIcon": {
+              "iconType": "PAUSE"
+             },
+             "playIcon": {
+              "iconType": "PLAY_ARROW"
+             },
+             "playNavigationEndpoint": {
+              "watchPlaylistEndpoint": {
+               "params": "wAEB",
+               "playlistId": "RDTMAK5uy_lz2owBgwWf1mjzyn_NbxzMViQzIg8IAIg"
+              }
+             },
+             "playingIcon": {
+              "iconType": "VOLUME_UP"
+             },
+             "rippleTarget": "MUSIC_PLAY_BUTTON_RIPPLE_TARGET_SELF"
+            }
+           },
+           "contentPosition": "CONTENTPOSITION_SYNTHETIC_2",
+           "displayStyle": "DISPLAYSTYLE_SYNTHETIC_3"
+          }
+         },
+         "thumbnailRenderer": {
+          "musicThumbnailRenderer": {
+           "thumbnail": {
+            "thumbnails": [
+             {
+              "height": 200,
+              "url": "https://music.youtube.com/image/mixart?r=EMgBGMgBMhwICBACGgovbS8wbl9naG1iGgovbS8wMno0Yl84YggKBgoECgJlbg",
+              "width": 200
+             },
+             {
+              "height": 600,
+              "url": "https://music.youtube.com/image/mixart?r=ENgEGNgEMhwICBACGgovbS8wbl9naG1iGgovbS8wMno0Yl84YggKBgoECgJlbg",
+              "width": 600
+             }
+            ]
+           },
+           "thumbnailCrop": "MUSIC_THUMBNAIL_CROP_UNSPECIFIED",
+           "thumbnailScale": "MUSIC_THUMBNAIL_SCALE_ASPECT_FILL"
+          }
+         },
+         "title": {
+          "runs": [
+           {
+            "navigationEndpoint": {
+             "browseEndpoint": {
+              "browseEndpointContextSupportedConfigs": {
+               "browseEndpointContextMusicConfig": {
+                "pageType": "MUSIC_PAGE_TYPE_PLAYLIST"
+               }
+              },
+              "browseId": "VLRDTMAK5uy_lz2owBgwWf1mjzyn_NbxzMViQzIg8IAIg",
+              "params": "ggMEgAKCBA%3D%3D"
+             }
+            },
+            "text": "Echoes of a Broken Heart"
+           }
+          ]
+         }
+        }
+       },
+       {
+        "musicTwoRowItemRenderer": {
+         "aspectRatio": "ASPECTRATIO_SYNTHETIC_1",
+         "navigationEndpoint": {
+          "browseEndpoint": {
+           "browseEndpointContextSupportedConfigs": {
+            "browseEndpointContextMusicConfig": {
+             "pageType": "MUSIC_PAGE_TYPE_PLAYLIST"
+            }
+           },
+           "browseId": "VLRDTMAK5uy_nGQKSMIkpr4o9VI_2i56pkGliD6FQRo50",
+           "params": "ggMEgAKCBA%3D%3D"
+          }
+         },
+         "subtitle": {
+          "runs": [
+           {
+            "text": "Juice WRLD"
+           },
+           {
+            "text": ", "
+           },
+           {
+            "text": "J. Cole"
+           },
+           {
+            "text": ", "
+           },
+           {
+            "text": "Travis Scott"
+           },
+           {
+            "text": ", "
+           },
+           {
+            "text": "Drake"
+           }
+          ]
+         },
+         "thumbnailOverlay": {
+          "musicItemThumbnailOverlayRenderer": {
+           "background": {
+            "verticalGradient": {
+             "gradientLayerColors": [
+              "2147483648",
+              "0",
+              "0"
+             ]
+            }
+           },
+           "content": {
+            "musicPlayButtonRenderer": {
+             "accessibilityPauseData": {
+              "accessibilityData": {
+               "label": "Pause Midnight Haze and Street Beats"
+              }
+             },
+             "accessibilityPlayData": {
+              "accessibilityData": {
+               "label": "Play Midnight Haze and Street Beats"
+              }
+             },
+             "activeBackgroundColor": 4278190080,
+             "activeScaleFactor": 1.2,
+             "backgroundColor": 2566914048,
+             "buttonSize": "MUSIC_PLAY_BUTTON_SIZE_MEDIUM",
+             "iconColor": 4294967295,
+             "iconLoadingColor": 1308622847,
+             "loadingIndicatorColor": 14745645,
+             "pauseIcon": {
+              "iconType": "PAUSE"
+             },
+             "playIcon": {
+              "iconType": "PLAY_ARROW"
+             },
+             "playNavigationEndpoint": {
+              "watchPlaylistEndpoint": {
+               "params": "wAEB",
+               "playlistId": "RDTMAK5uy_nGQKSMIkpr4o9VI_2i56pkGliD6FQRo50"
+              }
+             },
+             "playingIcon": {
+              "iconType": "VOLUME_UP"
+             },
+             "rippleTarget": "MUSIC_PLAY_BUTTON_RIPPLE_TARGET_SELF"
+            }
+           },
+           "contentPosition": "CONTENTPOSITION_SYNTHETIC_2",
+           "displayStyle": "DISPLAYSTYLE_SYNTHETIC_3"
+          }
+         },
+         "thumbnailRenderer": {
+          "musicThumbnailRenderer": {
+           "thumbnail": {
+            "thumbnails": [
+             {
+              "height": 200,
+              "url": "https://music.youtube.com/image/mixart?r=EMgBGMgBMh8ICBABGg0vZy8xMWY1M3FzazhmGgovbS8wNjV6aDJsYggKBgoECgJlbg",
+              "width": 200
+             },
+             {
+              "height": 600,
+              "url": "https://music.youtube.com/image/mixart?r=ENgEGNgEMh8ICBABGg0vZy8xMWY1M3FzazhmGgovbS8wNjV6aDJsYggKBgoECgJlbg",
+              "width": 600
+             }
+            ]
+           },
+           "thumbnailCrop": "MUSIC_THUMBNAIL_CROP_UNSPECIFIED",
+           "thumbnailScale": "MUSIC_THUMBNAIL_SCALE_ASPECT_FILL"
+          }
+         },
+         "title": {
+          "runs": [
+           {
+            "navigationEndpoint": {
+             "browseEndpoint": {
+              "browseEndpointContextSupportedConfigs": {
+               "browseEndpointContextMusicConfig": {
+                "pageType": "MUSIC_PAGE_TYPE_PLAYLIST"
+               }
+              },
+              "browseId": "VLRDTMAK5uy_nGQKSMIkpr4o9VI_2i56pkGliD6FQRo50",
+              "params": "ggMEgAKCBA%3D%3D"
+             }
+            },
+            "text": "Midnight Haze and Street Beats"
+           }
+          ]
+         }
+        }
+       },
+       {
+        "musicTwoRowItemRenderer": {
+         "aspectRatio": "ASPECTRATIO_SYNTHETIC_1",
+         "navigationEndpoint": {
+          "browseEndpoint": {
+           "browseEndpointContextSupportedConfigs": {
+            "browseEndpointContextMusicConfig": {
+             "pageType": "MUSIC_PAGE_TYPE_PLAYLIST"
+            }
+           },
+           "browseId": "VLRDTMAK5uy_nTsa0Irmcu2li2-qHBoZxtrpG9HuC3k_Q",
+           "params": "ggMEgAKCBA%3D%3D"
+          }
+         },
+         "subtitle": {
+          "runs": [
+           {
+            "text": "The Weeknd"
+           },
+           {
+            "text": ", "
+           },
+           {
+            "text": "Avicii"
+           },
+           {
+            "text": ", "
+           },
+           {
+            "text": "Don Toliver"
+           },
+           {
+            "text": ", "
+           },
+           {
+            "text": "Bruno Mars"
+           }
+          ]
+         },
+         "thumbnailOverlay": {
+          "musicItemThumbnailOverlayRenderer": {
+           "background": {
+            "verticalGradient": {
+             "gradientLayerColors": [
+              "2147483648",
+              "0",
+              "0"
+             ]
+            }
+           },
+           "content": {
+            "musicPlayButtonRenderer": {
+             "accessibilityPauseData": {
+              "accessibilityData": {
+               "label": "Pause High Energy Pulse"
+              }
+             },
+             "accessibilityPlayData": {
+              "accessibilityData": {
+               "label": "Play High Energy Pulse"
+              }
+             },
+             "activeBackgroundColor": 4278190080,
+             "activeScaleFactor": 1.2,
+             "backgroundColor": 2566914048,
+             "buttonSize": "MUSIC_PLAY_BUTTON_SIZE_MEDIUM",
+             "iconColor": 4294967295,
+             "iconLoadingColor": 1308622847,
+             "loadingIndicatorColor": 14745645,
+             "pauseIcon": {
+              "iconType": "PAUSE"
+             },
+             "playIcon": {
+              "iconType": "PLAY_ARROW"
+             },
+             "playNavigationEndpoint": {
+              "watchPlaylistEndpoint": {
+               "params": "wAEB",
+               "playlistId": "RDTMAK5uy_nTsa0Irmcu2li2-qHBoZxtrpG9HuC3k_Q"
+              }
+             },
+             "playingIcon": {
+              "iconType": "VOLUME_UP"
+             },
+             "rippleTarget": "MUSIC_PLAY_BUTTON_RIPPLE_TARGET_SELF"
+            }
+           },
+           "contentPosition": "CONTENTPOSITION_SYNTHETIC_2",
+           "displayStyle": "DISPLAYSTYLE_SYNTHETIC_3"
+          }
+         },
+         "thumbnailRenderer": {
+          "musicThumbnailRenderer": {
+           "thumbnail": {
+            "thumbnails": [
+             {
+              "height": 200,
+              "url": "https://music.youtube.com/image/mixart?r=EMgBGMgBMhwICBAEGgovbS8wZ2pkbjRjGgovbS8wYnMzZDQxYggKBgoECgJlbg",
+              "width": 200
+             },
+             {
+              "height": 600,
+              "url": "https://music.youtube.com/image/mixart?r=ENgEGNgEMhwICBAEGgovbS8wZ2pkbjRjGgovbS8wYnMzZDQxYggKBgoECgJlbg",
+              "width": 600
+             }
+            ]
+           },
+           "thumbnailCrop": "MUSIC_THUMBNAIL_CROP_UNSPECIFIED",
+           "thumbnailScale": "MUSIC_THUMBNAIL_SCALE_ASPECT_FILL"
+          }
+         },
+         "title": {
+          "runs": [
+           {
+            "navigationEndpoint": {
+             "browseEndpoint": {
+              "browseEndpointContextSupportedConfigs": {
+               "browseEndpointContextMusicConfig": {
+                "pageType": "MUSIC_PAGE_TYPE_PLAYLIST"
+               }
+              },
+              "browseId": "VLRDTMAK5uy_nTsa0Irmcu2li2-qHBoZxtrpG9HuC3k_Q",
+              "params": "ggMEgAKCBA%3D%3D"
+             }
+            },
+            "text": "High Energy Pulse"
+           }
+          ]
+         }
+        }
+       }
+      ],
+      "header": {
+       "musicCarouselShelfBasicHeaderRenderer": {
+        "accessibilityData": {
+         "accessibilityData": {
+          "label": "Mixed for you"
+         }
+        },
+        "headerStyle": "MUSIC_CAROUSEL_SHELF_BASIC_HEADER_STYLE_DEFAULT",
+        "moreContentButton": {
+         "buttonRenderer": {
+          "accessibilityData": {
+           "accessibilityData": {
+            "label": "More"
+           }
+          },
+          "navigationEndpoint": {
+           "browseEndpoint": {
+            "browseId": "FEmusic_mixed_for_you",
+            "params": "ggMEgAKCBA%3D%3D"
+           }
+          },
+          "style": "STYLE_TEXT",
+          "text": {
+           "runs": [
+            {
+             "text": "More"
+            }
+           ]
+          }
+         }
+        },
+        "title": {
+         "runs": [
+          {
+           "navigationEndpoint": {
+            "browseEndpoint": {
+             "browseId": "FEmusic_mixed_for_you",
+             "params": "ggMEgAKCBA%3D%3D"
+            }
+           },
+           "text": "Mixed for you"
+          }
+         ]
+        }
+       }
+      },
+      "itemSize": "COLLECTION_STYLE_ITEM_SIZE_MEDIUM",
+      "shelfId": "250dae9d-5d47-4882-a2a9-39b998df3dc9"
+     }
+    },
+    {
+     "musicCarouselShelfRenderer": {
+      "contents": [
+       {
+        "musicTwoRowItemRenderer": {
+         "aspectRatio": "ASPECTRATIO_SYNTHETIC_1",
+         "musicItemRendererDisplayPolicy": "MUSIC_ITEM_RENDERER_DISPLAY_POLICY_DEFAULT",
+         "navigationEndpoint": {
+          "browseEndpoint": {
+           "browseEndpointContextSupportedConfigs": {
+            "browseEndpointContextMusicConfig": {
+             "pageType": "MUSIC_PAGE_TYPE_PODCAST_SHOW_DETAIL_PAGE"
+            }
+           },
+           "browseId": "MPSPPLnO2sUspiA2b-gmVb-khiLa2NoQ7mHzZ-",
+           "params": "ggMEgAKsCQ%3D%3D"
+          }
+         },
+         "subtitle": {
+          "runs": [
+           {
+            "navigationEndpoint": {
+             "browseEndpoint": {
+              "browseEndpointContextSupportedConfigs": {
+               "browseEndpointContextMusicConfig": {
+                "pageType": "MUSIC_PAGE_TYPE_USER_CHANNEL"
+               }
+              },
+              "browseId": "UC1Qs8NS1cGoJFm4xGgaCs5A",
+              "params": "ggMEgAKsCQ%3D%3D"
+             }
+            },
+            "text": "TheStandupPod"
+           }
+          ]
+         },
+         "thumbnailOverlay": {
+          "musicItemThumbnailOverlayRenderer": {
+           "background": {
+            "verticalGradient": {
+             "gradientLayerColors": [
+              "2147483648",
+              "0",
+              "0"
+             ]
+            }
+           },
+           "content": {
+            "musicPlayButtonRenderer": {
+             "accessibilityPauseData": {
+              "accessibilityData": {
+               "label": "Pause Every Episode"
+              }
+             },
+             "accessibilityPlayData": {
+              "accessibilityData": {
+               "label": "Play Every Episode"
+              }
+             },
+             "activeBackgroundColor": 4278190080,
+             "activeScaleFactor": 1.2,
+             "backgroundColor": 2566914048,
+             "buttonSize": "MUSIC_PLAY_BUTTON_SIZE_MEDIUM",
+             "iconColor": 4294967295,
+             "iconLoadingColor": 1308622847,
+             "loadingIndicatorColor": 14745645,
+             "pauseIcon": {
+              "iconType": "PAUSE"
+             },
+             "playIcon": {
+              "iconType": "PLAY_ARROW"
+             },
+             "playNavigationEndpoint": {
+              "watchPlaylistEndpoint": {
+               "playlistId": "PLnO2sUspiA2b-gmVb-khiLa2NoQ7mHzZ-"
+              }
+             },
+             "playingIcon": {
+              "iconType": "VOLUME_UP"
+             },
+             "rippleTarget": "MUSIC_PLAY_BUTTON_RIPPLE_TARGET_SELF"
+            }
+           },
+           "contentPosition": "CONTENTPOSITION_SYNTHETIC_2",
+           "displayStyle": "DISPLAYSTYLE_SYNTHETIC_3"
+          }
+         },
+         "thumbnailRenderer": {
+          "musicThumbnailRenderer": {
+           "thumbnail": {
+            "thumbnails": [
+             {
+              "height": 226,
+              "url": "https://i.ytimg.com/pl_c/PLnO2sUspiA2b-gmVb-khiLa2NoQ7mHzZ-/studio_square_thumbnail.jpg?sqp=CMGlotgG-oaymwEKCOIBEOIBIABIWqLzl_8DBgiqjJPUBg&rs=AMzJL3ltCSsfu_Fe-vIlvq4MZEVWzul1mg",
+              "width": 226
+             },
+             {
+              "height": 544,
+              "url": "https://i.ytimg.com/pl_c/PLnO2sUspiA2b-gmVb-khiLa2NoQ7mHzZ-/studio_square_thumbnail.jpg?sqp=CMGlotgG-oaymwEKCKAEEKAEIABIWqLzl_8DBgiqjJPUBg&rs=AMzJL3lCGnlFwpFcx28aJ__TlrelRg7BuA",
+              "width": 544
+             }
+            ]
+           },
+           "thumbnailCrop": "MUSIC_THUMBNAIL_CROP_UNSPECIFIED",
+           "thumbnailScale": "MUSIC_THUMBNAIL_SCALE_ASPECT_FILL"
+          }
+         },
+         "title": {
+          "runs": [
+           {
+            "navigationEndpoint": {
+             "browseEndpoint": {
+              "browseEndpointContextSupportedConfigs": {
+               "browseEndpointContextMusicConfig": {
+                "pageType": "MUSIC_PAGE_TYPE_PODCAST_SHOW_DETAIL_PAGE"
+               }
+              },
+              "browseId": "MPSPPLnO2sUspiA2b-gmVb-khiLa2NoQ7mHzZ-",
+              "params": "ggMEgAKsCQ%3D%3D"
+             }
+            },
+            "text": "Every Episode"
+           }
+          ]
+         }
+        }
+       },
+       {
+        "musicTwoRowItemRenderer": {
+         "aspectRatio": "ASPECTRATIO_SYNTHETIC_1",
+         "musicItemRendererDisplayPolicy": "MUSIC_ITEM_RENDERER_DISPLAY_POLICY_DEFAULT",
+         "navigationEndpoint": {
+          "browseEndpoint": {
+           "browseEndpointContextSupportedConfigs": {
+            "browseEndpointContextMusicConfig": {
+             "pageType": "MUSIC_PAGE_TYPE_PODCAST_SHOW_DETAIL_PAGE"
+            }
+           },
+           "browseId": "MPSPPL2Fq-K0QdOQiJpufsnhEd1z3xOv2JMHuk",
+           "params": "ggMEgAKsCQ%3D%3D"
+          }
+         },
+         "subtitle": {
+          "runs": [
+           {
+            "navigationEndpoint": {
+             "browseEndpoint": {
+              "browseEndpointContextSupportedConfigs": {
+               "browseEndpointContextMusicConfig": {
+                "pageType": "MUSIC_PAGE_TYPE_USER_CHANNEL"
+               }
+              },
+              "browseId": "UCUyeluBRhGPCW4rPe_UvBZQ",
+              "params": "ggMEgAKsCQ%3D%3D"
+             }
+            },
+            "text": "The PrimeTime"
+           }
+          ]
+         },
+         "thumbnailOverlay": {
+          "musicItemThumbnailOverlayRenderer": {
+           "background": {
+            "verticalGradient": {
+             "gradientLayerColors": [
+              "2147483648",
+              "0",
+              "0"
+             ]
+            }
+           },
+           "content": {
+            "musicPlayButtonRenderer": {
+             "accessibilityPauseData": {
+              "accessibilityData": {
+               "label": "Pause The Standup"
+              }
+             },
+             "accessibilityPlayData": {
+              "accessibilityData": {
+               "label": "Play The Standup"
+              }
+             },
+             "activeBackgroundColor": 4278190080,
+             "activeScaleFactor": 1.2,
+             "backgroundColor": 2566914048,
+             "buttonSize": "MUSIC_PLAY_BUTTON_SIZE_MEDIUM",
+             "iconColor": 4294967295,
+             "iconLoadingColor": 1308622847,
+             "loadingIndicatorColor": 14745645,
+             "pauseIcon": {
+              "iconType": "PAUSE"
+             },
+             "playIcon": {
+              "iconType": "PLAY_ARROW"
+             },
+             "playNavigationEndpoint": {
+              "watchPlaylistEndpoint": {
+               "playlistId": "PL2Fq-K0QdOQiJpufsnhEd1z3xOv2JMHuk"
+              }
+             },
+             "playingIcon": {
+              "iconType": "VOLUME_UP"
+             },
+             "rippleTarget": "MUSIC_PLAY_BUTTON_RIPPLE_TARGET_SELF"
+            }
+           },
+           "contentPosition": "CONTENTPOSITION_SYNTHETIC_2",
+           "displayStyle": "DISPLAYSTYLE_SYNTHETIC_3"
+          }
+         },
+         "thumbnailRenderer": {
+          "musicThumbnailRenderer": {
+           "thumbnail": {
+            "thumbnails": [
+             {
+              "height": 226,
+              "url": "https://i.ytimg.com/pl_c/PL2Fq-K0QdOQiJpufsnhEd1z3xOv2JMHuk/studio_square_thumbnail.jpg?sqp=CMGlotgG-oaymwEKCOIBEOIBIABIWqLzl_8DBgi3gaDBBg&rs=AMzJL3llNf0jdIc0wS9GMI8g--2qq43W7w",
+              "width": 226
+             },
+             {
+              "height": 544,
+              "url": "https://i.ytimg.com/pl_c/PL2Fq-K0QdOQiJpufsnhEd1z3xOv2JMHuk/studio_square_thumbnail.jpg?sqp=CMGlotgG-oaymwEKCKAEEKAEIABIWqLzl_8DBgi3gaDBBg&rs=AMzJL3m5pyDU04RKO-NLpccfwhrxMzyTWA",
+              "width": 544
+             }
+            ]
+           },
+           "thumbnailCrop": "MUSIC_THUMBNAIL_CROP_UNSPECIFIED",
+           "thumbnailScale": "MUSIC_THUMBNAIL_SCALE_ASPECT_FILL"
+          }
+         },
+         "title": {
+          "runs": [
+           {
+            "navigationEndpoint": {
+             "browseEndpoint": {
+              "browseEndpointContextSupportedConfigs": {
+               "browseEndpointContextMusicConfig": {
+                "pageType": "MUSIC_PAGE_TYPE_PODCAST_SHOW_DETAIL_PAGE"
+               }
+              },
+              "browseId": "MPSPPL2Fq-K0QdOQiJpufsnhEd1z3xOv2JMHuk",
+              "params": "ggMEgAKsCQ%3D%3D"
+             }
+            },
+            "text": "The Standup"
+           }
+          ]
+         }
+        }
+       },
+       {
+        "musicTwoRowItemRenderer": {
+         "aspectRatio": "ASPECTRATIO_SYNTHETIC_1",
+         "musicItemRendererDisplayPolicy": "MUSIC_ITEM_RENDERER_DISPLAY_POLICY_DEFAULT",
+         "navigationEndpoint": {
+          "browseEndpoint": {
+           "browseEndpointContextSupportedConfigs": {
+            "browseEndpointContextMusicConfig": {
+             "pageType": "MUSIC_PAGE_TYPE_PODCAST_SHOW_DETAIL_PAGE"
+            }
+           },
+           "browseId": "MPSPPLsDkDDndB1qsQToK8Ec0E0F8x6iLHWv5O",
+           "params": "ggMEgAKsCQ%3D%3D"
+          }
+         },
+         "subtitle": {
+          "runs": [
+           {
+            "navigationEndpoint": {
+             "browseEndpoint": {
+              "browseEndpointContextSupportedConfigs": {
+               "browseEndpointContextMusicConfig": {
+                "pageType": "MUSIC_PAGE_TYPE_USER_CHANNEL"
+               }
+              },
+              "browseId": "UC0JJtK3m8pwy6rVgnBz47Rw",
+              "params": "ggMEgAKsCQ%3D%3D"
+             }
+            },
+            "text": "Rotten Mango"
+           }
+          ]
+         },
+         "thumbnailOverlay": {
+          "musicItemThumbnailOverlayRenderer": {
+           "background": {
+            "verticalGradient": {
+             "gradientLayerColors": [
+              "2147483648",
+              "0",
+              "0"
+             ]
+            }
+           },
+           "content": {
+            "musicPlayButtonRenderer": {
+             "accessibilityPauseData": {
+              "accessibilityData": {
+               "label": "Pause Rotten Mango"
+              }
+             },
+             "accessibilityPlayData": {
+              "accessibilityData": {
+               "label": "Play Rotten Mango"
+              }
+             },
+             "activeBackgroundColor": 4278190080,
+             "activeScaleFactor": 1.2,
+             "backgroundColor": 2566914048,
+             "buttonSize": "MUSIC_PLAY_BUTTON_SIZE_MEDIUM",
+             "iconColor": 4294967295,
+             "iconLoadingColor": 1308622847,
+             "loadingIndicatorColor": 14745645,
+             "pauseIcon": {
+              "iconType": "PAUSE"
+             },
+             "playIcon": {
+              "iconType": "PLAY_ARROW"
+             },
+             "playNavigationEndpoint": {
+              "watchPlaylistEndpoint": {
+               "playlistId": "PLsDkDDndB1qsQToK8Ec0E0F8x6iLHWv5O"
+              }
+             },
+             "playingIcon": {
+              "iconType": "VOLUME_UP"
+             },
+             "rippleTarget": "MUSIC_PLAY_BUTTON_RIPPLE_TARGET_SELF"
+            }
+           },
+           "contentPosition": "CONTENTPOSITION_SYNTHETIC_2",
+           "displayStyle": "DISPLAYSTYLE_SYNTHETIC_3"
+          }
+         },
+         "thumbnailRenderer": {
+          "musicThumbnailRenderer": {
+           "thumbnail": {
+            "thumbnails": [
+             {
+              "height": 226,
+              "url": "https://i.ytimg.com/pl_c/PLsDkDDndB1qsQToK8Ec0E0F8x6iLHWv5O/studio_square_thumbnail.jpg?sqp=CMGlotgG-oaymwEKCOIBEOIBIABIWqLzl_8DBgjtoLihBg&rs=AMzJL3nG4TbxAv5obdOZOljo3sLoGZCoow",
+              "width": 226
+             },
+             {
+              "height": 544,
+              "url": "https://i.ytimg.com/pl_c/PLsDkDDndB1qsQToK8Ec0E0F8x6iLHWv5O/studio_square_thumbnail.jpg?sqp=CMGlotgG-oaymwEKCKAEEKAEIABIWqLzl_8DBgjtoLihBg&rs=AMzJL3n7ZonheUTtVq0Bce8mZSwINwW2JA",
+              "width": 544
+             }
+            ]
+           },
+           "thumbnailCrop": "MUSIC_THUMBNAIL_CROP_UNSPECIFIED",
+           "thumbnailScale": "MUSIC_THUMBNAIL_SCALE_ASPECT_FILL"
+          }
+         },
+         "title": {
+          "runs": [
+           {
+            "navigationEndpoint": {
+             "browseEndpoint": {
+              "browseEndpointContextSupportedConfigs": {
+               "browseEndpointContextMusicConfig": {
+                "pageType": "MUSIC_PAGE_TYPE_PODCAST_SHOW_DETAIL_PAGE"
+               }
+              },
+              "browseId": "MPSPPLsDkDDndB1qsQToK8Ec0E0F8x6iLHWv5O",
+              "params": "ggMEgAKsCQ%3D%3D"
+             }
+            },
+            "text": "Rotten Mango"
+           }
+          ]
+         }
+        }
+       },
+       {
+        "musicTwoRowItemRenderer": {
+         "aspectRatio": "ASPECTRATIO_SYNTHETIC_1",
+         "musicItemRendererDisplayPolicy": "MUSIC_ITEM_RENDERER_DISPLAY_POLICY_DEFAULT",
+         "navigationEndpoint": {
+          "browseEndpoint": {
+           "browseEndpointContextSupportedConfigs": {
+            "browseEndpointContextMusicConfig": {
+             "pageType": "MUSIC_PAGE_TYPE_PODCAST_SHOW_DETAIL_PAGE"
+            }
+           },
+           "browseId": "MPSPPLevEUceJDgAosPCrttUVhhhs8QDbXogps",
+           "params": "ggMEgAKsCQ%3D%3D"
+          }
+         },
+         "subtitle": {
+          "runs": [
+           {
+            "navigationEndpoint": {
+             "browseEndpoint": {
+              "browseEndpointContextSupportedConfigs": {
+               "browseEndpointContextMusicConfig": {
+                "pageType": "MUSIC_PAGE_TYPE_USER_CHANNEL"
+               }
+              },
+              "browseId": "UCuHVjteDW9tCb8QqMrtGvwQ",
+              "params": "ggMEgAKsCQ%3D%3D"
+             }
+            },
+            "text": "Thomas Brush"
+           }
+          ]
+         },
+         "thumbnailOverlay": {
+          "musicItemThumbnailOverlayRenderer": {
+           "background": {
+            "verticalGradient": {
+             "gradientLayerColors": [
+              "2147483648",
+              "0",
+              "0"
+             ]
+            }
+           },
+           "content": {
+            "musicPlayButtonRenderer": {
+             "accessibilityPauseData": {
+              "accessibilityData": {
+               "label": "Pause The Thomas Brush Show"
+              }
+             },
+             "accessibilityPlayData": {
+              "accessibilityData": {
+               "label": "Play The Thomas Brush Show"
+              }
+             },
+             "activeBackgroundColor": 4278190080,
+             "activeScaleFactor": 1.2,
+             "backgroundColor": 2566914048,
+             "buttonSize": "MUSIC_PLAY_BUTTON_SIZE_MEDIUM",
+             "iconColor": 4294967295,
+             "iconLoadingColor": 1308622847,
+             "loadingIndicatorColor": 14745645,
+             "pauseIcon": {
+              "iconType": "PAUSE"
+             },
+             "playIcon": {
+              "iconType": "PLAY_ARROW"
+             },
+             "playNavigationEndpoint": {
+              "watchPlaylistEndpoint": {
+               "playlistId": "PLevEUceJDgAosPCrttUVhhhs8QDbXogps"
+              }
+             },
+             "playingIcon": {
+              "iconType": "VOLUME_UP"
+             },
+             "rippleTarget": "MUSIC_PLAY_BUTTON_RIPPLE_TARGET_SELF"
+            }
+           },
+           "contentPosition": "CONTENTPOSITION_SYNTHETIC_2",
+           "displayStyle": "DISPLAYSTYLE_SYNTHETIC_3"
+          }
+         },
+         "thumbnailRenderer": {
+          "musicThumbnailRenderer": {
+           "thumbnail": {
+            "thumbnails": [
+             {
+              "height": 226,
+              "url": "https://i.ytimg.com/pl_c/PLevEUceJDgAosPCrttUVhhhs8QDbXogps/studio_square_thumbnail.jpg?sqp=CMGlotgG-oaymwEKCOIBEOIBIABIWqLzl_8DBgj4gOzFBg&rs=AMzJL3nFlGKCKi-JXYo8z4hHpXyLJwJQRw",
+              "width": 226
+             },
+             {
+              "height": 544,
+              "url": "https://i.ytimg.com/pl_c/PLevEUceJDgAosPCrttUVhhhs8QDbXogps/studio_square_thumbnail.jpg?sqp=CMGlotgG-oaymwEKCKAEEKAEIABIWqLzl_8DBgj4gOzFBg&rs=AMzJL3k-EN_6ELjPmsp1UnYs375CiMnyYg",
+              "width": 544
+             }
+            ]
+           },
+           "thumbnailCrop": "MUSIC_THUMBNAIL_CROP_UNSPECIFIED",
+           "thumbnailScale": "MUSIC_THUMBNAIL_SCALE_ASPECT_FILL"
+          }
+         },
+         "title": {
+          "runs": [
+           {
+            "navigationEndpoint": {
+             "browseEndpoint": {
+              "browseEndpointContextSupportedConfigs": {
+               "browseEndpointContextMusicConfig": {
+                "pageType": "MUSIC_PAGE_TYPE_PODCAST_SHOW_DETAIL_PAGE"
+               }
+              },
+              "browseId": "MPSPPLevEUceJDgAosPCrttUVhhhs8QDbXogps",
+              "params": "ggMEgAKsCQ%3D%3D"
+             }
+            },
+            "text": "The Thomas Brush Show"
+           }
+          ]
+         }
+        }
+       },
+       {
+        "musicTwoRowItemRenderer": {
+         "aspectRatio": "ASPECTRATIO_SYNTHETIC_1",
+         "musicItemRendererDisplayPolicy": "MUSIC_ITEM_RENDERER_DISPLAY_POLICY_DEFAULT",
+         "navigationEndpoint": {
+          "browseEndpoint": {
+           "browseEndpointContextSupportedConfigs": {
+            "browseEndpointContextMusicConfig": {
+             "pageType": "MUSIC_PAGE_TYPE_PODCAST_SHOW_DETAIL_PAGE"
+            }
+           },
+           "browseId": "MPSPPLs2EhB21lkeOoGtun5veWl2cxI6BgBQU9",
+           "params": "ggMEgAKsCQ%3D%3D"
+          }
+         },
+         "subtitle": {
+          "runs": [
+           {
+            "navigationEndpoint": {
+             "browseEndpoint": {
+              "browseEndpointContextSupportedConfigs": {
+               "browseEndpointContextMusicConfig": {
+                "pageType": "MUSIC_PAGE_TYPE_USER_CHANNEL"
+               }
+              },
+              "browseId": "UCBIJdxsm2Dt0ds3ZxijLW0w",
+              "params": "ggMEgAKsCQ%3D%3D"
+             }
+            },
+            "text": "Group on Mute"
+           }
+          ]
+         },
+         "thumbnailOverlay": {
+          "musicItemThumbnailOverlayRenderer": {
+           "background": {
+            "verticalGradient": {
+             "gradientLayerColors": [
+              "2147483648",
+              "0",
+              "0"
+             ]
+            }
+           },
+           "content": {
+            "musicPlayButtonRenderer": {
+             "accessibilityPauseData": {
+              "accessibilityData": {
+               "label": "Pause BecomingU pod"
+              }
+             },
+             "accessibilityPlayData": {
+              "accessibilityData": {
+               "label": "Play BecomingU pod"
+              }
+             },
+             "activeBackgroundColor": 4278190080,
+             "activeScaleFactor": 1.2,
+             "backgroundColor": 2566914048,
+             "buttonSize": "MUSIC_PLAY_BUTTON_SIZE_MEDIUM",
+             "iconColor": 4294967295,
+             "iconLoadingColor": 1308622847,
+             "loadingIndicatorColor": 14745645,
+             "pauseIcon": {
+              "iconType": "PAUSE"
+             },
+             "playIcon": {
+              "iconType": "PLAY_ARROW"
+             },
+             "playNavigationEndpoint": {
+              "watchPlaylistEndpoint": {
+               "playlistId": "PLs2EhB21lkeOoGtun5veWl2cxI6BgBQU9"
+              }
+             },
+             "playingIcon": {
+              "iconType": "VOLUME_UP"
+             },
+             "rippleTarget": "MUSIC_PLAY_BUTTON_RIPPLE_TARGET_SELF"
+            }
+           },
+           "contentPosition": "CONTENTPOSITION_SYNTHETIC_2",
+           "displayStyle": "DISPLAYSTYLE_SYNTHETIC_3"
+          }
+         },
+         "thumbnailRenderer": {
+          "musicThumbnailRenderer": {
+           "thumbnail": {
+            "thumbnails": [
+             {
+              "height": 226,
+              "url": "https://i.ytimg.com/pl_c/PLs2EhB21lkeOoGtun5veWl2cxI6BgBQU9/studio_square_thumbnail.jpg?sqp=CMGlotgG-oaymwEKCOIBEOIBIABIWqLzl_8DBgiU9sjJBg&rs=AMzJL3mmhclSFKknnr_jJwVKhyWqMGQuCg",
+              "width": 226
+             },
+             {
+              "height": 544,
+              "url": "https://i.ytimg.com/pl_c/PLs2EhB21lkeOoGtun5veWl2cxI6BgBQU9/studio_square_thumbnail.jpg?sqp=CMGlotgG-oaymwEKCKAEEKAEIABIWqLzl_8DBgiU9sjJBg&rs=AMzJL3lXhsQiN7iuazlH6KIqTTdxhOP5wQ",
+              "width": 544
+             }
+            ]
+           },
+           "thumbnailCrop": "MUSIC_THUMBNAIL_CROP_UNSPECIFIED",
+           "thumbnailScale": "MUSIC_THUMBNAIL_SCALE_ASPECT_FILL"
+          }
+         },
+         "title": {
+          "runs": [
+           {
+            "navigationEndpoint": {
+             "browseEndpoint": {
+              "browseEndpointContextSupportedConfigs": {
+               "browseEndpointContextMusicConfig": {
+                "pageType": "MUSIC_PAGE_TYPE_PODCAST_SHOW_DETAIL_PAGE"
+               }
+              },
+              "browseId": "MPSPPLs2EhB21lkeOoGtun5veWl2cxI6BgBQU9",
+              "params": "ggMEgAKsCQ%3D%3D"
+             }
+            },
+            "text": "BecomingU pod"
+           }
+          ]
+         }
+        }
+       },
+       {
+        "musicTwoRowItemRenderer": {
+         "aspectRatio": "ASPECTRATIO_SYNTHETIC_1",
+         "musicItemRendererDisplayPolicy": "MUSIC_ITEM_RENDERER_DISPLAY_POLICY_DEFAULT",
+         "navigationEndpoint": {
+          "browseEndpoint": {
+           "browseEndpointContextSupportedConfigs": {
+            "browseEndpointContextMusicConfig": {
+             "pageType": "MUSIC_PAGE_TYPE_PODCAST_SHOW_DETAIL_PAGE"
+            }
+           },
+           "browseId": "MPSPPLSxDqKASb3v7uu_g7mgJSpJdAE01rF4Fj",
+           "params": "ggMEgAKsCQ%3D%3D"
+          }
+         },
+         "subtitle": {
+          "runs": [
+           {
+            "navigationEndpoint": {
+             "browseEndpoint": {
+              "browseEndpointContextSupportedConfigs": {
+               "browseEndpointContextMusicConfig": {
+                "pageType": "MUSIC_PAGE_TYPE_USER_CHANNEL"
+               }
+              },
+              "browseId": "UCcmyNcmduQbuDrHxpL_3ojw",
+              "params": "ggMEgAKsCQ%3D%3D"
+             }
+            },
+            "text": "Mark Narrations"
+           }
+          ]
+         },
+         "thumbnailOverlay": {
+          "musicItemThumbnailOverlayRenderer": {
+           "background": {
+            "verticalGradient": {
+             "gradientLayerColors": [
+              "2147483648",
+              "0",
+              "0"
+             ]
+            }
+           },
+           "content": {
+            "musicPlayButtonRenderer": {
+             "accessibilityPauseData": {
+              "accessibilityData": {
+               "label": "Pause Mark Narrations Uploads - Playlist"
+              }
+             },
+             "accessibilityPlayData": {
+              "accessibilityData": {
+               "label": "Play Mark Narrations Uploads - Playlist"
+              }
+             },
+             "activeBackgroundColor": 4278190080,
+             "activeScaleFactor": 1.2,
+             "backgroundColor": 2566914048,
+             "buttonSize": "MUSIC_PLAY_BUTTON_SIZE_MEDIUM",
+             "iconColor": 4294967295,
+             "iconLoadingColor": 1308622847,
+             "loadingIndicatorColor": 14745645,
+             "pauseIcon": {
+              "iconType": "PAUSE"
+             },
+             "playIcon": {
+              "iconType": "PLAY_ARROW"
+             },
+             "playNavigationEndpoint": {
+              "watchPlaylistEndpoint": {
+               "playlistId": "PLSxDqKASb3v7uu_g7mgJSpJdAE01rF4Fj"
+              }
+             },
+             "playingIcon": {
+              "iconType": "VOLUME_UP"
+             },
+             "rippleTarget": "MUSIC_PLAY_BUTTON_RIPPLE_TARGET_SELF"
+            }
+           },
+           "contentPosition": "CONTENTPOSITION_SYNTHETIC_2",
+           "displayStyle": "DISPLAYSTYLE_SYNTHETIC_3"
+          }
+         },
+         "thumbnailRenderer": {
+          "musicThumbnailRenderer": {
+           "thumbnail": {
+            "thumbnails": [
+             {
+              "height": 226,
+              "url": "https://i.ytimg.com/pl_c/PLSxDqKASb3v7uu_g7mgJSpJdAE01rF4Fj/studio_square_thumbnail.jpg?sqp=CMGlotgG-oaymwEKCOIBEOIBIABIWqLzl_8DBgj4qI2gBg&rs=AMzJL3l4vnlU4ALTwVjInAf7P7T6mnl2mQ",
+              "width": 226
+             },
+             {
+              "height": 544,
+              "url": "https://i.ytimg.com/pl_c/PLSxDqKASb3v7uu_g7mgJSpJdAE01rF4Fj/studio_square_thumbnail.jpg?sqp=CMGlotgG-oaymwEKCKAEEKAEIABIWqLzl_8DBgj4qI2gBg&rs=AMzJL3l4Zs2Z-_KwB4B1xCllKBvEF-Ap9Q",
+              "width": 544
+             }
+            ]
+           },
+           "thumbnailCrop": "MUSIC_THUMBNAIL_CROP_UNSPECIFIED",
+           "thumbnailScale": "MUSIC_THUMBNAIL_SCALE_ASPECT_FILL"
+          }
+         },
+         "title": {
+          "runs": [
+           {
+            "navigationEndpoint": {
+             "browseEndpoint": {
+              "browseEndpointContextSupportedConfigs": {
+               "browseEndpointContextMusicConfig": {
+                "pageType": "MUSIC_PAGE_TYPE_PODCAST_SHOW_DETAIL_PAGE"
+               }
+              },
+              "browseId": "MPSPPLSxDqKASb3v7uu_g7mgJSpJdAE01rF4Fj",
+              "params": "ggMEgAKsCQ%3D%3D"
+             }
+            },
+            "text": "Mark Narrations Uploads - Playlist"
+           }
+          ]
+         }
+        }
+       }
+      ],
+      "header": {
+       "musicCarouselShelfBasicHeaderRenderer": {
+        "accessibilityData": {
+         "accessibilityData": {
+          "label": "Your shows"
+         }
+        },
+        "headerStyle": "MUSIC_CAROUSEL_SHELF_BASIC_HEADER_STYLE_DEFAULT",
+        "moreContentButton": {
+         "buttonRenderer": {
+          "accessibilityData": {
+           "accessibilityData": {
+            "label": "More"
+           }
+          },
+          "navigationEndpoint": {
+           "browseEndpoint": {
+            "browseId": "FEmusic_library_non_music_audio_list",
+            "params": "ggMEgAKsCQ%3D%3D"
+           }
+          },
+          "style": "STYLE_TEXT",
+          "text": {
+           "runs": [
+            {
+             "text": "More"
+            }
+           ]
+          }
+         }
+        },
+        "title": {
+         "runs": [
+          {
+           "navigationEndpoint": {
+            "browseEndpoint": {
+             "browseId": "FEmusic_library_non_music_audio_list",
+             "params": "ggMEgAKsCQ%3D%3D"
+            }
+           },
+           "text": "Your shows"
+          }
+         ]
+        }
+       }
+      },
+      "itemSize": "COLLECTION_STYLE_ITEM_SIZE_MEDIUM",
+      "shelfId": "4acf2dca-e9cc-41d2-9d06-b0eeecc4681b"
+     }
+    },
+    {
+     "musicCarouselShelfRenderer": {
+      "contents": [
+       {
+        "musicTwoRowItemRenderer": {
+         "aspectRatio": "ASPECTRATIO_SYNTHETIC_1",
+         "navigationEndpoint": {
+          "browseEndpoint": {
+           "browseEndpointContextSupportedConfigs": {
+            "browseEndpointContextMusicConfig": {
+             "pageType": "MUSIC_PAGE_TYPE_PLAYLIST"
+            }
+           },
+           "browseId": "VLPL95ie8CrZXbZnYsrPPMycCpbTMmdJGveJ",
+           "params": "ggMEgAKhBw%3D%3D"
+          }
+         },
+         "subtitle": {
+          "runs": [
+           {
+            "navigationEndpoint": {
+             "browseEndpoint": {
+              "browseEndpointContextSupportedConfigs": {
+               "browseEndpointContextMusicConfig": {
+                "pageType": "MUSIC_PAGE_TYPE_USER_CHANNEL"
+               }
+              },
+              "browseId": "UCdZFJrJhlWTQpBlea8yHxSw"
+             }
+            },
+            "text": "Marcus Davis"
+           },
+           {
+            "text": " • "
+           },
+           {
+            "text": "501k views"
+           }
+          ]
+         },
+         "thumbnailCornerOverlay": {
+          "musicThumbnailRenderer": {
+           "accessibilityData": {
+            "accessibilityData": {
+             "label": "Marcus Davis"
+            }
+           },
+           "onTap": {
+            "browseEndpoint": {
+             "browseEndpointContextSupportedConfigs": {
+              "browseEndpointContextMusicConfig": {
+               "pageType": "MUSIC_PAGE_TYPE_USER_CHANNEL"
+              }
+             },
+             "browseId": "UCdZFJrJhlWTQpBlea8yHxSw",
+             "params": "ggMEgAKhBw%3D%3D"
+            }
+           },
+           "thumbnail": {
+            "thumbnails": [
+             {
+              "height": 48,
+              "url": "https://yt3.ggpht.com/ytc/AIdro_kldc9_qXee8Umq1dLcq1M98V1nW5pyjMfPZtGV1t8ycS8=s48-c-k-c0x00000000-no-cc-rj-rp",
+              "width": 48
+             },
+             {
+              "height": 96,
+              "url": "https://yt3.ggpht.com/ytc/AIdro_kldc9_qXee8Umq1dLcq1M98V1nW5pyjMfPZtGV1t8ycS8=s96-c-k-c0x00000000-no-cc-rj-rp",
+              "width": 96
+             },
+             {
+              "height": 48,
+              "url": "https://yt3.ggpht.com/ytc/AIdro_kldc9_qXee8Umq1dLcq1M98V1nW5pyjMfPZtGV1t8ycS8=s48-c-k-c0x00000000-no-cc-rj-rp",
+              "width": 48
+             },
+             {
+              "height": 96,
+              "url": "https://yt3.ggpht.com/ytc/AIdro_kldc9_qXee8Umq1dLcq1M98V1nW5pyjMfPZtGV1t8ycS8=s96-c-k-c0x00000000-no-cc-rj-rp",
+              "width": 96
+             }
+            ]
+           },
+           "thumbnailCrop": "MUSIC_THUMBNAIL_CROP_CIRCLE"
+          }
+         },
+         "thumbnailOverlay": {
+          "musicItemThumbnailOverlayRenderer": {
+           "background": {
+            "verticalGradient": {
+             "gradientLayerColors": [
+              "2147483648",
+              "0",
+              "0"
+             ]
+            }
+           },
+           "content": {
+            "musicPlayButtonRenderer": {
+             "accessibilityPauseData": {
+              "accessibilityData": {
+               "label": "Pause let go and relax"
+              }
+             },
+             "accessibilityPlayData": {
+              "accessibilityData": {
+               "label": "Play let go and relax"
+              }
+             },
+             "activeBackgroundColor": 4278190080,
+             "activeScaleFactor": 1.2,
+             "backgroundColor": 2566914048,
+             "buttonSize": "MUSIC_PLAY_BUTTON_SIZE_MEDIUM",
+             "iconColor": 4294967295,
+             "iconLoadingColor": 1308622847,
+             "loadingIndicatorColor": 14745645,
+             "pauseIcon": {
+              "iconType": "PAUSE"
+             },
+             "playIcon": {
+              "iconType": "PLAY_ARROW"
+             },
+             "playNavigationEndpoint": {
+              "watchPlaylistEndpoint": {
+               "params": "wAEB",
+               "playlistId": "PL95ie8CrZXbZnYsrPPMycCpbTMmdJGveJ"
+              }
+             },
+             "playingIcon": {
+              "iconType": "VOLUME_UP"
+             },
+             "rippleTarget": "MUSIC_PLAY_BUTTON_RIPPLE_TARGET_SELF"
+            }
+           },
+           "contentPosition": "CONTENTPOSITION_SYNTHETIC_2",
+           "displayStyle": "DISPLAYSTYLE_SYNTHETIC_3"
+          }
+         },
+         "thumbnailRenderer": {
+          "musicThumbnailRenderer": {
+           "thumbnail": {
+            "thumbnails": [
+             {
+              "height": 192,
+              "url": "https://yt3.googleusercontent.com/j5qYV7t-mifXqy0OThssQYG9OoKNOpO66fIXtHCGuRVP_10EmcfCSjEI8jRQ2sV0LR__5y-llgAh=s192",
+              "width": 192
+             },
+             {
+              "height": 576,
+              "url": "https://yt3.googleusercontent.com/j5qYV7t-mifXqy0OThssQYG9OoKNOpO66fIXtHCGuRVP_10EmcfCSjEI8jRQ2sV0LR__5y-llgAh=s576",
+              "width": 576
+             }
+            ]
+           },
+           "thumbnailCrop": "MUSIC_THUMBNAIL_CROP_UNSPECIFIED",
+           "thumbnailScale": "MUSIC_THUMBNAIL_SCALE_ASPECT_FILL"
+          }
+         },
+         "title": {
+          "runs": [
+           {
+            "navigationEndpoint": {
+             "browseEndpoint": {
+              "browseEndpointContextSupportedConfigs": {
+               "browseEndpointContextMusicConfig": {
+                "pageType": "MUSIC_PAGE_TYPE_PLAYLIST"
+               }
+              },
+              "browseId": "VLPL95ie8CrZXbZnYsrPPMycCpbTMmdJGveJ",
+              "params": "ggMEgAKhBw%3D%3D"
+             }
+            },
+            "text": "let go and relax"
+           }
+          ]
+         }
+        }
+       },
+       {
+        "musicTwoRowItemRenderer": {
+         "aspectRatio": "ASPECTRATIO_SYNTHETIC_1",
+         "navigationEndpoint": {
+          "browseEndpoint": {
+           "browseEndpointContextSupportedConfigs": {
+            "browseEndpointContextMusicConfig": {
+             "pageType": "MUSIC_PAGE_TYPE_PLAYLIST"
+            }
+           },
+           "browseId": "VLPLBUUQOnEEoH0oM3l6jG7x8c9VSvafhwTF",
+           "params": "ggMEgAKhBw%3D%3D"
+          }
+         },
+         "subtitle": {
+          "runs": [
+           {
+            "navigationEndpoint": {
+             "browseEndpoint": {
+              "browseEndpointContextSupportedConfigs": {
+               "browseEndpointContextMusicConfig": {
+                "pageType": "MUSIC_PAGE_TYPE_USER_CHANNEL"
+               }
+              },
+              "browseId": "UCkHDnUI9LxFQLYr1ODAlXzg"
+             }
+            },
+            "text": "Kim Wang"
+           },
+           {
+            "text": " • "
+           },
+           {
+            "text": "3m views"
+           }
+          ]
+         },
+         "thumbnailCornerOverlay": {
+          "musicThumbnailRenderer": {
+           "accessibilityData": {
+            "accessibilityData": {
+             "label": "Kim Wang"
+            }
+           },
+           "onTap": {
+            "browseEndpoint": {
+             "browseEndpointContextSupportedConfigs": {
+              "browseEndpointContextMusicConfig": {
+               "pageType": "MUSIC_PAGE_TYPE_USER_CHANNEL"
+              }
+             },
+             "browseId": "UCkHDnUI9LxFQLYr1ODAlXzg",
+             "params": "ggMEgAKhBw%3D%3D"
+            }
+           },
+           "thumbnail": {
+            "thumbnails": [
+             {
+              "height": 48,
+              "url": "https://yt3.ggpht.com/Poy0YzRzNYk0cpEUpcv0UuqDOEKTU4ZAd544UomPJsvwMhghPkAe24eKcp9XtdyfaKn3YrTSJA=s48-c-k-c0x00000000-no-cc-rj-rp",
+              "width": 48
+             },
+             {
+              "height": 96,
+              "url": "https://yt3.ggpht.com/Poy0YzRzNYk0cpEUpcv0UuqDOEKTU4ZAd544UomPJsvwMhghPkAe24eKcp9XtdyfaKn3YrTSJA=s96-c-k-c0x00000000-no-cc-rj-rp",
+              "width": 96
+             },
+             {
+              "height": 48,
+              "url": "https://yt3.ggpht.com/Poy0YzRzNYk0cpEUpcv0UuqDOEKTU4ZAd544UomPJsvwMhghPkAe24eKcp9XtdyfaKn3YrTSJA=s48-c-k-c0x00000000-no-cc-rj-rp",
+              "width": 48
+             },
+             {
+              "height": 96,
+              "url": "https://yt3.ggpht.com/Poy0YzRzNYk0cpEUpcv0UuqDOEKTU4ZAd544UomPJsvwMhghPkAe24eKcp9XtdyfaKn3YrTSJA=s96-c-k-c0x00000000-no-cc-rj-rp",
+              "width": 96
+             }
+            ]
+           },
+           "thumbnailCrop": "MUSIC_THUMBNAIL_CROP_CIRCLE"
+          }
+         },
+         "thumbnailOverlay": {
+          "musicItemThumbnailOverlayRenderer": {
+           "background": {
+            "verticalGradient": {
+             "gradientLayerColors": [
+              "2147483648",
+              "0",
+              "0"
+             ]
+            }
+           },
+           "content": {
+            "musicPlayButtonRenderer": {
+             "accessibilityPauseData": {
+              "accessibilityData": {
+               "label": "Pause Acoustic vide 💖"
+              }
+             },
+             "accessibilityPlayData": {
+              "accessibilityData": {
+               "label": "Play Acoustic vide 💖"
+              }
+             },
+             "activeBackgroundColor": 4278190080,
+             "activeScaleFactor": 1.2,
+             "backgroundColor": 2566914048,
+             "buttonSize": "MUSIC_PLAY_BUTTON_SIZE_MEDIUM",
+             "iconColor": 4294967295,
+             "iconLoadingColor": 1308622847,
+             "loadingIndicatorColor": 14745645,
+             "pauseIcon": {
+              "iconType": "PAUSE"
+             },
+             "playIcon": {
+              "iconType": "PLAY_ARROW"
+             },
+             "playNavigationEndpoint": {
+              "watchPlaylistEndpoint": {
+               "params": "wAEB",
+               "playlistId": "PLBUUQOnEEoH0oM3l6jG7x8c9VSvafhwTF"
+              }
+             },
+             "playingIcon": {
+              "iconType": "VOLUME_UP"
+             },
+             "rippleTarget": "MUSIC_PLAY_BUTTON_RIPPLE_TARGET_SELF"
+            }
+           },
+           "contentPosition": "CONTENTPOSITION_SYNTHETIC_2",
+           "displayStyle": "DISPLAYSTYLE_SYNTHETIC_3"
+          }
+         },
+         "thumbnailRenderer": {
+          "musicThumbnailRenderer": {
+           "thumbnail": {
+            "thumbnails": [
+             {
+              "height": 192,
+              "url": "https://yt3.ggpht.com/5ZN7tRGpdWVe9O3JDufnD9v9avqHSU_wcJPodUqeVXGk_5IVwChfem8XZgLAbxdioo6pfSvthp8=s192",
+              "width": 192
+             },
+             {
+              "height": 576,
+              "url": "https://yt3.ggpht.com/5ZN7tRGpdWVe9O3JDufnD9v9avqHSU_wcJPodUqeVXGk_5IVwChfem8XZgLAbxdioo6pfSvthp8=s576",
+              "width": 576
+             }
+            ]
+           },
+           "thumbnailCrop": "MUSIC_THUMBNAIL_CROP_UNSPECIFIED",
+           "thumbnailScale": "MUSIC_THUMBNAIL_SCALE_ASPECT_FILL"
+          }
+         },
+         "title": {
+          "runs": [
+           {
+            "navigationEndpoint": {
+             "browseEndpoint": {
+              "browseEndpointContextSupportedConfigs": {
+               "browseEndpointContextMusicConfig": {
+                "pageType": "MUSIC_PAGE_TYPE_PLAYLIST"
+               }
+              },
+              "browseId": "VLPLBUUQOnEEoH0oM3l6jG7x8c9VSvafhwTF",
+              "params": "ggMEgAKhBw%3D%3D"
+             }
+            },
+            "text": "Acoustic vide 💖"
+           }
+          ]
+         }
+        }
+       },
+       {
+        "musicTwoRowItemRenderer": {
+         "aspectRatio": "ASPECTRATIO_SYNTHETIC_1",
+         "navigationEndpoint": {
+          "browseEndpoint": {
+           "browseEndpointContextSupportedConfigs": {
+            "browseEndpointContextMusicConfig": {
+             "pageType": "MUSIC_PAGE_TYPE_PLAYLIST"
+            }
+           },
+           "browseId": "VLPLANjXIrYkOrsMAQvCY_nkvFdsdPMpLW8U",
+           "params": "ggMEgAKhBw%3D%3D"
+          }
+         },
+         "subtitle": {
+          "runs": [
+           {
+            "navigationEndpoint": {
+             "browseEndpoint": {
+              "browseEndpointContextSupportedConfigs": {
+               "browseEndpointContextMusicConfig": {
+                "pageType": "MUSIC_PAGE_TYPE_USER_CHANNEL"
+               }
+              },
+              "browseId": "UCk63zA8vvY1X1BgqzT6BPRw"
+             }
+            },
+            "text": "비니"
+           },
+           {
+            "text": " • "
+           },
+           {
+            "text": "31k views"
+           }
+          ]
+         },
+         "thumbnailCornerOverlay": {
+          "musicThumbnailRenderer": {
+           "accessibilityData": {
+            "accessibilityData": {
+             "label": "비니"
+            }
+           },
+           "onTap": {
+            "browseEndpoint": {
+             "browseEndpointContextSupportedConfigs": {
+              "browseEndpointContextMusicConfig": {
+               "pageType": "MUSIC_PAGE_TYPE_USER_CHANNEL"
+              }
+             },
+             "browseId": "UCk63zA8vvY1X1BgqzT6BPRw",
+             "params": "ggMEgAKhBw%3D%3D"
+            }
+           },
+           "thumbnail": {
+            "thumbnails": [
+             {
+              "height": 48,
+              "url": "https://yt3.ggpht.com/ytc/AIdro_nAWctOTaM1uv0ARTG-etgEODAEApM0ifIGFiIjr9m95XUiaWN0QXMr6eUOv36IF3BHMUUfjj4k=s48-c-k-c0x00000000-no-cc-rj-rp",
+              "width": 48
+             },
+             {
+              "height": 96,
+              "url": "https://yt3.ggpht.com/ytc/AIdro_nAWctOTaM1uv0ARTG-etgEODAEApM0ifIGFiIjr9m95XUiaWN0QXMr6eUOv36IF3BHMUUfjj4k=s96-c-k-c0x00000000-no-cc-rj-rp",
+              "width": 96
+             },
+             {
+              "height": 48,
+              "url": "https://yt3.ggpht.com/ytc/AIdro_nAWctOTaM1uv0ARTG-etgEODAEApM0ifIGFiIjr9m95XUiaWN0QXMr6eUOv36IF3BHMUUfjj4k=s48-c-k-c0x00000000-no-cc-rj-rp",
+              "width": 48
+             },
+             {
+              "height": 96,
+              "url": "https://yt3.ggpht.com/ytc/AIdro_nAWctOTaM1uv0ARTG-etgEODAEApM0ifIGFiIjr9m95XUiaWN0QXMr6eUOv36IF3BHMUUfjj4k=s96-c-k-c0x00000000-no-cc-rj-rp",
+              "width": 96
+             }
+            ]
+           },
+           "thumbnailCrop": "MUSIC_THUMBNAIL_CROP_CIRCLE"
+          }
+         },
+         "thumbnailOverlay": {
+          "musicItemThumbnailOverlayRenderer": {
+           "background": {
+            "verticalGradient": {
+             "gradientLayerColors": [
+              "2147483648",
+              "0",
+              "0"
+             ]
+            }
+           },
+           "content": {
+            "musicPlayButtonRenderer": {
+             "accessibilityPauseData": {
+              "accessibilityData": {
+               "label": "Pause 하야미가 만든 끝장플리"
+              }
+             },
+             "accessibilityPlayData": {
+              "accessibilityData": {
+               "label": "Play 하야미가 만든 끝장플리"
+              }
+             },
+             "activeBackgroundColor": 4278190080,
+             "activeScaleFactor": 1.2,
+             "backgroundColor": 2566914048,
+             "buttonSize": "MUSIC_PLAY_BUTTON_SIZE_MEDIUM",
+             "iconColor": 4294967295,
+             "iconLoadingColor": 1308622847,
+             "loadingIndicatorColor": 14745645,
+             "pauseIcon": {
+              "iconType": "PAUSE"
+             },
+             "playIcon": {
+              "iconType": "PLAY_ARROW"
+             },
+             "playNavigationEndpoint": {
+              "watchPlaylistEndpoint": {
+               "params": "wAEB",
+               "playlistId": "PLANjXIrYkOrsMAQvCY_nkvFdsdPMpLW8U"
+              }
+             },
+             "playingIcon": {
+              "iconType": "VOLUME_UP"
+             },
+             "rippleTarget": "MUSIC_PLAY_BUTTON_RIPPLE_TARGET_SELF"
+            }
+           },
+           "contentPosition": "CONTENTPOSITION_SYNTHETIC_2",
+           "displayStyle": "DISPLAYSTYLE_SYNTHETIC_3"
+          }
+         },
+         "thumbnailRenderer": {
+          "musicThumbnailRenderer": {
+           "thumbnail": {
+            "thumbnails": [
+             {
+              "height": 192,
+              "url": "https://yt3.googleusercontent.com/lCJactPrlHZ20XjRag9SzPKhf4noqtW39Zsiix-0F13vZi74rALwvOfcl30rrOQ7djzvG9J0cg=s192",
+              "width": 192
+             },
+             {
+              "height": 576,
+              "url": "https://yt3.googleusercontent.com/lCJactPrlHZ20XjRag9SzPKhf4noqtW39Zsiix-0F13vZi74rALwvOfcl30rrOQ7djzvG9J0cg=s576",
+              "width": 576
+             }
+            ]
+           },
+           "thumbnailCrop": "MUSIC_THUMBNAIL_CROP_UNSPECIFIED",
+           "thumbnailScale": "MUSIC_THUMBNAIL_SCALE_ASPECT_FILL"
+          }
+         },
+         "title": {
+          "runs": [
+           {
+            "navigationEndpoint": {
+             "browseEndpoint": {
+              "browseEndpointContextSupportedConfigs": {
+               "browseEndpointContextMusicConfig": {
+                "pageType": "MUSIC_PAGE_TYPE_PLAYLIST"
+               }
+              },
+              "browseId": "VLPLANjXIrYkOrsMAQvCY_nkvFdsdPMpLW8U",
+              "params": "ggMEgAKhBw%3D%3D"
+             }
+            },
+            "text": "하야미가 만든 끝장플리"
+           }
+          ]
+         }
+        }
+       },
+       {
+        "musicTwoRowItemRenderer": {
+         "aspectRatio": "ASPECTRATIO_SYNTHETIC_1",
+         "navigationEndpoint": {
+          "browseEndpoint": {
+           "browseEndpointContextSupportedConfigs": {
+            "browseEndpointContextMusicConfig": {
+             "pageType": "MUSIC_PAGE_TYPE_PLAYLIST"
+            }
+           },
+           "browseId": "VLPLlRcN3M-4ILppIJVdvJPiagWRr0HD66BE",
+           "params": "ggMEgAKhBw%3D%3D"
+          }
+         },
+         "subtitle": {
+          "runs": [
+           {
+            "navigationEndpoint": {
+             "browseEndpoint": {
+              "browseEndpointContextSupportedConfigs": {
+               "browseEndpointContextMusicConfig": {
+                "pageType": "MUSIC_PAGE_TYPE_USER_CHANNEL"
+               }
+              },
+              "browseId": "UCea6w-VGEZz4e130lk-jN-w"
+             }
+            },
+            "text": "Youssef Mahmoud"
+           },
+           {
+            "text": " • "
+           },
+           {
+            "text": "22k views"
+           }
+          ]
+         },
+         "thumbnailCornerOverlay": {
+          "musicThumbnailRenderer": {
+           "accessibilityData": {
+            "accessibilityData": {
+             "label": "Youssef Mahmoud"
+            }
+           },
+           "onTap": {
+            "browseEndpoint": {
+             "browseEndpointContextSupportedConfigs": {
+              "browseEndpointContextMusicConfig": {
+               "pageType": "MUSIC_PAGE_TYPE_USER_CHANNEL"
+              }
+             },
+             "browseId": "UCea6w-VGEZz4e130lk-jN-w",
+             "params": "ggMEgAKhBw%3D%3D"
+            }
+           },
+           "thumbnail": {
+            "thumbnails": [
+             {
+              "height": 48,
+              "url": "https://yt3.ggpht.com/ytc/AIdro_mSi5BW_UR2q8H6RFJy5Nwoke9jMicBTlHyByHhyDaAQggqAB1VERuCiB4qTCrFpbzqCw=s48-c-k-c0x00000000-no-cc-rj-rp",
+              "width": 48
+             },
+             {
+              "height": 96,
+              "url": "https://yt3.ggpht.com/ytc/AIdro_mSi5BW_UR2q8H6RFJy5Nwoke9jMicBTlHyByHhyDaAQggqAB1VERuCiB4qTCrFpbzqCw=s96-c-k-c0x00000000-no-cc-rj-rp",
+              "width": 96
+             },
+             {
+              "height": 48,
+              "url": "https://yt3.ggpht.com/ytc/AIdro_mSi5BW_UR2q8H6RFJy5Nwoke9jMicBTlHyByHhyDaAQggqAB1VERuCiB4qTCrFpbzqCw=s48-c-k-c0x00000000-no-cc-rj-rp",
+              "width": 48
+             },
+             {
+              "height": 96,
+              "url": "https://yt3.ggpht.com/ytc/AIdro_mSi5BW_UR2q8H6RFJy5Nwoke9jMicBTlHyByHhyDaAQggqAB1VERuCiB4qTCrFpbzqCw=s96-c-k-c0x00000000-no-cc-rj-rp",
+              "width": 96
+             }
+            ]
+           },
+           "thumbnailCrop": "MUSIC_THUMBNAIL_CROP_CIRCLE"
+          }
+         },
+         "thumbnailOverlay": {
+          "musicItemThumbnailOverlayRenderer": {
+           "background": {
+            "verticalGradient": {
+             "gradientLayerColors": [
+              "2147483648",
+              "0",
+              "0"
+             ]
+            }
+           },
+           "content": {
+            "musicPlayButtonRenderer": {
+             "accessibilityPauseData": {
+              "accessibilityData": {
+               "label": "Pause stratight"
+              }
+             },
+             "accessibilityPlayData": {
+              "accessibilityData": {
+               "label": "Play stratight"
+              }
+             },
+             "activeBackgroundColor": 4278190080,
+             "activeScaleFactor": 1.2,
+             "backgroundColor": 2566914048,
+             "buttonSize": "MUSIC_PLAY_BUTTON_SIZE_MEDIUM",
+             "iconColor": 4294967295,
+             "iconLoadingColor": 1308622847,
+             "loadingIndicatorColor": 14745645,
+             "pauseIcon": {
+              "iconType": "PAUSE"
+             },
+             "playIcon": {
+              "iconType": "PLAY_ARROW"
+             },
+             "playNavigationEndpoint": {
+              "watchPlaylistEndpoint": {
+               "params": "wAEB",
+               "playlistId": "PLlRcN3M-4ILppIJVdvJPiagWRr0HD66BE"
+              }
+             },
+             "playingIcon": {
+              "iconType": "VOLUME_UP"
+             },
+             "rippleTarget": "MUSIC_PLAY_BUTTON_RIPPLE_TARGET_SELF"
+            }
+           },
+           "contentPosition": "CONTENTPOSITION_SYNTHETIC_2",
+           "displayStyle": "DISPLAYSTYLE_SYNTHETIC_3"
+          }
+         },
+         "thumbnailRenderer": {
+          "musicThumbnailRenderer": {
+           "thumbnail": {
+            "thumbnails": [
+             {
+              "height": 192,
+              "url": "https://yt3.googleusercontent.com/bpN3lRujSQXTrqv9BRyR2LvDRn92sMaxY17DPRHI4eK8M1lHFOmesqOfqpqsO1WMQ-cuZcX2Aaw=s192",
+              "width": 192
+             },
+             {
+              "height": 576,
+              "url": "https://yt3.googleusercontent.com/bpN3lRujSQXTrqv9BRyR2LvDRn92sMaxY17DPRHI4eK8M1lHFOmesqOfqpqsO1WMQ-cuZcX2Aaw=s576",
+              "width": 576
+             }
+            ]
+           },
+           "thumbnailCrop": "MUSIC_THUMBNAIL_CROP_UNSPECIFIED",
+           "thumbnailScale": "MUSIC_THUMBNAIL_SCALE_ASPECT_FILL"
+          }
+         },
+         "title": {
+          "runs": [
+           {
+            "navigationEndpoint": {
+             "browseEndpoint": {
+              "browseEndpointContextSupportedConfigs": {
+               "browseEndpointContextMusicConfig": {
+                "pageType": "MUSIC_PAGE_TYPE_PLAYLIST"
+               }
+              },
+              "browseId": "VLPLlRcN3M-4ILppIJVdvJPiagWRr0HD66BE",
+              "params": "ggMEgAKhBw%3D%3D"
+             }
+            },
+            "text": "stratight"
+           }
+          ]
+         }
+        }
+       },
+       {
+        "musicTwoRowItemRenderer": {
+         "aspectRatio": "ASPECTRATIO_SYNTHETIC_1",
+         "navigationEndpoint": {
+          "browseEndpoint": {
+           "browseEndpointContextSupportedConfigs": {
+            "browseEndpointContextMusicConfig": {
+             "pageType": "MUSIC_PAGE_TYPE_PLAYLIST"
+            }
+           },
+           "browseId": "VLPL3LRRk3EdSVQst4q1siGmw9z01nQEDh_4",
+           "params": "ggMEgAKhBw%3D%3D"
+          }
+         },
+         "subtitle": {
+          "runs": [
+           {
+            "navigationEndpoint": {
+             "browseEndpoint": {
+              "browseEndpointContextSupportedConfigs": {
+               "browseEndpointContextMusicConfig": {
+                "pageType": "MUSIC_PAGE_TYPE_USER_CHANNEL"
+               }
+              },
+              "browseId": "UCUHvTeENCvwXT4FVJYzBFSg"
+             }
+            },
+            "text": "Michelle Whelan"
+           },
+           {
+            "text": " • "
+           },
+           {
+            "text": "32k views"
+           }
+          ]
+         },
+         "thumbnailCornerOverlay": {
+          "musicThumbnailRenderer": {
+           "accessibilityData": {
+            "accessibilityData": {
+             "label": "Michelle Whelan"
+            }
+           },
+           "onTap": {
+            "browseEndpoint": {
+             "browseEndpointContextSupportedConfigs": {
+              "browseEndpointContextMusicConfig": {
+               "pageType": "MUSIC_PAGE_TYPE_USER_CHANNEL"
+              }
+             },
+             "browseId": "UCUHvTeENCvwXT4FVJYzBFSg",
+             "params": "ggMEgAKhBw%3D%3D"
+            }
+           },
+           "thumbnail": {
+            "thumbnails": [
+             {
+              "height": 48,
+              "url": "https://yt3.ggpht.com/ytc/AIdro_lbu_oDjirENL3bmQszW6raK7zOZ04VXpL1yiWeGHs=s48-c-k-c0x00000000-no-cc-rj-rp",
+              "width": 48
+             },
+             {
+              "height": 96,
+              "url": "https://yt3.ggpht.com/ytc/AIdro_lbu_oDjirENL3bmQszW6raK7zOZ04VXpL1yiWeGHs=s96-c-k-c0x00000000-no-cc-rj-rp",
+              "width": 96
+             },
+             {
+              "height": 48,
+              "url": "https://yt3.ggpht.com/ytc/AIdro_lbu_oDjirENL3bmQszW6raK7zOZ04VXpL1yiWeGHs=s48-c-k-c0x00000000-no-cc-rj-rp",
+              "width": 48
+             },
+             {
+              "height": 96,
+              "url": "https://yt3.ggpht.com/ytc/AIdro_lbu_oDjirENL3bmQszW6raK7zOZ04VXpL1yiWeGHs=s96-c-k-c0x00000000-no-cc-rj-rp",
+              "width": 96
+             }
+            ]
+           },
+           "thumbnailCrop": "MUSIC_THUMBNAIL_CROP_CIRCLE"
+          }
+         },
+         "thumbnailOverlay": {
+          "musicItemThumbnailOverlayRenderer": {
+           "background": {
+            "verticalGradient": {
+             "gradientLayerColors": [
+              "2147483648",
+              "0",
+              "0"
+             ]
+            }
+           },
+           "content": {
+            "musicPlayButtonRenderer": {
+             "accessibilityPauseData": {
+              "accessibilityData": {
+               "label": "Pause Love Songs"
+              }
+             },
+             "accessibilityPlayData": {
+              "accessibilityData": {
+               "label": "Play Love Songs"
+              }
+             },
+             "activeBackgroundColor": 4278190080,
+             "activeScaleFactor": 1.2,
+             "backgroundColor": 2566914048,
+             "buttonSize": "MUSIC_PLAY_BUTTON_SIZE_MEDIUM",
+             "iconColor": 4294967295,
+             "iconLoadingColor": 1308622847,
+             "loadingIndicatorColor": 14745645,
+             "pauseIcon": {
+              "iconType": "PAUSE"
+             },
+             "playIcon": {
+              "iconType": "PLAY_ARROW"
+             },
+             "playNavigationEndpoint": {
+              "watchPlaylistEndpoint": {
+               "params": "wAEB",
+               "playlistId": "PL3LRRk3EdSVQst4q1siGmw9z01nQEDh_4"
+              }
+             },
+             "playingIcon": {
+              "iconType": "VOLUME_UP"
+             },
+             "rippleTarget": "MUSIC_PLAY_BUTTON_RIPPLE_TARGET_SELF"
+            }
+           },
+           "contentPosition": "CONTENTPOSITION_SYNTHETIC_2",
+           "displayStyle": "DISPLAYSTYLE_SYNTHETIC_3"
+          }
+         },
+         "thumbnailRenderer": {
+          "musicThumbnailRenderer": {
+           "thumbnail": {
+            "thumbnails": [
+             {
+              "height": 192,
+              "url": "https://yt3.googleusercontent.com/ag2dfqhgKi7o2jiPpuDNrhm0jvqK-Yk3qPEl84bHwfNU-7oHjy2yISRzUloyqKhlpPDzCWui7Qs=s192",
+              "width": 192
+             },
+             {
+              "height": 576,
+              "url": "https://yt3.googleusercontent.com/ag2dfqhgKi7o2jiPpuDNrhm0jvqK-Yk3qPEl84bHwfNU-7oHjy2yISRzUloyqKhlpPDzCWui7Qs=s576",
+              "width": 576
+             }
+            ]
+           },
+           "thumbnailCrop": "MUSIC_THUMBNAIL_CROP_UNSPECIFIED",
+           "thumbnailScale": "MUSIC_THUMBNAIL_SCALE_ASPECT_FILL"
+          }
+         },
+         "title": {
+          "runs": [
+           {
+            "navigationEndpoint": {
+             "browseEndpoint": {
+              "browseEndpointContextSupportedConfigs": {
+               "browseEndpointContextMusicConfig": {
+                "pageType": "MUSIC_PAGE_TYPE_PLAYLIST"
+               }
+              },
+              "browseId": "VLPL3LRRk3EdSVQst4q1siGmw9z01nQEDh_4",
+              "params": "ggMEgAKhBw%3D%3D"
+             }
+            },
+            "text": "Love Songs"
+           }
+          ]
+         }
+        }
+       },
+       {
+        "musicTwoRowItemRenderer": {
+         "aspectRatio": "ASPECTRATIO_SYNTHETIC_1",
+         "navigationEndpoint": {
+          "browseEndpoint": {
+           "browseEndpointContextSupportedConfigs": {
+            "browseEndpointContextMusicConfig": {
+             "pageType": "MUSIC_PAGE_TYPE_PLAYLIST"
+            }
+           },
+           "browseId": "VLPL1B5prMN6rE1FMZdDjkZDhEoaz2AmKEbZ",
+           "params": "ggMEgAKhBw%3D%3D"
+          }
+         },
+         "subtitle": {
+          "runs": [
+           {
+            "navigationEndpoint": {
+             "browseEndpoint": {
+              "browseEndpointContextSupportedConfigs": {
+               "browseEndpointContextMusicConfig": {
+                "pageType": "MUSIC_PAGE_TYPE_USER_CHANNEL"
+               }
+              },
+              "browseId": "UC0M8mAsya3ii_zwUyQBjMYg"
+             }
+            },
+            "text": "uLwando eMhlabeni Entertainment"
+           },
+           {
+            "text": " • "
+           },
+           {
+            "text": "113k views"
+           }
+          ]
+         },
+         "thumbnailCornerOverlay": {
+          "musicThumbnailRenderer": {
+           "accessibilityData": {
+            "accessibilityData": {
+             "label": "uLwando eMhlabeni Entertainment"
+            }
+           },
+           "onTap": {
+            "browseEndpoint": {
+             "browseEndpointContextSupportedConfigs": {
+              "browseEndpointContextMusicConfig": {
+               "pageType": "MUSIC_PAGE_TYPE_USER_CHANNEL"
+              }
+             },
+             "browseId": "UC0M8mAsya3ii_zwUyQBjMYg",
+             "params": "ggMEgAKhBw%3D%3D"
+            }
+           },
+           "thumbnail": {
+            "thumbnails": [
+             {
+              "height": 48,
+              "url": "https://yt3.ggpht.com/2pHv2vudnbJIqu6-1pp1efEOifCFYlfemPhP_xaUjRHkf29IWZeS_gZz5zAoexdEHuXk3qIbpQ=s48-c-k-c0x00000000-no-cc-rj-rp",
+              "width": 48
+             },
+             {
+              "height": 96,
+              "url": "https://yt3.ggpht.com/2pHv2vudnbJIqu6-1pp1efEOifCFYlfemPhP_xaUjRHkf29IWZeS_gZz5zAoexdEHuXk3qIbpQ=s96-c-k-c0x00000000-no-cc-rj-rp",
+              "width": 96
+             },
+             {
+              "height": 48,
+              "url": "https://yt3.ggpht.com/2pHv2vudnbJIqu6-1pp1efEOifCFYlfemPhP_xaUjRHkf29IWZeS_gZz5zAoexdEHuXk3qIbpQ=s48-c-k-c0x00000000-no-cc-rj-rp",
+              "width": 48
+             },
+             {
+              "height": 96,
+              "url": "https://yt3.ggpht.com/2pHv2vudnbJIqu6-1pp1efEOifCFYlfemPhP_xaUjRHkf29IWZeS_gZz5zAoexdEHuXk3qIbpQ=s96-c-k-c0x00000000-no-cc-rj-rp",
+              "width": 96
+             }
+            ]
+           },
+           "thumbnailCrop": "MUSIC_THUMBNAIL_CROP_CIRCLE"
+          }
+         },
+         "thumbnailOverlay": {
+          "musicItemThumbnailOverlayRenderer": {
+           "background": {
+            "verticalGradient": {
+             "gradientLayerColors": [
+              "2147483648",
+              "0",
+              "0"
+             ]
+            }
+           },
+           "content": {
+            "musicPlayButtonRenderer": {
+             "accessibilityPauseData": {
+              "accessibilityData": {
+               "label": "Pause Adele Radio"
+              }
+             },
+             "accessibilityPlayData": {
+              "accessibilityData": {
+               "label": "Play Adele Radio"
+              }
+             },
+             "activeBackgroundColor": 4278190080,
+             "activeScaleFactor": 1.2,
+             "backgroundColor": 2566914048,
+             "buttonSize": "MUSIC_PLAY_BUTTON_SIZE_MEDIUM",
+             "iconColor": 4294967295,
+             "iconLoadingColor": 1308622847,
+             "loadingIndicatorColor": 14745645,
+             "pauseIcon": {
+              "iconType": "PAUSE"
+             },
+             "playIcon": {
+              "iconType": "PLAY_ARROW"
+             },
+             "playNavigationEndpoint": {
+              "watchPlaylistEndpoint": {
+               "params": "wAEB",
+               "playlistId": "PL1B5prMN6rE1FMZdDjkZDhEoaz2AmKEbZ"
+              }
+             },
+             "playingIcon": {
+              "iconType": "VOLUME_UP"
+             },
+             "rippleTarget": "MUSIC_PLAY_BUTTON_RIPPLE_TARGET_SELF"
+            }
+           },
+           "contentPosition": "CONTENTPOSITION_SYNTHETIC_2",
+           "displayStyle": "DISPLAYSTYLE_SYNTHETIC_3"
+          }
+         },
+         "thumbnailRenderer": {
+          "musicThumbnailRenderer": {
+           "thumbnail": {
+            "thumbnails": [
+             {
+              "height": 192,
+              "url": "https://yt3.googleusercontent.com/Q1yQiQdGo0wlrGr_JKnI7JF8TRbwaTgXv9yVzSbMPaKrHdKz91pUMsS1x2F6A-DbAVcqFB1h_g=s192",
+              "width": 192
+             },
+             {
+              "height": 576,
+              "url": "https://yt3.googleusercontent.com/Q1yQiQdGo0wlrGr_JKnI7JF8TRbwaTgXv9yVzSbMPaKrHdKz91pUMsS1x2F6A-DbAVcqFB1h_g=s576",
+              "width": 576
+             }
+            ]
+           },
+           "thumbnailCrop": "MUSIC_THUMBNAIL_CROP_UNSPECIFIED",
+           "thumbnailScale": "MUSIC_THUMBNAIL_SCALE_ASPECT_FILL"
+          }
+         },
+         "title": {
+          "runs": [
+           {
+            "navigationEndpoint": {
+             "browseEndpoint": {
+              "browseEndpointContextSupportedConfigs": {
+               "browseEndpointContextMusicConfig": {
+                "pageType": "MUSIC_PAGE_TYPE_PLAYLIST"
+               }
+              },
+              "browseId": "VLPL1B5prMN6rE1FMZdDjkZDhEoaz2AmKEbZ",
+              "params": "ggMEgAKhBw%3D%3D"
+             }
+            },
+            "text": "Adele Radio"
+           }
+          ]
+         }
+        }
+       }
+      ],
+      "header": {
+       "musicCarouselShelfBasicHeaderRenderer": {
+        "accessibilityData": {
+         "accessibilityData": {
+          "label": "From the community"
+         }
+        },
+        "headerStyle": "MUSIC_CAROUSEL_SHELF_BASIC_HEADER_STYLE_DEFAULT",
+        "title": {
+         "runs": [
+          {
+           "text": "From the community"
+          }
+         ]
+        }
+       }
+      },
+      "itemSize": "COLLECTION_STYLE_ITEM_SIZE_MEDIUM",
+      "shelfId": "fbcfabe1-7b2d-459a-9ea9-0770d9cc3685"
+     }
+    }
+   ],
+   "continuations": [
+    {
+     "nextContinuationData": {
+      "continuation": "CONTINUATION_SYNTHETIC_4"
+     }
+    }
+   ]
+  }
+ },
+ "maxAgeStoreSeconds": 12735
+}

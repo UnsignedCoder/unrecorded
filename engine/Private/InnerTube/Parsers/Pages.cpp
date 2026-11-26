@@ -328,6 +328,16 @@ Result<Album> ParseAlbum(const json& Response, const std::string& BrowseId) {
     Out.DurationLabel = Counts.Duration;
     Out.AudioPlaylistId = FindWatchPlaylistId(*Header);
     Out.bExplicit = Nav::Find(*Header, {"subtitleBadge"}) != nullptr;
+    // "Save to library" is a toggle whose endpoints like/unlike the album's audio playlist.
+    if (const json* Buttons = Nav::Find(*Header, {"buttons"}); Buttons && Buttons->is_array()) {
+        for (const auto& Button : *Buttons) {
+            const json* Toggle = Nav::Find(Button, {"toggleButtonRenderer"});
+            if (Toggle && Nav::Find(*Toggle, {"defaultServiceEndpoint", "likeEndpoint"})) {
+                Out.bInLibrary = Toggle->value("isToggled", false);
+                break;
+            }
+        }
+    }
 
     // Carousels after the track list ("Releases for you", other versions).
     if (const json* Secondary = Nav::Find(Response, {"contents", "twoColumnBrowseResultsRenderer", "secondaryContents", "sectionListRenderer"})) {
@@ -535,6 +545,16 @@ Result<WatchNext> ParseWatchNext(const json& Response) {
         Out.ContinuationToken = Nav::String(*Panel, {"continuations", 0, "nextRadioContinuationData", "continuation"});
         if (Out.ContinuationToken.empty()) {
             Out.ContinuationToken = Renderers::ContinuationToken(*Panel);
+        }
+    }
+    // The now-playing track's own rating sits in the player overlay, not in the queue rows.
+    if (const json* Actions = Nav::Find(Response, {"playerOverlays", "playerOverlayRenderer", "actions"}); Actions && Actions->is_array()) {
+        for (const auto& Action : *Actions) {
+            const std::string Status = Nav::String(Action, {"likeButtonRenderer", "likeStatus"});
+            if (!Status.empty()) {
+                Out.CurrentLike = Status == "LIKE" ? LikeStatus::Like : Status == "DISLIKE" ? LikeStatus::Dislike : LikeStatus::Indifferent;
+                break;
+            }
         }
     }
     for (std::size_t Index = 1; Index < Tabs->size(); ++Index) {

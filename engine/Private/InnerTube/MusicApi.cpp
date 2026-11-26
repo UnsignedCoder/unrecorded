@@ -201,6 +201,15 @@ Result<void> MusicApi::RateTrack(const std::string& VideoId, const LikeStatus Ra
     return CheckMutation(Client.Post(Endpoint, {{"target", {{"videoId", VideoId}}}}, Token), Endpoint);
 }
 
+Result<void> MusicApi::RatePlaylist(const std::string& PlaylistId, const LikeStatus Rating, const std::stop_token& Token) {
+    const std::string Id = PlaylistId.starts_with("VL") ? PlaylistId.substr(2) : PlaylistId;
+    if (Id.empty() || Id.size() > 128 || Id.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-") != std::string::npos) {
+        return MakeError(ErrorCode::InvalidArgument, "invalid playlist id");
+    }
+    const char* Endpoint = Rating == LikeStatus::Like ? "like/like" : Rating == LikeStatus::Dislike ? "like/dislike" : "like/removelike";
+    return CheckMutation(Client.Post(Endpoint, {{"target", {{"playlistId", Id}}}}, Token), Endpoint);
+}
+
 Result<std::string> MusicApi::CreatePlaylist(const std::string& Title, const std::string& Description, const std::string& Privacy,
                                              const std::vector<std::string>& VideoIds, const std::stop_token& Token) {
     if (Privacy != "PUBLIC" && Privacy != "UNLISTED" && Privacy != "PRIVATE") {
