@@ -77,6 +77,8 @@ namespace unsignedhx {
         int Generation = 0;
         LoaderFn Loader;
         SubscribeFn Subscriber;
+        /** The loaded artist's subscribe-button params, sent with a subscribe (2.4.5). */
+        QString SubscribeParams;
         std::function<bool()> SignedIn;
     };
 

@@ -663,8 +663,8 @@ void Engine::EditPlaylist(const std::string& PlaylistId, const std::vector<Playl
     Pimpl->Run<void>(std::move(Done), [this, PlaylistId, Edits](const std::stop_token& T) { return Pimpl->Api.EditPlaylist(PlaylistId, Edits, T); });
 }
 
-void Engine::SetSubscribed(const std::string& ChannelId, const bool bSubscribe, Completion<void> Done) {
-    Pimpl->Run<void>(std::move(Done), [this, ChannelId, bSubscribe](const std::stop_token& T) { return Pimpl->Api.SetSubscribed(ChannelId, bSubscribe, T); });
+void Engine::SetSubscribed(const std::string& ChannelId, const bool bSubscribe, Completion<void> Done, const std::string& Params) {
+    Pimpl->Run<void>(std::move(Done), [this, ChannelId, bSubscribe, Params](const std::stop_token& T) { return Pimpl->Api.SetSubscribed(ChannelId, bSubscribe, T, Params); });
 }
 
 // --- Listening history (v3) ---

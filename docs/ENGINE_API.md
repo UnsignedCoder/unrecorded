@@ -138,7 +138,7 @@ Additions only (no signature changes), for the settings page and error UX (plan 
 
 | Version | Date | Change |
 |---|---|---|
-| v4 | 2026-11-26 | Synced lyrics: `GetSyncedLyrics`, `SetLyricsOffset`, `SetLrclibEnabled`, `GetPlaybackPosition`, `EngineOptions::bLyricsLrclib` |
+| v4 | 2026-11-26 | Synced lyrics: `GetSyncedLyrics`, `SetLyricsOffset`, `SetLrclibEnabled`, `GetPlaybackPosition`, `EngineOptions::bLyricsLrclib`; `SetSubscribed` takes the optional subscribe-button `Params` (source compatible) |
 | v3 | 2026-11-26 | Settings/error UX and the Phase 7 pages, see above |
 | v2 | 2026-11-26 | `Browse(browseId, params, done)` overload; `Card::BrowseParams` (mood/genre pages). Fixes the parser leaking params into `Card::Subtitle` |
 | v1 | 2026-11-26 | Initial freeze: Engine facade (account, browse, search, library, playback, queue, mutations, plain lyrics, thumbnails) and the events above |
