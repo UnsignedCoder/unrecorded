@@ -50,6 +50,7 @@ qt_add_qml_module(ytm_ui
             Private/Design/ThemeManager.cpp        Public/Design/ThemeManager.h
             Private/Design/SkinManager.cpp         Public/Design/SkinManager.h
             Private/Shell/WindowChrome.cpp         Public/Shell/WindowChrome.h
+            Private/Shell/UiStallWatchdog.cpp      Public/Shell/UiStallWatchdog.h
             Private/Shell/ExternalUrlGuard.cpp     Public/Shell/ExternalUrlGuard.h
         QML_FILES
             qml/Main.qml

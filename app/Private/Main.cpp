@@ -9,6 +9,8 @@
 #include "app/Public/Design/ThemeManager.h"
 #include "app/Public/Shell/ExternalUrlGuard.h"
 #include "engine/Public/Core/LogCategories.h"
+#include "app/Public/Shell/UiStallWatchdog.h"
+#include "engine/Public/Core/CrashReporter.h"
 #include "engine/Public/Core/Paths.h"
 #include "engine/Public/Core/ProcessHardening.h"
 #include "engine/Public/Core/Settings.h"
@@ -46,6 +48,7 @@ int main(int ArgCount, char* Args[]) {
 
     if (const Result<void> PathsReady = Paths::Initialise(); PathsReady) {
         Logger::GetLogger().EnableFileOutput(Paths::GetLogsDir());
+        CrashReporter::Install(Paths::GetLogsDir()); // crash-<time>.txt with a symbolized stack (9.9)
     } else {
         YTM_LOG(LogCore, Error, "{}", PathsReady.error().ToString());
     }
@@ -60,6 +63,8 @@ int main(int ArgCount, char* Args[]) {
     char* QtArgs[] = {Args[0], nullptr};
     qInstallMessageHandler(&RouteQtMessages);
     QGuiApplication App(QtArgCount, QtArgs);
+    // Logs the GUI thread's stack whenever it stops processing events for > 250 ms.
+    const UiStallWatchdog StallWatchdog;
     QGuiApplication::setApplicationName("YTM Desktop");
     QGuiApplication::setOrganizationName("unsignedhx");
 

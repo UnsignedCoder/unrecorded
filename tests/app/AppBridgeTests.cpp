@@ -1,4 +1,8 @@
 #include <QBuffer>
+
+#include <thread>
+
+#include "app/Public/Shell/UiStallWatchdog.h"
 #include <QDirIterator>
 #include <QRegularExpression>
 #include <QNetworkAccessManager>
@@ -1380,6 +1384,17 @@ private slots:
         Bridge.ReportSignInFailure(ErrorCode::NetworkUnavailable, "offline");
         QCOMPARE(Finished.count(), 1);
         QVERIFY(!Finished.last().first().toBool());
+    }
+
+    // User report 2026-11-26 "everything is laggy": freezes are now logged with the GUI stack.
+    void UiStallWatchdogCatchesAFrozenGuiThread() {
+        UiStallWatchdog Watchdog(std::chrono::milliseconds{150});
+        QTest::qWait(300); // let the heartbeat run
+        QCOMPARE(Watchdog.GetStallCount(), 0);
+        std::this_thread::sleep_for(std::chrono::milliseconds{450}); // block the GUI thread
+        QTRY_COMPARE_WITH_TIMEOUT(Watchdog.GetStallCount(), 1, 2000);
+        QTest::qWait(300);
+        QCOMPARE(Watchdog.GetStallCount(), 1); // one freeze, one report
     }
 
     void PostToGuiIsDroppedForDeletedObjects() {
