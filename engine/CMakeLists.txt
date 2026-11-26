@@ -38,6 +38,8 @@ add_library(ytm_engine STATIC
         Private/Audio/MiniaudioImpl.cpp
         Private/Audio/Player.cpp
         Private/Audio/RangeFetcher.cpp
+        # --- Queue ---
+        Private/Queue/QueueModel.cpp
         # --- Library ---
         Private/Library/SearchEngine.cpp
         # --- Model ---
