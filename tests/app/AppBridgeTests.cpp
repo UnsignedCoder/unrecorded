@@ -3,6 +3,10 @@
 #include <thread>
 
 #include "app/Public/Shell/UiStallWatchdog.h"
+#include "engine/Public/Core/CrashReporter.h"
+#include <atomic>
+#include <future>
+#include <windows.h>
 #include <QDirIterator>
 #include <QRegularExpression>
 #include <QNetworkAccessManager>
@@ -1395,6 +1399,33 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(Watchdog.GetStallCount(), 1, 2000);
         QTest::qWait(300);
         QCOMPARE(Watchdog.GetStallCount(), 1); // one freeze, one report
+    }
+
+    // Seen live 2026-11-26: the watchdog suspended the GUI thread inside malloc, then allocated
+    // itself and waited for the heap lock forever. Capturing a thread that allocates nonstop
+    // must always come back, with frames.
+    void CapturingAThreadThatAllocatesNeverDeadlocks() {
+        std::atomic<bool> bStop{false};
+        std::atomic<unsigned long> ThreadId{0};
+        std::thread Busy([&] {
+            ThreadId = GetCurrentThreadId();
+            while (!bStop) {
+                std::vector<std::string> Garbage(64, std::string(100, 'x')); // the heap lock, constantly
+            }
+        });
+        QTRY_VERIFY(ThreadId != 0);
+        auto Done = std::async(std::launch::async, [&] {
+            int WithFrames = 0;
+            for (int I = 0; I < 200; ++I) {
+                WithFrames += CrashReporter::CaptureThreadStack(ThreadId).find('!') != std::string::npos ? 1 : 0;
+            }
+            return WithFrames;
+        });
+        const bool bFinished = Done.wait_for(std::chrono::seconds{30}) == std::future_status::ready;
+        bStop = true;
+        Busy.join();
+        QVERIFY2(bFinished, "CaptureThreadStack deadlocked against a thread inside the allocator");
+        QCOMPARE(Done.get(), 200);
     }
 
     void PostToGuiIsDroppedForDeletedObjects() {

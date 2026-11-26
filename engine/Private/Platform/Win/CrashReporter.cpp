@@ -94,44 +94,50 @@ std::string CaptureThreadStack(const unsigned long ThreadId, const int MaxFrames
         return "cannot open the thread";
     }
     std::string Out;
-    if (SuspendThread(Thread) == static_cast<DWORD>(-1)) {
-        CloseHandle(Thread);
-        return "cannot suspend the thread";
-    }
-    CONTEXT Context{};
-    Context.ContextFlags = CONTEXT_FULL;
-    if (!GetThreadContext(Thread, &Context)) {
-        ResumeThread(Thread);
-        CloseHandle(Thread);
-        return "cannot read the thread context";
-    }
-    // Walk while suspended (the stack must not change under us), but symbolize afterwards:
-    // symbol loading can take locks the suspended thread might hold.
+    // Everything that can allocate happens before the suspend or after the resume: a thread
+    // suspended inside malloc holds the heap lock, and allocating here then deadlocks both
+    // (seen live 2026-11-26: the first UI stall froze the app for good). So DbgHelp is set up
+    // first, frames go into a fixed array, and the walk uses RtlVirtualUnwind, which unwinds
+    // from the image's unwind data without touching the heap (StackWalk64 can allocate).
     const HANDLE Process = GetCurrentProcess();
     static std::once_flag SymbolsReady;
     std::call_once(SymbolsReady, [Process] {
         SymSetOptions(SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS | SYMOPT_LOAD_LINES);
         SymInitialize(Process, nullptr, TRUE);
     });
-    std::vector<DWORD64> Frames;
-    STACKFRAME64 Frame{};
-    Frame.AddrPC.Offset = Context.Rip;
-    Frame.AddrPC.Mode = AddrModeFlat;
-    Frame.AddrFrame.Offset = Context.Rbp;
-    Frame.AddrFrame.Mode = AddrModeFlat;
-    Frame.AddrStack.Offset = Context.Rsp;
-    Frame.AddrStack.Mode = AddrModeFlat;
-    for (int Depth = 0; Depth < MaxFrames; ++Depth) {
-        if (!StackWalk64(IMAGE_FILE_MACHINE_AMD64, Process, Thread, &Frame, &Context, nullptr, SymFunctionTableAccess64, SymGetModuleBase64, nullptr) ||
-            Frame.AddrPC.Offset == 0) {
-            break;
+    std::array<DWORD64, 128> Frames{};
+    std::size_t FrameCount = 0;
+    const std::size_t Limit = std::min<std::size_t>(Frames.size(), static_cast<std::size_t>(std::max(0, MaxFrames)));
+    CONTEXT Context{};
+    Context.ContextFlags = CONTEXT_FULL;
+    if (SuspendThread(Thread) == static_cast<DWORD>(-1)) {
+        CloseHandle(Thread);
+        return "cannot suspend the thread";
+    }
+    if (!GetThreadContext(Thread, &Context)) {
+        ResumeThread(Thread);
+        CloseHandle(Thread);
+        return "cannot read the thread context";
+    }
+    while (FrameCount < Limit && Context.Rip != 0) {
+        Frames[FrameCount++] = Context.Rip;
+        DWORD64 ImageBase = 0;
+        const PRUNTIME_FUNCTION Function = RtlLookupFunctionEntry(Context.Rip, &ImageBase, nullptr);
+        if (!Function) {
+            // A leaf function: the return address is on top of the stack.
+            Context.Rip = *reinterpret_cast<const DWORD64*>(Context.Rsp);
+            Context.Rsp += sizeof(DWORD64);
+            continue;
         }
-        Frames.push_back(Frame.AddrPC.Offset);
+        PVOID HandlerData = nullptr;
+        DWORD64 EstablisherFrame = 0;
+        RtlVirtualUnwind(UNW_FLAG_NHANDLER, ImageBase, Context.Rip, Function, &Context, &HandlerData, &EstablisherFrame, nullptr);
     }
     ResumeThread(Thread);
     CloseHandle(Thread);
     alignas(SYMBOL_INFO) std::byte SymbolBuffer[sizeof(SYMBOL_INFO) + MAX_SYM_NAME];
-    for (const DWORD64 Address : Frames) {
+    for (std::size_t Index = 0; Index < FrameCount; ++Index) {
+        const DWORD64 Address = Frames[Index];
         auto* Symbol = reinterpret_cast<SYMBOL_INFO*>(SymbolBuffer);
         Symbol->SizeOfStruct = sizeof(SYMBOL_INFO);
         Symbol->MaxNameLen = MAX_SYM_NAME;
