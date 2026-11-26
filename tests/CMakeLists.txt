@@ -47,6 +47,10 @@ add_executable(ytm_engine_tests
         engine/Lyrics/LyricsSyncTests.cpp
         engine/Lyrics/LyricsProviderTests.cpp
         engine/Lyrics/LyricsCacheTests.cpp
+        engine/Jam/Ed25519Tests.cpp
+        engine/Jam/JamProtocolTests.cpp
+        engine/Jam/JamSyncTests.cpp
+        engine/Jam/JamFollowerTests.cpp
 )
 target_link_libraries(ytm_engine_tests PRIVATE ytm_engine GTest::gtest GTest::gtest_main unofficial::sqlite3::sqlite3)
 if (WIN32)
@@ -60,7 +64,8 @@ add_custom_command(TARGET ytm_engine_tests POST_BUILD
         VERBATIM)
 target_compile_definitions(ytm_engine_tests PRIVATE YTM_TEST_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
         # Gitignored: third-party captures (e.g. player base.js) that must not be committed.
-        YTM_LOCAL_FIXTURES_DIR="${CMAKE_SOURCE_DIR}/local/fixtures")
+        YTM_LOCAL_FIXTURES_DIR="${CMAKE_SOURCE_DIR}/local/fixtures"
+        YTM_JAM_PROTOCOL_DIR="${CMAKE_SOURCE_DIR}/protocol/jam")
 
 # Tests named LIVE_* hit the real account; they get the "live" label and are excluded from the default preset.
 gtest_discover_tests(ytm_engine_tests
@@ -70,3 +75,15 @@ gtest_discover_tests(ytm_engine_tests
         TEST_FILTER "*LIVE_*"
         TEST_SUFFIX ".live"
         PROPERTIES LABELS live)
+
+# Jam client integration tests (10.6, 10.8.3): real C++ clients against the real Node server in
+# server/jam (node on PATH, `npm ci` done there). Label "jam": out of the fast preset; run them
+# with `ctest --preset win-debug-jam`. They skip themselves when node or node_modules is missing.
+add_executable(ytm_jam_integration_tests
+        engine/Jam/JamIntegrationTests.cpp
+        engine/Jam/JamServerProcess.cpp)
+target_link_libraries(ytm_jam_integration_tests PRIVATE ytm_engine GTest::gtest GTest::gtest_main)
+target_compile_definitions(ytm_jam_integration_tests PRIVATE YTM_JAM_SERVER_DIR="${CMAKE_SOURCE_DIR}/server/jam")
+gtest_discover_tests(ytm_jam_integration_tests
+        DISCOVERY_TIMEOUT 30
+        PROPERTIES LABELS jam TIMEOUT 120 ENVIRONMENT "YTM_DESKTOP_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-home")

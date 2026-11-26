@@ -25,6 +25,7 @@ namespace {
 
 std::array<std::uint8_t, 20> Sha1(const std::span<const std::uint8_t> Data) { return Digest<20>(BCRYPT_SHA1_ALG_HANDLE, Data); }
 std::array<std::uint8_t, 32> Sha256(const std::span<const std::uint8_t> Data) { return Digest<32>(BCRYPT_SHA256_ALG_HANDLE, Data); }
+std::array<std::uint8_t, 64> Sha512(const std::span<const std::uint8_t> Data) { return Digest<64>(BCRYPT_SHA512_ALG_HANDLE, Data); }
 std::array<std::uint8_t, 20> Sha1(const std::string_view Text) { return Sha1(AsBytes(Text)); }
 std::array<std::uint8_t, 32> Sha256(const std::string_view Text) { return Sha256(AsBytes(Text)); }
 

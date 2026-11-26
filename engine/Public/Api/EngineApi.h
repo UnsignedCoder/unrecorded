@@ -14,6 +14,7 @@
 #include "engine/Public/Core/Result.h"
 #include "engine/Public/History/HistoryRecorder.h"
 #include "engine/Public/InnerTube/MusicApi.h"
+#include "engine/Public/Jam/JamClient.h"
 #include "engine/Public/InnerTube/Parsers/Pages.h"
 #include "engine/Public/Library/SearchEngine.h"
 #include "engine/Public/Lyrics/Lyrics.h"
@@ -26,7 +27,7 @@ namespace unsignedhx {
     class ThumbnailCache;
 
     /** @brief Engine API level. Bumped on every change to this header or Events.h (ENGINE_API.md changelog). */
-    inline constexpr int EngineApiVersion = 4;
+    inline constexpr int EngineApiVersion = 6;
 
     /** @brief Completion of an async command. Runs on an engine worker thread, never the caller's. */
     template <typename T>
@@ -274,6 +275,21 @@ namespace unsignedhx {
         void SetLoudnessNormalization(bool bEnabled);
         /** @brief Crossfade length in seconds (clamped to 0..12). */
         void SetCrossfadeSeconds(int Seconds);
+
+        // --- The Jam (v6, plan 10.6) ---
+        /**
+         * @brief The Jam client: create/join/leave, room commands and the room snapshot.
+         *
+         * Created on first use (that loads or creates the DPAPI-protected install key,
+         * `jam-key.bin`). Its commands never block; state arrives as Events::JamChanged,
+         * JamChat, JamReactions and JamNotice. While in a Jam the room drives local playback
+         * (the queue mirrors the room, auto-advance off); leaving hands it back. The profile
+         * sent to the server is the account's display name and avatar only, as self-asserted
+         * claims: no cookie or token of the YouTube account ever goes to a Jam server.
+         */
+        JamClient& Jam();
+        /** @brief Adds an engine Track to the Jam queue (converted to the protocol's track). v6. */
+        void JamAddTrack(const Track& Song);
 
     private:
         Engine();

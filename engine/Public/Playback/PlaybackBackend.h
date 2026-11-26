@@ -77,6 +77,8 @@ namespace unsignedhx {
          *        in 0..1, merged and sorted (seek bar buffered indicator, 7.1.3). Empty = unknown.
          */
         virtual std::vector<std::pair<double, double>> GetBufferedRanges() const { return {}; }
+        /** @brief Playback rate for Jam drift correction, where SupportsRateControl() (native). Others ignore it. v6. */
+        virtual void SetPlaybackRate(double Rate) { (void)Rate; }
         /** @brief Output device for backends that own one (native); empty = system default. Others ignore it. */
         virtual void SetOutputDevice(const std::string& DeviceId) { (void)DeviceId; }
     };
