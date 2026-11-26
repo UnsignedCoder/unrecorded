@@ -178,6 +178,8 @@ TEST(RecordedFixtures, ArtistShelves) {
     ASSERT_TRUE(A) << A.error().ToString();
     EXPECT_EQ(A->Name, "Rick Astley");
     EXPECT_FALSE(A->bSubscribed);
+    EXPECT_EQ(A->ChannelId, "UCuAXFkgsw1L7xaCfnd5JJOw") << "the subscribe button's channel, not the page id";
+    EXPECT_FALSE(A->SubscribeParams.empty());
     EXPECT_FALSE(A->SubscriberCountText.empty());
     EXPECT_FALSE(A->ShuffleId.empty() && A->RadioId.empty());
     ASSERT_GE(A->Shelves.size(), 7u);

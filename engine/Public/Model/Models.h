@@ -142,6 +142,7 @@ namespace unsignedhx {
         std::string ShuffleId;                 ///< Watch playlist for "Shuffle"
         std::string RadioId;                   ///< Watch playlist for "Radio"
         std::vector<Shelf> Shelves;            ///< Top songs, albums, singles, videos, similar...
+        std::string SubscribeParams;           ///< The subscribe button's endpoint params (sent with a subscribe, 2.4.5)
     };
 
     /** @brief A content page made of shelves (home, explore, search results...). */

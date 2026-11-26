@@ -99,7 +99,12 @@ namespace unsignedhx {
         Result<void> EditPlaylist(const std::string& PlaylistId, const std::vector<PlaylistEdit>& Edits, const std::stop_token& Token = {});
         /** @brief Library add/remove and history removal (feedback tokens from parsed items). */
         Result<void> SendFeedback(const std::vector<std::string>& FeedbackTokens, const std::stop_token& Token = {});
-        Result<void> SetSubscribed(const std::string& ChannelId, bool bSubscribe, const std::stop_token& Token = {});
+        /**
+         * @brief Subscribes to or unsubscribes from an artist's channel (2.4.5).
+         * @param ChannelId Artist::ChannelId (the subscribe button's channel, which can differ from the page id).
+         * @param Params Artist::SubscribeParams, sent with a subscribe as the web client does; may be empty.
+         */
+        Result<void> SetSubscribed(const std::string& ChannelId, bool bSubscribe, const std::stop_token& Token = {}, const std::string& Params = {});
 
     private:
         /** Shared InnerTube client. */

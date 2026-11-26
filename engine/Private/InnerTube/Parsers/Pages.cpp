@@ -379,6 +379,13 @@ Result<Artist> ParseArtist(const json& Response, const std::string& ChannelId) {
         Out.bSubscribed = Sub->value("subscribed", false);
         Out.SubscriberCountText = Nav::Text(Nav::Find(*Sub, {"subscriberCountText"}));
         if (const std::string Id = Sub->value("channelId", ""); !Id.empty()) { Out.ChannelId = Id; }
+        if (const json* Endpoints = Nav::Find(*Sub, {"serviceEndpoints"}); Endpoints && Endpoints->is_array()) {
+            for (const auto& Endpoint : *Endpoints) {
+                if (const std::string Params = Nav::String(Endpoint, {"subscribeEndpoint", "params"}); !Params.empty()) {
+                    Out.SubscribeParams = Params;
+                }
+            }
+        }
     }
     Out.MonthlyListenersText = Nav::Text(Nav::Find(*Header, {"monthlyListenerCount"}));
     Out.ShuffleId = Nav::String(*Header, {"playButton", "buttonRenderer", "navigationEndpoint", "watchEndpoint", "playlistId"});

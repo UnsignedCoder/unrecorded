@@ -273,9 +273,16 @@ Result<void> MusicApi::SendFeedback(const std::vector<std::string>& FeedbackToke
     return CheckMutation(Client.Post("feedback", {{"feedbackTokens", FeedbackTokens}}, Token), "feedback");
 }
 
-Result<void> MusicApi::SetSubscribed(const std::string& ChannelId, const bool bSubscribe, const std::stop_token& Token) {
+Result<void> MusicApi::SetSubscribed(const std::string& ChannelId, const bool bSubscribe, const std::stop_token& Token, const std::string& Params) {
+    if (!ChannelId.starts_with("UC") || ChannelId.size() > 64) {
+        return MakeError(ErrorCode::InvalidArgument, "invalid channel id");
+    }
     const char* Endpoint = bSubscribe ? "subscription/subscribe" : "subscription/unsubscribe";
-    return CheckMutation(Client.Post(Endpoint, {{"channelIds", json::array({ChannelId})}}, Token), Endpoint);
+    json Body = {{"channelIds", json::array({ChannelId})}};
+    if (bSubscribe && !Params.empty()) {
+        Body["params"] = Params;
+    }
+    return CheckMutation(Client.Post(Endpoint, std::move(Body), Token), Endpoint);
 }
 
 } // namespace unsignedhx
