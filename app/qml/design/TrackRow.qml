@@ -20,6 +20,10 @@ T.ItemDelegate {
     signal menuRequested(real x, real y)
     signal artistClicked(string artistId)
     signal albumClicked(string albumId)
+    /** Ctrl+Up / Ctrl+Down on a row in a reorderable list (the queue, 9.8): -1 or +1. */
+    signal moveRequested(int delta)
+    /** Delete on a row in a list that can remove it (the queue). */
+    signal removeRequested()
 
     /** The engine refused this track as Unplayable / RegionRestricted this session (7.14). */
     readonly property bool regionBlocked: PlayerBridge.unavailableRevision >= 0 && PlayerBridge.isUnavailable(track.videoId || "")
@@ -33,18 +37,50 @@ T.ItemDelegate {
     }
     implicitHeight: 56
     hoverEnabled: true
-    focusPolicy: Qt.StrongFocus
+    focusPolicy: rovingFocus ? Qt.ClickFocus : Qt.StrongFocus
+    /**
+     * Inside a ListView/GridView that is itself the Tab stop and moves with the arrow keys
+     * (9.8): the row/card then takes focus only by click or from the view. Elsewhere (rows in
+     * a Repeater) it is its own Tab stop and the arrow keys step to the previous/next one.
+     */
+    property bool rovingFocus: false
+    /** Moves keyboard focus to the previous/next item in the Tab chain. */
+    function stepFocus(forward) {
+        const next = nextItemInFocusChain(forward)
+        if (next && next !== control)
+            next.forceActiveFocus(forward ? Qt.TabFocusReason : Qt.BacktabFocusReason)
+    }
+    Keys.onUpPressed: (event) => {
+        if (event.modifiers & Qt.ControlModifier) { moveRequested(-1); return }
+        if (rovingFocus) { event.accepted = false; return }
+        stepFocus(false)
+    }
+    Keys.onDownPressed: (event) => {
+        if (event.modifiers & Qt.ControlModifier) { moveRequested(1); return }
+        if (rovingFocus) { event.accepted = false; return }
+        stepFocus(true)
+    }
+    Keys.onDeletePressed: removeRequested()
     enabled: true
     opacity: playable ? 1.0 : 0.45
     Accessible.name: (track.title || "") + ", " + (track.artistsText || "") + (regionBlocked ? ", not available in your region" : playable ? "" : ", unavailable")
     onDoubleClicked: if (playable) play()
     Keys.onReturnPressed: if (playable) play()
+    Keys.onEnterPressed: if (playable) play()
     Keys.onMenuPressed: openMenu(width - 40, height / 2)
+    Keys.onPressed: (event) => {
+        if (event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier)) {
+            openMenu(width - 40, height / 2)
+            event.accepted = true
+        }
+    }
+    Accessible.role: Accessible.ListItem
+    Accessible.description: qsTr("Enter plays. Menu key or Shift+F10 for more actions.")
 
     background: Rectangle {
         radius: Theme.radius.s
         color: control.current ? Theme.pressed : control.hovered ? Theme.hover : "transparent"
-        FocusRing { visible: control.visualFocus; radius: Theme.radius.s + 2 }
+        FocusRing { shown: control.activeFocus; radius: Theme.radius.s + 2 }
     }
 
     contentItem: RowLayout {
@@ -76,6 +112,7 @@ T.ItemDelegate {
                 width: 32
                 height: 32
                 toolTip: qsTr("Play %1").arg(control.track.title || "")
+                focusPolicy: Qt.NoFocus // the row is the tab stop; Enter plays (9.8)
                 onClicked: control.play()
             }
         }
@@ -159,8 +196,9 @@ T.ItemDelegate {
             iconSize: 18
             width: 32
             height: 32
-            opacity: control.hovered || control.visualFocus ? 1 : 0
+            opacity: control.hovered || (control.activeFocus && A11y.keyboardNavigation) ? 1 : 0
             toolTip: qsTr("More actions")
+            focusPolicy: Qt.NoFocus // Menu key or Shift+F10 on the row (9.8)
             onClicked: {
                 const p = mapToItem(control, 0, height)
                 control.openMenu(p.x, p.y)

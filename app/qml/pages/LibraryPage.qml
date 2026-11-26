@@ -142,9 +142,17 @@ Item {
                     text: filterField.text.trim() !== "" ? qsTr("%1 of %2 songs").arg(library.count).arg(library.totalCount) : qsTr("%1 songs").arg(library.count)
                 }
             }
+            // One Tab stop for the song list; Up/Down move between rows (9.8).
+            activeFocusOnTab: true
+            keyNavigationEnabled: true
+            Accessible.role: Accessible.List
+            Accessible.name: qsTr("Songs")
             delegate: TrackRow {
                 required property var model
                 required property int index
+                rovingFocus: true
+                focus: ListView.isCurrentItem
+                onActiveFocusChanged: if (activeFocus) ListView.view.currentIndex = index
                 width: songs.width
                 track: model
                 current: PlayerBridge.videoId !== "" && PlayerBridge.videoId === model.videoId

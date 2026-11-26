@@ -6,6 +6,8 @@ import YtmDesktop
 // the close button, double-click or Enter to play. Edits go straight to QueueListModel.
 ListView {
     id: list
+    Accessible.role: Accessible.List
+    Accessible.name: qsTr("Queue")
     property alias queueModel: queue
     clip: true
     spacing: 2
@@ -41,6 +43,15 @@ ListView {
             showAlbum: false
             onPlay: queue.playIndex(row.index)
             onArtistClicked: (id) => PlayerUi.openArtist(id, "")
+            // Keyboard reordering and removal (9.8); focus follows the moved row.
+            onMoveRequested: (delta) => {
+                const to = row.index + delta
+                if (to < 0 || to >= list.count) return
+                queue.move(row.index, to)
+                Qt.callLater(() => { const moved = list.itemAtIndex(to); if (moved) moved.children[0].forceActiveFocus(Qt.TabFocusReason) })
+            }
+            onRemoveRequested: if (row.index !== queue.currentIndex) queue.remove(row.index)
+            Accessible.description: qsTr("Enter plays. Ctrl+Up or Ctrl+Down moves it, Delete removes it.")
         }
         // Drag handle: vertical drags only; the drop index is computed against the list.
         Icon {
@@ -87,6 +98,7 @@ ListView {
             iconSize: 16
             visible: row.index !== queue.currentIndex
             toolTip: qsTr("Remove from queue")
+            focusPolicy: Qt.NoFocus // Delete on the row (9.8)
             onClicked: queue.remove(row.index)
         }
         // Insertion line: above the target when moving up, below it when moving down.

@@ -66,7 +66,7 @@ Flickable {
                         color: tile.modelData.colors.background
                         border.width: tile.current ? 2 : 1
                         border.color: tile.current ? Theme.accent : Theme.divider
-                        FocusRing { visible: tile.visualFocus; radius: Theme.radius.l + 2 }
+                        FocusRing { shown: tile.activeFocus; radius: Theme.radius.l + 2 }
                     }
                     contentItem: Column {
                         padding: Theme.spacing.m

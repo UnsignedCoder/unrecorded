@@ -501,7 +501,7 @@ For each page, first check the matching YTM page in the browser for **informatio
   - [ ] 9.7.3 Under 1% CPU while playing with the window minimised.
   - [ ] 9.7.4 Under 30MB installer excluding Qt runtime.
   - [ ] 9.7.5 Profile with ETW/WPA and the QML profiler.
-- [ ] 9.8 **Accessibility:** full keyboard navigation, focus rings, `Accessible.name`.
+- [x] 9.8 **Accessibility:** full keyboard navigation, focus rings, `Accessible.name`. ADR-0057: one Tab stop per list with arrow keys inside, Enter/Space/Esc everywhere, F6 between regions, Menu/Shift+F10 menus, queue reordering by keyboard, rings only for keyboard input, Windows "Animation effects" and contrast themes applied through Theme. Verified with a UI Automation dump of the running app (0 unnamed focusable elements on Home and Settings) and `tst_accessibility.qml`; screenshots in `local/a11y/`. Not covered: Narrator walked by hand, and song shelves still have a Tab stop per row.
 - [x] 9.9 **Crash handling:** minidumps plus a "copy diagnostic bundle" button (logs redacted). No minidumps, deliberately (ADR-0054): stack memory holds cookie and SAPISIDHASH headers, so crash reports stay text (code, meaning, symbolized frames, file names only); abort, terminate, pure virtual calls and invalid CRT parameters now reach the same writer, tested by crashing a child process four ways. Settings > Logs > "Save diagnostic bundle" writes a stored zip (own ZipWriter) into a folder the user picks and puts its path on the clipboard: versions, settings summary, the last 2 MB of each log and the ten newest crash reports, redacted again by BundleRedactor (ADR-0055).
 - [ ] 9.10 **Packaging:**
   - [ ] 9.10.1 `windeployqt` + `qmlimportscanner`.

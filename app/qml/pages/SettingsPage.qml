@@ -65,6 +65,25 @@ Flickable {
         property bool restart: false
         default property alias control: slot.data
         width: parent ? parent.width : 400
+        // The row's title names its control for screen readers; the note describes it (9.8).
+        Component.onCompleted: {
+            // The control itself, or the first named-able control inside a Row (field + Save button).
+            let controls = []
+            for (let i = 0; i < slot.children.length; ++i) {
+                const c = slot.children[i]
+                if ("accessibleName" in c)
+                    controls.push(c)
+                else
+                    for (let j = 0; j < c.children.length; ++j)
+                        if ("accessibleName" in c.children[j]) { controls.push(c.children[j]); break }
+            }
+            for (const c of controls) {
+                if (c.accessibleName === "")
+                    c.accessibleName = row2.title
+                if (row2.note !== "" && !c.Accessible.description)
+                    c.Accessible.description = row2.note
+            }
+        }
         height: Math.max(texts.implicitHeight, slot.childrenRect.height)
         Column {
             id: texts
@@ -108,22 +127,38 @@ Flickable {
                 height: 36
                 radius: Theme.radius.s
                 color: Theme.surfaceRaised
-                border.width: capture.activeFocus || hotkeyRow.status === "conflict" ? 2 : 1
-                border.color: capture.activeFocus ? Theme.accent : hotkeyRow.status === "conflict" ? Theme.danger : Theme.divider
+                border.width: capture.armed || hotkeyRow.status === "conflict" ? 2 : 1
+                border.color: capture.armed ? Theme.accent : hotkeyRow.status === "conflict" ? Theme.danger : Theme.divider
                 Label {
                     anchors.centerIn: parent
-                    secondary: !capture.activeFocus && hotkeyRow.chord === ""
-                    text: capture.activeFocus ? qsTr("Press a shortcut…") : (hotkeyRow.chord !== "" ? hotkeyRow.chord : qsTr("Not set"))
+                    secondary: !capture.armed && hotkeyRow.chord === ""
+                    text: capture.armed ? qsTr("Press a shortcut…") : (hotkeyRow.chord !== "" ? hotkeyRow.chord : qsTr("Not set"))
                 }
                 Item {
                     id: capture
+                    /**
+                     * Listening for a chord. Only after Enter, Space or a click: a focused but idle
+                     * field lets Tab through, so it is never a keyboard trap (9.8, WCAG 2.1.2).
+                     */
+                    property bool armed: false
                     anchors.fill: parent
                     activeFocusOnTab: true
+                    onActiveFocusChanged: if (!activeFocus) armed = false
                     Accessible.role: Accessible.Button
                     Accessible.name: qsTr("Shortcut for %1").arg(hotkeyRow.title)
+                    Accessible.description: armed ? qsTr("Press the new shortcut, or Esc to cancel") : qsTr("Enter to record a new shortcut")
+                    Accessible.onPressAction: armed = true
+                    FocusRing { shown: capture.activeFocus && !capture.armed; radius: Theme.radius.s + 2 }
                     Keys.onPressed: (event) => {
+                        if (!armed) {
+                            if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
+                                armed = true
+                                event.accepted = true
+                            }
+                            return // Tab, arrows and the rest go on as usual
+                        }
                         event.accepted = true
-                        if (event.key === Qt.Key_Escape) { capture.focus = false; return }
+                        if (event.key === Qt.Key_Escape) { armed = false; return }
                         if ([Qt.Key_Control, Qt.Key_Shift, Qt.Key_Alt, Qt.Key_Meta, Qt.Key_AltGr].indexOf(event.key) >= 0)
                             return // wait for the actual key
                         const result = Desktop.chordFromKey(event.key, event.modifiers)
@@ -131,10 +166,10 @@ Flickable {
                             EngineBridge.showToast(result.error)
                         else
                             page.save("hotkeys." + hotkeyRow.action, result.chord)
-                        capture.focus = false
+                        armed = false
                     }
                 }
-                MouseArea { anchors.fill: parent; onClicked: capture.forceActiveFocus() }
+                MouseArea { anchors.fill: parent; onClicked: { capture.forceActiveFocus(); capture.armed = true } }
             }
             Button {
                 variant: "text"

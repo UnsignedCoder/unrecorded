@@ -793,6 +793,26 @@ private slots:
         QCOMPARE(T.GetAccent(), DefaultAccent);
     }
 
+    // 9.8: Windows "animations off" and contrast themes layer over any theme and come off again.
+    void ThemeSystemOverridesLayerOverTheTheme() {
+        const auto Owner = Theme::MakeStandalone();
+        Theme& T = *Owner;
+        const QColor OwnBackground = T.GetBackground();
+        QVERIFY(T.GetMotion().value("normal").toInt() > 0);
+        T.SetSystemOverrides(true, {{"background", QColor("#000000")}, {"textPrimary", QColor("#ffffff")}, {"focus", QColor("#ffff00")}});
+        QCOMPARE(T.GetMotion().value("normal").toInt(), 0);
+        QCOMPARE(T.GetMotion().value("slow").toInt(), 0);
+        QCOMPARE(T.GetBackground(), QColor("#000000"));
+        QCOMPARE(T.GetFocus(), QColor("#ffff00"));
+        QVERIFY(T.ToJson().value("motion").toObject().value("normal").toInt() > 0); // export keeps the theme's own values
+        QCOMPARE(QColor(T.ToJson().value("colors").toObject().value("background").toString()), OwnBackground);
+        T.Load(QJsonObject{{"colors", QJsonObject{{"background", "#123456"}}}});
+        QCOMPARE(T.GetBackground(), QColor("#000000")); // a theme change doesn't punch through
+        T.SetSystemOverrides(false, {});
+        QCOMPARE(T.GetBackground(), QColor("#123456"));
+        QVERIFY(T.GetMotion().value("normal").toInt() > 0);
+    }
+
     void ThemeManagerBuiltinsApplyAndPersist() {
         QTemporaryDir Dir;
         const std::filesystem::path Themes = Dir.filePath("themes").toStdWString();

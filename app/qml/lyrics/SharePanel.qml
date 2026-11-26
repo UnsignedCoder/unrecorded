@@ -226,7 +226,16 @@ Rectangle {
                                 border.color: Theme.textPrimary
                                 Accessible.role: Accessible.Button
                                 Accessible.name: qsTr("Colour %1").arg(String(modelData))
+                                Accessible.checkable: true
+                                Accessible.checked: String(panel.solidColor) === String(color)
+                                Accessible.onPressAction: panel.solidColor = color
                                 TapHandler { onTapped: panel.solidColor = parent.color }
+                                // Keyboard (9.8): Tab to a swatch, Enter or Space picks it.
+                                activeFocusOnTab: true
+                                Keys.onReturnPressed: panel.solidColor = color
+                                Keys.onEnterPressed: panel.solidColor = color
+                                Keys.onSpacePressed: panel.solidColor = color
+                                FocusRing { shown: parent.activeFocus; radius: width / 2 }
                             }
                         }
                     }

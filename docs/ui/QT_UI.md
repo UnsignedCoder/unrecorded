@@ -94,7 +94,7 @@ Context menus everywhere: play next, add to queue, add to playlist, start radio,
 - Page size per `fetchMore` call.
 - Palette extraction algorithm and caching per artwork.
 - Mini player: separate `QQuickWindow` sharing models, or its own bridge instance?
-- Keyboard shortcut map (shared with accessibility work in Phase 9).
+- ~~Keyboard shortcut map~~: see Accessibility (9.8) below.
 
 ## As built: bridges and models (6.2)
 
@@ -523,6 +523,45 @@ sequenceDiagram
 - *A crash:* hovering the maximise button crashed the app (`WindowChrome` wrote through the null result pointer Qt passes for queued messages). `ytm_shell_tests` covers it.
 
 **Tests:** `PlaybackController.NextShowsTheNewTrackAsLoadingBeforeItsStreamResolves`, `RapidNextsResolveOnlyTheNewestTrack`, `StopCancelsAQueuedLoad`; `ytm_app_tests` `PlayerBridgeTogglesPlayPauseOptimistically`, `QueueModelTrackChangesTouchOnlyTwoRows`; `ytm_shell_tests` `WindowChromeHandlesQueuedMessagesWithoutAResult`; `tst_router.qml` (cards carry their header into the route, placeholder states).
+
+## Accessibility (9.8, ADR-0057)
+
+```mermaid
+flowchart LR
+    subgraph IN["input"]
+        K["Tab / arrows / Home / End / F6"] --> EF["A11y event filter"]
+        M["mouse / touch press"] --> EF
+        WM["WM_SETTINGCHANGE<br/>WM_SYSCOLORCHANGE"] --> NF["A11y native filter"]
+    end
+    EF -->|"keyboardNavigation"| FR["FocusRing<br/>shown && keyboardNavigation"]
+    NF --> Q["QuerySystemAccessibility<br/>SPI_GETCLIENTAREAANIMATION<br/>SPI_GETHIGHCONTRAST + GetSysColor"]
+    Q -->|"SetSystemOverrides"| TH["Theme<br/>motion.* = 0<br/>colours = system colours"]
+    TH --> ALL["every component<br/>(they only read Theme)"]
+    subgraph SHELL["Main.qml"]
+        AF["activeFocusItem changed"] -->|"keyboard"| EV["A11y.ensureVisible<br/>scrolls every Flickable"]
+        SP["Space shortcut"] -->|"unless A11y.handlesSpace(focus)"| PB["play / pause"]
+        F6["F6 / Shift+F6"] --> RG["title bar > sidebar > page > player bar"]
+    end
+```
+
+**Keyboard model.**
+
+| Where | Keys |
+|---|---|
+| Everywhere | Tab / Shift+Tab move in reading order (title bar, sidebar, page, player bar, queue drawer when open). F6 / Shift+F6 jump between those regions. Esc backs out: share editor, then full-screen lyrics, then Now Playing, then the queue; in a field it clears; in a dialog or menu it closes. |
+| Buttons, chips, switches, nav entries, cards, rows | Enter or Space activates (Qt Quick maps only Space on Windows; our components add Enter/Return). Menu key or Shift+F10 opens a row's or card's menu. |
+| Lists and grids | One Tab stop each (roving focus): shelves (Left/Right, Home/End), card grids (all arrows), the library and search song lists, the playlist/album track list and the sidebar playlists (Up/Down). Rows in plain Repeaters (song shelves, history, Now Playing's related) stay Tab stops and also step with Up/Down. |
+| Queue | Up/Down step, Enter plays, Ctrl+Up / Ctrl+Down move the row, Delete removes it. |
+| Lyrics | The list is one Tab stop; Up/Down pick a line, Enter seeks there. |
+| Settings | Every control is named after its row's title (the note becomes its description). Shortcut fields record only after Enter, Space or a click, so Tab never gets trapped (WCAG 2.1.2); Esc cancels recording. |
+
+**Focus rings.** `FocusRing { shown: control.activeFocus }` draws in `Theme.focus` only while `A11y.keyboardNavigation` is true: Tab or an arrow key turns it on, any mouse or touch press turns it off (the `:focus-visible` rule). Rows and cards also reveal their "more" button for keyboard focus. Keyboard focus that lands off-screen scrolls into view in every enclosing list or page (`A11y.ensureVisible`).
+
+**Names.** Every interactive control has `Accessible.name`: text buttons their text, icon-only buttons their tooltip, rows "title, artists" (plus availability), cards "title, subtitle", lists their heading, links (artists, album, queue context) their text with `Accessible.Link` and a press action, and landmarks (`Navigation`, `Player`, `Lyrics`). Controls whose label sits outside them take `accessibleName` (Select, Toggle, Slider, TextField).
+
+**Windows settings.** `A11y` reads "Animation effects" and contrast themes at start and again on `WM_SETTINGCHANGE` / `WM_SYSCOLORCHANGE`, and pushes them into `Theme.SetSystemOverrides`: every `Theme.motion.*` becomes 0 (the infinite animations, skeleton shimmer, spinner, lyrics backdrop, already stop at 0) and every colour token maps to a system colour (window, window text, highlight, gray text, hot-light). Loading or exporting a theme keeps the theme's own values; turning the setting off restores them.
+
+**Verified** (2026-11-26, `local/a11y/`): a UI Automation dump of the running app (signed out, throwaway `YTM_DESKTOP_HOME`, keys posted to the app's own window) found 44 keyboard-focusable elements on Home and 0 without a name; Tab walks title bar, sidebar, mood chips and shelf rows; on Settings it reaches all 31 controls, all named, through to "Save diagnostic bundle". Screenshots of the focus ring: `tab-07.png` (sidebar), `tab-23.png` (shelf row with its menu button), `settings-tab18.png` (a switch, page scrolled to it). Test: `tst_accessibility.qml`.
 
 ## Lyrics view and share cards (Phase 8 UI, ADR-0044 to ADR-0046)
 

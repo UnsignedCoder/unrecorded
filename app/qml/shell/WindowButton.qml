@@ -17,6 +17,9 @@ T.Button {
     implicitWidth: 46
     implicitHeight: 56
     focusPolicy: Qt.TabFocus
+    // Enter/Return activate like Space (Qt Quick only maps Space on Windows), plan 9.8.
+    Keys.onReturnPressed: (event) => { control.click(); event.accepted = true }
+    Keys.onEnterPressed: (event) => { control.click(); event.accepted = true }
     Accessible.name: toolTip
 
     contentItem: Item {
@@ -30,6 +33,6 @@ T.Button {
     background: Rectangle {
         color: control.danger && control.lit ? (control.pushed ? "#a3262a" : "#c42b1c")
              : control.pushed ? Theme.pressed : control.lit ? Theme.hover : "transparent"
-        FocusRing { visible: control.visualFocus; radius: 0 }
+        FocusRing { shown: control.activeFocus; radius: 0 }
     }
 }

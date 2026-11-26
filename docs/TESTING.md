@@ -46,7 +46,13 @@ The shrink pass was a one-off script, not yet part of the repo. TODO: move it in
 
 ### QML tests (Qt Quick Test)
 
-`ytm_qml_tests` runs `tests/qml/tst_*.qml` against the real `YtmDesktop` module: Router history and card routing, component behaviour (mouse and keyboard activation, accessible names, the slider seeking on release, the search field trimming input and clearing on Esc, toast expiry), and WindowChrome hit testing. It needs an **interactive desktop session**: the test window must be exposed. A minimised or locked session never exposes it, and Quick Test then waits for `windowShown`. CI's `windows-latest` runners have a desktop. The runner turns off CRT assert/abort dialogs, so a crash fails fast instead of hanging on a message box.
+`ytm_qml_tests` runs `tests/qml/tst_*.qml` against the real `YtmDesktop` module: Router history and card routing, component behaviour (mouse and keyboard activation, accessible names, the slider seeking on release, the search field trimming input and clearing on Esc, toast expiry), and WindowChrome hit testing. It needs an **interactive desktop session**: the test window must be exposed. A minimised or locked session never exposes it, and Quick Test then waits for `windowShown`. CI's `windows-latest` runners have a desktop. The runner turns off CRT assert/abort dialogs, so a crash fails fast instead of hanging on a message box. `tst_accessibility.qml` (9.8) tabs through a title bar + sidebar + shelf shell and checks every stop has an accessible name, that a shelf is one Tab stop moved with the arrows, that focus rings follow keyboard (not mouse) input, that Enter activates buttons and that Space stays with focused controls.
+
+If popups never open, pages stay on their placeholder or `windowShown` never comes although the session is unlocked, the display is probably not presenting frames (monitor asleep): the threaded render loop then stops advancing animations and asynchronous loads. Run with `QSG_RENDER_LOOP=basic` (seen 2026-11-26; the same tests fail the same way on an older build).
+
+**Crash test (9.9).** `CrashReporter.WritesAReportForEachKindOfCrash` re-runs `ytm_engine_tests` as a child (`--gtest_filter=CrashReporter.CrashChild --gtest_catch_exceptions=0`, mode and folder in `YTM_CRASH_TEST_MODE` / `YTM_CRASH_TEST_DIR`) with error dialogs off, crashes it four ways and checks each `crash-*.txt`. The app has no crash command.
+
+**Live a11y probe.** A UI Automation script (`System.Windows.Automation` from PowerShell) can list the running app's focusable elements and their names, and press Tab by posting `WM_KEYDOWN` to the app's own window (nothing goes to the window in front). Always start the app with a throwaway `YTM_DESKTOP_HOME` and close it afterwards.
 
 Assert behaviour, not positioner geometry: Column/Row lay out only when the window renders a frame.
 

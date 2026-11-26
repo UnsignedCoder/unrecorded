@@ -50,6 +50,7 @@ qt_add_qml_module(ytm_ui
             Private/Design/Theme.cpp               Public/Design/Theme.h
             Private/Design/ThemeManager.cpp        Public/Design/ThemeManager.h
             Private/Design/SkinManager.cpp         Public/Design/SkinManager.h
+            Private/Design/AccessibilityState.cpp  Public/Design/AccessibilityState.h
             Private/Shell/WindowChrome.cpp         Public/Shell/WindowChrome.h
             Private/Shell/UiStallWatchdog.cpp      Public/Shell/UiStallWatchdog.h
             Private/Shell/ExternalUrlGuard.cpp     Public/Shell/ExternalUrlGuard.h
@@ -218,7 +219,8 @@ target_sources(ytm_ui PRIVATE
         Private/Platform/LaunchArguments.cpp   Public/Platform/LaunchArguments.h
         Private/Platform/HotkeyChord.cpp       Public/Platform/HotkeyChord.h
         Private/Platform/DiscordFrame.cpp      Public/Platform/DiscordFrame.h
-        Private/Platform/MediaSessionState.cpp Public/Platform/MediaSessionState.h)
+        Private/Platform/MediaSessionState.cpp Public/Platform/MediaSessionState.h
+        Private/Platform/SystemAccessibility.cpp Public/Platform/SystemAccessibility.h)
 if (WIN32)
     target_sources(ytm_ui PRIVATE
             Private/Platform/Win/MessageWindow.cpp     Public/Platform/Win/MessageWindow.h

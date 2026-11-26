@@ -2,7 +2,7 @@
 
 > **When to read this:** touching SMTC, hotkeys, the tray, taskbar, single instance and link handling, the share sheet, crash handling or the installer.
 
-**Status:** 9.1 to 9.6 done (2026-11-26): SMTC, global hotkeys, tray and close-to-tray, taskbar toolbar and progress, single instance with link and `unrecorded://` handling, autostart, keep-awake, track-change notifications, Discord Rich Presence. 9.7 to 9.11 (performance, accessibility, crash bundle, packaging, brand) are still planned. DPAPI and WebView2 arrived in Phases 1, 3 and 5.
+**Status:** 9.1 to 9.6 done (2026-11-26): SMTC, global hotkeys, tray and close-to-tray, taskbar toolbar and progress, single instance with link and `unrecorded://` handling, autostart, keep-awake, track-change notifications, Discord Rich Presence. 9.8 (accessibility) and 9.9 (crash reports, diagnostic bundle) done the same day; 9.7, 9.10 and 9.11 (performance, packaging, brand) are still planned. DPAPI and WebView2 arrived in Phases 1, 3 and 5.
 
 ## Integration map
 
@@ -140,7 +140,7 @@ flowchart LR
 | Links | Paste a `music.youtube.com` link, protocol `unrecorded://`, Jam links (Phase 10 joins them) |
 | Extras | Autostart option, prevent sleep while playing, optional Discord Rich Presence, optional track-change notifications |
 | Snap Layouts | Custom title bar handles `WM_NCHITTEST` on the maximize button (see `ui/QT_UI.md`) |
-| Accessibility | Full keyboard navigation, focus rings, `Accessible.name` |
+| Accessibility | Full keyboard navigation, focus rings, `Accessible.name`, Windows animation and contrast settings (see `ui/QT_UI.md`, ADR-0057) |
 | Crash handling | Text crash reports (no minidump, ADR-0054) plus a "Save diagnostic bundle" button with redacted logs |
 
 ## Packaging
@@ -169,7 +169,7 @@ Qt is LGPL and dynamically linked; FFmpeg is an LGPL build. Notices go in About.
 - [x] 9.4 Taskbar toolbar and progress
 - [x] 9.5 Single instance, link and protocol handlers
 - [x] 9.6 Autostart, prevent sleep, Discord Rich Presence, toasts
-- [ ] 9.8 Accessibility
+- [x] 9.8 Accessibility
 - [x] 9.9 Crash handling and diagnostic bundle
 - [ ] 9.10 Packaging: windeployqt, Inno Setup, update check, release CI, version stamping
 
