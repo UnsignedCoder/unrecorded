@@ -1,0 +1,116 @@
+#include <gtest/gtest.h>
+
+#include <nlohmann/json.hpp>
+
+#include "engine/Public/InnerTube/ContextBootstrap.h"
+#include "engine/Public/InnerTube/InnerTubeClient.h"
+#include "engine/Public/Net/HttpClient.h"
+#include "engine/Public/Stream/CipherSolver.h"
+#include "engine/Public/Stream/JsSandbox.h"
+#include "engine/Public/Stream/StreamResolver.h"
+
+using namespace unsignedhx;
+using namespace unsignedhx::StreamParsing;
+
+TEST(StreamParsing, QueryHelpersRoundTrip) {
+    EXPECT_EQ(UrlDecode("a%2Bb+c%3D%zz"), "a+b c=%zz");
+    EXPECT_EQ(UrlDecode("trailing%4"), "trailing%4");
+    EXPECT_EQ(UrlEncode("a b/=&"), "a%20b%2F%3D%26");
+    const auto Q = ParseQuery("s=AB%3DCD&sp=sig&url=https%3A%2F%2Fx.googlevideo.com%2Fvideoplayback%3Fn%3Dabc%26itag%3D140");
+    EXPECT_EQ(Q.at("s"), "AB=CD");
+    EXPECT_EQ(Q.at("sp"), "sig");
+    EXPECT_EQ(Q.at("url"), "https://x.googlevideo.com/videoplayback?n=abc&itag=140");
+    EXPECT_EQ(GetQueryParam(Q.at("url"), "n"), "abc");
+    EXPECT_EQ(GetQueryParam(Q.at("url"), "missing"), "");
+    EXPECT_EQ(SetQueryParam("https://h/p?n=abc&itag=140", "n", "x/y"), "https://h/p?n=x%2Fy&itag=140");
+    EXPECT_EQ(SetQueryParam("https://h/p?itag=140", "sig", "S"), "https://h/p?itag=140&sig=S");
+    EXPECT_EQ(SetQueryParam("https://h/p", "sig", "S"), "https://h/p?sig=S");
+}
+
+TEST(StreamParsing, ExtractsSignatureTimestamp) {
+    EXPECT_EQ(ExtractSignatureTimestamp("var a={x:1,signatureTimestamp:20779,y:2}"), 20779);
+    EXPECT_EQ(ExtractSignatureTimestamp("foo sts: 20123,bar"), 20123);
+    EXPECT_EQ(ExtractSignatureTimestamp("signatureTimestamp:12,sts:1234567"), 0);
+    EXPECT_EQ(ExtractSignatureTimestamp(""), 0);
+}
+
+TEST(StreamParsing, ParsesPlayerResponseAndSelectsAac) {
+    const auto Response = nlohmann::json::parse(R"({
+        "playabilityStatus": {"status": "OK"},
+        "videoDetails": {"lengthSeconds": "213"},
+        "playerConfig": {"audioConfig": {"loudnessDb": -6.01}},
+        "streamingData": {
+            "serverAbrStreamingUrl": "https://x.googlevideo.com/sabr",
+            "adaptiveFormats": [
+                {"itag": 137, "mimeType": "video/mp4", "url": "https://x.googlevideo.com/v"},
+                {"itag": 140, "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"", "bitrate": 130677, "contentLength": "3449447", "signatureCipher": "s=AAA&url=https%3A%2F%2Fx.googlevideo.com%2Fa"},
+                {"itag": 251, "mimeType": "audio/webm; codecs=\"opus\"", "bitrate": 136544, "url": "https://x.googlevideo.com/o"},
+                {"itag": 999, "mimeType": "audio/mp4"},
+                "garbage"
+            ]
+        }
+    })");
+    const PlayerInfo Info = ParsePlayerResponse(Response);
+    EXPECT_EQ(Info.Status, "OK");
+    EXPECT_FALSE(MapPlayability(Info).has_value());
+    EXPECT_EQ(Info.LengthSeconds, 213);
+    ASSERT_TRUE(Info.LoudnessDb);
+    EXPECT_DOUBLE_EQ(*Info.LoudnessDb, -6.01);
+    EXPECT_TRUE(Info.bHasSabr);
+    ASSERT_EQ(Info.AudioFormats.size(), 2u); // video, URL-less itag 999 and garbage are skipped
+    EXPECT_EQ(Info.AudioFormats[0].ContentLength, 3449447u);
+
+    const AudioFormat* Auto = SelectFormat(Info.AudioFormats, AudioQuality::Auto);
+    ASSERT_NE(Auto, nullptr);
+    EXPECT_EQ(Auto->Itag, 140); // no 141 offered; Opus is never chosen (no decoder, ADR-0014)
+    EXPECT_EQ(SelectFormat({AudioFormat{.Itag = 251, .MimeType = "audio/webm"}}, AudioQuality::Auto), nullptr);
+    std::vector<AudioFormat> Premium = {{.Itag = 140, .MimeType = "audio/mp4"}, {.Itag = 141, .MimeType = "audio/mp4"}};
+    EXPECT_EQ(SelectFormat(Premium, AudioQuality::Auto)->Itag, 141);
+    EXPECT_EQ(SelectFormat(Premium, AudioQuality::Normal)->Itag, 140);
+}
+
+TEST(StreamParsing, MapsPlayabilityFailures) {
+    const auto Map = [](const char* Status, const char* Reason) {
+        PlayerInfo I;
+        I.Status = Status;
+        I.Reason = Reason;
+        return MapPlayability(I)->Code;
+    };
+    EXPECT_EQ(Map("UNPLAYABLE", "The uploader has not made this video available in your country"), ErrorCode::RegionRestricted);
+    EXPECT_EQ(Map("LOGIN_REQUIRED", "Sign in to confirm you're not a bot"), ErrorCode::BotCheck);
+    EXPECT_EQ(Map("LOGIN_REQUIRED", "Sign in to confirm your age"), ErrorCode::NotSignedIn);
+    EXPECT_EQ(Map("ERROR", "Video unavailable"), ErrorCode::NotFound);
+    EXPECT_EQ(Map("LIVE_STREAM_OFFLINE", ""), ErrorCode::Unplayable);
+    EXPECT_EQ(ParsePlayerResponse(nlohmann::json::array()).Status, "ERROR");
+    EXPECT_EQ(ParsePlayerResponse(nlohmann::json::object()).Status, "ERROR");
+}
+
+// End to end against YouTube: resolve, then fetch the first 64 KB of the stream. This is
+// what answers "is a PoToken needed?": a 200/206 with MP4 bytes means no.
+TEST(StreamResolver, LIVE_ResolvesAndStreamAnswers) {
+    HttpClient Http(DefaultUserAgent);
+    ContextBootstrap Bootstrap(Http, std::filesystem::temp_directory_path() / "ytm-resolver-context.json", std::chrono::seconds(0));
+    InnerTubeClient Client(Http, Bootstrap);
+    const auto BoxDir = JsSandbox::DefaultExePath().parent_path().parent_path() / "jsbox";
+    JsSandbox Box(BoxDir / "ytm-jsbox.exe");
+    const auto Cache = std::filesystem::temp_directory_path() / "ytm-resolver-cache";
+    CipherSolver Solver(Box, BoxDir / "ejs", Cache);
+    StreamResolver Resolver(Http, Client, Solver, Cache);
+
+    for (const char* VideoId : {"dQw4w9WgXcQ", "kJQP7kiw5Fk"}) {
+        auto Stream = Resolver.Resolve(VideoId);
+        ASSERT_TRUE(Stream) << VideoId << ": " << Stream.error().ToString();
+        EXPECT_EQ(Stream->Itag, 140);
+        EXPECT_GT(Stream->ContentLength, 1'000'000u);
+        EXPECT_GT(Stream->ExpiresAtUnix, 0);
+        auto Head = Http.Send(HttpRequest{.Url = Stream->Url + "&range=0-65535", .MaxResponseBytes = 1024 * 1024});
+        ASSERT_TRUE(Head) << Head.error().ToString();
+        std::printf("[%s] itag %d, %llu bytes, GET range -> HTTP %ld, %zu bytes, ftyp=%s\n", VideoId, Stream->Itag,
+                    static_cast<unsigned long long>(Stream->ContentLength), Head->Status, Head->Body.size(),
+                    Head->Body.size() > 8 && Head->Body.substr(4, 4) == "ftyp" ? "yes" : "no");
+        EXPECT_TRUE(Head->Status == 200 || Head->Status == 206);
+        EXPECT_EQ(Head->Body.size(), 65536u);
+        EXPECT_EQ(Head->Body.substr(4, 4), "ftyp");
+    }
+    EXPECT_EQ(Resolver.Resolve("not-an-id").error().Code, ErrorCode::InvalidArgument);
+}

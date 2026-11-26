@@ -129,3 +129,30 @@ sequenceDiagram
 - **Still to do in 3.2:**
   - 3.2.1: base.js download and cache wired into the resolver.
   - 3.2.5: an offline test against a stored base.js plus known pairs. A stored fixture has to stay out of git (2.7 MB, YouTube's code), so the offline test reads `local/fixtures/base_<id>.js` when it exists.
+
+## StreamResolver (3.1, 3.2.1, 3.4, 3.5.1, 3.6; implemented 2026-11-26)
+
+```mermaid
+flowchart LR
+    V[videoId] --> C{player id prepared?}
+    C -- no --> J[download base.js once<br/>sts + CipherSolver.PreparePlayer]
+    C -- yes --> P
+    J --> P["/player (rate-limited)<br/>signatureTimestamp"]
+    P --> M{playability}
+    M -- not OK --> E[RegionRestricted / BotCheck /<br/>NotSignedIn / NotFound / Unplayable]
+    M -- OK --> F{AAC format?<br/>141 > 140 > 139}
+    F -- none, SABR offered --> FB[NeedsFallback]
+    F -- yes --> S[one sandbox call:<br/>decipher s + transform n]
+    S --> H{host is *.googlevideo.com?}
+    H -- no --> X[reject]
+    H -- yes --> R[ResolvedStream<br/>url, itag, clen, expire, loudnessDb]
+```
+
+**Live result (signed out, 2026-11-26):** two tracks resolved to itag 140, and a ranged GET of the first 64 KB returned HTTP 200 with an `ftyp` MP4 header. **No PoToken was needed.** The Premium run (itag 141, account-bound URLs) waits for sign-in.
+
+Safety:
+- The video id is validated (11 characters from `[A-Za-z0-9_-]`).
+- base.js is fetched only from a same-origin `/s/player/` path.
+- Resolved URLs must be on `*.googlevideo.com`.
+- The solver output is parsed as untrusted JSON.
+

@@ -247,11 +247,11 @@ ytm-desktop/
   - [ ] 3.0.2 Check whether a PoToken is required, whether SABR is enforced, and whether the Premium itags (774 Opus ~256k, 141 AAC 256k) are reachable.
   - [x] 3.0.3 Record the results in `docs/engine/STREAM_RESOLVER.md` and `DECISIONS.md`, and adjust 3.1 to 3.6 if needed.
 - [ ] 3.1 **`/player` request:**
-  - [ ] 3.1.1 Send `playbackContext.contentPlaybackContext.signatureTimestamp` and use a client-strategy chain with ordered fallbacks.
-  - [ ] 3.1.2 Parse `playabilityStatus`: OK, UNPLAYABLE (region), LOGIN_REQUIRED, AGE_CHECK.
-  - [ ] 3.1.3 Parse `streamingData.adaptiveFormats`, `playerConfig.audioConfig.loudnessDb` and `playbackTracking`.
+  - [ ] 3.1.1 Send `playbackContext.contentPlaybackContext.signatureTimestamp` and use a client-strategy chain with ordered fallbacks. (signatureTimestamp is done; the chain waits for the Premium spike.)
+  - [x] 3.1.2 Parse `playabilityStatus`: OK, UNPLAYABLE (region), LOGIN_REQUIRED, AGE_CHECK.
+  - [ ] 3.1.3 Parse `streamingData.adaptiveFormats`, `playerConfig.audioConfig.loudnessDb` and `playbackTracking`. (Formats and loudness are done; `playbackTracking` comes with 4.9.)
 - [ ] 3.2 **Player JS + QuickJS:**
-  - [ ] 3.2.1 Download `base.js` and cache it per player id.
+  - [x] 3.2.1 Download `base.js` once per player id; cache signatureTimestamp and the preprocessed player.
   - [x] 3.2.2 Run QuickJS-ng v0.18.0 (vendored) **out of process** in `ytm-jsbox.exe`: low-integrity/AppContainer, job object with memory, CPU and time limits, JSON IPC over stdio, no bytecode loading, no std/os modules (ADR-0010).
   - [x] 3.2.3 Extract the signature-decipher function and the **n-param** transform. Done with the AST-based yt-dlp-ejs 0.8.0 solver, hash-pinned and run inside the sandbox (ADR-0016), instead of regexes.
   - [x] 3.2.4 Cache the preprocessed player per player version (in the sandbox and on disk).
@@ -259,16 +259,16 @@ ytm-desktop/
 - [ ] 3.3 **PoToken:**
   - [ ] 3.3.1 Fetch the BotGuard challenge and run it in QuickJS with a minimal DOM shim (bgutils approach).
   - [ ] 3.3.2 Mint the GVS PoToken bound to visitorData/dataSyncId and cache it with a TTL.
-  - [ ] 3.3.3 Feature flag, enabled only if the spike shows it's needed.
-- [ ] 3.4 **FormatSelector:**
-  - [ ] 3.4.1 Quality setting: Auto (Premium 256k), High, Normal, Low, plus a codec preference (Opus or AAC).
-  - [ ] 3.4.2 Prefer audio-only formats.
+  - [ ] 3.3.3 Feature flag, enabled only if the spike shows it's needed. (Signed out, 2026-11-26: **not needed**; ranged GETs return 200 with MP4 bytes. Re-check with the Premium session.)
+- [x] 3.4 **FormatSelector:** (AAC only, per ADR-0014: Auto 141→140, Normal 140, Low 139)
+  - [x] 3.4.1 Quality setting: Auto (Premium 256k), High, Normal, Low, plus a codec preference (Opus or AAC).
+  - [x] 3.4.2 Prefer audio-only formats.
 - [ ] 3.5 **URL lifecycle:**
-  - [ ] 3.5.1 Parse `expire`.
+  - [x] 3.5.1 Parse `expire`.
   - [ ] 3.5.2 Re-resolve proactively before expiry.
-  - [ ] 3.5.3 Fetch in ranged chunks of â‰¤10MB (`&range=`) to avoid throttling.
+  - [x] 3.5.3 Fetch in ranged chunks of â‰¤10MB (`&range=`) to avoid throttling.
   - [ ] 3.5.4 On 403, re-resolve and resume from the byte offset.
-- [ ] 3.6 **SABR detection:** if only SABR streaming is offered, return `NeedsFallback`.
+- [x] 3.6 **SABR detection:** if only SABR streaming is offered, return `NeedsFallback`.
 - [ ] 3.7 **Health canary:** `ytm-cli resolve <id>` plus a startup self-test on a known track. On failure, switch to the fallback, show a non-blocking banner and log under `LogStream`.
 - [ ] 3.8 **FallbackBackend (Windows):**
   - [ ] 3.8.1 Hidden WebView2 with a strict navigation and request allowlist (`music.youtube.com`, `*.googlevideo.com`, `*.gstatic.com`, `*.google.com`, `*.ggpht.com`, `*.ytimg.com`).
