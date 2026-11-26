@@ -1,4 +1,5 @@
 #include "engine/Public/Audio/AudioDecoder.h"
+#include "engine/Public/Audio/Mp4EditList.h"
 
 #include <windows.h>
 #include <mfapi.h>
@@ -125,8 +126,13 @@ namespace {
     /** IAudioDecoder over IMFSourceReader. */
     class MfDecoder final : public IAudioDecoder {
     public:
-        MfDecoder(ComPtr<IMFSourceReader> InReader, std::shared_ptr<IByteSource> InSource, PcmFormat InFormat, std::chrono::milliseconds InDuration)
-            : Reader(std::move(InReader)), Source(std::move(InSource)), Format(InFormat), Duration(InDuration) {}
+        MfDecoder(ComPtr<IMFSourceReader> InReader, std::shared_ptr<IByteSource> InSource, PcmFormat InFormat, std::chrono::milliseconds InDuration,
+                  const LONGLONG InPriming100ns)
+            : Reader(std::move(InReader)), Source(std::move(InSource)), Format(InFormat), Duration(InDuration), Priming100ns(InPriming100ns) {
+            // Drop the encoder delay the hidden edit list described (Mp4EditList): a fresh
+            // decoder behaves as if it had just seeked to the first real sample.
+            PendingSeek100ns = Priming100ns > 0 ? Priming100ns : -1;
+        }
 
         PcmFormat GetFormat() const override { return Format; }
         std::chrono::milliseconds GetDuration() const override { return Duration; }
@@ -174,8 +180,12 @@ namespace {
                 Out.insert(Out.end(), Samples + Skip, Samples + Count);
                 Buffer->Unlock();
                 const std::size_t Frames = (Count - Skip) / Format.Channels;
-                if (Frames == 0 && PendingSeek100ns >= 0) {
-                    continue; // whole chunk was before the seek target
+                if (Frames == 0) {
+                    // 0 means end of stream to every caller, so never return it for an empty
+                    // chunk: an AAC priming packet decodes to nothing, and some tracks start with
+                    // one (they used to "end" on the first read and get skipped, 2026-11-26).
+                    // Also covers a chunk that lies wholly before a seek target.
+                    continue;
                 }
                 return Frames;
             }
@@ -188,13 +198,14 @@ namespace {
             constexpr std::chrono::milliseconds PreRoll{200};
             const std::chrono::milliseconds SeekTo = Position > PreRoll ? Position - PreRoll : std::chrono::milliseconds{0};
             PROPVARIANT Var;
-            InitPropVariantFromInt64(SeekTo.count() * 10'000, &Var);
+            // Media Foundation's timestamps are media time: presentation time + priming.
+            InitPropVariantFromInt64(SeekTo.count() * 10'000 + Priming100ns, &Var);
             const HRESULT Hr = Reader->SetCurrentPosition(GUID_NULL, Var);
             PropVariantClear(&Var);
             if (FAILED(Hr)) {
                 return MakeError(ErrorCode::DecodeError, "seek failed " + HrText(Hr));
             }
-            PendingSeek100ns = Position.count() * 10'000;
+            PendingSeek100ns = Position.count() * 10'000 + Priming100ns;
             return Position;
         }
 
@@ -203,7 +214,9 @@ namespace {
         std::shared_ptr<IByteSource> Source;
         PcmFormat Format;
         std::chrono::milliseconds Duration;
-        /** Target of the last seek (100ns units), or -1 when none is pending. */
+        /** Encoder delay to drop (100ns units, media time), from the MP4 edit list; 0 if none. */
+        LONGLONG Priming100ns = 0;
+        /** Target of the last seek (100ns units, media time), or -1 when none is pending. */
         LONGLONG PendingSeek100ns = -1;
     };
 } // namespace
@@ -216,8 +229,15 @@ Result<std::unique_ptr<IAudioDecoder>> CreateMediaFoundationDecoder(std::shared_
         return MakeError(ErrorCode::DecodeError, "MFStartup failed " + HrText(Hr));
     }
 
+    // Media Foundation returns no samples for fragmented MP4 with an edit list (YouTube Music
+    // art tracks): hide it from the parser and drop the priming ourselves (Mp4EditList).
+    std::shared_ptr<IByteSource> ParserSource = Source;
+    const std::optional<Mp4EditList> Edit = Mp4EditList::Find(*Source);
+    if (Edit) {
+        ParserSource = std::make_shared<EditListMaskSource>(Source, Edit->EdtsTypeOffset);
+    }
     ComPtr<IStream> Stream;
-    Stream.Attach(new ByteSourceStream(Source));
+    Stream.Attach(new ByteSourceStream(ParserSource));
     ComPtr<IMFByteStream> ByteStream;
     if (const HRESULT Hr = MFCreateMFByteStreamOnStream(Stream.Get(), &ByteStream); FAILED(Hr)) {
         return MakeError(ErrorCode::DecodeError, "MFCreateMFByteStreamOnStream failed " + HrText(Hr));
@@ -258,7 +278,8 @@ Result<std::unique_ptr<IAudioDecoder>> CreateMediaFoundationDecoder(std::shared_
     }
     PropVariantClear(&Var);
 
-    return std::unique_ptr<IAudioDecoder>(std::make_unique<MfDecoder>(std::move(Reader), std::move(Source), Format, Duration));
+    const LONGLONG Priming100ns = Edit ? static_cast<LONGLONG>(Edit->MediaTime * 10'000'000ull / Edit->Timescale) : 0;
+    return std::unique_ptr<IAudioDecoder>(std::make_unique<MfDecoder>(std::move(Reader), std::move(ParserSource), Format, Duration, Priming100ns));
 }
 
 } // namespace unsignedhx

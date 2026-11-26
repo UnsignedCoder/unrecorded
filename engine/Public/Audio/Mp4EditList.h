@@ -1,0 +1,68 @@
+#pragma once
+
+#include <cstdint>
+#include <memory>
+#include <optional>
+
+#include "engine/Public/Audio/ByteSource.h"
+
+namespace unsignedhx {
+
+    /**
+     * @brief The audio track's edit list in an MP4 header, which says how many leading samples
+     *        to skip (the AAC encoder delay, "priming").
+     *
+     * YouTube Music's art tracks are fragmented MP4 with an edit list (media_time 1600 of
+     * 44100). Windows Media Foundation's MP4 parser returns no samples at all for such files, so
+     * every album track "ended" on its first read (2026-11-26). The decoder hides the edit list
+     * from Media Foundation (EditListMaskSource) and drops the priming samples itself.
+     *
+     * @note The input comes from the network: every size is bounds-checked, nesting is fixed,
+     *       and the header read is capped (MaxMoovBytes).
+     * @see engine/Private/Platform/Win/MfDecoder.cpp, docs/engine/AUDIO_PIPELINE.md
+     */
+    struct Mp4EditList {
+        /** Absolute file offset of the `edts` box's 4-byte type field (what gets masked). */
+        std::uint64_t EdtsTypeOffset = 0;
+        /** Samples to skip at the start, in the track's media timescale (`elst` media_time). */
+        std::uint64_t MediaTime = 0;
+        /** The track's media timescale (`mdhd`), e.g. 44100. */
+        std::uint32_t Timescale = 0;
+
+        /** Largest `moov` we read while looking for the edit list. */
+        static constexpr std::uint64_t MaxMoovBytes = 4ull * 1024 * 1024;
+
+        /**
+         * @brief Finds the first audio track's edit list.
+         * @return The edit list if the file has one with a positive media_time and a known
+         *         timescale; nullopt otherwise (no moov in the first boxes, no edts, an empty
+         *         or malformed edit list). Never fails: a file we can't read is left alone.
+         */
+        static std::optional<Mp4EditList> Find(IByteSource& Source);
+    };
+
+    /**
+     * @brief A byte source that shows `edts` as `free` (a box every parser skips), so Media
+     *        Foundation ignores the edit list. All other bytes pass through unchanged.
+     */
+    class EditListMaskSource final : public IByteSource {
+    public:
+        /**
+         * @param InInner The real source.
+         * @param InEdtsTypeOffset Offset of the `edts` type field (Mp4EditList::EdtsTypeOffset).
+         */
+        EditListMaskSource(std::shared_ptr<IByteSource> InInner, std::uint64_t InEdtsTypeOffset);
+
+        /** @brief Reads from the inner source, replacing the 4 type bytes if they're in range. */
+        Result<std::size_t> ReadAt(std::uint64_t Offset, std::span<std::byte> Out) override;
+        /** @brief The inner source's size. */
+        std::optional<std::uint64_t> Size() const override;
+
+    private:
+        /** The wrapped source. */
+        std::shared_ptr<IByteSource> Inner;
+        /** Where the `edts` type field starts. */
+        std::uint64_t EdtsTypeOffset;
+    };
+
+} // namespace unsignedhx
