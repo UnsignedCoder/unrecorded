@@ -36,7 +36,7 @@ stateDiagram-v2
 | Decoder | FFmpeg with a custom `AVIOContext`. WebM/Opus and MP4/AAC to float32 PCM. swresample to the device rate. |
 | Output | miniaudio on WASAPI shared mode, device enumeration and selection, follows default-device changes, optional exclusive mode. |
 | Player | Sample-accurate position clock. Seek via WebM Cues or MP4 sidx (range-request the right byte offset). Perceptual volume curve and mute. |
-| Gapless + crossfade | Crossfade 0â€“12s. The next track is pre-resolved and pre-decoded 15s ahead. |
+| Gapless + crossfade | Crossfade 0–12s. The next track is pre-resolved and pre-decoded 15s ahead. |
 | Loudness | Gain from `loudnessDb` (like YTM's stable volume), with a limiter. |
 | RateController | Variable-ratio resampling, Â±2%, for Jam drift correction. |
 | Jitter buffer | Configurable pre-roll, 2s in Jam mode (doc Â§10.3). |
@@ -59,8 +59,8 @@ stateDiagram-v2
 - [ ] 4.7 RateController Â±2%
 - [ ] 4.8 Jitter buffer
 - [ ] 4.9 PlaybackReporter
-- [ ] 4.10 `ytm-cli play <idâ€¦>` with a keyboard UI
-- [ ] 4.11 Tests: decoder fixtures, seek within 20ms, gapless gap â‰¤5ms, RateController convergence
+- [ ] 4.10 `ytm-cli play <id…>` with a keyboard UI
+- [ ] 4.11 Tests: decoder fixtures, seek within 20ms, gapless gap ≤5ms, RateController convergence
 
 **Exit M4:** the CLI plays a playlist gaplessly, seeks accurately, moves output when headphones are unplugged, and plays show up in YTM history.
 

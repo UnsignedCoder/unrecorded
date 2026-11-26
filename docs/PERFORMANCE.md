@@ -51,7 +51,7 @@ Related targets from other phases:
 
 ## Tasks (from the plan)
 
-- [ ] 9.7.1â€“9.7.4 Measure and record each budget
+- [ ] 9.7.1–9.7.4 Measure and record each budget
 - [ ] 9.7.5 Profile with ETW/WPA and the QML profiler
 
 ## Open questions / to fill in during implementation

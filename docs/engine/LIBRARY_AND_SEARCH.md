@@ -64,7 +64,7 @@ flowchart LR
 - [ ] 5.2.4 Startup, periodic (configurable) and manual F5 triggers
 - [ ] 5.2.5 Progress events
 - [ ] 5.3 LibraryCacheManager per doc Â§4.3
-- [ ] 5.4.1â€“5.4.3 SearchEngine, scoped and library-wide, Unicode folding
+- [ ] 5.4.1–5.4.3 SearchEngine, scoped and library-wide, Unicode folding
 - [ ] 5.4.4 Benchmark: 50k tracks under 5ms per query
 
 ## Benchmark results

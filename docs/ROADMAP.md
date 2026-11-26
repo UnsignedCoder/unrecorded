@@ -85,34 +85,34 @@ The repo is an Electron + React + Tailwind scaffold plus an early C++ DLL (`src/
 
 ```
 ytm-desktop/
-â”œâ”€ CMakeLists.txt  CMakePresets.json  vcpkg.json  CONTRIBUTING.md  LICENSE  DISCLAIMER.md
-â”œâ”€ engine/                     # ytm_engine static lib: pure C++23, NO Qt (shared with ui/web)
-â”‚  â”œâ”€ include/ytm/             # public headers: EngineApi.h, Models.h, Events.h
-â”‚  â””â”€ src/
-â”‚     â”œâ”€ core/        Logger, Json, SchemaValidator, Paths, Result, TaskPool, EventBus, Settings, RateLimiter
-â”‚     â”œâ”€ net/         HttpClient (libcurl+schannel), CookieJar
-â”‚     â”œâ”€ auth/        CredentialStore (DPAPI), SapisidHash, LoginFlow, AccountManager
-â”‚     â”œâ”€ innertube/   Client, ContextBootstrap (ytcfg), Endpoints, parsers/*, mutations/*
-â”‚     â”œâ”€ stream/      PlayerJsCache, JsRuntime (QuickJS), Cipher, NTransform, PoToken, FormatSelector, Resolver
-â”‚     â”œâ”€ audio/       RangeFetcher, Decoder (FFmpeg AVIO), Output (miniaudio), Player, Gapless/Crossfade, Loudness, RateController, PlaybackReporter
-â”‚     â”œâ”€ playback/    IPlaybackBackend, NativeBackend, FallbackBackend (Windows/WebView2)
-â”‚     â”œâ”€ queue/       QueueModel, RadioContinuation, QueuePersistence
-â”‚     â”œâ”€ library/     SyncService, LibraryCacheManager, SearchEngine
-â”‚     â”œâ”€ cache/       Encryption (CNG AES-256-GCM), AudioCacheManager, ThumbnailCache, LyricsCache
-â”‚     â”œâ”€ lyrics/      Providers (YTM timed, LRCLIB, YTM plain), LrcParser, LyricsSync
-â”‚     â”œâ”€ jam/         JamClient, ClockSync, DriftController, TransitionScheduler
-â”‚     â””â”€ platform/    win/ (DPAPI, SMTC, WebView2 login/fallback, share), interfaces
-â”œâ”€ app/                        # Qt Quick application
-â”‚  â”œâ”€ src/   main.cpp, bridge/ (EngineBridge, models/*), ImageProvider, PaletteExtractor,
-â”‚  â”‚         SkinManager, ThemeManager, ShareCardRenderer, platform/ (tray, hotkeys, taskbar)
-â”‚  â”œâ”€ qml/   Main.qml, design/ (Theme singleton, components), shell/, pages/, player/, lyrics/, share/, jam/
-â”‚  â””â”€ resources/ themes/*.json (default_dark, amoled, nord, catppuccin_mocha), icons/, fonts/
-â”œâ”€ cli/                        # ytm-cli: headless engine driver for dev/tests (whoami, browse, resolve, play, jam-client)
-â”œâ”€ protocol/jam/               # JSON Schemas for the Jam envelope/events/REST (shared C++ â†” TS)
-â”œâ”€ server/jam/                 # Jam server (TypeScript/Node)
-â”œâ”€ tests/  engine/ (GoogleTest), fixtures/ (scrubbed InnerTube JSON), qml/ (Qt Quick Test), tools/
-â”œâ”€ tools/  fixture-recorder, fixture-scrubber, drift-meter (loopback cross-correlation)
-â””â”€ docs/   (see the Docs section)
+├─ CMakeLists.txt  CMakePresets.json  vcpkg.json  CONTRIBUTING.md  LICENSE  DISCLAIMER.md
+├─ engine/                     # ytm_engine static lib: pure C++23, NO Qt (shared with ui/web)
+│  ├─ include/ytm/             # public headers: EngineApi.h, Models.h, Events.h
+│  └─ src/
+│     ├─ core/        Logger, Json, SchemaValidator, Paths, Result, TaskPool, EventBus, Settings, RateLimiter
+│     ├─ net/         HttpClient (libcurl+schannel), CookieJar
+│     ├─ auth/        CredentialStore (DPAPI), SapisidHash, LoginFlow, AccountManager
+│     ├─ innertube/   Client, ContextBootstrap (ytcfg), Endpoints, parsers/*, mutations/*
+│     ├─ stream/      PlayerJsCache, JsRuntime (QuickJS), Cipher, NTransform, PoToken, FormatSelector, Resolver
+│     ├─ audio/       RangeFetcher, Decoder (FFmpeg AVIO), Output (miniaudio), Player, Gapless/Crossfade, Loudness, RateController, PlaybackReporter
+│     ├─ playback/    IPlaybackBackend, NativeBackend, FallbackBackend (Windows/WebView2)
+│     ├─ queue/       QueueModel, RadioContinuation, QueuePersistence
+│     ├─ library/     SyncService, LibraryCacheManager, SearchEngine
+│     ├─ cache/       Encryption (CNG AES-256-GCM), AudioCacheManager, ThumbnailCache, LyricsCache
+│     ├─ lyrics/      Providers (YTM timed, LRCLIB, YTM plain), LrcParser, LyricsSync
+│     ├─ jam/         JamClient, ClockSync, DriftController, TransitionScheduler
+│     └─ platform/    win/ (DPAPI, SMTC, WebView2 login/fallback, share), interfaces
+├─ app/                        # Qt Quick application
+│  ├─ src/   main.cpp, bridge/ (EngineBridge, models/*), ImageProvider, PaletteExtractor,
+│  │         SkinManager, ThemeManager, ShareCardRenderer, platform/ (tray, hotkeys, taskbar)
+│  ├─ qml/   Main.qml, design/ (Theme singleton, components), shell/, pages/, player/, lyrics/, share/, jam/
+│  └─ resources/ themes/*.json (default_dark, amoled, nord, catppuccin_mocha), icons/, fonts/
+├─ cli/                        # ytm-cli: headless engine driver for dev/tests (whoami, browse, resolve, play, jam-client)
+├─ protocol/jam/               # JSON Schemas for the Jam envelope/events/REST (shared C++ ↔ TS)
+├─ server/jam/                 # Jam server (TypeScript/Node)
+├─ tests/  engine/ (GoogleTest), fixtures/ (scrubbed InnerTube JSON), qml/ (Qt Quick Test), tools/
+├─ tools/  fixture-recorder, fixture-scrubber, drift-meter (loopback cross-correlation)
+└─ docs/   (see the Docs section)
 ```
 
 **Reused from the existing repo:** `src/native/Dependencies/nlohmann/json.hpp` moves to `engine/third_party` (or becomes a vcpkg dependency). `src/native/backend/Source/{Include/Logger.h, Internal/Logger.cpp}` moves to `engine/src/core` and is **upgraded, not rewritten**. The Electron/React/Tailwind/webpack files leave `main`, are preserved under tag `legacy-electron`, and seed the `ui/web` branch.
@@ -121,7 +121,7 @@ ytm-desktop/
 
 ---
 
-## Phase 0: Foundation and recon â†’ Milestone M0 "Skeleton builds, docs exist"
+## Phase 0: Foundation and recon → Milestone M0 "Skeleton builds, docs exist"
 
 **Goal:** a reproducible toolchain, the new repo layout, the core libraries, test/CI infrastructure, YTM reconnaissance captured, and the documentation system in place.
 
@@ -171,7 +171,7 @@ ytm-desktop/
 
 ---
 
-## Phase 1: Auth and InnerTube client â†’ M1 "Engine knows who you are"
+## Phase 1: Auth and InnerTube client → M1 "Engine knows who you are"
 
 - [x] 1.1 **HttpClient:**
   - [x] 1.1.1 libcurl with schannel and HTTP/2, plus gzip/br.
@@ -208,7 +208,7 @@ ytm-desktop/
 
 ---
 
-## Phase 2: Data model and parsers â†’ M2 "Engine can read all of YTM" *(parallel: one subagent per parser family)*
+## Phase 2: Data model and parsers → M2 "Engine can read all of YTM" *(parallel: one subagent per parser family)*
 
 - [ ] 2.1 **Canonical models:**
   - [x] 2.1.1 Track, Album, Artist, Playlist, Shelf, SearchResult, LyricsRef, Account and Thumbnail sets, extending the doc's track schema (`video_id, title, artists[], album{}, duration_seconds, duration_label, explicit, thumbnail_url, set_video_id`) with `like_status, is_available, feedback_tokens`.
@@ -223,12 +223,12 @@ ytm-desktop/
   - [ ] 2.3.3 library: playlists, songs, albums, artists, subscriptions
   - [ ] 2.3.4 liked songs (`VLLM`)
   - [ ] 2.3.5 history
-  - [ ] 2.3.6 playlist (`VLâ€¦`, more than 5000 tracks via continuations)
-  - [ ] 2.3.7 album (`MPREbâ€¦`)
-  - [ ] 2.3.8 artist (`UCâ€¦`): top songs, albums, singles, videos, similar
+  - [ ] 2.3.6 playlist (`VL…`, more than 5000 tracks via continuations)
+  - [ ] 2.3.7 album (`MPREb…`)
+  - [ ] 2.3.8 artist (`UC…`): top songs, albums, singles, videos, similar
   - [ ] 2.3.9 search with filter params, plus search suggestions
   - [ ] 2.3.10 `next` (up next, related browseId, lyrics browseId)
-  - [ ] 2.3.11 `browse` lyrics (`MPLYtâ€¦`)
+  - [ ] 2.3.11 `browse` lyrics (`MPLYt…`)
   - [ ] 2.3.12 `music/get_queue`
 - [ ] 2.4 **Mutations**, each with a live test that reverts itself:
   - [ ] 2.4.1 like, dislike and remove-like
@@ -243,7 +243,7 @@ ytm-desktop/
 
 ---
 
-## Phase 3: Stream resolver and fallback â†’ M3 "Engine gets the audio" *(highest risk, so it starts with a spike)*
+## Phase 3: Stream resolver and fallback → M3 "Engine gets the audio" *(highest risk, so it starts with a spike)*
 
 - [x] 3.0 **Spike (time-boxed):** (signed-out run done; Premium itag/PoToken run waits for sign-in)
   - [x] 3.0.1 Find which client contexts (WEB_REMIX with cookies, plus alternates) return `adaptiveFormats` for this account today.
@@ -269,7 +269,7 @@ ytm-desktop/
 - [ ] 3.5 **URL lifecycle:**
   - [x] 3.5.1 Parse `expire`.
   - [x] 3.5.2 Re-resolve proactively before expiry. (`StreamUrlLifecycle`, 5 min margin)
-  - [x] 3.5.3 Fetch in ranged chunks of â‰¤10MB (`&range=`) to avoid throttling.
+  - [x] 3.5.3 Fetch in ranged chunks of ≤10MB (`&range=`) to avoid throttling.
   - [x] 3.5.4 On 403, re-resolve and resume from the byte offset. (`OpenStream` wires the RangeFetcher UrlRefresher; same-range retry is unit-tested)
 - [x] 3.6 **SABR detection:** if only SABR streaming is offered, return `NeedsFallback`.
 - [x] 3.7 **Health canary:** `ytm-cli resolve <id>` plus a startup self-test on a known track. On failure, switch to the fallback, show a non-blocking banner and log under `LogStream`. (`RunStreamCanary` with a head + deep-range probe, `ChooseBackend` startup policy with `bShowBanner`, per-track `ShouldRetryOnFallback`; `ytm-cli play` runs the same policy. Drawing the banner is part of the P6 shell, 6.5.3.)
@@ -283,7 +283,7 @@ ytm-desktop/
 
 ---
 
-## Phase 4: Audio engine â†’ M4 "It plays music"
+## Phase 4: Audio engine → M4 "It plays music"
 
 - [x] 4.1 **RangeFetcher:**
   - [x] 4.1.1 Chunked downloads into a ring buffer with read-ahead.
@@ -304,12 +304,12 @@ ytm-desktop/
   - [x] 4.4.2 Sample-accurate position clock.
   - [x] 4.4.3 Seek using WebM Cues or MP4 sidx (range-request the right byte offset).
   - [x] 4.4.4 Volume (perceptual curve) and mute.
-- [x] 4.5 **Gapless + crossfade (0â€“12s):** pre-resolve and pre-decode the next track 15s ahead.
+- [x] 4.5 **Gapless + crossfade (0–12s):** pre-resolve and pre-decode the next track 15s ahead.
 - [x] 4.6 **Loudness normalisation:** gain from `loudnessDb`, like YTM's stable-volume toggle, with a limiter.
 - [x] 4.7 **RateController:** variable-ratio resampling, Â±2% (for Jam drift correction).
 - [x] 4.8 **Jitter buffer:** pre-roll size is configurable (2s in Jam mode, per doc Â§10.3).
 - [x] 4.9 **PlaybackReporter:** hit the `playbackTracking` videostats and watchtime URLs so YTM history and recommendations keep learning from what the user plays. (Built and unit-tested, wired into `ytm-cli play`; sends only when signed in, so seeing the plays in YTM history is part of the M4 exit check after sign-in.)
-- [x] 4.10 **CLI:** `ytm-cli play <idâ€¦>` with a keyboard UI. (Live-verified signed out within the first minute; full tracks need the Premium session, see ADR-0017.)
+- [x] 4.10 **CLI:** `ytm-cli play <id…>` with a keyboard UI. (Live-verified signed out within the first minute; full tracks need the Premium session, see ADR-0017.)
 - [x] 4.11 **Tests:**
   - [x] 4.11.1 Decoder against fixture files.
   - [x] 4.11.2 Seek accuracy within 20ms.
@@ -320,10 +320,10 @@ ytm-desktop/
 
 ---
 
-## Phase 5: Queue, library sync, local search, caching â†’ M5 "Works offline, searches instantly"
+## Phase 5: Queue, library sync, local search, caching → M5 "Works offline, searches instantly"
 
 - [x] 5.1 **QueueModel:**
-  - [x] 5.1.1 Context sources (playlist, album, artist, radio `RDAMVMâ€¦`, search result).
+  - [x] 5.1.1 Context sources (playlist, album, artist, radio `RDAMVM…`, search result).
   - [x] 5.1.2 Up next from `next`, with radio/autoplay continuation.
   - [x] 5.1.3 Shuffle (which can be undone), repeat off/all/one.
   - [x] 5.1.4 Play next, add to queue, reorder, remove, clear.
@@ -372,7 +372,7 @@ ytm-desktop/
 
 ---
 
-## Phase 6: Qt Quick foundations â†’ M6 "Shell, design system, skins"
+## Phase 6: Qt Quick foundations → M6 "Shell, design system, skins"
 
 - [x] 6.1 **Engine API freeze v1** (`engine/include/ytm/EngineApi.h` plus `docs/ENGINE_API.md`): a command/event contract with no Qt types. It serves both UIs, and the `ui/web` branch can start once it's frozen. (Done 2026-11-26: `engine/Public/Api/`, v1, callbacks for results; live-tested browse + play through the facade)
 - [x] 6.2 **EngineBridge (Qt):** (EngineBridge + PlayerBridge singletons, 4 models; QtTest suite; live-checked)
@@ -395,7 +395,7 @@ ytm-desktop/
 - [x] 6.7 **SkinManager:**
   - [x] 6.7.1 Skin folders in `%APPDATA%\ytm-desktop\skins\<name>\` (`skin.json` manifest plus QML), overriding the default skin component by component.
   - [x] 6.7.2 A documented skin API (which bridge objects and components are exposed).
-  - [x] 6.7.3 Hot reload: QFileSystemWatcher â†’ `clearComponentCache` â†’ reload.
+  - [x] 6.7.3 Hot reload: QFileSystemWatcher → `clearComponentCache` → reload.
   - [x] 6.7.4 Security: skins are code, so warn on install, and a `QQmlNetworkAccessManagerFactory` blocks all network access from skins.
     - [x] M6 security pass (skins, URLs, images): no native code in skins (DLL/EXE, plugin `qmldir`, links), engine import/plugin paths pinned to `qrc:` + app folder, loads confined to the active skin, consent bound to a SHA-256 of the skin folder (hot reload of changed content only in skin developer mode), `Qt.openUrlExternally` allowlist (`ExternalUrlGuard`), artwork decoded as jpeg/png/webp only. See `docs/ui/THEMING_AND_SKINS.md` and `docs/SECURITY.md`.
 - [x] 6.8 **Tests:** Qt Quick Test for the components; screenshots of the shell checked. (`ytm_qml_tests`: 21 Quick Tests for components, router, window chrome; `ytm_app_tests`: 21 QtTest cases for bridges/models/theme/skins; shell screenshots for 6.2 to 6.7 in `local/reference/app/`, checked by pixel sampling where it mattered)
@@ -405,7 +405,7 @@ ytm-desktop/
 
 ---
 
-## Phase 7: Pages and player UI â†’ M7 "Daily driver" *(parallel: one subagent per page after 6.4)*
+## Phase 7: Pages and player UI → M7 "Daily driver" *(parallel: one subagent per page after 6.4)*
 
 For each page, first check the matching YTM page in the browser for **information completeness**, then build our own design and screenshot-verify it.
 
@@ -438,11 +438,11 @@ For each page, first check the matching YTM page in the browser for **informatio
 - [ ] 7.13 **Mini player:** a separate always-on-top compact window.
 - [ ] 7.14 **Error UX:** toasts, retry affordances, the fallback-mode banner, the region-unavailable state.
 
-**Exit M7:** a full listening session (browse â†’ play â†’ queue edits â†’ like â†’ add to playlist â†’ search in a playlist â†’ settings) runs with no CLI. Screenshots of every page are in `local/` for review.
+**Exit M7:** a full listening session (browse → play → queue edits → like → add to playlist → search in a playlist → settings) runs with no CLI. Screenshots of every page are in `local/` for review.
 
 ---
 
-## Phase 8: Synced lyrics and share cards â†’ M8 "Better than Spotify lyrics"
+## Phase 8: Synced lyrics and share cards → M8 "Better than Spotify lyrics"
 
 - [ ] 8.1 **Providers chain**, each a `ILyricsProvider` with a confidence score:
   - [ ] 8.1.1 (a) **YTM timed lyrics**: spike which client/params return `timedLyricsData` (mobile music client context).
@@ -476,7 +476,7 @@ For each page, first check the matching YTM page in the browser for **informatio
   - [ ] 8.5.4 Auto-fit typography. Very long selections switch to a tall layout or split into multiple pages, and the user picks.
   - [ ] 8.5.5 Footer with artwork thumbnail, title, artist and an optional small app mark.
 - [ ] 8.6 **ShareCardRenderer:**
-  - [ ] 8.6.1 Offscreen `QQuickItem::grabToImage` at 3Ã— scale.
+  - [ ] 8.6.1 Offscreen `QQuickItem::grabToImage` at 3× scale.
   - [ ] 8.6.2 Actions: **Save PNG** (file dialog), **Copy image** (clipboard), **Share** (Windows share sheet via `IDataTransferManagerInterop`).
   - [ ] 8.6.3 Tests: render a golden image and compare it with a tolerance.
 
@@ -484,7 +484,7 @@ For each page, first check the matching YTM page in the browser for **informatio
 
 ---
 
-## Phase 9: Windows integration, performance, packaging â†’ M9 "v1.0.0 installer"
+## Phase 9: Windows integration, performance, packaging → M9 "v1.0.0 installer"
 
 - [ ] 9.1 **SMTC:** media overlay and lock screen with metadata and artwork, plus buttons and the seek timeline.
 - [ ] 9.2 **Global hotkeys:** media keys plus configurable shortcuts.
@@ -518,10 +518,10 @@ For each page, first check the matching YTM page in the browser for **informatio
 
 ---
 
-## Phase 10: The Jam, core (single-node, all FRs) â†’ M10 "Listen together"
+## Phase 10: The Jam, core (single-node, all FRs) → M10 "Listen together"
 
 - [ ] 10.1 **`protocol/jam`:**
-  - [ ] 10.1.1 JSON Schemas for the envelope `{type, seq, ts, payload}` and every event in doc Â§9 (`state_delta`, `state_snapshot`, `playhead`, `reaction_burst`, `chat_message`, `host_changed`, `participant_joined/left`, `error`), plus the clientâ†’server commands.
+  - [ ] 10.1.1 JSON Schemas for the envelope `{type, seq, ts, payload}` and every event in doc §9 (`state_delta`, `state_snapshot`, `playhead`, `reaction_burst`, `chat_message`, `host_changed`, `participant_joined/left`, `error`), plus the client→server commands.
   - [ ] 10.1.2 REST contracts (CreateRoom, AddToQueue, Skip, TransferHost, Meta).
   - [ ] 10.1.3 Generate TS types; validate in C++ with valijson.
 - [ ] 10.2 **Server (`server/jam`, TypeScript on Node with uWebSockets.js, vitest):**
@@ -535,8 +535,8 @@ For each page, first check the matching YTM page in the browser for **informatio
   - [ ] 10.3.4 Room denylist (FR-14).
   - [ ] 10.3.5 Token-bucket limits: reactions 10 burst / 3 per second, chat 5 burst / 1 per second (doc Â§13).
   - [ ] 10.3.6 ADR: there is no "YTM Auth Service", so this is self-asserted identity plus key continuity.
-- [ ] 10.4 **FR-01â€¦FR-15**, each implemented with its own integration test that uses real WS/REST clients and no mocks (doc Â§17):
-  - [ ] 10.4.1 Create and join (FR-01â€“03).
+- [ ] 10.4 **FR-01…FR-15**, each implemented with its own integration test that uses real WS/REST clients and no mocks (doc §17):
+  - [ ] 10.4.1 Create and join (FR-01–03).
   - [ ] 10.4.2 Queue: add (FR-04); host-only remove, reorder, skip, pause (FR-05); 200-track cap (FR-13).
   - [ ] 10.4.3 Fan-out: playback changes (FR-06); reactions and chat (FR-07/08, with a 50-message backfill on join).
   - [ ] 10.4.4 Host failover after a 5s grace to the earliest joiner (FR-09), plus a "You're the DJ now" message.
@@ -545,16 +545,16 @@ For each page, first check the matching YTM page in the browser for **informatio
   - [ ] 10.4.7 Leaving without affecting others (FR-12).
   - [ ] 10.4.8 Kick with no rejoin (FR-14).
   - [ ] 10.4.9 `GET /meta` (FR-15).
-- [ ] 10.5 **Clock sync:** repeated ping/pong samples; `offset = server_ts âˆ’ (local_ts âˆ’ RTT/2)` taken from the minimum-RTT sample; periodic refresh.
+- [ ] 10.5 **Clock sync:** repeated ping/pong samples; `offset = server_ts − (local_ts − RTT/2)` taken from the minimum-RTT sample; periodic refresh.
 - [ ] 10.6 **Engine JamClient (C++):**
-  - [ ] 10.6.1 Connection: WS client, reconnect with backoff, seq-gap detection â†’ snapshot resync.
+  - [ ] 10.6.1 Connection: WS client, reconnect with backoff, seq-gap detection → snapshot resync.
   - [ ] 10.6.2 Host sends the 1s `pos_ms` pulse from the **audio sample clock**.
   - [ ] 10.6.3 Guest **DriftController**:
     - under 50ms: do nothing
-    - 50â€“300ms: RateController Â±2%, converging over 1â€“2s
+    - 50–300ms: RateController ±2%, converging over 1–2s
     - over 300ms: hard seek
   - [ ] 10.6.4 Resilience: 10s open-loop on disconnect; 2s jitter buffer.
-  - [ ] 10.6.5 **Track transition handshake**: pre-resolve the next stream and start at `next_track_start_at` (â‰¥500ms lead).
+  - [ ] 10.6.5 **Track transition handshake**: pre-resolve the next stream and start at `next_track_start_at` (≥500ms lead).
   - [ ] 10.6.6 Regional licensing: on UNPLAYABLE, mute locally, show "Unavailable in your region" and keep following the playhead (doc Â§11).
   - [ ] 10.6.7 With the fallback backend: hard-seek-only mode, flagged in the UI.
 - [ ] 10.7 **Jam UI:**
@@ -572,7 +572,7 @@ For each page, first check the matching YTM page in the browser for **informatio
 
 ---
 
-## Phase 11: The Jam, scale-out (full doc architecture) â†’ M11 "Doc SLOs under load"
+## Phase 11: The Jam, scale-out (full doc architecture) → M11 "Doc SLOs under load"
 
 - [ ] 11.1 **Split** into `jam-orchestrator` (stateless) and `jam-gateway` (sockets) as separate deployables, swapping in the Redis Bus implementation (same interfaces as Phase 10).
 - [ ] 11.2 **Redis** (doc Â§12.1):
@@ -585,7 +585,7 @@ For each page, first check the matching YTM page in the browser for **informatio
 - [ ] 11.3 **Postgres:** doc Â§8 schema (monthly partitions, rollup reactions), a persistence worker writing end-of-room summaries, and migrations (node-pg-migrate).
 - [ ] 11.4 **Resilience** (doc Â§14):
   - [ ] 11.4.1 Fail-fast writes plus a local write-ahead buffer replayed in order.
-  - [ ] 11.4.2 Stale-but-served snapshots (â‰¤3s).
+  - [ ] 11.4.2 Stale-but-served snapshots (≤3s).
   - [ ] 11.4.3 Minimal state reconstruction when a shard is lost.
 - [ ] 11.5 **Routing:** consistent hashing on session_id at the load balancer (HAProxy `balance uri`/hash-type consistent, or Envoy ring-hash); connection draining on deploy.
 - [ ] 11.6 **Observability:**
@@ -596,7 +596,7 @@ For each page, first check the matching YTM page in the browser for **informatio
 - [ ] 11.7 **Flags and deployment:**
   - [ ] 11.7.1 `jam_enabled` and `jam_region_enabled` checked at CreateRoom and at the handshake.
   - [ ] 11.7.2 Docker Compose for dev; production manifests.
-  - [ ] 11.7.3 Canary 5% â†’ 30-minute hold â†’ 25% steps.
+  - [ ] 11.7.3 Canary 5% → 30-minute hold → 25% steps.
 - [ ] 11.8 **Load test:** a TS WebSocket harness with 10,000 clients across 200 rooms, staggered joins, realistic queue, reaction and chat rates, and assertions on the doc Â§5 SLO table.
 - [ ] 11.9 **Chaos** (Toxiproxy + scripts):
   - [ ] 11.9.1 Network blackhole during a transition.
@@ -647,10 +647,10 @@ Plan v2 (audited): `docs/ai/AI_AND_MCP.md`. Depends on P5 (recorder, queue), P2 
 
 ```
 P0 â†’ P1 â†’ P2 â”€â”¬â†’ P3 â†’ P4 â†’ P5 â”€â”
-              â””â†’ P6 (against a mock EngineApi) â”€â”´â†’ P7 â†’ P8 â†’ P9 â†’ P10 â†’ P11
-                         P6 (API freeze) â†’ P12 (parallel, collaborator)
+              └→ P6 (against a mock EngineApi) ─┴→ P7 → P8 → P9 → P10 → P11
+                         P6 (API freeze) → P12 (parallel, collaborator)
 ```
-- P2 parsers: 3â€“4 parallel subagents (home/explore, library/playlist/album/artist, search/next/queue/lyrics, mutations).
+- P2 parsers: 3–4 parallel subagents (home/explore, library/playlist/album/artist, search/next/queue/lyrics, mutations).
 - P6 can start once P2 models exist, using a `MockEngine` fed by fixtures.
 - P7 pages: parallel subagents after the design system is done.
 - P10: server (TS) and JamClient (C++) can be built in parallel against `protocol/jam`.
@@ -663,7 +663,7 @@ P0 â†’ P1 â†’ P2 â”€â”¬â†’ P3 â†’ P4 â†’ P5 â
 |---|---|
 | `CONTRIBUTING.md` | Project summary, build/test commands, Definition of Done and commit rules, account-safety and privacy rules, and **a map of which doc to read before touching which folder** |
 | `docs/ROADMAP.md` | This plan as live checkboxes plus current phase status |
-| `docs/DECISIONS.md` | ADR log (Electronâ†’native engine, Python dropped, Qt Quick, CNG-GCM, Jam identity, â€¦) |
+| `docs/DECISIONS.md` | ADR log (Electron→native engine, Python dropped, Qt Quick, CNG-GCM, Jam identity, …) |
 | `docs/ARCHITECTURE.md` | Layers, process/thread model, data flow, IPlaybackBackend, EventBus |
 | `docs/BUILD.md` | Toolchain install, presets, vcpkg/Qt, CI, packaging |
 | `docs/CONVENTIONS.md` | C++ and QML style, log categories, error handling, naming, commit format |

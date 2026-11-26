@@ -44,7 +44,7 @@ stateDiagram-v2
 - **QuickJS-ng runs only YouTube's snippets** (signature decipher, n-param, BotGuard). It has memory and time limits. Function sources are extracted with a multi-pattern regex list (yt-dlp style) and cached per player version.
 - **PoToken:** BotGuard challenge run in QuickJS with a minimal DOM shim (bgutils approach). GVS PoToken bound to `visitorData`/`dataSyncId`, cached with a TTL. Behind a feature flag, on only if the spike shows it's needed.
 - **Formats:** Auto (Premium 256k), High, Normal, Low, plus a codec preference (Opus or AAC). Audio-only formats preferred. Premium itags: **774** (Opus ~256k) and **141** (AAC 256k).
-- **Ranged chunks â‰¤10MB** (`&range=`) to avoid throttling. On 403, re-resolve and resume from the byte offset. Re-resolve proactively before `expire`.
+- **Ranged chunks ≤10MB** (`&range=`) to avoid throttling. On 403, re-resolve and resume from the byte offset. Re-resolve proactively before `expire`.
 - **SABR-only** responses return `NeedsFallback` and the `FallbackBackend` takes over.
 - **Health canary:** startup self-test on a known track plus `ytm-cli resolve <id>`. On failure: switch to fallback, show a non-blocking banner, log under `LogStream`.
 
@@ -55,8 +55,8 @@ stateDiagram-v2
 - [ ] 3.2 base.js cache, QuickJS runtime, cipher + n-param extraction, tests on stored base.js fixtures
 - [ ] 3.3 PoToken (flagged)
 - [ ] 3.4 FormatSelector
-- [ ] 3.5 URL lifecycle: `expire`, proactive re-resolve, â‰¤10MB ranges, 403 resume
-- [ ] 3.6 SABR detection â†’ `NeedsFallback`
+- [ ] 3.5 URL lifecycle: `expire`, proactive re-resolve, ≤10MB ranges, 403 resume
+- [ ] 3.6 SABR detection → `NeedsFallback`
 - [ ] 3.7 Health canary and banner
 
 **Exit M3:** 50 varied tracks resolve (Premium quality where available), region-locked tracks report UNPLAYABLE cleanly, the fallback plays a track.

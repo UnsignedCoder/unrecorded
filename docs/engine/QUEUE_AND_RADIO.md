@@ -12,7 +12,7 @@ flowchart LR
         PL["playlist"]
         AL["album"]
         AR["artist"]
-        RD["radio RDAMVMâ€¦"]
+        RD["radio RDAMVM…"]
         SR["search result"]
     end
     CTX --> QM["QueueModel"]
@@ -21,7 +21,7 @@ flowchart LR
     QM -->|"near the end"| RC["RadioContinuation<br/>autoplay"]
     RC --> QM
     QM --> QP["QueuePersistence<br/>survives restart"]
-    QM --> PF["AudioCacheManager<br/>prefetch next 2â€“3"]
+    QM --> PF["AudioCacheManager<br/>prefetch next 2–3"]
     QM --> AU["Player<br/>pre-resolve 15s ahead"]
 ```
 
@@ -45,13 +45,13 @@ stateDiagram-v2
 
 ## Design decisions
 
-- **Context sources:** playlist, album, artist, radio (`RDAMVMâ€¦`), search result. The UI shows "playing from" this context.
+- **Context sources:** playlist, album, artist, radio (`RDAMVM…`), search result. The UI shows "playing from" this context.
 - **Up next** comes from the `next` endpoint, with radio/autoplay continuation when the queue runs out.
 - **Shuffle can be undone:** the original order is kept so unshuffle restores it.
 - **Repeat:** off / all / one.
 - **Edits:** play next, add to queue, reorder, remove, clear.
 - **Persisted** across restarts.
-- Queue changes drive AoT cache prefetch (next 2â€“3 tracks) and gapless pre-resolve (15s ahead).
+- Queue changes drive AoT cache prefetch (next 2–3 tracks) and gapless pre-resolve (15s ahead).
 
 ## Tasks (from the plan)
 
