@@ -1,6 +1,6 @@
 # Qt Quick application. Skipped (with a message) until Qt 6.12+ is available at QT_ROOT;
 # see tools/build-qt.ps1 and docs/BUILD.md.
-find_package(Qt6 6.12 QUIET COMPONENTS Quick)
+find_package(Qt6 6.12 QUIET COMPONENTS Quick Network)
 if (NOT Qt6_FOUND)
     message(STATUS "Qt 6.12+ not found: skipping the app target (set QT_ROOT, see docs/BUILD.md)")
     return()
@@ -36,6 +36,7 @@ qt_add_qml_module(ytm_ui
             Private/Models/PageModels.cpp          Public/Models/PageModels.h
             Private/Design/Theme.cpp               Public/Design/Theme.h
             Private/Design/ThemeManager.cpp        Public/Design/ThemeManager.h
+            Private/Design/SkinManager.cpp         Public/Design/SkinManager.h
             Private/Shell/WindowChrome.cpp         Public/Shell/WindowChrome.h
         QML_FILES
             qml/Main.qml
@@ -124,7 +125,7 @@ qt_add_qml_module(ytm_ui
 # QML_ELEMENT header: qmltyperegistrar's generated code includes those by bare file name.
 target_include_directories(ytm_ui PUBLIC ${PROJECT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/Public/Bridge ${CMAKE_CURRENT_SOURCE_DIR}/Public/Models
         ${CMAKE_CURRENT_SOURCE_DIR}/Public/Design ${CMAKE_CURRENT_SOURCE_DIR}/Public/Shell)
-target_link_libraries(ytm_ui PUBLIC ytm_engine Qt6::Quick)
+target_link_libraries(ytm_ui PUBLIC ytm_engine Qt6::Quick Qt6::Network)
 if (MSVC)
     target_compile_options(ytm_ui PRIVATE /wd4702)
 endif ()

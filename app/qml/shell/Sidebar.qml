@@ -4,7 +4,8 @@ import YtmDesktop
 // Left navigation (6.5.2): Home / Explore / Library, then the user's playlists (live from the library).
 Rectangle {
     id: side
-    required property var router
+    // Not `required`: the sidebar is loaded through a skinnable Loader, which sets it after creation.
+    property var router
     implicitWidth: 240
     color: Theme.background
 

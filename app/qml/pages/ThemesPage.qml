@@ -97,6 +97,56 @@ Flickable {
             }
         }
 
+        Label { role: "headline"; text: qsTr("Skins") }
+        Label {
+            width: parent.width
+            wrapMode: Text.Wrap
+            secondary: true
+            text: qsTr("A skin replaces parts of the app with its own QML (%1). Put skin folders in the skins folder; changes to the active skin reload live.").arg("PlayerBar, Sidebar")
+        }
+        Row {
+            spacing: Theme.spacing.m
+            Button { variant: "tonal"; text: qsTr("Open skins folder"); onClicked: Qt.openUrlExternally(SkinManager.folderUrl()) }
+            Button { variant: "text"; text: qsTr("Rescan"); onClicked: SkinManager.rescan() }
+            Button { variant: "text"; text: qsTr("Use the built-in look"); enabled: SkinManager.activeId !== ""; onClicked: SkinManager.deactivate() }
+        }
+        Column {
+            width: parent.width
+            spacing: Theme.spacing.s
+            Repeater {
+                model: SkinManager.skins
+                delegate: Rectangle {
+                    required property var modelData
+                    width: parent.width
+                    height: 64
+                    radius: Theme.radius.m
+                    color: Theme.surface
+                    border.color: SkinManager.activeId === modelData.id ? Theme.accent : Theme.divider
+                    Column {
+                        x: Theme.spacing.l
+                        anchors.verticalCenter: parent.verticalCenter
+                        Label { role: "title"; text: modelData.name + (modelData.version ? "  " + modelData.version : "") }
+                        Label {
+                            role: "caption"
+                            secondary: modelData.valid
+                            color: modelData.valid ? Theme.textSecondary : Theme.danger
+                            text: modelData.valid ? qsTr("Replaces %1%2").arg(modelData.overrides.join(", ")).arg(modelData.author ? qsTr(" · by %1").arg(modelData.author) : "")
+                                                  : modelData.problems.join("; ")
+                        }
+                    }
+                    Button {
+                        anchors.right: parent.right
+                        anchors.rightMargin: Theme.spacing.l
+                        anchors.verticalCenter: parent.verticalCenter
+                        enabled: modelData.valid && SkinManager.activeId !== modelData.id
+                        text: SkinManager.activeId === modelData.id ? qsTr("In use") : qsTr("Use")
+                        onClicked: SkinManager.activate(modelData.id)
+                    }
+                }
+            }
+            Label { visible: SkinManager.skins.length === 0; secondary: true; text: qsTr("No skins installed.") }
+        }
+
         Label { role: "headline"; text: qsTr("Edit colours") }
         Label { secondary: true; text: qsTr("Changes apply instantly. Save them as your own theme to keep them.") }
 

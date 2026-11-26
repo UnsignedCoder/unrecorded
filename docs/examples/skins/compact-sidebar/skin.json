@@ -1,0 +1,6 @@
+{
+  "name": "Compact sidebar",
+  "version": "1.0",
+  "author": "ytm-desktop example",
+  "overrides": ["Sidebar"]
+}

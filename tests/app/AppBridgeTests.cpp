@@ -1,5 +1,8 @@
 #include <QBuffer>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
 #include <QDir>
+#include <QFileInfo>
 #include <QFile>
 #include <QTemporaryDir>
 #include <QJsonDocument>
@@ -11,6 +14,7 @@
 #include "app/Public/Bridge/BridgeSupport.h"
 #include "app/Public/Bridge/PlayerBridge.h"
 #include "app/Public/Design/Theme.h"
+#include "app/Public/Design/SkinManager.h"
 #include "app/Public/Design/ThemeManager.h"
 #include "app/Public/Models/PageModels.h"
 #include "engine/Public/Library/LibraryCache.h"
@@ -318,6 +322,91 @@ private slots:
         const QString Saved = M.saveAs(QStringLiteral("Green"));
         QCOMPARE(Saved, QStringLiteral("user:green"));
         QCOMPARE(M.colorOf(QStringLiteral("accent")), QStringLiteral("#00ff00"));
+    }
+
+    // --- Skins (6.7) ---
+    static void WriteFile(const QString& Path, const QByteArray& Text) {
+        QDir().mkpath(QFileInfo(Path).absolutePath());
+        QFile F(Path);
+        QVERIFY(F.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        F.write(Text);
+    }
+
+    void SkinManifestsAreValidatedAgainstTheAllowlist() {
+        QTemporaryDir Dir;
+        const QString Skins = Dir.filePath("skins");
+        WriteFile(Skins + "/compact/skin.json", "{\"name\": \"Compact\", \"version\": \"1.0\", \"overrides\": [\"PlayerBar\"]}");
+        WriteFile(Skins + "/compact/PlayerBar.qml", "import QtQuick\nItem {}\n");
+        WriteFile(Skins + "/evil/skin.json", "{\"name\": \"Evil\", \"overrides\": [\"../../Main\", \"TitleBar\", \"Sidebar\"]}");
+        WriteFile(Skins + "/missing/skin.json", "{\"overrides\": [\"Sidebar\"]}"); // Sidebar.qml not shipped
+        WriteFile(Skins + "/Bad Name/skin.json", "{}");
+        SkinManager M(Skins.toStdWString(), {});
+        QMap<QString, QVariantMap> ById;
+        for (const QVariant& V : M.GetSkins()) {
+            ById.insert(V.toMap().value("id").toString(), V.toMap());
+        }
+        QVERIFY(ById["compact"].value("valid").toBool());
+        QVERIFY(!ById["evil"].value("valid").toBool());           // nothing allowlisted and present
+        QCOMPARE(ById["evil"].value("problems").toStringList().size(), 3);
+        QVERIFY(!ById["missing"].value("valid").toBool());
+        QVERIFY(!ById["Bad Name"].value("valid").toBool());       // not a valid folder id
+        QVERIFY(!SkinManager::IsValidId(QStringLiteral("../x")));
+        QVERIFY(!M.activate(QStringLiteral("evil")));
+    }
+
+    void SkinRunsOnlyAfterTrustAndFallsBackToBuiltins() {
+        QTemporaryDir Dir;
+        const QString Skins = Dir.filePath("skins");
+        const std::filesystem::path SettingsFile = Dir.filePath("settings.json").toStdWString();
+        WriteFile(Skins + "/compact/skin.json", "{\"name\": \"Compact\", \"overrides\": [\"PlayerBar\"]}");
+        WriteFile(Skins + "/compact/PlayerBar.qml", "import QtQuick\nItem {}\n");
+        SkinManager M(Skins.toStdWString(), SettingsFile);
+        QSignalSpy Consent(&M, &SkinManager::consentNeeded);
+        QVERIFY(!M.activate(QStringLiteral("compact"))); // not trusted yet: nothing runs
+        QCOMPARE(Consent.count(), 1);
+        QCOMPARE(M.GetActiveId(), QString());
+        QCOMPARE(M.componentUrl(QStringLiteral("PlayerBar")), QUrl(QStringLiteral("qrc:/qt/qml/YtmDesktop/qml/shell/PlayerBar.qml")));
+        QVERIFY(M.trust(QStringLiteral("compact")));
+        QCOMPARE(M.GetActiveId(), QStringLiteral("compact"));
+        QVERIFY(M.componentUrl(QStringLiteral("PlayerBar")).isLocalFile());
+        QCOMPARE(M.componentUrl(QStringLiteral("Sidebar")).scheme(), QStringLiteral("qrc")); // not overridden
+        QVERIFY(M.componentUrl(QStringLiteral("Main")).isEmpty());                        // never overridable
+        // Trust and the active skin survive a restart.
+        SkinManager Again(Skins.toStdWString(), SettingsFile);
+        Again.RestoreSaved();
+        QCOMPARE(Again.GetActiveId(), QStringLiteral("compact"));
+        M.deactivate();
+        QCOMPARE(M.componentUrl(QStringLiteral("PlayerBar")).scheme(), QStringLiteral("qrc"));
+    }
+
+    void EditingTheActiveSkinHotReloads() {
+        QTemporaryDir Dir;
+        const QString Skins = Dir.filePath("skins");
+        WriteFile(Skins + "/live/skin.json", "{\"name\": \"Live\", \"overrides\": [\"PlayerBar\"]}");
+        WriteFile(Skins + "/live/PlayerBar.qml", "import QtQuick\nItem {}\n");
+        SkinManager M(Skins.toStdWString(), {});
+        QVERIFY(M.trust(QStringLiteral("live")));
+        const int Before = M.GetRevision();
+        const QUrl FirstUrl = M.componentUrl(QStringLiteral("PlayerBar"));
+        QSignalSpy Reloaded(&M, &SkinManager::reloaded);
+        WriteFile(Skins + "/live/PlayerBar.qml", "import QtQuick\nRectangle { color: \"red\" }\n");
+        QTRY_VERIFY_WITH_TIMEOUT(Reloaded.count() >= 1, 5000);
+        QVERIFY(M.GetRevision() > Before);
+        QVERIFY(M.componentUrl(QStringLiteral("PlayerBar")) != FirstUrl); // new URL: Loaders re-create
+        QTest::qWait(400);
+        QCOMPARE(Reloaded.count(), 1); // one save = one reload, however many notifications
+    }
+
+    void QmlHasNoNetwork() {
+        OfflineQmlNetworkFactory Factory;
+        std::unique_ptr<QNetworkAccessManager> Nam(Factory.create(nullptr));
+        for (const char* Url : {"https://example.com/steal?c=1", "http://127.0.0.1:8080/", "ftp://example.com/x", "file:///C:/Windows/win.ini"}) {
+            QNetworkReply* Reply = Nam->get(QNetworkRequest(QUrl(QString::fromLatin1(Url))));
+            QTRY_VERIFY_WITH_TIMEOUT(Reply->isFinished(), 5000);
+            QVERIFY2(Reply->error() != QNetworkReply::NoError, Url);
+            QVERIFY(Reply->readAll().isEmpty());
+            Reply->deleteLater();
+        }
     }
 
     void PostToGuiIsDroppedForDeletedObjects() {

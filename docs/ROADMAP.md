@@ -390,11 +390,11 @@ ytm-desktop/
   - [x] 6.6.1 Built-ins: Default Dark, AMOLED, Nord, Catppuccin Mocha.
   - [x] 6.6.2 Import `.ytmtheme` with **allowlisted tokens only** (doc Â§5.3 security rule).
   - [x] 6.6.3 In-app theme editor with live preview.
-- [ ] 6.7 **SkinManager:**
-  - [ ] 6.7.1 Skin folders in `%APPDATA%\ytm-desktop\skins\<name>\` (`skin.json` manifest plus QML), overriding the default skin component by component.
-  - [ ] 6.7.2 A documented skin API (which bridge objects and components are exposed).
-  - [ ] 6.7.3 Hot reload: QFileSystemWatcher â†’ `clearComponentCache` â†’ reload.
-  - [ ] 6.7.4 Security: skins are code, so warn on install, and a `QQmlNetworkAccessManagerFactory` blocks all network access from skins.
+- [x] 6.7 **SkinManager:**
+  - [x] 6.7.1 Skin folders in `%APPDATA%\ytm-desktop\skins\<name>\` (`skin.json` manifest plus QML), overriding the default skin component by component.
+  - [x] 6.7.2 A documented skin API (which bridge objects and components are exposed).
+  - [x] 6.7.3 Hot reload: QFileSystemWatcher â†’ `clearComponentCache` â†’ reload.
+  - [x] 6.7.4 Security: skins are code, so warn on install, and a `QQmlNetworkAccessManagerFactory` blocks all network access from skins.
 - [ ] 6.8 **Tests:** Qt Quick Test for the components; screenshots of the shell checked.
 
 **Exit M6:** navigation works, themes switch live, editing a skin QML file hot-reloads, and the engine API v1 is tagged `engine-api-v1`.

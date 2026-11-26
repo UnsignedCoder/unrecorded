@@ -104,3 +104,38 @@ flowchart LR
 - **Bug found live:** `Theme` had a public default constructor, so QML built its own instance and never called `create()`. ThemeManager changed a Theme nobody drew with: the page said "Nord, in use" while the window stayed Default Dark. The constructor is now private (QML must use `create()`), with `Theme::MakeStandalone()` for tests and validation.
 - **Verified live:** started with `ui.theme = builtin:nord` (restored), opened Appearance, clicked Catppuccin Mocha: the background pixel became #1e1e2e and settings.json was updated. Built-in palettes: Nord (Arctic Ice Studio, MIT) and Catppuccin (MIT) are credited in their files.
 
+## Skins as built (6.7, 2026-11-26)
+
+```mermaid
+sequenceDiagram
+    participant U as User
+    participant SM as SkinManager
+    participant Q as QML (Loader slots)
+    U->>SM: Use "compact-sidebar"
+    SM->>SM: validate skin.json (≤16 KB, allowlisted overrides, files present)
+    SM-->>U: consentNeeded (first time): "skins are code"
+    U->>SM: trust() (remembered: ui.skins.trusted)
+    SM->>Q: revision++ → Loader source = file:///…/Sidebar.qml?rev=N
+    Note over Q: QML network = OfflineQmlNetworkFactory (all refused)
+    U->>SM: edits Sidebar.qml
+    SM->>SM: watcher → 150 ms debounce → clearComponentCache, revision++
+    SM->>Q: slot re-created with the new file
+```
+
+### Skin API (6.7.2)
+A skin is a folder in `%APPDATA%/…/skins/<id>/` (`id`: lower-case letters, digits, `-`, `_`):
+- `skin.json`: `{"name", "version", "author", "overrides": ["PlayerBar", "Sidebar"]}`
+- one `<Component>.qml` per override, at the top of the folder.
+
+**Overridable components:** `PlayerBar` and `Sidebar`. Sidebar replacements receive `property var router` after load (Router: `current`, `go(page, props)`, `back()`, `forward()`).
+
+**What a skin may use:** `import YtmDesktop` gives every design component (Button, IconButton, Slider, Card, TrackRow, Artwork, Icon, Label, …), `Theme` (tokens), `EngineBridge`, `PlayerBridge`, `ThemeManager` and the models (`ShelfPageModel`, `TrackListModel`, `QueueListModel`, `LibraryModel`). The example is `docs/examples/skins/compact-sidebar/` (icon-only sidebar).
+
+### Security (6.7.4)
+- **Skins are code.** No skin runs until the user accepts a warning for that skin. The warning spells out what a skin could do: change what you see, or act as you (play, like, edit playlists).
+- **No network from QML at all:** `OfflineQmlNetworkFactory` refuses every request except `qrc:`/`data:` (XHR, remote `source:`, remote imports). Tested for https, http, ftp and file, and live: the example skin's XHR to example.com reports "network blocked".
+- **No file APIs:** QML has none, and Qt's file XHR is off. Only allowlisted component names are loaded, from the skin's own folder.
+- **Remaining risk (documented):** a trusted skin can call bridge commands the user could (such as `EngineBridge.signOut`, `rateTrack`) and `Qt.openUrlExternally`. That's why trust is explicit and per skin.
+
+### Hot reload (6.7.3)
+A watcher on the active skin's folder, files and manifest coalesces a burst of change notifications into one reload (150 ms debounce: one save = one reload, tested), clears the QML component cache and bumps `revision`. The shell's Loaders read `SkinManager.revision` in their `source` binding. A bare `componentUrl()` call wouldn't re-run: this was found live, when the first hot reload toasted but didn't redraw. Verified by pixel: the sidebar changed from (23,23,26) to the edited #3a1d4a without a restart. If a skin becomes invalid, the app falls back to the built-in look.

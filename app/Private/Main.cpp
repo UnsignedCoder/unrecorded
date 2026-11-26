@@ -4,6 +4,7 @@
 
 #include "app/Public/Bridge/Artwork.h"
 #include "app/Public/Bridge/BridgeSupport.h"
+#include "app/Public/Design/SkinManager.h"
 #include "app/Public/Design/ThemeManager.h"
 #include "engine/Public/Core/LogCategories.h"
 #include "engine/Public/Core/Paths.h"
@@ -78,7 +79,11 @@ int main(int ArgCount, char* Args[]) {
                              QCoreApplication::exit(1);
                          },
                          Qt::QueuedConnection);
+        // QML gets no network at all (skins are code; our UI needs none): plan 6.7.4.
+        static OfflineQmlNetworkFactory NoNetwork; // must outlive Qml
+        Qml.setNetworkAccessManagerFactory(&NoNetwork);
         ThemeManager::create(&Qml, nullptr); // restores the saved theme before the first frame
+        SkinManager::create(&Qml, nullptr)->RestoreSaved(); // only skins the user trusted
         Qml.addImageProvider(QStringLiteral("thumb"), new ThumbnailImageProvider()); // owned by Qml
         Qml.loadFromModule("YtmDesktop", "Main");
         ExitCode = QGuiApplication::exec();

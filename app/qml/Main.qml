@@ -35,12 +35,16 @@ Window {
         onSearchSubmitted: (query) => appRouter.go("search", { query: query })
     }
 
-    Sidebar {
+    // Skinnable slots (6.7): the built-in component, or the active skin's replacement.
+    Loader {
         id: sidebar
         anchors.left: parent.left
         anchors.top: appTitleBar.bottom
         anchors.bottom: banners.top
-        router: appRouter
+        width: item ? item.implicitWidth : 240
+        // Reading `revision` makes the binding re-run on every skin (re)load: a bare function call wouldn't.
+        source: SkinManager.revision >= 0 ? SkinManager.componentUrl("Sidebar") : ""
+        onLoaded: if (item.router !== undefined) item.router = appRouter
     }
 
     // Routed content. Pages are re-created on navigation (their models reload; history is cheap).
@@ -118,11 +122,36 @@ Window {
         }
     }
 
-    PlayerBar {
+    Loader {
         id: playerBar
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
+        height: item && item.visible ? item.implicitHeight : 0
+        visible: item ? item.visible : false
+        // Reading `revision` makes the binding re-run on every skin (re)load: a bare function call wouldn't.
+        source: SkinManager.revision >= 0 ? SkinManager.componentUrl("PlayerBar") : ""
+    }
+
+    // Skins are code: nothing from a skin runs before the user accepts this once per skin.
+    Dialog {
+        id: skinConsent
+        property string skinId
+        property string skinName
+        title: qsTr("Use the skin “%1”?").arg(skinName)
+        acceptText: qsTr("I trust it, use it")
+        destructive: true
+        Label {
+            width: 420
+            wrapMode: Text.Wrap
+            text: qsTr("Skins are code that runs inside the app. A malicious skin could change what you see or act as you (play, like, edit playlists). Skins can't reach the network or your files. Only use skins from people you trust.")
+        }
+        onAccepted: SkinManager.trust(skinId)
+    }
+    Connections {
+        target: SkinManager
+        function onConsentNeeded(id, name) { skinConsent.skinId = id; skinConsent.skinName = name; skinConsent.open() }
+        function onReloaded() { toasts.show(qsTr("Skin reloaded")) }
     }
 
     ToastHost {
