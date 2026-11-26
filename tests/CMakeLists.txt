@@ -25,6 +25,7 @@ add_executable(ytm_engine_tests
         engine/Queue/QueueModelTests.cpp
         engine/Library/LibrarySyncTests.cpp
         engine/History/HistoryRecorderTests.cpp
+        engine/Cache/ThumbnailTests.cpp
 )
 target_link_libraries(ytm_engine_tests PRIVATE ytm_engine GTest::gtest GTest::gtest_main unofficial::sqlite3::sqlite3)
 if (WIN32)

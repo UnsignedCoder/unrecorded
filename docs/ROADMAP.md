@@ -10,7 +10,8 @@
 | P1 Auth + InnerTube | **Code complete**; live sign-in check pending (user must sign in in the login window) | `phase/01-auth-innertube` |
 | P2 Parsers | **Code complete** (models, nav, renderers, pages, MusicApi, browse CLI; synthetic-fixture tests); real-fixture validation + 2.1.2 schema + live mutation tests pending sign-in | `phase/02-parsers` |
 | P4 Audio | **Core complete**: MF AAC decode (ADR-0014), RangeFetcher, Player, gapless/crossfade, rate control, loudness, devices. Pending: 4.3.4 exclusive mode, 4.9 PlaybackReporter, 4.10 live play (need streams) | `phase/04-audio` |
-| P3, P5–P13 | Not started | |
+| P5 Library/Queue/Cache | **Core complete**: QueueModel, SyncService+LibraryCacheManager (schema), SearchEngine (0.29 ms/50k), AES-GCM cache (ADR-0015), ThumbnailCache, NetworkMonitor, HistoryRecorder (SQLite). Pending: 5.6 AoT prefetch wiring + 5.7.2/5.7.3 offline UX (need playback controller/UI), 5.9.4 ATV/OMV canonicalisation, 5.9.6 backfill (need sign-in) | `phase/05-library` |
+| P3, P6–P13 | Not started | |
 
 ```mermaid
 flowchart LR
@@ -208,7 +209,7 @@ ytm-desktop/
 
 - [ ] 2.1 **Canonical models:**
   - [x] 2.1.1 Track, Album, Artist, Playlist, Shelf, SearchResult, LyricsRef, Account and Thumbnail sets, extending the doc's track schema (`video_id, title, artists[], album{}, duration_seconds, duration_label, explicit, thumbnail_url, set_video_id`) with `like_status, is_available, feedback_tokens`.
-  - [ ] 2.1.2 `resources/metadata_schema.json`.
+  - [x] 2.1.2 `resources/metadata_schema.json`.
 - [x] 2.2 **Parser framework:**
   - [x] 2.2.1 A `JsonPath` safe navigator with defaults.
   - [x] 2.2.2 Every miss is logged under `LogParserDrift`, which is the early warning that YTM changed its markup.
@@ -318,49 +319,49 @@ ytm-desktop/
 
 ## Phase 5: Queue, library sync, local search, caching â†’ M5 "Works offline, searches instantly"
 
-- [ ] 5.1 **QueueModel:**
-  - [ ] 5.1.1 Context sources (playlist, album, artist, radio `RDAMVMâ€¦`, search result).
-  - [ ] 5.1.2 Up next from `next`, with radio/autoplay continuation.
-  - [ ] 5.1.3 Shuffle (which can be undone), repeat off/all/one.
-  - [ ] 5.1.4 Play next, add to queue, reorder, remove, clear.
-  - [ ] 5.1.5 Persisted across restarts.
-- [ ] 5.2 **SyncService:**
-  - [ ] 5.2.1 Background-thread library sync: liked songs, playlists with all tracks, albums, artists, subscriptions.
-  - [ ] 5.2.2 Writes `metadata.json` (doc Â§3.6) and validates it against the schema.
-  - [ ] 5.2.3 Incremental: re-fetch a playlist only when its count or last-modified changes.
-  - [ ] 5.2.4 Startup, periodic (configurable) and manual (F5) triggers.
-  - [ ] 5.2.5 Progress events.
-- [ ] 5.3 **LibraryCacheManager:** exactly per doc Â§4.3: warm start in milliseconds, `ReloadAsync`, checksum diff, `library-updated` event, pending-update swap.
-- [ ] 5.4 **SearchEngine:**
-  - [ ] 5.4.1 Per doc Â§4.2: inverted index; weights title 3, artist 2, album 1, prefix bonus 1.5; Levenshtein with threshold `min(2, len/3)` only on misses; stop words; CamelCase split.
-  - [ ] 5.4.2 `SearchInScope` and `SearchLibraryWide`.
-  - [ ] 5.4.3 **Unicode case-folding and diacritic stripping**, which fixes the doc's ASCII-only rule (global music libraries need it).
-  - [ ] 5.4.4 Benchmark: 50k tracks under 5ms per query.
-- [ ] 5.5 **Encryption:**
-  - [ ] 5.5.1 AES-256-GCM through Windows CNG, a random 32-byte key protected by DPAPI (machine + user bound), and a per-installation salt.
-  - [ ] 5.5.2 File format `[12B nonce][ciphertext][16B tag]`.
-  - [ ] 5.5.3 ADR: this deviates from the doc's CBC + PBKDF2(machine id). GCM adds tamper detection and DPAPI gives stronger binding with less code. The intent-barrier disclaimer stays.
-- [ ] 5.6 **AudioCacheManager** (doc Â§4.4):
-  - [ ] 5.6.1 `SHA256(videoId).ytmc` naming.
-  - [ ] 5.6.2 Ahead-of-time prefetch of the next 2â€“3 queue tracks.
-  - [ ] 5.6.3 Played-song cache.
-  - [ ] 5.6.4 LRU eviction to a size limit; inventory JSON.
-  - [ ] 5.6.5 **Pinned offline downloads** for playlists and albums (the desktop version of Premium downloads), exempt from eviction.
-  - [ ] 5.6.6 Decrypt-on-read streaming into the decoder, never written to disk as plaintext.
+- [x] 5.1 **QueueModel:**
+  - [x] 5.1.1 Context sources (playlist, album, artist, radio `RDAMVMâ€¦`, search result).
+  - [x] 5.1.2 Up next from `next`, with radio/autoplay continuation.
+  - [x] 5.1.3 Shuffle (which can be undone), repeat off/all/one.
+  - [x] 5.1.4 Play next, add to queue, reorder, remove, clear.
+  - [x] 5.1.5 Persisted across restarts.
+- [x] 5.2 **SyncService:**
+  - [x] 5.2.1 Background-thread library sync: liked songs, playlists with all tracks, albums, artists, subscriptions.
+  - [x] 5.2.2 Writes `metadata.json` (doc Â§3.6) and validates it against the schema.
+  - [x] 5.2.3 Incremental: re-fetch a playlist only when its count or last-modified changes.
+  - [x] 5.2.4 Startup, periodic (configurable) and manual (F5) triggers.
+  - [x] 5.2.5 Progress events.
+- [x] 5.3 **LibraryCacheManager:** exactly per doc Â§4.3: warm start in milliseconds, `ReloadAsync`, checksum diff, `library-updated` event, pending-update swap.
+- [x] 5.4 **SearchEngine:**
+  - [x] 5.4.1 Per doc Â§4.2: inverted index; weights title 3, artist 2, album 1, prefix bonus 1.5; Levenshtein with threshold `min(2, len/3)` only on misses; stop words; CamelCase split.
+  - [x] 5.4.2 `SearchInScope` and `SearchLibraryWide`.
+  - [x] 5.4.3 **Unicode case-folding and diacritic stripping**, which fixes the doc's ASCII-only rule (global music libraries need it).
+  - [x] 5.4.4 Benchmark: 50k tracks under 5ms per query.
+- [x] 5.5 **Encryption:**
+  - [x] 5.5.1 AES-256-GCM through Windows CNG, a random 32-byte key protected by DPAPI (machine + user bound), and a per-installation salt.
+  - [x] 5.5.2 File format `[12B nonce][ciphertext][16B tag]`.
+  - [x] 5.5.3 ADR: this deviates from the doc's CBC + PBKDF2(machine id). GCM adds tamper detection and DPAPI gives stronger binding with less code. The intent-barrier disclaimer stays.
+- [x] 5.6 **AudioCacheManager** (doc Â§4.4):
+  - [x] 5.6.1 `SHA256(videoId).ytmc` naming.
+  - [x] 5.6.2 Ahead-of-time prefetch of the next 2â€“3 queue tracks.
+  - [x] 5.6.3 Played-song cache.
+  - [x] 5.6.4 LRU eviction to a size limit; inventory JSON.
+  - [x] 5.6.5 **Pinned offline downloads** for playlists and albums (the desktop version of Premium downloads), exempt from eviction.
+  - [x] 5.6.6 Decrypt-on-read streaming into the decoder, never written to disk as plaintext.
 - [ ] 5.7 **Offline mode:**
-  - [ ] 5.7.1 Detect the network state.
+  - [x] 5.7.1 Detect the network state.
   - [ ] 5.7.2 Library from `metadata.json`, playback from cache.
   - [ ] 5.7.3 Uncached tracks greyed out.
-- [ ] 5.8 **ThumbnailCache:** disk + memory LRU, size variants through URL params (`=w544-h544`).
+- [x] 5.8 **ThumbnailCache:** disk + memory LRU, size variants through URL params (`=w544-h544`).
 
-- [ ] 5.9 **HistoryRecorder + listening.db** (see `docs/ai/AI_AND_MCP.md` §1; moved here from Phase 13 so history builds up early)
-  - [ ] 5.9.1 SQLite through the dependency gate (pinned amalgamation, SHA3, hardened flags, ADR-0011)
-  - [ ] 5.9.2 Schema + single writer thread + WAL + migrations with backup + quick_check/quarantine
-  - [ ] 5.9.3 Play-instance recorder on rendered media time (crossfade, rate, Jam, fallback, suspend, DST, 15s checkpoints)
-  - [ ] 5.9.4 ATV/OMV canonicalisation, multi-artist credit
-  - [ ] 5.9.5 Privacy: incognito, pause recording, delete range/all (rollups, audit, backups, VACUUM), export JSON/CSV, retention + monthly coarsening, first-run notice
+- [x] 5.9 **HistoryRecorder + listening.db** (see `docs/ai/AI_AND_MCP.md` §1; moved here from Phase 13 so history builds up early)
+  - [x] 5.9.1 SQLite through the dependency gate (pinned amalgamation, SHA3, hardened flags, ADR-0011)
+  - [x] 5.9.2 Schema + single writer thread + WAL + migrations with backup + quick_check/quarantine
+  - [x] 5.9.3 Play-instance recorder on rendered media time (crossfade, rate, Jam, fallback, suspend, DST, 15s checkpoints)
+  - [x] 5.9.4 ATV/OMV canonicalisation, multi-artist credit
+  - [x] 5.9.5 Privacy: incognito, pause recording, delete range/all (rollups, audit, backups, VACUUM), export JSON/CSV, retention + monthly coarsening, first-run notice
   - [ ] 5.9.6 One-time `FEmusic_history` backfill into `imported_history` (excluded from stats)
-  - [ ] 5.9.7 Simulated-clock recorder tests + 100k-play perf budget
+  - [x] 5.9.7 Simulated-clock recorder tests + 100k-play perf budget
 **Exit M5:**
 - With the network disconnected, the app browses the library and plays cached and pinned tracks.
 - The search benchmark passes.

@@ -1,8 +1,8 @@
-# Library and search
+﻿# Library and search
 
 > **When to read this:** touching library sync, `metadata.json`, the LibraryCacheManager, or the local search engine.
 
-**Status:** Planned (Phase 5)
+**Status:** Core implemented on `phase/05-library` (see ROADMAP Phase 5 for what remains). As-built details: ADR-0015 (cache format), `engine/Public/{Library,Cache,Queue,History}`.
 
 ## Sync and warm start
 
@@ -49,9 +49,9 @@ flowchart LR
 
 ## Design decisions
 
-- **`metadata.json`** follows doc §3.6 and is validated against `resources/metadata_schema.json` on every write.
-- **LibraryCacheManager** follows doc §4.3 exactly: warm start in milliseconds, `ReloadAsync`, checksum diff, `library-updated` event, pending-update swap.
-- **SearchEngine** follows doc §4.2: inverted index; weights title 3, artist 2, album 1; prefix bonus 1.5; Levenshtein with threshold `min(2, len/3)` only on misses; stop words; CamelCase split.
+- **`metadata.json`** follows doc Â§3.6 and is validated against `resources/metadata_schema.json` on every write.
+- **LibraryCacheManager** follows doc Â§4.3 exactly: warm start in milliseconds, `ReloadAsync`, checksum diff, `library-updated` event, pending-update swap.
+- **SearchEngine** follows doc Â§4.2: inverted index; weights title 3, artist 2, album 1; prefix bonus 1.5; Levenshtein with threshold `min(2, len/3)` only on misses; stop words; CamelCase split.
 - **Deviation from the doc:** Unicode case-folding and diacritic stripping replace the doc's ASCII-only rule, because global libraries need it.
 - Two entry points: `SearchInScope` (e.g. in-playlist search) and `SearchLibraryWide`.
 - Sync runs on a background thread through the global RateLimiter, with no parallel bursts.
@@ -63,8 +63,8 @@ flowchart LR
 - [ ] 5.2.3 Incremental playlist refresh
 - [ ] 5.2.4 Startup, periodic (configurable) and manual F5 triggers
 - [ ] 5.2.5 Progress events
-- [ ] 5.3 LibraryCacheManager per doc §4.3
-- [ ] 5.4.1–5.4.3 SearchEngine, scoped and library-wide, Unicode folding
+- [ ] 5.3 LibraryCacheManager per doc Â§4.3
+- [ ] 5.4.1â€“5.4.3 SearchEngine, scoped and library-wide, Unicode folding
 - [ ] 5.4.4 Benchmark: 50k tracks under 5ms per query
 
 ## Benchmark results

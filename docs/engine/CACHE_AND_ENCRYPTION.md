@@ -1,15 +1,15 @@
-# Cache and encryption
+﻿# Cache and encryption
 
 > **When to read this:** touching the audio, thumbnail or lyrics caches, the `.ytmc` file format, eviction, offline pins or offline mode.
 
-**Status:** Planned (Phase 5)
+**Status:** Core implemented on `phase/05-library` (see ROADMAP Phase 5 for what remains). As-built details: ADR-0015 (cache format), `engine/Public/{Library,Cache,Queue,History}`.
 
 ## Cache write and read
 
 ```mermaid
 flowchart TD
     RF["RangeFetcher chunk"] --> ENC["Encrypt<br/>AES-256-GCM via CNG"]
-    PF["AoT prefetch<br/>next 2–3 queue tracks"] --> ENC
+    PF["AoT prefetch<br/>next 2â€“3 queue tracks"] --> ENC
     PIN["Pinned download<br/>playlist / album"] --> ENC
     ENC --> F[("cache/audio/<br/>SHA256 videoId .ytmc")]
     F --> INV["inventory JSON"]
@@ -60,7 +60,7 @@ stateDiagram-v2
 
 - [ ] 5.5 Encryption (CNG GCM, DPAPI key, salt, file format, ADR)
 - [ ] 5.6.1 `SHA256(videoId).ytmc` naming
-- [ ] 5.6.2 AoT prefetch of the next 2–3 tracks
+- [ ] 5.6.2 AoT prefetch of the next 2â€“3 tracks
 - [ ] 5.6.3 Played-song cache
 - [ ] 5.6.4 LRU eviction + inventory JSON
 - [ ] 5.6.5 Pinned offline downloads, exempt from eviction
