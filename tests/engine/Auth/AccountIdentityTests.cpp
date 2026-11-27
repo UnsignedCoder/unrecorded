@@ -125,7 +125,7 @@ TEST(AccountKey, GoogleAndBrandRowsGetAKeyFromTheirUserIdAndPageId) {
 }
 
 TEST(AccountKey, TheSameAccountAtAnotherAuthUserKeepsItsKey) {
-    // Google renumbered: the "Other" account is now authuser=0 (verified live 2026-11-27).
+    // The session order shifted (an account in front signed out, or the session was rebuilt): "Other" is now authuser=0.
     json Section = LoadSynthetic("accounts_list.json")["actions"][0]["getMultiPageMenuAction"]["menu"]["multiPageMenuRenderer"]["sections"][1];
     const auto Before = AccountManager::ParseAccountsList(Section);
     ASSERT_TRUE(Before);
