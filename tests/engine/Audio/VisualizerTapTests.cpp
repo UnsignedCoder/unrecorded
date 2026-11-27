@@ -234,6 +234,16 @@ TEST(SpectrumAnalyzer, CostPerFrame) {
     const double AnalyseUs = std::chrono::duration<double, std::micro>(Analysing).count() / Frames;
     std::printf("Per frame: tap copy %.1f us + analysis %.1f us = %.1f us\n", ReadUs, AnalyseUs, ReadUs + AnalyseUs);
     EXPECT_LT(ReadUs + AnalyseUs, 5000.0);
+
+    // The audio thread's share: one 10 ms stereo callback block downmixed into the tap.
+    const std::vector<float> Block(441 * 2, 0.25f);
+    const auto PushStart = std::chrono::steady_clock::now();
+    constexpr int Blocks = 20000;
+    for (int I = 0; I < Blocks; ++I) {
+        Tap.Push(Block.data(), 441, 2);
+    }
+    const double PushUs = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - PushStart).count() / Blocks;
+    std::printf("Audio thread: %.2f us per 10 ms stereo block (%.3f %% of the block's real time)\n", PushUs, PushUs / 100.0);
 }
 
 // --- AudioTap ---

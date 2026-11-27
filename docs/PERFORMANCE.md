@@ -199,3 +199,38 @@ sequenceDiagram
 | Protect | about one unwrap (the round-trip check) plus DPAPI | every session save |
 
 Single-threaded and on the startup path before the window exists. If the 180 ms shows up in the startup budget, move the cache-key unwrap onto the TaskPool (the cache is not needed for the first frame).
+## Visualizer (2026-11-27, UI polish, ADR-0160 to ADR-0162)
+
+```mermaid
+flowchart LR
+    AT["audio thread<br/>tap: 0.67 µs per 10 ms block"] --> UI["UI thread per frame<br/>tap copy 2.3 µs + FFT/bands 24 µs<br/>+ AudioVisualizer::tick 0.6 µs"]
+    UI --> RT["render thread<br/>0.12 ms per frame (0.06 baseline)"]
+    RT --> GPU["GPU: quarter-res layer + upscale<br/>3–9 % 3D engine"]
+    MIN["minimised / covered / at rest"] -.->|"tap off, no frames"| ZERO["0 extra"]
+```
+
+**Method.** RelWithDebInfo build (`win-release`), dev box (Win 11, i7 16 threads, RTX 3050 Ti + Intel UHD, 60 Hz), other agents building in parallel (machine 25–90 % busy, so single numbers are noisy; runs were repeated). Engine costs: `SpectrumAnalyzer.CostPerFrame` (2000 frames). Frame timing: `ytm_visualizer_tests` with `YTM_SCREENSHOT_DIR` set (synthetic music backend, 1280×800, 4 s per style, frame-swap intervals and render-thread time from `beforeSynchronizing` to `afterRendering`; baseline = same window, visualizer stopped, a 4 px item forcing frames). App: the real `Unrecorded.exe`, throwaway `YTM_DESKTOP_HOME`, **signed out** with `YTM_DEV_NATIVE_ONLY=1` so the native backend plays (the first minute of a track, ADR-0017), `YTM_NO_STALL_WATCHDOG=1`, 30 s warm-up, then 12 s visible and 12 s minimised; process CPU time as a share of the machine and the sum of the process's `GPU Engine(*engtype_3D)` utilisation counters.
+
+| What | Release | Debug |
+|---|---|---|
+| Audio thread: tap per 10 ms stereo block | **0.67 µs** (0.007 % of the block) | 12 µs |
+| UI thread per frame: tap copy + FFT + bands + smoothing | **2.3 + 24.3 = 26.7 µs** | 18 + 171 µs (580 µs before the raw-pointer loops) |
+| UI thread per frame: `AudioVisualizer::tick` | **0.6 µs** | 5.5 µs |
+| Frames, 1280×800, every style (aurora, bars, radial, waves) | **60 fps**: 239–240 frames in 4 s, mean 16.6 ms, max ≤ 33.5 ms (baseline: same) | 60 fps, mean 16.6–16.7 ms, max ≤ 34 ms |
+| Render thread per frame | **0.12 ms** (baseline 0.06) | 0.7 ms (baseline 0.3) |
+
+**The real app, playing (Release):**
+
+| Run | Visible CPU (machine / one core) | Visible GPU 3D | Minimised CPU | Minimised GPU |
+|---|---|---|---|---|
+| Visualizer off | 0.13–0.24 % / 2–4 % | 0.1–0.8 % | **0.09–0.23 %** | 0 % |
+| On, aurora, 1280×820 | 0.66–0.85 % / 10.5–13.7 % | 3.5–9.2 % | **0.11–0.16 %** | 0 % |
+| On, aurora, maximised (1936×1066) | 1.20 % / 19.2 % | 7.4 % | 0.22 % | 0 % |
+| On, bars, maximised | 0.60 % / 9.6 % | 9.8 % | 0.20 % | 0 % |
+| Off, maximised | 1.42 % / 22.7 % (pages still loading artwork) | 7.9 % | 0.36 % | 0 % |
+
+**Budgets.** Minimised while playing stays under 1 % of the machine with the visualizer on (0.11–0.22 %, the same as off: the tap is off and no frames are drawn). Visible, the visualizer costs about half a percent of the machine (one core: +8–10 %) and a few percent of the GPU at window size, and frames stay at 60 fps. The low-resolution layer did not change the measured CPU (the shaders are cheap at any size); its gain is GPU fill (a sixteenth of the pixels), which the frame-time test can't separate on this GPU.
+
+**Found while measuring.** The first Debug run spent 580 µs per frame in the analysis: checked iterators in the FFT butterflies. Raw pointers inside the loops brought Debug to 170 µs and Release to 24 µs. Debug app numbers (visible 60 % of a core with or without the visualizer) are dominated by Debug QML and page loading and are not used for the budget.
+
+**Not measured:** GPU time per frame (no timestamp queries); Now Playing full screen with its own visualizer (same component and cost as the window's; the window's one pauses while covered).
