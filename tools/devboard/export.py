@@ -257,7 +257,10 @@ def export_once(run_tests):
     """Collects everything and writes tools/devboard/data.js atomically."""
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     tests, tested_at = export_tests(run_tests)
-    findings = json.loads((ROOT / "docs" / "security" / "findings.json").read_text(encoding="utf-8"))["findings"]
+    try:
+        findings = json.loads((ROOT / "docs" / "security" / "findings.json").read_text(encoding="utf-8"))["findings"]
+    except (OSError, ValueError, KeyError):
+        findings = []  # mid-merge (conflict markers) or missing: show none rather than stop the watcher
     keys = ("id", "milestone", "area", "severity", "status", "kind", "title", "technique", "fix", "commit")
     board = {
         "generated": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
