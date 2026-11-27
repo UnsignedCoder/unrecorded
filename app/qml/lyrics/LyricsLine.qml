@@ -52,8 +52,14 @@ Item {
 
     width: ListView.view ? ListView.view.width : implicitWidth
     implicitHeight: column.y + column.height
-    Accessible.role: Accessible.StaticText
+    Accessible.role: synced ? Accessible.ListItem : Accessible.StaticText
     Accessible.name: text
+    Accessible.description: synced ? qsTr("Enter jumps here") : ""
+    // Keyboard (9.8): the lyrics list is one Tab stop, Up/Down pick a line, Enter seeks to it.
+    focus: ListView.isCurrentItem
+    Keys.onReturnPressed: if (line.synced && !line.selecting) line.seekRequested(line.index)
+    Keys.onEnterPressed: if (line.synced && !line.selecting) line.seekRequested(line.index)
+    FocusRing { shown: line.activeFocus; radius: Theme.radius.s }
 
     // Selection highlight (share mode).
     Rectangle {

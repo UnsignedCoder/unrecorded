@@ -10,7 +10,12 @@ T.Switch {
     font.family: Theme.fontFamily
     font.pixelSize: Theme.font.body
     focusPolicy: Qt.StrongFocus
-    Accessible.name: text
+    // Enter/Return activate like Space (Qt Quick only maps Space on Windows), plan 9.8.
+    Keys.onReturnPressed: (event) => { control.click(); event.accepted = true }
+    Keys.onEnterPressed: (event) => { control.click(); event.accepted = true }
+    /** Accessible name when the visible label sits outside the control (a settings row's title), 9.8. */
+    property string accessibleName: ""
+    Accessible.name: accessibleName !== "" ? accessibleName : text
     Accessible.checkable: true
     Accessible.checked: checked
 
@@ -41,6 +46,6 @@ T.Switch {
             color: control.checked ? Theme.accentText : Theme.textSecondary
             Behavior on x { NumberAnimation { duration: Theme.motion.fast } }
         }
-        FocusRing { visible: control.visualFocus; radius: parent.radius + 2 }
+        FocusRing { shown: control.activeFocus; radius: parent.radius + 2 }
     }
 }

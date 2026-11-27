@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <vector>
 
 #include "engine/Public/Audio/ByteSource.h"
 
@@ -42,8 +43,10 @@ namespace unsignedhx {
     };
 
     /**
-     * @brief A byte source that shows `edts` as `free` (a box every parser skips), so Media
-     *        Foundation ignores the edit list. All other bytes pass through unchanged.
+     * @brief A byte source that shows chosen boxes as `free` (a box every parser skips): the
+     *        `edts`, so Media Foundation ignores the edit list, and the metadata boxes the
+     *        validation gate bounded but did not parse (Mp4ValidatingSource::GetHiddenTypeOffsets).
+     *        All other bytes pass through unchanged.
      */
     class EditListMaskSource final : public IByteSource {
     public:
@@ -53,7 +56,13 @@ namespace unsignedhx {
          */
         EditListMaskSource(std::shared_ptr<IByteSource> InInner, std::uint64_t InEdtsTypeOffset);
 
-        /** @brief Reads from the inner source, replacing the 4 type bytes if they're in range. */
+        /**
+         * @param InInner The real source.
+         * @param InTypeOffsets Offsets of every box type field to show as `free`.
+         */
+        EditListMaskSource(std::shared_ptr<IByteSource> InInner, std::vector<std::uint64_t> InTypeOffsets);
+
+        /** @brief Reads from the inner source, replacing the masked type bytes that are in range. */
         Result<std::size_t> ReadAt(std::uint64_t Offset, std::span<std::byte> Out) override;
         /** @brief The inner source's size. */
         std::optional<std::uint64_t> Size() const override;
@@ -61,8 +70,8 @@ namespace unsignedhx {
     private:
         /** The wrapped source. */
         std::shared_ptr<IByteSource> Inner;
-        /** Where the `edts` type field starts. */
-        std::uint64_t EdtsTypeOffset;
+        /** Where each masked type field starts. */
+        std::vector<std::uint64_t> TypeOffsets;
     };
 
 } // namespace unsignedhx

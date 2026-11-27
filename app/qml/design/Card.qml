@@ -25,10 +25,35 @@ T.ItemDelegate {
     }
     implicitWidth: artSize
     implicitHeight: artSize + Theme.spacing.s + titleText.implicitHeight + subtitleText.implicitHeight
-    focusPolicy: Qt.StrongFocus
+    focusPolicy: rovingFocus ? Qt.ClickFocus : Qt.StrongFocus
+    /**
+     * Inside a ListView/GridView that is itself the Tab stop and moves with the arrow keys
+     * (9.8): the row/card then takes focus only by click or from the view. Elsewhere (rows in
+     * a Repeater) it is its own Tab stop and the arrow keys step to the previous/next one.
+     */
+    property bool rovingFocus: false
+    /** Moves keyboard focus to the previous/next item in the Tab chain. */
+    function stepFocus(forward) {
+        const next = nextItemInFocusChain(forward)
+        if (next && next !== control)
+            next.forceActiveFocus(forward ? Qt.TabFocusReason : Qt.BacktabFocusReason)
+    }
+    Keys.onLeftPressed: (event) => { if (rovingFocus) { event.accepted = false; return } stepFocus(false) }
+    Keys.onRightPressed: (event) => { if (rovingFocus) { event.accepted = false; return } stepFocus(true) }
+    // Enter/Return activate like Space (Qt Quick only maps Space on Windows), plan 9.8.
+    Keys.onReturnPressed: (event) => { control.click(); event.accepted = true }
+    Keys.onEnterPressed: (event) => { control.click(); event.accepted = true }
     Accessible.name: (card.title || "") + (card.subtitle ? ", " + card.subtitle : "")
     onClicked: opened(card)
     Keys.onMenuPressed: openMenu(width / 2, height / 2)
+    Keys.onPressed: (event) => {
+        if (event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier)) {
+            openMenu(width / 2, height / 2)
+            event.accepted = true
+        }
+    }
+    Accessible.role: Accessible.ListItem
+    Accessible.description: qsTr("Enter opens. Menu key or Shift+F10 for more actions.")
 
     contentItem: Column {
         spacing: 2
@@ -48,7 +73,7 @@ T.ItemDelegate {
                 height: 36
                 radius: width / 2
                 color: Theme.overlay
-                visible: control.hovered || control.visualFocus || moreButton.hovered
+                visible: control.hovered || (control.activeFocus && A11y.keyboardNavigation) || moreButton.hovered
                 IconButton {
                     id: moreButton
                     anchors.centerIn: parent
@@ -57,6 +82,7 @@ T.ItemDelegate {
                     iconSize: 18
                     iconName: "more"
                     toolTip: qsTr("More actions")
+                    focusPolicy: Qt.NoFocus // the card is the tab stop; Menu key or Shift+F10 (9.8)
                     onClicked: {
                         const p = mapToItem(control, width / 2, height)
                         control.openMenu(p.x, p.y)
@@ -91,7 +117,7 @@ T.ItemDelegate {
             font.pixelSize: Theme.font.caption
         }
     }
-    background: FocusRing { visible: control.visualFocus }
+    background: FocusRing { shown: control.activeFocus }
 
     TapHandler {
         acceptedButtons: Qt.RightButton

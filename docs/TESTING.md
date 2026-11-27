@@ -46,7 +46,13 @@ The shrink pass was a one-off script, not yet part of the repo. TODO: move it in
 
 ### QML tests (Qt Quick Test)
 
-`ytm_qml_tests` runs `tests/qml/tst_*.qml` against the real `YtmDesktop` module: Router history and card routing, component behaviour (mouse and keyboard activation, accessible names, the slider seeking on release, the search field trimming input and clearing on Esc, toast expiry), and WindowChrome hit testing. It needs an **interactive desktop session**: the test window must be exposed. A minimised or locked session never exposes it, and Quick Test then waits for `windowShown`. CI's `windows-latest` runners have a desktop. The runner turns off CRT assert/abort dialogs, so a crash fails fast instead of hanging on a message box.
+`ytm_qml_tests` runs `tests/qml/tst_*.qml` against the real `YtmDesktop` module: Router history and card routing, component behaviour (mouse and keyboard activation, accessible names, the slider seeking on release, the search field trimming input and clearing on Esc, toast expiry), and WindowChrome hit testing. It needs an **interactive desktop session**: the test window must be exposed. A minimised or locked session never exposes it, and Quick Test then waits for `windowShown`. CI's `windows-latest` runners have a desktop. The runner turns off CRT assert/abort dialogs, so a crash fails fast instead of hanging on a message box. `tst_accessibility.qml` (9.8) tabs through a title bar + sidebar + shelf shell and checks every stop has an accessible name, that a shelf is one Tab stop moved with the arrows, that focus rings follow keyboard (not mouse) input, that Enter activates buttons and that Space stays with focused controls.
+
+If popups never open, pages stay on their placeholder or `windowShown` never comes although the session is unlocked, the display is probably not presenting frames (monitor asleep): the threaded render loop then stops advancing animations and asynchronous loads. Run with `QSG_RENDER_LOOP=basic` (seen 2026-11-26; the same tests fail the same way on an older build).
+
+**Crash test (9.9).** `CrashReporter.WritesAReportForEachKindOfCrash` re-runs `ytm_engine_tests` as a child (`--gtest_filter=CrashReporter.CrashChild --gtest_catch_exceptions=0`, mode and folder in `YTM_CRASH_TEST_MODE` / `YTM_CRASH_TEST_DIR`) with error dialogs off, crashes it four ways and checks each `crash-*.txt`. The app has no crash command.
+
+**Live a11y probe.** A UI Automation script (`System.Windows.Automation` from PowerShell) can list the running app's focusable elements and their names, and press Tab by posting `WM_KEYDOWN` to the app's own window (nothing goes to the window in front). Always start the app with a throwaway `YTM_DESKTOP_HOME` and close it afterwards.
 
 Assert behaviour, not positioner geometry: Column/Row lay out only when the window renders a frame.
 
@@ -94,11 +100,14 @@ flowchart LR
 | `LiveParsers.LIVE_LibraryTabs` (2.3.3) | 5 | read only |
 | `LiveParsers.LIVE_LikedSongsFirstPage` (2.3.4) | 1 | read only |
 | `LiveParsers.LIVE_HistoryRowsHaveRemoveTokens` (2.3.5) | 1 | read only |
+| `HistoryBackfillLive.LIVE_ImportsTheAccountHistoryOnce` (5.9.6) | 1 (cap 3) | read only; imports into a scratch `listening.db` in `%TEMP%`, never the real one. 2026-11-26: 200 rows, one page (YTM sent no continuation) |
 | `LiveParsers.LIVE_LargePlaylistFollowsThreeContinuations` (2.3.6) | 4 | read only; a public 4,805-track playlist, 3 continuation batches (the full walk is CollectionStore's and LibrarySync's) |
 | `LiveParsers.LIVE_Album` / `LIVE_Artist` (2.3.7, 2.3.8) | 1 + 1 | read only |
 | `LiveParsers.LIVE_SearchFilterAndSuggestions` (2.3.9) | 3 | read only |
 | `LiveParsers.LIVE_WatchNextThenLyrics` (2.3.10, 2.3.11) | 2 | read only (lyric text is never printed) |
 | `LiveParsers.LIVE_GetQueue` (2.3.12) | 1 | read only |
+| `LiveAccounts.LIVE_ListsTheSessionsAccounts` (1.7.3) | 1 (cap 3) | read only: `getAccountSwitcherEndpoint` (falls back to `account/accounts_list`). Prints counts only (Google accounts, brand accounts, selected), never names or ids. Not run yet: no stored session on the dev machine on 2026-11-27 |
+| `LiveAccounts.LIVE_SwitchToAnotherIdentityAndBackReadOnly` (1.7.3) | 4 (cap 7) | read only: the list, `account_menu` as the original identity, as another one, and back. Skips with a single identity; never mutates as another identity |
 | `LiveMutations.LIVE_RateTrackLikeDislikeRemoveLike` (2.4.1) | 7 | `kJQP7kiw5Fk`: like, dislike, back to the original rating; skips if it was liked (re-liking would move it in Liked music) |
 | `LiveMutations.LIVE_PrivatePlaylistCreateEditDelete` (2.4.2, 2.4.3) | 9 | a PRIVATE "Unrecorded test (safe to delete)" playlist: add 3, move, remove by `setVideoId`, delete |
 | `LiveMutations.LIVE_AlbumLibraryAddRemove` (2.4.4) | 5 | album `MPREb_dcYZhAh5urI` saved and removed; skips if already saved |
@@ -106,7 +115,38 @@ flowchart LR
 | `LiveMutations.LIVE_RemoveOwnHistoryEntry` (2.4.6) | 6 | one reported play of `0125n60K-z8`, then that entry removed. Skips unless the whole history fits one page and the track is not in it, so it never removes a real entry |
 
 Run the mutation tests one at a time (`ctest --preset win-debug-live -R LiveMutations.<name> -V`), and read the `[live]` lines: a `revert … FAILED` line means the account needs a manual fix. YTM applies a subscription and a history removal with a lag of seconds, which the tests wait for (3 s, and 5 s then 15 s).
+- **Accounts fixture (1.7.3):** `tests/fixtures/synthetic/accounts_list.json` keeps the shape of the web client's account switcher (recon 2026-11-27) with synthetic names, handles, avatars and ids, plus hostile items (AuthUser 12, a `../../etc` page id, no index, control characters in a name, an http avatar) that `AccountsList.*` expects to be dropped or cleaned. No raw capture was kept: the real answer lists names and emails.
 - `LrclibProvider.LIVE_FindsAWellKnownSong` talks to lrclib.net (public, no account, at most two requests). Lyrics fixtures (`tests/fixtures/synthetic/lyrics_timed_android.json`, `lrclib_get.json`, `lrclib_search.json`) keep the real response shapes and timings with synthetic text: no copyrighted lyrics in the repo. Raw captures from `ytm-cli record-as` stay in `local/`.
+
+## Jam client tests (Phase 10.6 to 10.8)
+
+```mermaid
+flowchart LR
+    U["ytm_engine_tests<br/>Ed25519 (RFC 8032), JamProtocol (examples, hostile frames),<br/>ClockSync, SeqTracker, DriftController, JamFollower"] -->|fast suite| CT["ctest --preset win-debug"]
+    I["ytm_jam_integration_tests<br/>(label jam)"] -->|"starts node src/main.ts<br/>port 0, per test"| S["real Jam server"]
+    I -->|"2-3 JamClients + SimulatedJamPlayer"| S
+    I --> CJ["ctest --preset win-debug-jam"]
+    Q["ytm_app_tests / ytm_qml_tests<br/>JamBridge, tst_jam.qml"] --> CT
+    D["ytm_drift_meter_tests<br/>synthetic delays, drift ramp, WAV"] --> CT
+```
+
+- **Unit tests** in the fast suite need nothing external:
+  - **Ed25519:** the RFC 8032 §7.1 vectors, plus a Node-generated signature of the exact hello string.
+  - **Protocol:** every `protocol/jam/examples` frame. Server frames must validate; `client-invalid.json` frames must fail the outbound check.
+  - **Hostile frames:** oversize, too deep, unknown type, extra keys, and a 900 KB id that must fail fast.
+  - **Sync logic:** ClockSync slewing, seq gaps, drift-controller convergence, and the follower driven with simulated time.
+- **Integration tests:** `cd server\jam; npm ci --ignore-scripts` once, then `ctest --preset win-debug-jam` (9 tests, about a minute and a half). Each test starts its own server on an ephemeral port and skips if node or `node_modules` is missing. They cover:
+  - create and join, chat, reactions, rate limits and roles;
+  - three clients at ±3000 ppm staying under 80 ms across a transition (measured worst: 16 ms);
+  - pause, seek and a late joiner;
+  - kick, link rotation and host transfer;
+  - a host crash and failover;
+  - a 2 s drop at a transition;
+  - a 2 s server freeze;
+  - a region-blocked track;
+  - a host that only sends pulses staying connected.
+- **Headless participants:** `ytm-cli jam-client` (JAM_CLIENT_SYNC.md, 10.8.1).
+- **Real audio drift:** `tools/drift-meter` (JAM_CLIENT_SYNC.md, 10.8.2), run by hand on two instances.
 
 ## Jam server tests (`server/jam`, Phase 10)
 
@@ -155,6 +195,47 @@ Never assert after a fixed `sleep`. Poll for the condition with a timeout (`Even
 ## Manual session script (M7 onward)
 
 _To be written in Phase 7: browse → play → queue edits → like → add to playlist → search in a playlist → settings → offline check._
+
+## Clean-VM install test (Exit M9)
+
+```mermaid
+sequenceDiagram
+    participant H as Host: tools\sandbox\m9-clean-vm.ps1
+    participant S as Windows Sandbox (fresh Windows)
+    participant U as User
+    H->>S: m9.wsb maps out\ (read-only) and local\m9-sandbox (results)
+    S->>S: inside-sandbox.ps1: SHA256 check, silent per-user install, shortcut, launch, first-frame log
+    U->>S: sign in, play a track
+    U->>S: double-click "M9 - uninstall check"
+    S->>H: install.txt, uninstall.txt, setup.log, ytm-first-run.log
+```
+
+1. Once, elevated: `Enable-WindowsOptionalFeature -Online -FeatureName Containers-DisposableClientVM -All`, then restart.
+2. `tools\package.ps1` (builds `out\Unrecorded-<v>-setup.exe` and `SHA256SUMS`).
+3. `tools\sandbox\m9-clean-vm.ps1`. The sandbox installs and launches the app by itself; sign in and play there, then run the desktop shortcut for the uninstall check. Results are in `local\m9-sandbox\` (gitignored). Clipboard redirection is off so nothing from the sandbox session reaches the host.
+## Local CI/CD (0.6.2)
+
+The project no longer runs on GitHub, so CI runs on this machine. It isn't tied to one version control system.
+
+```mermaid
+flowchart LR
+    G["git HEAD<br/>(local history)"] --> A
+    D["Diversion commit id<br/>(active VCS)"] --> A
+    H["git post-commit hook<br/>(optional, main copy only)"] --> R
+    A["tools/ci/ci-agent.ps1<br/>watches every 60 s"] --> R["tools/ci/run-ci.ps1"]
+    R --> C["checkout<br/>detached worktree local/ci/work"] --> Y["hygiene<br/>secrets, account data, bytecode,<br/>findings.json, duplicate ADRs"]
+    Y --> F["configure"] --> B["build<br/>engine + CLI + app + tests"] --> T["test<br/>ctest (no live tests)"]
+    T -. "-Package" .-> P["package (CD)<br/>Release, dist checks, installer"]
+    T & P --> O["local/ci/runs/&lt;time&gt;-&lt;sha&gt;/<br/>step logs, result.json, artifacts"]
+    O --> DB["dev board: Local CI line"]
+```
+
+- **Run once:** `tools\ci\run-ci.ps1` (HEAD; `-Ref <branch>`, `-Clean` for a from-scratch build, `-Package` to also build the installer as an artifact).
+- **Runner:** `tools\ci\ci-agent.ps1` watches git HEAD and the Diversion commit id and runs the pipeline when either moves (`-Once` for a single check, `-Package` for CD). Optionally `tools\ci\install-hook.ps1` adds a git post-commit trigger (main working copy only, so agent worktrees don't queue builds).
+- **Isolation:** the pipeline builds a detached worktree at the commit, never your working copy; one run at a time (a lock file); `YTM_DESKTOP_HOME` points at `local/ci/home`.
+- **Account-data check:** set `YTM_CI_ACCOUNT_NAMES` (semicolon-separated) to names that must never appear in `tests/fixtures`; the names stay in your environment, never in the repo.
+- **First run (2026-11-27):** checkout 1 s, hygiene 2 s, configure 90 s, build 208 s, test 73 s, 354/354 green. Incremental runs take about 2 minutes.
+- `.github/workflows/ci.yml` and `release.yml` stay in the tree for the day the project returns to GitHub; nothing runs them now.
 
 ## Dev board
 

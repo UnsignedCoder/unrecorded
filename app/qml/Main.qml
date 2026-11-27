@@ -14,9 +14,22 @@ Window {
     // Autostart with close-to-tray starts in the tray (9.6).
     visible: !Desktop.startHidden
     color: Theme.background
-    title: qsTr("YTM Desktop")
+    title: "Unrecorded" // the product name is not translated
 
     Router { id: appRouter }
+    // 1.7.3: another identity has its own library, queue and history, so every page is rebuilt
+    // (from the start page; back/forward pointed at the previous identity's pages).
+    Connections {
+        target: EngineBridge
+        function onIdentityChanged(degraded) {
+            const here = appRouter.current.page
+            const start = AppSettings.value("startup.page")
+            // Settings and Themes hold nothing of the account: stay there (switching from Settings).
+            appRouter.reset(here === "settings" || here === "themes" ? here : (start === "library" || start === "explore" ? start : "home"), {})
+            content.active = false
+            Qt.callLater(() => content.active = true)
+        }
+    }
     // Settings > "Start on" (7.12.4): the first page, without a history entry.
     Component.onCompleted: {
         const start = AppSettings.value("startup.page")
@@ -167,6 +180,28 @@ Window {
             iconName: "radio"
             text: qsTr("Playing through YouTube's own player: native streaming is unavailable right now.")
         }
+        // 9.10.3: notify only. The button opens the GitHub release page in the browser.
+        Banner {
+            width: parent.width
+            visible: Updates.available
+            iconName: "download"
+            text: qsTr("Unrecorded %1 is available.").arg(Updates.latestVersion)
+            Row {
+                anchors.right: parent.right
+                anchors.rightMargin: Theme.spacing.s
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: Theme.spacing.xs
+                Button { text: qsTr("View release"); onClicked: Updates.openReleasePage() }
+                IconButton { iconName: "close"; Accessible.name: qsTr("Dismiss"); onClicked: Updates.dismiss() }
+            }
+        }
+    }
+    // The daily update check (the engine skips it if the last one was under 24 h ago).
+    Timer {
+        interval: 30000 // after startup has settled
+        repeat: true
+        running: AppSettings.revision >= 0 && AppSettings.value("updates.check") === true
+        onTriggered: { interval = 6 * 3600 * 1000; Updates.check(false) }
     }
 
     Loader {
@@ -356,7 +391,46 @@ Window {
     Shortcut { sequence: "F5"; onActivated: EngineBridge.syncLibrary() }
     Shortcut {
         sequence: "Space"
-        enabled: !appTitleBar.searchField.activeFocus
+        // A focused button, switch, field or slider keeps Space for itself (9.8).
+        enabled: !appTitleBar.searchField.activeFocus && !A11y.handlesSpace(root.activeFocusItem)
         onActivated: PlayerBridge.togglePause()
     }
+
+    // Animated startup (9.11.3): above everything, takes no input, gone after <= 1.2 s.
+    // Not created at all with Windows "Animation effects" off, or when starting hidden in the tray.
+    Loader {
+        id: startupSplash
+        anchors.fill: parent
+        z: 10000
+        active: !Startup.reduceMotion && !Desktop.startHidden
+        sourceComponent: StartupSplash {}
+        // Freed once finished (later, not inside the item's own signal).
+        onLoaded: item.doneChanged.connect(() => Qt.callLater(() => { startupSplash.active = false }))
+    }
+
+    // --- 9.8 keyboard navigation (ADR-0057) ---
+    // Keyboard focus that lands off-screen scrolls into view in every enclosing list or page.
+    onActiveFocusItemChanged: if (A11y.keyboardNavigation) A11y.ensureVisible(activeFocusItem)
+    // Now Playing covers the sidebar and the page: Tab stays inside it, and focus goes back
+    // to the page when it closes.
+    Binding { target: sidebar; property: "enabled"; value: !PlayerUi.nowPlayingOpen }
+    Binding { target: content; property: "enabled"; value: !PlayerUi.nowPlayingOpen }
+    Connections {
+        target: PlayerUi
+        function onNowPlayingOpenChanged() { if (!PlayerUi.nowPlayingOpen) content.forceActiveFocus() }
+    }
+    // F6 / Shift+F6 cycle the regions: title bar, sidebar, page, player bar (as in Windows apps).
+    function focusRegion(step) {
+        const regions = [appTitleBar, sidebar, content, playerBar].filter(r => r.visible && r.enabled)
+        let at = regions.findIndex(r => root.activeFocusItem && (r === root.activeFocusItem || r.isAncestorOf(root.activeFocusItem)))
+        const next = regions[(at + step + regions.length) % regions.length]
+        const first = next.nextItemInFocusChain(true)
+        A11y.setKeyboardNavigation(true)
+        if (first && next.isAncestorOf(first))
+            first.forceActiveFocus(Qt.TabFocusReason)
+        else
+            next.forceActiveFocus(Qt.TabFocusReason)
+    }
+    Shortcut { sequence: "F6"; onActivated: root.focusRegion(1) }
+    Shortcut { sequence: "Shift+F6"; onActivated: root.focusRegion(-1) }
 }

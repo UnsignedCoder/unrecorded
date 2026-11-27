@@ -234,6 +234,25 @@ def export_dependencies():
     return list(deps.values())
 
 
+def export_ci():
+    """The latest local CI run (tools/ci/run-ci.ps1 writes local/ci/latest.json), or None."""
+    path = ROOT / "local" / "ci" / "latest.json"
+    if not path.exists():
+        return None
+    try:
+        run = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return None
+    return {
+        "status": run.get("status", ""),
+        "sha": (run.get("sha") or "")[:8],
+        "branch": run.get("branch", ""),
+        "finished": run.get("finished") or run.get("started", ""),
+        "tests": run.get("tests"),
+        "steps": [{"name": s.get("name", ""), "status": s.get("status", ""), "seconds": s.get("seconds", 0)} for s in run.get("steps") or []],
+    }
+
+
 def export_once(run_tests):
     """Collects everything and writes tools/devboard/data.js atomically."""
     OUT_DIR.mkdir(parents=True, exist_ok=True)
@@ -252,6 +271,7 @@ def export_once(run_tests):
         "work": export_work(),
         "dependencies": export_dependencies(),
         "growth": export_growth(),
+        "ci": export_ci(),
     }
     target = ROOT / "tools" / "devboard" / "data.js"
     temp = target.with_name("data.tmp")

@@ -15,8 +15,10 @@
 #include "engine/Public/Core/Json.h"
 #include "engine/Public/Core/LogCategories.h"
 #include "engine/Public/Core/Paths.h"
+#include "engine/Public/Core/SafeFs.h"
 #include "engine/Public/Core/TaskPool.h"
 #include "engine/Public/Core/Version.h"
+#include "engine/Public/History/HistoryBackfill.h"
 #include "engine/Public/History/HistoryRecorder.h"
 #include "engine/Public/InnerTube/AccountManager.h"
 #include "engine/Public/InnerTube/ContextBootstrap.h"
@@ -88,10 +90,14 @@ struct Engine::Impl {
                                   return std::move(R->Body);
                               }};
     std::unique_ptr<AudioCacheManager> AudioCache;
+    /** Bound to the active identity's file in Create (and on every switch). */
     LibraryCacheManager Library{Paths::GetDataDir() / "metadata.json"};
     std::unique_ptr<ILibrarySource> LibrarySource = MakeMusicApiLibrarySource(Api);
     SyncService Sync{*LibrarySource, Library};
-    std::unique_ptr<HistoryRecorder> History;
+    /** The active identity's listening history; swapped on a switch. Read it through CurrentHistory(). */
+    std::shared_ptr<HistoryRecorder> History;
+    /** Guards History (the pointer, not the recorder: HistoryRecorder is thread-safe). */
+    std::mutex HistoryMutex;
 
     // --- Lyrics (Phase 8) ---
     /** Provider-chain results on disk (cache/lyrics). */
@@ -108,6 +114,10 @@ struct Engine::Impl {
     Lyrics::YtmPlainProvider LyricsYtmPlain{[this](const std::string& BrowseId, const std::stop_token& Token) { return Api.GetLyrics(BrowseId, Token); }};
     /** Cache + chain + nudge. */
     Lyrics::LyricsService LyricsPipeline{LyricsDiskCache, LyricsOffsets, {&LyricsYtmTimed, &LyricsLrclib, &LyricsYtmPlain}};
+
+    // --- Updates (9.10.3): GitHub Releases, notify only ---
+    UpdateChecker Updates{[this](const HttpRequest& Request, const std::stop_token& Token) { return Http.Send(Request, Token); },
+                          Paths::GetDataDir() / "update_check.json", EngineVersion};
 
     // --- Playback ---
     QueueModel Queue;
@@ -128,6 +138,16 @@ struct Engine::Impl {
     std::shared_ptr<const LibrarySnapshot> SearchSnapshot = std::make_shared<LibrarySnapshot>();
     std::shared_ptr<const SearchEngine> Search = std::make_shared<SearchEngine>(SearchSnapshot->Playlists);
     std::atomic<std::uint64_t> LastQueueRevision{0};
+    /** A history import is running (only one at a time). */
+    std::atomic<bool> bHistoryImportRunning{false};
+    /** Serialises identity switches (SwitchIdentity, the stale-identity fallback, sign-in/out resets). */
+    std::mutex IdentityMutex;
+    /** queue.json of the active identity. Guarded by StateMutex. */
+    std::filesystem::path QueueFile = Paths::GetDataDir() / "queue.json";
+    /** A stale-identity check is queued or running (at most one). */
+    std::atomic<bool> bIdentityCheckRunning{false};
+    /** When the last request-triggered identity check started (Unix seconds); at most one per 10 minutes. */
+    std::atomic<std::int64_t> LastIdentityCheckUnix{0};
     /** Serialises SignIn and SignOut around LoginThread. */
     std::mutex LoginMutex;
     std::jthread LoginThread;
@@ -155,6 +175,134 @@ struct Engine::Impl {
                 Done(std::move(Outcome));
             }
         });
+    }
+
+    /** The active identity's history recorder, or null (shared: a running import keeps its own). */
+    std::shared_ptr<HistoryRecorder> CurrentHistory() {
+        std::scoped_lock Lock(HistoryMutex);
+        return History;
+    }
+
+    /** A per-identity data file: `<stem><suffix><ext>` in the data folder (the default identity keeps the legacy name). */
+    static std::filesystem::path IdentityFile(const AccountIdentity& Identity, const std::string_view Stem, const std::string_view Extension) {
+        return Paths::GetDataDir() / (std::string(Stem) + Identity.StorageSuffix() + std::string(Extension));
+    }
+
+    /** Opens the identity's listening history (a missing or broken one leaves history off, as at startup). */
+    void OpenHistory(const AccountIdentity& Identity) {
+        {
+            std::scoped_lock Lock(HistoryMutex);
+            History.reset(); // closes the previous identity's database first (its writer thread flushes)
+        }
+        auto Opened = HistoryRecorder::Open(IdentityFile(Identity, "listening", ".db"), EngineVersion);
+        if (!Opened) {
+            YTM_LOG(LogCore, Warning, "Listening history unavailable: {}", Opened.error().ToString());
+            return;
+        }
+        std::scoped_lock Lock(HistoryMutex);
+        History = std::shared_ptr<HistoryRecorder>(std::move(*Opened));
+    }
+
+    /**
+     * Moves every per-identity piece of state to Target (1.7.3). Blocking: pool only, with
+     * IdentityMutex held. Shared state (audio, thumbnail and lyrics caches, lyrics nudges,
+     * offline pins) is untouched.
+     */
+    void ApplyIdentity(const AccountIdentity& Target) {
+        // 1. Finish everything that belongs to the old identity: the play (its history row and
+        //    playback report are the old account's), pending reports, the queue file.
+        Controller->Stop();
+        Controller->WaitIdle();
+        Reporter.Flush();
+        SaveQueue();
+
+        // 2. Requests act as the new identity from here on (the ytcfg is re-read for its AuthUser).
+        InnerTube.SetIdentity(Target);
+
+        // 3. Its own library, history and queue.
+        Library.Rebind(IdentityFile(Target, "metadata", ".json"));
+        if (Result<void> Loaded = Library.LoadFromDisk(); !Loaded && Loaded.error().Code != ErrorCode::NotFound) {
+            YTM_LOG(LogLibrary, Warning, "Library warm start skipped after the account switch: {}", Loaded.error().ToString());
+        }
+        OnLibrary(Library.GetLibrary());
+        OpenHistory(Target);
+        {
+            std::scoped_lock Lock(StateMutex);
+            QueueFile = IdentityFile(Target, "queue", ".json");
+        }
+        Queue.SetQueue({}, 0, QueueContext{});
+        LoadQueue();
+        const std::uint64_t Revision = Queue.GetRevision();
+        LastQueueRevision.store(Revision);
+        Bus.Publish(Events::QueueChanged{Revision});
+        YTM_LOG(LogAuth, Info, "Acting as identity {} (AuthUser {}, brand: {})", Target.IsDefault() ? std::string("default") : Target.StorageSuffix().substr(1),
+                Target.AuthUser, Target.IsBrand());
+    }
+
+    /** ApplyIdentity, then the account, the backend decision and IdentityChanged. Caller holds IdentityMutex. */
+    void SwitchIdentityLocked(const AccountIdentity& Target, const bool bDegraded, std::string Reason, const std::stop_token& Token) {
+        ApplyIdentity(Target);
+        Bus.Publish(Events::IdentityChanged{Target, bDegraded, std::move(Reason)});
+        DecideBackend(Token);
+    }
+
+    /**
+     * Checks that the active non-default identity is still in the session's accounts list and
+     * falls back if not: a brand account to its Google account (if listed), anything else to the
+     * default identity. A failed list request (offline, rate-limited) changes nothing.
+     * @return True if it fell back (DecideBackend already ran).
+     */
+    bool VerifyIdentity(const std::stop_token& Token) {
+        std::scoped_lock Lock(IdentityMutex);
+        const AccountIdentity Active = InnerTube.GetIdentity();
+        if (Active.IsDefault() || !InnerTube.HasSession()) {
+            return false;
+        }
+        AccountManager Accounts(InnerTube);
+        Result<std::vector<AccountListEntry>> List = Accounts.FetchAccountsList(Token);
+        if (!List) {
+            YTM_LOG(LogAuth, Warning, "Could not re-check the active account ({}); keeping it", List.error().ToString());
+            return false;
+        }
+        const std::optional<AccountIdentity> FallbackIdentity = AccountManager::ChooseFallback(Active, *List);
+        if (!FallbackIdentity) {
+            return false;
+        }
+        const std::string Reason = !Active.IsBrand()           ? "That Google account is no longer signed in; switched to your first account."
+                                   : FallbackIdentity->IsDefault() && Active.AuthUser != 0 ? "The brand account is no longer available; switched to your first account."
+                                                                                            : "The brand account is no longer available; switched to its Google account.";
+        YTM_LOG(LogAuth, Warning, "Active identity is not in the session's accounts list; falling back (brand: {})", Active.IsBrand());
+        SwitchIdentityLocked(*FallbackIdentity, true, Reason, Token);
+        return true;
+    }
+
+    /** InnerTube saw a 401/403 as a non-default identity: re-check it on the pool (at most once per 10 minutes). */
+    void OnIdentityRejected() {
+        const std::int64_t Now = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+        if (Now - LastIdentityCheckUnix.load() < 600 || bIdentityCheckRunning.exchange(true)) {
+            return;
+        }
+        LastIdentityCheckUnix.store(Now);
+        Pool.Submit([this](std::stop_token Token) {
+            (void)VerifyIdentity(Token);
+            bIdentityCheckRunning.store(false);
+        });
+    }
+
+    /** Back to the default identity (new session or sign-out): AuthUser indices of another session mean other people. */
+    void ResetIdentity(const std::stop_token& Token, const bool bThenDecide) {
+        std::scoped_lock Lock(IdentityMutex);
+        if (InnerTube.GetIdentity().IsDefault()) {
+            if (bThenDecide) {
+                DecideBackend(Token);
+            }
+            return;
+        }
+        ApplyIdentity(AccountIdentity{});
+        Bus.Publish(Events::IdentityChanged{AccountIdentity{}, false, {}});
+        if (bThenDecide) {
+            DecideBackend(Token);
+        }
     }
 
     IPlaybackBackend* GetFallback() {
@@ -187,21 +335,21 @@ struct Engine::Impl {
     }
 
     void OnInstance(const PlaybackInstanceEvent& E) {
-        if (History) {
+        if (const std::shared_ptr<HistoryRecorder> Recorder = CurrentHistory()) {
             switch (E.Type) {
                 case PlaybackInstanceEvent::Kind::Started:
                     if (E.Item) {
-                        History->OnInstanceStarted(E.InstanceId, E.Item->Song,
+                        Recorder->OnInstanceStarted(E.InstanceId, E.Item->Song,
                                                    PlayContext{.Source = E.Item->Source.empty() ? "context" : E.Item->Source,
                                                                .bOffline = !Network.IsOnline(),
                                                                .ClockSource = E.Source == "fallback" ? "fallback-estimated" : "native"});
                     }
                     break;
                 case PlaybackInstanceEvent::Kind::Progress:
-                    History->OnProgress(E.InstanceId, E.DeltaMs);
+                    Recorder->OnProgress(E.InstanceId, E.DeltaMs);
                     break;
                 case PlaybackInstanceEvent::Kind::Ended:
-                    History->OnEnded(E.InstanceId, ToHistoryReason(E.Reason));
+                    Recorder->OnEnded(E.InstanceId, ToHistoryReason(E.Reason));
                     break;
                 case PlaybackInstanceEvent::Kind::Paused:
                 case PlaybackInstanceEvent::Kind::Resumed:
@@ -259,7 +407,11 @@ struct Engine::Impl {
      * and the app starts with an empty queue, as Settings does.
      */
     void LoadQueue() {
-        const auto File = Paths::GetDataDir() / "queue.json";
+        std::filesystem::path File;
+        {
+            std::scoped_lock Lock(StateMutex);
+            File = QueueFile;
+        }
         std::error_code Ec;
         constexpr std::uintmax_t MaxQueueBytes = 16ull * 1024 * 1024;
         const std::uintmax_t Size = std::filesystem::file_size(File, Ec);
@@ -278,14 +430,21 @@ struct Engine::Impl {
         }
         std::filesystem::path Quarantine = File;
         Quarantine += ".corrupt";
-        std::filesystem::rename(File, Quarantine, Ec);
-        YTM_LOG(LogQueue, Error, "Saved queue was unreadable ({}); moved to queue.json.corrupt and starting empty", Loaded.error().ToString());
+        if (Result<void> Moved = SafeFs::Rename(File, Quarantine, true); !Moved) { // link-safe (M0-10)
+            YTM_LOG(LogQueue, Warning, "Couldn't quarantine queue.json: {}", Moved.error().ToString());
+        }
+        YTM_LOG(LogQueue, Error, "Saved queue was unreadable ({}); moved to {} and starting empty", Loaded.error().ToString(), Quarantine.filename().string());
     }
 
     void SaveQueue() {
         const std::string Text = Queue.ToJson().dump();
         const std::span<const std::uint8_t> Bytes(reinterpret_cast<const std::uint8_t*>(Text.data()), Text.size());
-        if (Result<void> Written = WriteFileAtomic(Paths::GetDataDir() / "queue.json", Bytes); !Written) {
+        std::filesystem::path File;
+        {
+            std::scoped_lock Lock(StateMutex);
+            File = QueueFile;
+        }
+        if (Result<void> Written = WriteFileAtomic(File, Bytes); !Written) {
             YTM_LOG(LogQueue, Warning, "Queue not saved: {}", Written.error().ToString());
         }
     }
@@ -321,16 +480,23 @@ Result<std::unique_ptr<Engine>> Engine::Create(const EngineOptions& Options) {
     } else if (Jar.error().Code != ErrorCode::NotSignedIn) {
         YTM_LOG(LogAuth, Warning, "Stored session unusable: {}", Jar.error().ToString());
     }
+    // v7: the stored identity (settings.json is hand-editable: validate). Startup re-checks it against the session.
+    AccountIdentity StartIdentity;
+    if (Result<AccountIdentity> Chosen = AccountIdentity::Make(Options.AuthUser, Options.PageId); Chosen) {
+        StartIdentity = std::move(*Chosen);
+    } else {
+        YTM_LOG(LogAuth, Warning, "Stored account choice is invalid ({}); using the first account", Chosen.error().Message);
+    }
+    I.InnerTube.SetIdentity(StartIdentity);
+    I.InnerTube.SetIdentityRejectedCallback([&I](const AccountIdentity&, ErrorCode) { I.OnIdentityRejected(); });
+    I.Library.Rebind(Impl::IdentityFile(StartIdentity, "metadata", ".json"));
+    I.QueueFile = Impl::IdentityFile(StartIdentity, "queue", ".json");
     if (auto Cache = AudioCacheManager::Create(Paths::GetCacheDir() / "audio", Paths::GetDataDir() / "audio_cache_key.bin", Options.AudioCacheBytes); Cache) {
         I.AudioCache = std::move(*Cache);
     } else {
         YTM_LOG(LogCache, Warning, "Audio cache unavailable: {}", Cache.error().ToString());
     }
-    if (auto History = HistoryRecorder::Open(Paths::GetDataDir() / "listening.db", EngineVersion); History) {
-        I.History = std::move(*History);
-    } else {
-        YTM_LOG(LogCore, Warning, "Listening history unavailable: {}", History.error().ToString());
-    }
+    I.OpenHistory(StartIdentity);
     I.LoadQueue();
 
     I.Native = std::make_unique<NativeBackend>(
@@ -390,6 +556,9 @@ Result<std::unique_ptr<Engine>> Engine::Create(const EngineOptions& Options) {
             YTM_LOG(LogLibrary, Warning, "Library warm start skipped: {}", Loaded.error().ToString());
         }
         I.OnLibrary(I.Library.GetLibrary());
+        if (I.VerifyIdentity(Token)) {
+            return; // fell back to an available identity and decided the backend for it
+        }
         I.DecideBackend(Token);
     });
     YTM_LOG(LogCore, Info, "Engine API v{} up ({})", EngineApiVersion, bSignedIn ? "signed in" : "signed out");
@@ -416,6 +585,53 @@ BackendDecision Engine::GetBackendDecision() const {
     return Pimpl->Decision;
 }
 
+// --- Accounts and brand accounts (v7) ---
+
+AccountIdentity Engine::GetIdentity() const {
+    return Pimpl->InnerTube.GetIdentity();
+}
+
+void Engine::ListAccounts(Completion<std::vector<AccountListEntry>> Done) {
+    Impl& I = *Pimpl;
+    I.Run<std::vector<AccountListEntry>>(std::move(Done), [&I](const std::stop_token& Token) {
+        AccountManager Accounts(I.InnerTube);
+        return Accounts.FetchAccountsList(Token);
+    });
+}
+
+void Engine::SwitchIdentity(const AccountIdentity& Target, Completion<AccountInfo> Done) {
+    Impl& I = *Pimpl;
+    I.Run<AccountInfo>(std::move(Done), [&I, Target](const std::stop_token& Token) -> Result<AccountInfo> {
+        // Re-validate: the caller may hold an identity built from anywhere.
+        Result<AccountIdentity> Valid = AccountIdentity::Make(Target.AuthUser, Target.PageId);
+        if (!Valid) {
+            return std::unexpected(Valid.error());
+        }
+        if (!I.InnerTube.HasSession()) {
+            return MakeError(ErrorCode::NotSignedIn, "switching accounts needs a signed-in session");
+        }
+        std::scoped_lock Lock(I.IdentityMutex);
+        if (*Valid != I.InnerTube.GetIdentity()) {
+            // The list is the only source of identities we act as: never switch to one it doesn't offer.
+            AccountManager Accounts(I.InnerTube);
+            Result<std::vector<AccountListEntry>> List = Accounts.FetchAccountsList(Token);
+            if (!List) {
+                return std::unexpected(List.error());
+            }
+            const bool bListed = std::ranges::any_of(*List, [&Valid](const AccountListEntry& E) { return E.Identity == *Valid && !E.bDisabled; });
+            if (!bListed) {
+                return MakeError(ErrorCode::NotFound, "that account is not available in this session any more");
+            }
+            I.SwitchIdentityLocked(*Valid, false, {}, Token);
+        }
+        std::scoped_lock StateLock(I.StateMutex);
+        if (!I.Account) {
+            return MakeError(ErrorCode::Unknown, "switched, but the account could not be read");
+        }
+        return *I.Account;
+    });
+}
+
 void Engine::SignIn(Completion<AccountInfo> Done) {
     Impl& I = *Pimpl;
     std::scoped_lock LoginLock(I.LoginMutex);
@@ -437,7 +653,7 @@ void Engine::SignIn(Completion<AccountInfo> Done) {
             return;
         }
         I.InnerTube.SetCookies(std::move(*Jar));
-        I.DecideBackend(Token);
+        I.ResetIdentity(Token, /*bThenDecide*/ true); // a new session's AuthUser indices may mean other people
         std::optional<AccountInfo> Account;
         {
             std::scoped_lock Lock(I.StateMutex);
@@ -465,6 +681,7 @@ void Engine::SignOut(Completion<void> Done) {
         }
         I.InnerTube.SetCookies(CookieJar{});
         I.Bootstrap.Invalidate();
+        I.ResetIdentity(Token, /*bThenDecide*/ false); // nothing of another identity outlives the session
 
         // 2. Tear down the fallback player: it has the Google session in its WebView2 profile
         //    and would keep the folder locked. Nothing may re-create it until the wipe is done.
@@ -687,28 +904,93 @@ void Engine::SetSubscribed(const std::string& ChannelId, const bool bSubscribe, 
 void Engine::GetListeningHistory(const int Limit, Completion<std::vector<PlayRecord>> Done) {
     // HistoryRecorder queries block until its writer thread answers: run them on the pool, never the caller.
     Pimpl->Run<std::vector<PlayRecord>>(std::move(Done), [this, Limit](const std::stop_token&) -> Result<std::vector<PlayRecord>> {
-        if (!Pimpl->History) {
+        const auto History = Pimpl->CurrentHistory();
+        if (!History) {
             return std::vector<PlayRecord>{};
         }
-        return Pimpl->History->GetRecentPlays(Limit);
+        return History->GetRecentPlays(Limit);
     });
 }
 
 void Engine::DeleteHistoryPlay(const std::string& InstanceId, Completion<void> Done) {
     Pimpl->Run<void>(std::move(Done), [this, InstanceId](const std::stop_token&) -> Result<void> {
-        if (!Pimpl->History) {
+        const auto History = Pimpl->CurrentHistory();
+        if (!History) {
             return MakeError(ErrorCode::InvalidState, "listening history is unavailable");
         }
-        return Pimpl->History->DeletePlay(InstanceId);
+        return History->DeletePlay(InstanceId);
     });
 }
 
 void Engine::ClearListeningHistory(Completion<void> Done) {
     Pimpl->Run<void>(std::move(Done), [this](const std::stop_token&) -> Result<void> {
-        if (!Pimpl->History) {
+        const auto History = Pimpl->CurrentHistory();
+        if (!History) {
             return MakeError(ErrorCode::InvalidState, "listening history is unavailable");
         }
-        return Pimpl->History->DeleteAll();
+        return History->DeleteAll();
+    });
+}
+
+// --- One-time YouTube Music history import (v6) ---
+
+namespace {
+    HistoryImportStatus ToStatus(const BackfillProgress& P, const bool bRunning) {
+        return HistoryImportStatus{.State = P.State, .Pages = P.PagesFetched, .Rows = P.RowsImported, .bHitPageCap = P.bHitPageCap,
+                                   .FinishedAtUtc = P.FinishedAtUtc, .bRunning = bRunning};
+    }
+} // namespace
+
+void Engine::GetHistoryImportStatus(Completion<HistoryImportStatus> Done) {
+    Pimpl->Run<HistoryImportStatus>(std::move(Done), [this](const std::stop_token&) -> Result<HistoryImportStatus> {
+        const auto History = Pimpl->CurrentHistory();
+        if (!History) {
+            return MakeError(ErrorCode::InvalidState, "listening history is unavailable");
+        }
+        return ToStatus(History->GetBackfillProgress(), Pimpl->bHistoryImportRunning.load());
+    });
+}
+
+void Engine::ImportYouTubeHistory(Completion<HistoryImportStatus> Done) {
+    Pimpl->Run<HistoryImportStatus>(std::move(Done), [this](const std::stop_token& Token) -> Result<HistoryImportStatus> {
+        const auto History = Pimpl->CurrentHistory();
+        if (!History) {
+            return MakeError(ErrorCode::InvalidState, "listening history is unavailable");
+        }
+        if (!Pimpl->InnerTube.HasSession()) {
+            return MakeError(ErrorCode::NotSignedIn, "the history import needs a signed-in session");
+        }
+        if (Pimpl->bHistoryImportRunning.exchange(true)) {
+            return MakeError(ErrorCode::InvalidState, "the history import is already running");
+        }
+        // Holds this identity's recorder: a switch mid-import leaves the import writing where it started.
+        HistoryBackfill Backfill(*History, HistoryBackfill::FromMusicApi(Pimpl->Api));
+        Result<BackfillProgress> Outcome = Backfill.Run(Token);
+        Pimpl->bHistoryImportRunning.store(false);
+        if (!Outcome) {
+            return std::unexpected(Outcome.error());
+        }
+        return ToStatus(*Outcome, false);
+    });
+}
+
+void Engine::GetImportedHistory(const int Limit, Completion<std::vector<ImportedHistoryEntry>> Done) {
+    Pimpl->Run<std::vector<ImportedHistoryEntry>>(std::move(Done), [this, Limit](const std::stop_token&) -> Result<std::vector<ImportedHistoryEntry>> {
+        const auto History = Pimpl->CurrentHistory();
+        if (!History) {
+            return std::vector<ImportedHistoryEntry>{};
+        }
+        return History->GetImportedHistory(Limit);
+    });
+}
+
+void Engine::DeleteImportedHistory(Completion<void> Done) {
+    Pimpl->Run<void>(std::move(Done), [this](const std::stop_token&) -> Result<void> {
+        const auto History = Pimpl->CurrentHistory();
+        if (!History) {
+            return MakeError(ErrorCode::InvalidState, "listening history is unavailable");
+        }
+        return History->DeleteImportedHistory();
     });
 }
 
@@ -896,6 +1178,14 @@ void Engine::SetLyricsOffset(const std::string& VideoId, const std::int64_t Offs
 
 void Engine::SetLrclibEnabled(const bool bEnabled) {
     Pimpl->LyricsLrclib.SetEnabled(bEnabled);
+}
+
+// --- Updates ---
+
+void Engine::CheckForUpdate(const bool bForce, Completion<UpdateCheckResult> Done) {
+    Pimpl->Run<UpdateCheckResult>(std::move(Done), [this, bForce](const std::stop_token& T) {
+        return Pimpl->Updates.Check(bForce, std::chrono::system_clock::now(), T);
+    });
 }
 
 std::chrono::milliseconds Engine::GetPlaybackPosition() const {

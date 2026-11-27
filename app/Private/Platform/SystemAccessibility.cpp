@@ -1,0 +1,48 @@
+#include "app/Public/Platform/SystemAccessibility.h"
+
+#ifdef Q_OS_WIN
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
+namespace unsignedhx {
+
+SystemAccessibilitySettings QuerySystemAccessibility() {
+    SystemAccessibilitySettings Out;
+#ifdef Q_OS_WIN
+    BOOL bAnimations = TRUE;
+    if (SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &bAnimations, 0)) {
+        Out.bReducedMotion = !bAnimations;
+    }
+    HIGHCONTRASTW Contrast{sizeof(HIGHCONTRASTW)};
+    if (SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(Contrast), &Contrast, 0)) {
+        Out.bHighContrast = (Contrast.dwFlags & HCF_HIGHCONTRASTON) != 0;
+    }
+    if (Out.bHighContrast) {
+        const auto Sys = [](int Index, int Alpha = 255) {
+            const COLORREF C = GetSysColor(Index);
+            return QColor(GetRValue(C), GetGValue(C), GetBValue(C), Alpha);
+        };
+        // A contrast theme has few colours on purpose: window, text, highlight, disabled,
+        // hyperlink, button face. Our tokens map onto them; no greys of our own survive.
+        Out.HighContrastColours = {
+            {QStringLiteral("background"), Sys(COLOR_WINDOW)},          {QStringLiteral("surface"), Sys(COLOR_WINDOW)},
+            {QStringLiteral("surfaceRaised"), Sys(COLOR_BTNFACE)},      {QStringLiteral("overlay"), Sys(COLOR_WINDOW, 230)},
+            {QStringLiteral("textPrimary"), Sys(COLOR_WINDOWTEXT)},     {QStringLiteral("textSecondary"), Sys(COLOR_WINDOWTEXT)},
+            {QStringLiteral("textDisabled"), Sys(COLOR_GRAYTEXT)},      {QStringLiteral("accent"), Sys(COLOR_HIGHLIGHT)},
+            {QStringLiteral("accentText"), Sys(COLOR_HIGHLIGHTTEXT)},   {QStringLiteral("divider"), Sys(COLOR_WINDOWTEXT)},
+            {QStringLiteral("hover"), Sys(COLOR_HIGHLIGHT, 64)},        {QStringLiteral("pressed"), Sys(COLOR_HIGHLIGHT, 128)},
+            {QStringLiteral("focus"), Sys(COLOR_HOTLIGHT)},             {QStringLiteral("danger"), Sys(COLOR_HOTLIGHT)},
+            {QStringLiteral("success"), Sys(COLOR_HOTLIGHT)},
+        };
+    }
+#endif
+    return Out;
+}
+
+} // namespace unsignedhx

@@ -16,6 +16,9 @@ T.Slider {
     focusPolicy: Qt.StrongFocus
     live: false // seek on release, not while dragging (no request storm)
     Accessible.role: Accessible.Slider
+    /** Accessible name when the visible label sits outside the control (a settings row's title), 9.8. */
+    property string accessibleName: ""
+    Accessible.name: accessibleName
 
     HoverHandler { id: hover }
 
@@ -55,7 +58,7 @@ T.Slider {
         radius: 7
         color: Theme.textPrimary
         visible: control.hovered || control.pressed || control.visualFocus
-        FocusRing { visible: control.visualFocus; radius: 10 }
+        FocusRing { shown: control.activeFocus; radius: 10 }
     }
 
     ToolTip {

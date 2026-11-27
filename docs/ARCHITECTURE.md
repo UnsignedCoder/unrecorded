@@ -127,14 +127,14 @@ flowchart TD
 
 ```mermaid
 flowchart LR
-    subgraph R["%APPDATA%\ytm-desktop (roaming, small, durable)"]
+    subgraph R["%APPDATA%\Unrecorded (roaming, small, durable)"]
         S[settings.json]
         C[cookies.bin · DPAPI]
         M[metadata.json]
         SK[skins/]
         TH[themes/]
     end
-    subgraph L["%LOCALAPPDATA%\ytm-desktop (local, regenerable)"]
+    subgraph L["%LOCALAPPDATA%\Unrecorded (local, regenerable)"]
         LG[logs/ytm.log + ytm.N.log]
         AC["cache/audio/*.ytmc · AES-256-GCM"]
         TC[cache/thumbnails/]

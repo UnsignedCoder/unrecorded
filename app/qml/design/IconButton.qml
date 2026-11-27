@@ -16,6 +16,9 @@ T.Button {
     implicitWidth: 40
     implicitHeight: 40
     focusPolicy: Qt.StrongFocus
+    // Enter/Return activate like Space (Qt Quick only maps Space on Windows), plan 9.8.
+    Keys.onReturnPressed: (event) => { control.click(); event.accepted = true }
+    Keys.onEnterPressed: (event) => { control.click(); event.accepted = true }
     Accessible.name: toolTip
     Accessible.role: Accessible.Button
 
@@ -35,7 +38,7 @@ T.Button {
         scale: control.down && control.variant === "filled" ? 0.94 : 1.0
         Behavior on scale { NumberAnimation { duration: Theme.motion.fast } }
         Behavior on color { ColorAnimation { duration: Theme.motion.fast } }
-        FocusRing { visible: control.visualFocus; radius: width / 2 }
+        FocusRing { shown: control.activeFocus; radius: width / 2 }
     }
 
     ToolTip {

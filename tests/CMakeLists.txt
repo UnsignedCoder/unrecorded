@@ -10,10 +10,16 @@ add_executable(ytm_engine_tests
         engine/Core/RateLimiterTests.cpp
         engine/Core/SettingsTests.cpp
         engine/Core/PathsTests.cpp
+        engine/Core/SafeFsTests.cpp
+        engine/Core/VersionTests.cpp
         engine/Core/SchemaValidatorTests.cpp
         engine/Core/JsonTests.cpp
         engine/Core/ProcessHardeningTests.cpp
+        engine/Core/CrashReporterTests.cpp
+        engine/Diagnostics/DiagnosticsTests.cpp
+        engine/Auth/AccountIdentityTests.cpp
         engine/Auth/AuthTests.cpp
+        engine/Auth/SecretProtectorTests.cpp
         engine/Auth/WebView2RuntimeTests.cpp
         engine/Auth/LoginProfileTests.cpp
         engine/Net/HttpClientTests.cpp
@@ -22,9 +28,11 @@ add_executable(ytm_engine_tests
         engine/InnerTube/PagesV3Tests.cpp
         engine/InnerTube/RecordedFixtureTests.cpp
         engine/InnerTube/LiveParserTests.cpp
+        engine/InnerTube/LiveAccountTests.cpp
         engine/InnerTube/LiveMutationTests.cpp
         engine/Audio/DecoderTests.cpp
         engine/Audio/Mp4EditListTests.cpp
+        engine/Audio/Mp4ValidatorTests.cpp
         engine/Audio/PlayerTests.cpp
         engine/Audio/RangeFetcherTests.cpp
         engine/Audio/ResamplerTests.cpp
@@ -33,6 +41,7 @@ add_executable(ytm_engine_tests
         engine/Queue/QueueModelTests.cpp
         engine/Library/LibrarySyncTests.cpp
         engine/History/HistoryRecorderTests.cpp
+        engine/History/HistoryBackfillTests.cpp
         engine/Cache/ThumbnailTests.cpp
         engine/Stream/StreamSpikeTests.cpp
         engine/Stream/JsSandboxTests.cpp
@@ -51,8 +60,11 @@ add_executable(ytm_engine_tests
         engine/Jam/JamProtocolTests.cpp
         engine/Jam/JamSyncTests.cpp
         engine/Jam/JamFollowerTests.cpp
+        engine/Update/UpdateCheckerTests.cpp
 )
 target_link_libraries(ytm_engine_tests PRIVATE ytm_engine GTest::gtest GTest::gtest_main unofficial::sqlite3::sqlite3)
+# Never the real profile unless a live test is selected (tests/common/TestHomeGuard.cpp).
+target_sources(ytm_engine_tests PRIVATE common/TestHomeGuard.cpp)
 if (WIN32)
     target_link_libraries(ytm_engine_tests PRIVATE mfplat mfreadwrite mfuuid)
 endif ()
@@ -81,7 +93,8 @@ gtest_discover_tests(ytm_engine_tests
 # with `ctest --preset win-debug-jam`. They skip themselves when node or node_modules is missing.
 add_executable(ytm_jam_integration_tests
         engine/Jam/JamIntegrationTests.cpp
-        engine/Jam/JamServerProcess.cpp)
+        engine/Jam/JamServerProcess.cpp
+        common/TestHomeGuard.cpp) # never the real profile
 target_link_libraries(ytm_jam_integration_tests PRIVATE ytm_engine GTest::gtest GTest::gtest_main)
 target_compile_definitions(ytm_jam_integration_tests PRIVATE YTM_JAM_SERVER_DIR="${CMAKE_SOURCE_DIR}/server/jam")
 gtest_discover_tests(ytm_jam_integration_tests

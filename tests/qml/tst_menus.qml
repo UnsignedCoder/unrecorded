@@ -174,4 +174,17 @@ TestCase {
         verify(AppSettings.logCategories().length > 5)
         verify(p.formatBytes(5 * 1024 * 1024).indexOf("5") === 0)
     }
+
+    // 1.7.3: with no engine the account menu has no rows but still offers account settings.
+    Component { id: accountMenuComp; AccountMenu {} }
+    function test_accountMenuOffersSettingsWithoutAnEngine() {
+        const m = shown(accountMenuComp, {})
+        compare(EngineBridge.accounts.length, 0)
+        const settings = entry(m, "Account settings")
+        verify(settings !== null)
+        const spy = spyOn(m, "settingsRequested")
+        settings.triggered()
+        compare(spy.count, 1)
+        verify(!entry(m, "Loading accounts…").visible)
+    }
 }

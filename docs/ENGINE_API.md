@@ -2,7 +2,7 @@
 
 > **When to read this:** adding or changing a command or event that a UI uses, or syncing the `ui/web` branch after an API change.
 
-**Status:** **v1 frozen 2026-11-26, now v6** (`EngineApiVersion = 6`; v5 is the packaging branch's `CheckForUpdate`, tag `engine-api-v1`). Headers: `engine/Public/Api/EngineApi.h` and `engine/Public/Api/Events.h`, plus the model, queue and playback types they use. Implementation: `engine/Private/Api/Engine.cpp`.
+**Status:** **v1 frozen 2026-11-26, now v8** (`EngineApiVersion = 8`, tag `engine-api-v1`). Headers: `engine/Public/Api/EngineApi.h` and `engine/Public/Api/Events.h`, plus the model, queue and playback types they use. Implementation: `engine/Private/Api/Engine.cpp`.
 
 ## Contract shape
 
@@ -105,10 +105,10 @@ sequenceDiagram
 | `PlaybackInstanceSeeked` | instance_id, from_ms, to_ms, by_user | Jam hard seeks have by_user = false |
 | `PlaybackInstanceEnded` | instance_id, reason (completed, skipped, replaced, stopped, error) | The instance closes |
 | `QueueChanged` | revision, change summary | Every queue mutation. `revision` backs AI optimistic concurrency |
-| `JamChanged` (v6) | `JamClientSnapshot`: connection, room (participants, now playing, queue, playback, recent chat), self id, is-host, share link, sync status, resyncing, limits, end reason | Any Jam state change, at most about 1 Hz for sync-only changes. Never carries host or participant tokens |
-| `JamChat` (v6) | `JamChatMessage` | A live chat line (the backfill comes inside the snapshot). Plain text from another person |
-| `JamReactions` (v6) | `[JamReaction{emoji, count, from}]` | A `reaction_burst` (floating emoji) |
-| `JamNoticeRaised` (v6) | `JamNotice{kind, text, retry_after_ms}` | "You're the DJ now", rate limited, refused command, the Jam ended. Text is ours, never server text |
+| `JamChanged` (v8) | `JamClientSnapshot`: connection, room (participants, now playing, queue, playback, recent chat), self id, is-host, share link, sync status, resyncing, limits, end reason | Any Jam state change, at most about 1 Hz for sync-only changes. Never carries host or participant tokens |
+| `JamChat` (v8) | `JamChatMessage` | A live chat line (the backfill comes inside the snapshot). Plain text from another person |
+| `JamReactions` (v8) | `[JamReaction{emoji, count, from}]` | A `reaction_burst` (floating emoji) |
+| `JamNoticeRaised` (v8) | `JamNotice{kind, text, retry_after_ms}` | "You're the DJ now", rate limited, refused command, the Jam ended. Text is ours, never server text |
 
 ## Tasks (from the plan)
 
@@ -118,9 +118,9 @@ sequenceDiagram
 
 ## Changelog
 
-### v6 (Phase 10, the Jam client)
+### v8 (Phase 10, the Jam client)
 
-Additions only, plus three additive playback members. Types: `engine/Public/Jam/` (`JamTypes.h`, `JamClient.h`, `JamFollower.h`); behaviour: `docs/jam/JAM_CLIENT_SYNC.md`. (v5 is `CheckForUpdate` from `phase/09-windows`; its row merges below this one.)
+Additions only, plus three additive playback members. Types: `engine/Public/Jam/` (`JamTypes.h`, `JamClient.h`, `JamFollower.h`); behaviour: `docs/jam/JAM_CLIENT_SYNC.md`. 
 
 ```mermaid
 flowchart LR
@@ -140,6 +140,40 @@ flowchart LR
 | `PlaybackController::SetAutoAdvance(bool)` | Off during a Jam: a track that ends doesn't advance the local queue |
 | `PlaybackController::SupportsRateControl()` | False on the fallback backend (hard-seek-only, 10.6.7) |
 | `IPlaybackBackend::SetPlaybackRate(double)` (default no-op), `NativeBackend` override | Rate reaches the Player's resampler (4.7) |
+> **Version numbers on parallel branches:** `phase/13-assistant` (this section) and `phase/13-mcp` both add to the API at the same time. Each bumps the number on its own branch; the numbers are reconciled when they merge.
+
+### v7 (Phase 1 accounts branch: AuthUser and brand account switching)
+
+Additions only. `engine/Public/Auth/AccountIdentity.h`, `AccountListEntry` in `engine/Public/InnerTube/AccountManager.h`; see `docs/engine/AUTH.md` "Accounts and brand accounts", ADR-0130 and ADR-0131.
+
+| Addition | What for |
+|---|---|
+| `AccountIdentity` (`AuthUser`, `PageId`, `Make`, `IsDefault`, `IsBrand`, `StorageSuffix`) | Which identity requests act as. Only `Make()` builds a valid one (AuthUser 0..9, page id of 10 to 32 digits) |
+| `Engine::GetIdentity()` | The active identity |
+| `Engine::ListAccounts(done)` | The session's Google and brand accounts (`AccountListEntry`: identity, name, handle, byline, avatar, selected, has channel, disabled). One request, two if the web endpoint fails; NotSignedIn without a session |
+| `Engine::SwitchIdentity(identity, done)` | Re-checks the list, then swaps the queue, library and listening history to the identity's own files and re-reads the account. NotFound if it is no longer listed |
+| `Events::IdentityChanged` (`Identity`, `bDegraded`, `Reason`) | After a switch, a sign-in/sign-out reset, or a fallback because the stored identity is gone (toast `Reason`). UIs rebuild their pages and persist the choice |
+| `EngineOptions::AuthUser`, `EngineOptions::PageId` | The identity to start as (`account.auth_user`, `account.page_id` in settings.json) |
+
+### v6 (Phase 13 assistant branch: history import)
+
+Additions only. `engine/Public/History/HistoryBackfill.h`; see `docs/ai/AI_AND_MCP.md` §1 "Backfill" and ADR-0120.
+
+| Addition | What for |
+|---|---|
+| `HistoryImportStatus`, `Engine::GetHistoryImportStatus(done)` | Where the one-time YouTube Music history import stands (state, pages, rows, page cap hit, finished at). No continuation token crosses the API |
+| `Engine::ImportYouTubeHistory(done)` | Starts (or resumes) the import. User-triggered only; NotSignedIn without a session, InvalidState once done or while running |
+| `Engine::GetImportedHistory(limit, done)`, `Engine::DeleteImportedHistory(done)` | The imported rows (`ImportedHistoryEntry`: id, title, artists, album, section label, order) and their deletion. `ClearListeningHistory` deletes them too |
+
+### v5 (Phase 9, update check)
+
+Additions only. `engine/Public/Update/UpdateChecker.h` (`SemVer`, `UpdateInfo`, `UpdateCheckResult`, `UpdateChecker`); see `docs/PLATFORM_WINDOWS.md` "Update check" and ADR-0081.
+
+| Addition | What for |
+|---|---|
+| `Engine::CheckForUpdate(bForce, Completion<UpdateCheckResult>)` | Asks GitHub Releases (pinned URL, notify only). `bForce = false` is skipped (`bSkippedRecentlyChecked`) if the last check was under 24 h ago; `Update` is set when a newer release exists. Nothing is downloaded |
+| `BuildVersion`, `GitRevision`, `VersionMajor/Minor/Patch`, `ProductName` in `Version.h` | Version stamping (ADR-0083): `BuildVersion` is `x.y.z-dev+<sha>` outside release builds |
+| `Paths::MigrateLegacyFolder`, `Paths::GetMigrationReport`, `Paths::Migration` | The `ytm-desktop` to `Unrecorded` data-folder move (ADR-0082); `Initialise` runs it |
 
 ### v4 (Phase 8, synced lyrics)
 
@@ -165,7 +199,10 @@ Additions only (no signature changes), for the settings page and error UX (plan 
 
 | Version | Date | Change |
 |---|---|---|
-| v6 | 2026-11-26 | The Jam client: `Engine::Jam()`, `JamAddTrack`, the four `Jam*` events; `PlaybackController::LoadCurrent`, `SetPaused`, `SetPlaybackRate`, `SetAutoAdvance`, `SupportsRateControl`; `IPlaybackBackend::SetPlaybackRate` |
+| v8 | 2026-11-27 | The Jam client: `Engine::Jam()`, `JamAddTrack`, the four `Jam*` events; `PlaybackController::LoadCurrent`, `SetPaused`, `SetPlaybackRate`, `SetAutoAdvance`, `SupportsRateControl`; `IPlaybackBackend::SetPlaybackRate` |
+| v7 (accounts branch) | 2026-11-27 | Account switching: `GetIdentity`, `ListAccounts`, `SwitchIdentity`, `Events::IdentityChanged`, `EngineOptions::AuthUser/PageId`. Based on v6; to reconcile with the MCP branch's bump on merge |
+| v6 (assistant branch) | 2026-11-26 | One-time YouTube Music history import (`ImportYouTubeHistory`, `GetHistoryImportStatus`, `GetImportedHistory`, `DeleteImportedHistory`). Parallel with the MCP branch's bump: to reconcile on merge |
+| v5 | 2026-11-26 | Update check (`CheckForUpdate`), version stamping, data-folder migration |
 | v4 | 2026-11-26 | Synced lyrics: `GetSyncedLyrics`, `SetLyricsOffset`, `SetLrclibEnabled`, `GetPlaybackPosition`, `EngineOptions::bLyricsLrclib`; `SetSubscribed` takes the optional subscribe-button `Params` (source compatible) |
 | v3 | 2026-11-26 | Settings/error UX and the Phase 7 pages, see above |
 | v2 | 2026-11-26 | `Browse(browseId, params, done)` overload; `Card::BrowseParams` (mood/genre pages). Fixes the parser leaking params into `Card::Subtitle` |

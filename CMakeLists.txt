@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.28)
 
 project(ytm_desktop
         VERSION 0.1.0
-        DESCRIPTION "Lightweight native YouTube Music desktop client"
+        DESCRIPTION "Unrecorded: a lightweight native desktop client for YouTube Music"
         LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 23)
@@ -13,6 +13,9 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 option(YTM_BUILD_TESTS "Build engine unit tests" ON)
 option(YTM_BUILD_APP   "Build the Qt Quick application (needs Qt 6)" ON)
 option(YTM_BUILD_CLI   "Build ytm-cli" ON)
+# Release builds (tools/package.ps1, .github/workflows/release.yml) show the plain version;
+# everything else shows "<version>-dev+<git short SHA>" (9.10.5).
+option(YTM_RELEASE_BUILD "Stamp the plain version, without the -dev+<sha> suffix" OFF)
 
 # Shared warning/conformance flags for every first-party target.
 add_library(ytm_compile_options INTERFACE)

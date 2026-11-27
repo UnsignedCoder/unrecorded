@@ -181,7 +181,7 @@ namespace unsignedhx {
         /** @brief Output device of the native backend (empty = system default); switches mid-track. v3. */
         void SetOutputDevice(std::string DeviceId);
 
-        // --- Jam (v6, plan 10.6) ---
+        // --- Jam (v8, plan 10.6) ---
         /**
          * @brief Loads the queue's current item at StartPosition, optionally without starting
          *        output (a Jam scheduled start: SetPaused(false) starts it). An unplayable item is

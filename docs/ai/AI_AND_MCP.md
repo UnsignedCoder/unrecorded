@@ -76,11 +76,23 @@ stateDiagram-v2
   - Canonicalise ATV and OMV counterparts (song vs. music video ids) using the `next` counterpart mapping.
   - Multi-artist tracks give **full credit to each artist**; "Various Artists" is excluded from top artists.
   - Titles are stored latest-wins, plus `first_seen`.
+- **Account attribution (1.7.3, ADR-0130):** each account identity (Google account index, or brand account) has its **own** `listening.db` (`listening-<key>.db`; the default identity keeps `listening.db`). Plays are recorded into the database of the identity that was active when the play started; a switch ends the open play first. Stats, Liner Notes and the one-time import never mix identities, and "delete all" deletes the active identity's history only.
 - **Privacy:**
   - **Incognito plays and paused-recording periods are never written** (B2). A test proves no tool can return them.
-- **Backfill (M11):**
-  - One-time import of `FEmusic_history`, only before recording starts, into a separate `imported_history` table (timestamps are just buckets like "Today").
-  - Excluded from playtime and Liner Notes by default, and labelled.
+- **Backfill (M11), done (5.9.6, `HistoryBackfill`, ADR-0120):**
+  - One-time import of `FEmusic_history` into a separate `imported_history` table (timestamps are just buckets like "Today"). It sits beside recorded plays and never merges with them; `also_recorded` flags tracks that also have a recorded play.
+  - Excluded from playtime and Liner Notes, and labelled ("from YouTube Music" on the History page). **StatsService must not read `imported_history`** except as an explicitly labelled count.
+  - **The user starts it** (History page button, `ytm-cli history-import`); it never runs by itself. Pages one request at a time through `MusicApi` (RateLimiter), hard cap 20 pages, progress committed with each page (resumable), `done` is final and survives "delete all".
+
+```mermaid
+stateDiagram-v2
+    [*] --> NotStarted
+    NotStarted --> InProgress: user clicks Import; page 1 stored
+    InProgress --> InProgress: next continuation stored (one request each)
+    InProgress --> InProgress: cancel or crash, then resume from the stored token
+    InProgress --> Done: no continuation, or 20-page cap
+    Done --> Done: Run() refuses; Delete all keeps the marker
+```
 
 ### Storage: SQLite (ADR-0011, M7, M9)
 

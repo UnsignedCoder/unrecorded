@@ -98,18 +98,20 @@
       "kind": "research",
       "title": "Infostealers abusing DPAPI as the user",
       "technique": "Discord token stealers, Chrome App-Bound Encryption bypasses",
-      "fix": "Not fully defendable against same-user malware: threat model corrected, DPAPI store, youtube.com-only cookies, sandbox has no profile access"
+      "fix": "Mitigated, not fixed (ADR-0140): SecretProtector adds an AES-256-GCM layer whose key is wrapped by a non-exportable, user-scoped TPM key (Microsoft Platform Crypto Provider) over the unchanged DPAPI blob for cookies.bin and audio_cache_key.bin; DPAPI-only without a TPM; old blobs migrated in place. Stops stolen files + DPAPI master keys being decrypted elsewhere; same-user code on this PC can still ask the TPM. Tests SecretProtector.* (incl. ABlobIsUselessOnceTheTpmKeyIsGone, CredentialStoreMigratesALegacyBlob, CacheKeyMigrationKeepsCachedAudioReadable); ytm-cli login-import wrote an UNRT cookies.bin in a temp home",
+      "commit": "b5342f9"
     },
     {
       "id": "M0-10",
       "milestone": "M0",
       "area": "Platform",
       "severity": "info",
-      "status": "planned",
+      "status": "fixed",
       "kind": "research",
       "title": "Symlink/junction attacks on renames",
       "technique": "Junction redirection of atomic renames and log rotation by an elevated process",
-      "fix": "None needed while unprivileged; revisit if an elevated updater is ever added (Phase 9)"
+      "fix": "SafeFs (ADR-0141): FILE_FLAG_OPEN_REPARSE_POINT opens, no reparse points below the data roots, GetFinalPathNameByHandleW verification, rename by handle with the destination folder pinned, CREATE_NEW fresh temps, link-safe RemoveTree. Applied to AtomicFileWriter (cache store, downloader, inventory, keys, queue, lyrics, thumbnails, update state), Settings save/quarantine, credential/library/cipher/InnerTube writes, history quarantine/backup/export and db files, data-folder migration, log rotation and live log, crash reports, WebView2 profile deletion, cache sweeps. Tests SafeFs.*",
+      "commit": "9ba883f"
     },
     {
       "id": "M6-01",
@@ -380,22 +382,24 @@
       "milestone": "M6",
       "area": "Audio",
       "severity": "info",
-      "status": "accepted",
+      "status": "mitigated",
       "kind": "research",
       "title": "Media Foundation parsing in the main process",
       "technique": "System decoders parse media in-process",
-      "fix": "Noted; FFmpeg handles streams, Media Foundation is not on the hot path"
+      "fix": "Out-of-process decode evaluated and rejected for now (ADR-0142: byte-pull IPC, PCM streaming, gapless/seek across the boundary). Instead Mp4ValidatingSource validates box structure, sizes, depth/count caps and sample tables, whitelists one AAC-LC/HE-AAC v1 track and hides metadata before Media Foundation; in-box MPEG-4 source and AAC decoder loaded from System32 only; DXVA and converters disabled. Tests Mp4Validator.* (18)",
+      "commit": "5f4765c"
     },
     {
       "id": "M6-24",
       "milestone": "M6",
       "area": "Packaging",
       "severity": "high",
-      "status": "planned",
+      "status": "fixed",
       "kind": "research",
       "title": "Update-channel hijack",
       "technique": "Unsigned or downgraded update payloads (common desktop-updater attacks)",
-      "fix": "Signed releases plus hash and version checks (Phase 9.10)"
+      "fix": "Verified on security/open-findings (2026-11-27): UpdateChecker makes one pinned GET (no redirects, no retries, 256 KB), reads only tag_name/draft/prerelease, rebuilds the page URL from the tag; UpdateBridge re-checks it and opens it in the browser via ExternalUrlGuard; no code path downloads or runs an update (repo search for URLDownloadToFile/ShellExecute/CreateProcess/QProcess/msiexec finds only JsSandbox). ADR-0081; tests UpdateChecker.*. Signed releases tracked in M9-47",
+      "commit": "f08f158"
     },
     {
       "id": "M6-25",
@@ -624,12 +628,12 @@
       "milestone": "M9",
       "area": "Discord",
       "severity": "low",
-      "status": "accepted",
+      "status": "fixed",
       "kind": "research",
       "title": "Discord IPC pipe spoofing",
       "technique": "Any process can create \\\\.\\pipe\\discord-ipc-0 first and receive what clients send, or answer with crafted frames",
-      "fix": "Only title, artist and timestamps are sent; SECURITY_IDENTIFICATION; servers in another session skipped; frames capped at 64 KB and never acted on; off by default and needs the user's own client id. Same-user spoofing accepted (that process can read the screen anyway). Test DiscordPresenceSpeaksTheIpcProtocol",
-      "commit": "ed5a5d2"
+      "fix": "ADR-0143: before any byte is written, GetNamedPipeServerProcessId -> same session -> image path -> WinVerifyTrust (cache-only revocation) -> leaf signer O= exactly \"Discord Inc.\"; unverified servers closed unwritten, logged once. Tests DiscordServerPolicyTrustsOnlyDiscordSignedServers, DiscordPresenceRefusesAnUnverifiedServer (0 bytes reach a fake server), DiscordIdentifyServerReadsTheServerProcess, DiscordPresenceSpeaksTheIpcProtocol",
+      "commit": "ef4a7f8"
     },
     {
       "id": "M9-07",
@@ -648,12 +652,12 @@
       "milestone": "M9",
       "area": "Loading",
       "severity": "low",
-      "status": "planned",
+      "status": "fixed",
       "kind": "research",
       "title": "DLL search-order hijacking",
       "technique": "Planting a DLL next to the exe that the loader resolves before System32 (import table loads run before SetDefaultDllDirectories)",
-      "fix": "Phase 9 code adds only KnownDLLs (shell32, shlwapi, shcore, ole32, user32, advapi32) and API sets. Pre-existing imports dwmapi.dll and dbghelp.dll are not KnownDLLs: delay-load them or rely on a non-writable install dir in 9.10",
-      "commit": "ed5a5d2"
+      "fix": "Every system DLL our own code imports that isn't a KnownDLL (dbghelp, dwmapi, bcrypt, crypt32, winhttp, wintrust, userenv, mfplat, mfreadwrite) is /DELAYLOAD'ed; the __pfnDliNotifyHook2 hook loads it with LOAD_LIBRARY_SEARCH_SYSTEM32 only, and CrashReporter preloads dbghelp at Install. Verified live by planting stub DLLs next to the exe: dbghelp, wintrust, crypt32 still came from System32. Qt's and libcurl's own imports are M9-20",
+      "commit": "phase/09-a11y-crash"
     },
     {
       "id": "M9-09",
@@ -942,6 +946,319 @@
       "title": "Code injection paths",
       "technique": "eval, new Function (as ajv uses), string timers, computed require or dynamic import reachable from input",
       "fix": "None in src (own validator instead of ajv); ws optional native add-ons disabled with WS_NO_BUFFER_UTIL / WS_NO_UTF_8_VALIDATE before it loads; source-hygiene.test.ts enforces it"
+    },
+    {
+      "id": "M9-20",
+      "milestone": "M9",
+      "area": "Loading",
+      "severity": "low",
+      "status": "mitigated",
+      "kind": "finding",
+      "title": "Third-party DLLs import non-KnownDLL system DLLs (DLL sideloading)",
+      "technique": "A stub planted next to the exe is resolved by the static imports of Qt and libcurl before main() runs: userenv/version/winmm/netapi32/mpr/authz (Qt6Core), dwmapi/d3d9/uxtheme/winmm/wtsapi32/mscms/uiautomationcore (qwindows, Qt6Gui), winhttp/dnsapi/iphlpapi/secur32 (Qt6Network), bcrypt/iphlpapi/secur32 (libcurl). Reproduced 2026-11-26: planted userenv.dll stopped startup with 0xc000007b; planted winhttp.dll and bcrypt.dll were loaded from the app folder",
+      "fix": "Plugins Qt loads after main() (qwindows, qschannelbackend, native style) are covered: HardenProcess preloads their system imports (dwmapi, d3d9, uxtheme, winmm, wtsapi32, mscms, uiautomationcore, ncrypt, secur32) from System32 so the imports bind to those (test PlantedCopyNextToTheExeLosesToSystem32). PreferSystem32Images set at runtime was measured to have no effect. Residual: the load-time imports of Qt6Core/Gui/Network and libcurl, which need write access to the install folder (same-user code execution). 9.10: installer-only folder, never run from Downloads, evaluate rebuilding Qt/curl with /DEPENDENTLOADFLAG",
+      "commit": "phase/09-a11y-crash"
+    },
+    {
+      "id": "M9-21",
+      "milestone": "M9",
+      "area": "Diagnostics",
+      "severity": "medium",
+      "status": "fixed",
+      "kind": "review",
+      "title": "Secrets in a shared diagnostic bundle",
+      "technique": "Logs attached to public bug reports leaking cookies, tokens, e-mails, the account name or profile paths, including lines written before a redaction rule existed",
+      "fix": "BundleRedactor second pass (Logger filter + case/quoting-insensitive credential keys, auth schemes, token shapes, e-mails, account name/handle from the engine, %USERPROFILE%); settings as a summary; no settings.json/cookies/databases; nothing uploaded",
+      "commit": "phase/09-a11y-crash"
+    },
+    {
+      "id": "M9-22",
+      "milestone": "M9",
+      "area": "Diagnostics",
+      "severity": "low",
+      "status": "fixed",
+      "kind": "review",
+      "title": "Zip slip / unexpected output location",
+      "technique": "Archive entry names with .., absolute or drive paths escaping the extraction folder; writing a bundle to a share",
+      "fix": "ZipWriter refuses unsafe and duplicate names; output only to a local folder the user picked, written atomically",
+      "commit": "phase/09-a11y-crash"
+    },
+    {
+      "id": "M9-23",
+      "milestone": "M9",
+      "area": "Crash",
+      "severity": "medium",
+      "status": "fixed",
+      "kind": "research",
+      "title": "Crash dumps carrying the session",
+      "technique": "Minidumps (even stack-only) copy stack memory where cookie and SAPISIDHASH headers and tokenised URLs live; full source paths name the user",
+      "fix": "Text crash reports only (ADR-0054), file names without folders; CRT failures routed to the same writer; no crash trigger in the app",
+      "commit": "phase/09-a11y-crash"
+    },
+    {
+      "id": "M9-40",
+      "milestone": "M9",
+      "area": "Updates",
+      "severity": "high",
+      "status": "fixed",
+      "kind": "research",
+      "title": "Update-channel hijack delivering code",
+      "technique": "Notepad++ WinGUp CVE-2025-15556 (hosting compromise, unverified installers, 2025); eScan updates over HTTP (GuptiMiner)",
+      "fix": "The app never downloads or runs an update: notify only, the user installs from the browser (ADR-0081)"
+    },
+    {
+      "id": "M9-41",
+      "milestone": "M9",
+      "area": "Updates",
+      "severity": "medium",
+      "status": "fixed",
+      "kind": "research",
+      "title": "Tampered release metadata steering the user",
+      "technique": "Spoofed or modified API answers with attacker URLs in html_url/assets",
+      "fix": "Only tag_name is read (strict v+semver, URL-safe); the page URL is rebuilt under the fixed repo prefix and re-checked before opening; ExternalUrlGuard allowlist"
+    },
+    {
+      "id": "M9-42",
+      "milestone": "M9",
+      "area": "Updates",
+      "severity": "low",
+      "status": "fixed",
+      "kind": "research",
+      "title": "Redirects, plain HTTP and oversized answers",
+      "technique": "Update checks following redirects to other hosts; parser DoS through huge or deep JSON",
+      "fix": "Pinned https URL, no redirects, no retries, 10 s timeout, 256 KB cap, JSON depth 16"
+    },
+    {
+      "id": "M9-43",
+      "milestone": "M9",
+      "area": "Updates",
+      "severity": "low",
+      "status": "fixed",
+      "kind": "research",
+      "title": "Downgrade / rollback offers",
+      "technique": "Replaying an older vulnerable release as the latest (the TUF rollback class)",
+      "fix": "Offered only when strictly newer by semver precedence; drafts and pre-releases refused"
+    },
+    {
+      "id": "M9-44",
+      "milestone": "M9",
+      "area": "Installer",
+      "severity": "medium",
+      "status": "fixed",
+      "kind": "research",
+      "title": "Elevated installer or updater as an escalation path",
+      "technique": "Installer DLL planting (CVE-2025-15595 in Inno Setup <= 6.2.1); elevated updaters abused for privilege escalation",
+      "fix": "Per-user install with PrivilegesRequired=lowest, Inno Setup 7.1.1 (not affected), no service or elevated helper"
+    },
+    {
+      "id": "M9-45",
+      "milestone": "M9",
+      "area": "Installer",
+      "severity": "low",
+      "status": "fixed",
+      "kind": "review",
+      "title": "Uninstall leaving or removing the wrong registrations",
+      "technique": "Leftover protocol/autostart entry points after uninstall; deleting another copy's registration",
+      "fix": "Uninstall removes HKCU unrecorded:// and Run entries only when they point at this copy; asks (default No) before deleting user data"
+    },
+    {
+      "id": "M9-46",
+      "milestone": "M9",
+      "area": "Packaging",
+      "severity": "low",
+      "status": "fixed",
+      "kind": "review",
+      "title": "Debug and attack-surface files in the release",
+      "technique": "PDBs, debug Qt, extra image decoders, QML debugger plugins, absolute qt.conf in shipped folders",
+      "fix": "tools/package.ps1 fails the build on any of them; PDBs go to a separate symbols zip"
+    },
+    {
+      "id": "M9-47",
+      "milestone": "M9",
+      "area": "Installer",
+      "severity": "medium",
+      "status": "open",
+      "kind": "review",
+      "title": "Installer is not code-signed",
+      "technique": "Unsigned downloads get no SmartScreen reputation; look-alike sites can serve modified installers",
+      "fix": "Ready, certificate pending with the user (ADR-0144): tools/package.ps1 -Sign / -SignMode store|pfx|trusted-signing (UNRECORDED_SIGN_*) signs every unsigned PE in dist plus the uninstaller and setup.exe (Inno SignTool=, /DSign=1) with SHA-256 + RFC 3161 timestamps and fails on any unsigned/invalid file; signtool must be Microsoft-signed; tools/signing-selftest.ps1. SHA256SUMS + provenance attestation stay. Options: Azure Artifact Signing (~$9.99/mo, US/CA individuals), OV cert on a token; SignPath Foundation needs a public OSI repo (this one is private, PolyForm NC)",
+      "commit": "4d546ce"
+    },
+    {
+      "id": "M9-48",
+      "milestone": "M9",
+      "area": "CI",
+      "severity": "low",
+      "status": "fixed",
+      "kind": "research",
+      "title": "Release pipeline supply chain",
+      "technique": "Moved action tags (tj-actions 2025), over-privileged release tokens, tampered build tools",
+      "fix": "Actions pinned to SHAs, read-only except the draft job, tag must equal project(VERSION), Inno Setup hash+signature checked, draft only"
+    },
+    {
+      "id": "M9-49",
+      "milestone": "M9",
+      "area": "Core",
+      "severity": "low",
+      "status": "fixed",
+      "kind": "research",
+      "title": "Junction planted at the legacy data folder before the rename",
+      "technique": "Link-following file operations moving or deleting data through a planted junction",
+      "fix": "MigrateLegacyFolder refuses reparse points, renames once (never copies or merges), keeps the old folder on failure; DPAPI files verified after the move"
+    },
+    {
+      "id": "M1-40",
+      "milestone": "M1",
+      "area": "Auth",
+      "severity": "medium",
+      "status": "fixed",
+      "kind": "review",
+      "title": "Account ids from untrusted responses steering headers, request context or file names",
+      "technique": "A crafted accounts list (or a hand-edited settings.json) supplying an AuthUser or page id with separators, CR/LF or path segments that end up in X-Goog-AuthUser/X-Goog-PageId, onBehalfOfUser or a per-account file path",
+      "fix": "AccountIdentity::Make is the only constructor: AuthUser 0..9, page id 10..32 ASCII digits, re-validated at every boundary (parser, settings, SwitchIdentity); per-identity file names use a SHA-256 suffix, never the id; names stripped of control characters and capped, avatars https only; QML switches by row index and never sees an id"
+    },
+    {
+      "id": "M1-41",
+      "milestone": "M1",
+      "area": "Auth",
+      "severity": "medium",
+      "status": "fixed",
+      "kind": "review",
+      "title": "Stale brand account breaking every request, or a retry landing a write on the wrong account",
+      "technique": "A stored onBehalfOfUser the user lost access to; naive handling either fails all calls or silently retries them as the main account (a like or playlist edit then lands on another identity)",
+      "fix": "The stored identity is re-checked against the accounts list at startup and after a 401/403 (rate-limited to one check per 10 min); a missing brand falls back to its Google account, a missing Google account to the default, as a whole switch with a toast; no request is ever retried as another identity"
+    },
+    {
+      "id": "M1-42",
+      "milestone": "M1",
+      "area": "Auth",
+      "severity": "low",
+      "status": "fixed",
+      "kind": "review",
+      "title": "Account switch mixing one identity's data into another's",
+      "technique": "A library sync, playback report or open play started as identity A completing after the switch to B and being written to B's library, history or stats",
+      "fix": "The switch stops playback (closing the open play in A's history), flushes playback reports and saves A's queue before changing identity; LibraryCacheManager rejects a publish whose epoch predates the rebind; history, library and queue are separate files per identity"
+    },
+    {
+      "id": "M10-40",
+      "milestone": "M10",
+      "area": "Jam client",
+      "severity": "high",
+      "status": "fixed",
+      "kind": "review",
+      "title": "Hostile server frames",
+      "technique": "Oversized, deeply nested, type-confused or unknown frames from a malicious or compromised Jam server",
+      "fix": "1 MiB message cap, depth 16, valijson on the embedded closed schemas before any field is read, fixed event table; unknown types dropped and logged by name only; JamProtocol tests"
+    },
+    {
+      "id": "M10-41",
+      "milestone": "M10",
+      "area": "Jam client",
+      "severity": "medium",
+      "status": "fixed",
+      "kind": "review",
+      "title": "Regex DoS through valijson",
+      "technique": "std::regex (recursive in MSVC) applied to huge hostile strings via schema patterns",
+      "fix": "Patterns anchored and bounded, frame cap first; a 900 KB id is rejected in milliseconds (test)"
+    },
+    {
+      "id": "M10-42",
+      "milestone": "M10",
+      "area": "Jam client",
+      "severity": "high",
+      "status": "fixed",
+      "kind": "review",
+      "title": "YouTube credentials reaching a Jam server",
+      "technique": "Cookies or tokens of the YouTube session sent to a third-party Jam server, or Jam bearers leaking to the UI or logs",
+      "fix": "Separate WinHTTP sessions (cookies, redirects, auto-logon off), hello carries only name and avatar claims; host and participant tokens never leave JamClient"
+    },
+    {
+      "id": "M10-43",
+      "milestone": "M10",
+      "area": "Jam client",
+      "severity": "medium",
+      "status": "fixed",
+      "kind": "review",
+      "title": "Install key theft or silent rotation",
+      "technique": "Reading jam-key.bin from disk or backups; a broken key silently replaced (identity changes unnoticed)",
+      "fix": "DPAPI with app entropy, atomic write, version byte; undecryptable file kept and reported; ephemeral keys for headless and test participants. Same-user malware accepted as for cookies.bin"
+    },
+    {
+      "id": "M10-44",
+      "milestone": "M10",
+      "area": "Jam UI",
+      "severity": "high",
+      "status": "fixed",
+      "kind": "review",
+      "title": "Markup injection through participant text",
+      "technique": "Rich text in names, chat or titles (UNC img leaking NTLM, clickable links)",
+      "fix": "Text.PlainText everywhere, no link activation; avatars only via the image provider allowlist; JamQmlUsesPlainTextOnly test"
+    },
+    {
+      "id": "M10-45",
+      "milestone": "M10",
+      "area": "Jam UI",
+      "severity": "medium",
+      "status": "fixed",
+      "kind": "review",
+      "title": "Deep link joins a room on open",
+      "technique": "A crafted unrecorded://jam link making the app join a room (revealing name and avatar) without consent",
+      "fix": "The link only fills in the join field; joining is a click with a warning; links carry no server address"
+    },
+    {
+      "id": "M10-46",
+      "milestone": "M10",
+      "area": "Jam server",
+      "severity": "low",
+      "status": "open",
+      "kind": "review",
+      "title": "Link rotation strands existing guests",
+      "technique": "After rotate_join_token, a guest whose connection drops can't reconnect: hello is checked against the current join token (4004)",
+      "fix": "Open: UI warns on rotation. Server fix: accept known keys for the room on reconnect, or send members the new token privately"
+    },
+    {
+      "id": "M10-47",
+      "milestone": "M10",
+      "area": "Jam client",
+      "severity": "high",
+      "status": "fixed",
+      "kind": "review",
+      "title": "Transport downgrade or redirection",
+      "technique": "Plain ws/http to a remote host, redirects to another host, a server-sent ws_path pointing elsewhere",
+      "fix": "https/wss only (ws/http for loopback only), TLS 1.2+, cert checks on, redirects off, ws_path shape check on the configured host; JamLink tests"
+    },
+    {
+      "id": "M10-48",
+      "milestone": "M10",
+      "area": "Jam client",
+      "severity": "medium",
+      "status": "fixed",
+      "kind": "review",
+      "title": "Resource exhaustion from a chatty room",
+      "technique": "Unbounded chat, queue, participant or reaction growth in the client",
+      "fix": "Schema bounds (200/50/12), chat ring 50, at most 24 floating emoji, pending pings capped, client token buckets"
+    },
+    {
+      "id": "M10-49",
+      "milestone": "M10",
+      "area": "Jam client",
+      "severity": "low",
+      "status": "accepted",
+      "kind": "review",
+      "title": "Hostile host drives playback",
+      "technique": "A room host makes listeners play chosen YouTube tracks through their own session (history and recommendations affected)",
+      "fix": "Inherent to the Jam; limited to valid video ids, rate clamped 0.9 to 1.1, positions to 24 h; leaving restores normal playback"
+    },
+    {
+      "id": "M10-50",
+      "milestone": "M10",
+      "area": "Jam client",
+      "severity": "medium",
+      "status": "fixed",
+      "kind": "found-live",
+      "title": "Healthy host declared dead",
+      "technique": "The host never hears its own pulses; counting its sends as liveness meant no keep-alive pings and a 12 s watchdog drop",
+      "fix": "Keep-alive keyed on received frames only; regression test HostStaysConnectedWhileOnlySendingPulses (found live with ytm-cli jam-client)"
     }
   ]
 }

@@ -215,6 +215,10 @@ Item {
     // --- Library scope (local, instant) ---
     ListView {
         id: local
+        activeFocusOnTab: true // one Tab stop; Up/Down move between songs (9.8)
+        keyNavigationEnabled: true
+        Accessible.role: Accessible.List
+        Accessible.name: qsTr("Results in your library")
         anchors.top: top.bottom
         anchors.topMargin: Theme.spacing.l
         anchors.bottom: parent.bottom
@@ -278,6 +282,9 @@ Item {
         delegate: TrackRow {
             required property var model
             required property int index
+            rovingFocus: true
+            focus: ListView.isCurrentItem
+            onActiveFocusChanged: if (activeFocus) ListView.view.currentIndex = index
             width: local.width - local.leftMargin - local.rightMargin
             track: model
             current: PlayerBridge.videoId !== "" && PlayerBridge.videoId === model.videoId

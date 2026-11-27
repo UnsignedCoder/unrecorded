@@ -55,6 +55,7 @@ Column {
                 onClicked: root.moreClicked(root.shelf.moreBrowseId, root.shelf.moreBrowseParams || "")
             }
             IconButton {
+                focusPolicy: Qt.NoFocus // keyboard users reach every row with Tab and the arrows (9.8)
                 visible: root.columnCount * (root.columnWidth + Theme.spacing.l) > root.width
                 iconName: "chevron-left"
                 toolTip: qsTr("Scroll left")
@@ -62,6 +63,7 @@ Column {
                 onClicked: list.flick(2400, 0)
             }
             IconButton {
+                focusPolicy: Qt.NoFocus // keyboard users reach every row with Tab and the arrows (9.8)
                 visible: root.columnCount * (root.columnWidth + Theme.spacing.l) > root.width
                 iconName: "chevron-right"
                 toolTip: qsTr("Scroll right")

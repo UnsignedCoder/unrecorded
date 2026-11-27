@@ -22,12 +22,13 @@
 #include "engine/Public/Playback/PlaybackController.h"
 #include "engine/Public/Queue/QueueModel.h"
 #include "engine/Public/Stream/StreamResolver.h"
+#include "engine/Public/Update/UpdateChecker.h"
 
 namespace unsignedhx {
     class ThumbnailCache;
 
     /** @brief Engine API level. Bumped on every change to this header or Events.h (ENGINE_API.md changelog). */
-    inline constexpr int EngineApiVersion = 6;
+    inline constexpr int EngineApiVersion = 8;
 
     /** @brief Completion of an async command. Runs on an engine worker thread, never the caller's. */
     template <typename T>
@@ -67,6 +68,31 @@ namespace unsignedhx {
         int CrossfadeSeconds = 0;
         /** v4: ask LRCLIB for lyrics (`lyrics.lrclib`; sends title/artist/album/duration to lrclib.net). SetLrclibEnabled() changes it live. */
         bool bLyricsLrclib = true;
+        /**
+         * v7: the identity to start as (`account.auth_user`, `account.page_id` in settings.json):
+         * a Google account index of the session and an optional brand page id. Invalid values
+         * start the default identity; a brand account the user lost access to falls back to its
+         * Google account at startup (Events::IdentityChanged with bDegraded).
+         */
+        int AuthUser = 0;
+        /** v7: brand account page id (digits) or empty. See AuthUser. */
+        std::string PageId;
+    };
+
+    /** @brief The one-time history import as the UI sees it (v6). The continuation token stays in the engine. */
+    struct HistoryImportStatus {
+        /** Not started, in progress (interrupted) or done. */
+        BackfillState State = BackfillState::NotStarted;
+        /** Pages fetched. */
+        int Pages = 0;
+        /** Rows imported. */
+        int Rows = 0;
+        /** Stopped at the page cap (older history was not imported). */
+        bool bHitPageCap = false;
+        /** When it finished, Unix seconds (0 until done). */
+        std::int64_t FinishedAtUtc = 0;
+        /** An import is running right now. */
+        bool bRunning = false;
     };
 
     /** @brief The audio cache as the settings page shows it (v3). No file names or keys. */
@@ -124,6 +150,29 @@ namespace unsignedhx {
         void SignOut(Completion<void> Done);
         /** @brief Current native/fallback decision. */
         BackendDecision GetBackendDecision() const;
+
+        // --- Accounts and brand accounts (v7, plan 1.7.3) ---
+        /** @brief The identity requests act as now (AuthUser index + brand page id; not secrets). */
+        AccountIdentity GetIdentity() const;
+        /**
+         * @brief The session's Google accounts and brand accounts (one rate-limited request,
+         *        two if the web endpoint fails), with the active one marked bSelected.
+         * @param Done NotSignedIn without a session.
+         */
+        void ListAccounts(Completion<std::vector<AccountListEntry>> Done);
+        /**
+         * @brief Acts as another identity from now on.
+         *
+         * Re-checks the accounts list first (the target must still be listed and enabled), then:
+         * stops playback, flushes pending playback reports, saves the queue and loads the target's
+         * own queue, library (`metadata-<key>.json`) and listening history (`listening-<key>.db`);
+         * the audio, thumbnail and lyrics caches stay shared. Re-reads the account and the
+         * backend decision (Premium can differ) and publishes Events::IdentityChanged. The app
+         * persists the choice in settings.json.
+         * @param Done The new account; NotFound if the target is no longer in the session's list,
+         *        NotSignedIn without a session, InvalidArgument for an invalid identity.
+         */
+        void SwitchIdentity(const AccountIdentity& Target, Completion<AccountInfo> Done);
 
         // --- Browse ---
         /** @brief Any shelf page by browse id (Pages::BrowseIds: home, explore, charts, moods, library, history). */
@@ -227,6 +276,16 @@ namespace unsignedhx {
         void SetLyricsOffset(const std::string& VideoId, std::int64_t OffsetMs);
         /** @brief LRCLIB on or off (`lyrics.lrclib`, v4). Off: no request goes to lrclib.net. */
         void SetLrclibEnabled(bool bEnabled);
+
+        // --- Updates (v5, plan 9.10.3) ---
+        /**
+         * @brief Asks GitHub Releases whether a newer version exists, on a worker. Notify only:
+         *        nothing is downloaded or run (UpdateChecker, ADR-0081).
+         * @param bForce False for the daily check (skipped if the last one was under 24 h ago),
+         *        true for "Check now".
+         * @param Done The result; Update is set when a newer release exists.
+         */
+        void CheckForUpdate(bool bForce, Completion<UpdateCheckResult> Done);
         /**
          * @brief Position of the current track from the audio sample clock (v4, plan 8.3.1).
          *
@@ -250,6 +309,22 @@ namespace unsignedhx {
         void DeleteHistoryPlay(const std::string& InstanceId, Completion<void> Done);
         /** @brief Wipes all listening history, including backup and quarantined copies. v3. */
         void ClearListeningHistory(Completion<void> Done);
+
+        // --- One-time YouTube Music history import (v6, plan 5.9.6) ---
+        /** @brief Where the import stands (no network). */
+        void GetHistoryImportStatus(Completion<HistoryImportStatus> Done);
+        /**
+         * @brief Imports YouTube Music's own history page once into `imported_history`, which no
+         *        stat reads (HistoryBackfill, ADR-0120). The user starts it (Settings); it is never
+         *        started by itself. Pages one rate-limited request at a time, at most
+         *        HistoryBackfill::HardPageCap pages; resumes if interrupted.
+         * @param Done NotSignedIn without a session; InvalidState if it already ran or is running.
+         */
+        void ImportYouTubeHistory(Completion<HistoryImportStatus> Done);
+        /** @brief Imported rows, most recent first (labelled "from YouTube Music" in the UI). */
+        void GetImportedHistory(int Limit, Completion<std::vector<ImportedHistoryEntry>> Done);
+        /** @brief Deletes the imported rows; the import stays done. */
+        void DeleteImportedHistory(Completion<void> Done);
 
         // --- Images ---
         /** @brief Thumbnail bytes at a size (allowlisted image hosts only). */
@@ -276,7 +351,7 @@ namespace unsignedhx {
         /** @brief Crossfade length in seconds (clamped to 0..12). */
         void SetCrossfadeSeconds(int Seconds);
 
-        // --- The Jam (v6, plan 10.6) ---
+        // --- The Jam (v8, plan 10.6) ---
         /**
          * @brief The Jam client: create/join/leave, room commands and the room snapshot.
          *
@@ -288,7 +363,7 @@ namespace unsignedhx {
          * claims: no cookie or token of the YouTube account ever goes to a Jam server.
          */
         JamClient& Jam();
-        /** @brief Adds an engine Track to the Jam queue (converted to the protocol's track). v6. */
+        /** @brief Adds an engine Track to the Jam queue (converted to the protocol's track). v8. */
         void JamAddTrack(const Track& Song);
 
     private:

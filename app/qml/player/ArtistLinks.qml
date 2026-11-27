@@ -31,8 +31,14 @@ Item {
                 font.underline: linked && hover.hovered
                 Accessible.role: linked ? Accessible.Link : Accessible.StaticText
                 Accessible.name: modelData.name || ""
+                Accessible.onPressAction: if (linked) PlayerUi.openArtist(modelData.id, modelData.name)
                 HoverHandler { id: hover; enabled: parent.linked; cursorShape: Qt.PointingHandCursor }
                 TapHandler { enabled: parent.linked; onTapped: PlayerUi.openArtist(modelData.id, modelData.name) }
+                // Links are Tab stops; Enter follows them (9.8).
+                activeFocusOnTab: linked
+                Keys.onReturnPressed: PlayerUi.openArtist(modelData.id, modelData.name)
+                Keys.onEnterPressed: PlayerUi.openArtist(modelData.id, modelData.name)
+                FocusRing { shown: parent.activeFocus; radius: Theme.radius.s }
             }
         }
         Text {
@@ -54,8 +60,13 @@ Item {
             font.underline: albumHover.hovered && !!root.track.albumId
             Accessible.role: Accessible.Link
             Accessible.name: root.track.albumName || ""
+            Accessible.onPressAction: if (root.track.albumId) PlayerUi.openAlbum(root.track.albumId, root.track.albumName)
             HoverHandler { id: albumHover; enabled: !!root.track.albumId; cursorShape: Qt.PointingHandCursor }
             TapHandler { enabled: !!root.track.albumId; onTapped: PlayerUi.openAlbum(root.track.albumId, root.track.albumName) }
+            activeFocusOnTab: visible && !!root.track.albumId
+            Keys.onReturnPressed: PlayerUi.openAlbum(root.track.albumId, root.track.albumName)
+            Keys.onEnterPressed: PlayerUi.openAlbum(root.track.albumId, root.track.albumName)
+            FocusRing { shown: parent.activeFocus; radius: Theme.radius.s }
         }
     }
 }

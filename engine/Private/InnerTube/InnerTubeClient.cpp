@@ -34,6 +34,21 @@ void InnerTubeClient::SetCookies(CookieJar Jar) {
     Bootstrap.Invalidate();
 }
 
+void InnerTubeClient::SetIdentity(const AccountIdentity& InIdentity) {
+    std::scoped_lock Lock(CookieMutex);
+    Identity = InIdentity;
+}
+
+AccountIdentity InnerTubeClient::GetIdentity() const {
+    std::scoped_lock Lock(CookieMutex);
+    return Identity;
+}
+
+void InnerTubeClient::SetIdentityRejectedCallback(std::function<void(const AccountIdentity&, ErrorCode)> Callback) {
+    std::scoped_lock Lock(CookieMutex);
+    OnIdentityRejected = std::move(Callback);
+}
+
 bool InnerTubeClient::AcquireSlot(const std::stop_token& Token) {
     if (!Limiter.Acquire(Token)) {
         return false;
@@ -51,14 +66,27 @@ bool InnerTubeClient::HasSession() const {
 
 Result<InnerTubeConfig> InnerTubeClient::GetConfig(const bool bForceRefresh) {
     CookieJar Snapshot;
+    AccountIdentity Active;
     {
         std::scoped_lock Lock(CookieMutex);
         Snapshot = Cookies;
+        Active = Identity;
     }
-    return Bootstrap.Get(Snapshot.IsEmpty() ? nullptr : &Snapshot, bForceRefresh);
+    Result<InnerTubeConfig> Config = Bootstrap.Get(Snapshot.IsEmpty() ? nullptr : &Snapshot, bForceRefresh, Active.AuthUser);
+    if (Config && Snapshot.HasSignedInSession()) {
+        Config->SessionIndex = std::to_string(Active.AuthUser);
+        if (Active.IsBrand()) {
+            // DATASYNC_ID is "<userId>||" for a Google account and "<pageId>||<userId>" when acting
+            // for a brand account (yt-dlp's reading of the web client); PoToken binding uses it.
+            const std::size_t Bars = Config->DataSyncId.find("||");
+            const std::string User = Bars == std::string::npos ? Config->DataSyncId : Config->DataSyncId.substr(0, Bars);
+            Config->DataSyncId = Active.PageId + "||" + User;
+        }
+    }
+    return Config;
 }
 
-nlohmann::json InnerTubeClient::BuildContext(const InnerTubeConfig& Config, const std::string_view UserAgent) {
+nlohmann::json InnerTubeClient::BuildContext(const InnerTubeConfig& Config, const std::string_view UserAgent, const AccountIdentity& Identity) {
     nlohmann::json Client = {
         {"clientName", Config.ClientName},
         {"clientVersion", Config.ClientVersion},
@@ -73,11 +101,26 @@ nlohmann::json InnerTubeClient::BuildContext(const InnerTubeConfig& Config, cons
     if (!Config.VisitorData.empty()) {
         Client["visitorData"] = Config.VisitorData;
     }
+    nlohmann::json User = {{"lockedSafetyMode", false}};
+    if (Identity.IsBrand()) {
+        User["onBehalfOfUser"] = Identity.PageId; // brand account (1.7.3)
+    }
     return {
         {"client", std::move(Client)},
-        {"user", {{"lockedSafetyMode", false}}},
+        {"user", std::move(User)},
         {"request", {{"useSsl", true}, {"internalExperimentFlags", nlohmann::json::array()}}},
     };
+}
+
+void InnerTubeClient::ApplySessionHeaders(HttpRequest& Request, const CookieJar& Jar, const std::string_view RequestOrigin,
+                                          const AccountIdentity& Identity, const std::int64_t UnixSeconds) {
+    Request.Headers["Cookie"] = Jar.ToHeader();
+    // SAPISIDHASH signs (ts, SAPISID, origin) only: the same for every account of the session.
+    Request.Headers["Authorization"] = SapisidHash::BuildAuthorization(Jar, RequestOrigin, UnixSeconds);
+    Request.Headers["X-Goog-AuthUser"] = std::to_string(Identity.AuthUser);
+    if (Identity.IsBrand()) {
+        Request.Headers["X-Goog-PageId"] = Identity.PageId; // the web client sends it with a delegated (brand) session
+    }
 }
 
 ErrorCode InnerTubeClient::MapStatus(const long Status, const std::string_view Body) {
@@ -110,14 +153,26 @@ Result<nlohmann::json> InnerTubeClient::Post(const std::string_view Endpoint, nl
     if (!Config) {
         return std::unexpected(Config.error());
     }
+    // One identity for the whole call (headers, context and the retry), even if a switch lands meanwhile.
+    const AccountIdentity Active = GetIdentity();
 
-    Result<nlohmann::json> Outcome = PostOnce(Endpoint, Body, *Config, Token);
+    Result<nlohmann::json> Outcome = PostOnce(Endpoint, Body, *Config, Active, Token);
     if (!Outcome && Outcome.error().Code == ErrorCode::AuthExpired) {
         // A rotated clientVersion/visitorData can surface as 401: refresh once, then retry.
         YTM_LOG(LogInnerTube, Info, "{} returned 401; refreshing context and retrying once", Endpoint);
         Config = GetConfig(/*bForceRefresh*/ true);
         if (Config && AcquireSlot(Token)) {
-            Outcome = PostOnce(Endpoint, Body, *Config, Token);
+            Outcome = PostOnce(Endpoint, Body, *Config, Active, Token);
+        }
+    }
+    if (!Outcome && !Active.IsDefault() && (Outcome.error().Code == ErrorCode::AuthExpired || Outcome.error().Code == ErrorCode::Forbidden)) {
+        std::function<void(const AccountIdentity&, ErrorCode)> Callback;
+        {
+            std::scoped_lock Lock(CookieMutex);
+            Callback = OnIdentityRejected;
+        }
+        if (Callback) {
+            Callback(Active, Outcome.error().Code); // the engine re-checks the accounts list; a 403 alone proves nothing
         }
     }
     return Outcome;
@@ -131,6 +186,40 @@ bool InnerTubeClient::IsAllowedStatsUrl(const std::string_view Url) {
         }
     }
     return false;
+}
+
+Result<nlohmann::json> InnerTubeClient::GetAccountSwitcher(const std::stop_token& Token) {
+    HttpRequest Request;
+    Request.Url = "https://music.youtube.com/getAccountSwitcherEndpoint";
+    Request.Timeout = std::chrono::seconds(20);
+    Request.MaxResponseBytes = 2 * 1024 * 1024;
+    Request.bFollowRedirects = false; // a redirect here means the session is gone: answer with the 3xx, don't follow it to a login page
+    Request.Headers["Origin"] = std::string(Origin);
+    Request.Headers["Referer"] = "https://music.youtube.com/";
+    const AccountIdentity Active = GetIdentity();
+    {
+        std::scoped_lock Lock(CookieMutex);
+        if (!Cookies.HasSignedInSession()) {
+            return MakeError(ErrorCode::NotSignedIn, "the account switcher needs a signed-in session");
+        }
+        ApplySessionHeaders(Request, Cookies, Origin, Active, NowUnix());
+    }
+    if (!AcquireSlot(Token)) {
+        return MakeError(ErrorCode::Cancelled, "cancelled while rate-limited");
+    }
+    Result<HttpResponse> Response = Http.Send(Request, Token);
+    if (!Response) {
+        return std::unexpected(Response.error());
+    }
+    if (const ErrorCode Code = MapStatus(Response->Status, Response->Body); Code != ErrorCode::None) {
+        YTM_LOG(LogInnerTube, Warning, "getAccountSwitcherEndpoint failed with HTTP {} ({})", Response->Status, ErrorCodeToString(Code));
+        return MakeError(Code, "account switcher request failed", static_cast<int>(Response->Status));
+    }
+    std::string_view Body = Response->Body;
+    if (Body.starts_with(")]}'")) {
+        Body.remove_prefix(4);
+    }
+    return ParseJson(Body, JsonLimits{.MaxDepth = 64, .MaxBytes = 2 * 1024 * 1024});
 }
 
 Result<void> InnerTubeClient::SendStatsPing(const std::string& Url, const std::stop_token& Token) {
@@ -183,7 +272,12 @@ Result<nlohmann::json> InnerTubeClient::PostAs(const ClientProfile& Profile, con
         ClientFields["visitorData"] = Config->VisitorData;
     }
     nlohmann::json Payload = Body.is_object() ? std::move(Body) : nlohmann::json::object();
-    Payload["context"] = {{"client", std::move(ClientFields)}, {"user", {{"lockedSafetyMode", false}}}};
+    const AccountIdentity Active = GetIdentity();
+    nlohmann::json User = {{"lockedSafetyMode", false}};
+    if (Profile.bSupportsCookies && Active.IsBrand() && HasSession()) {
+        User["onBehalfOfUser"] = Active.PageId;
+    }
+    Payload["context"] = {{"client", std::move(ClientFields)}, {"user", std::move(User)}};
 
     HttpRequest Request;
     Request.Method = HttpMethod::Post;
@@ -199,10 +293,7 @@ Result<nlohmann::json> InnerTubeClient::PostAs(const ClientProfile& Profile, con
     if (Profile.bSupportsCookies) {
         std::scoped_lock Lock(CookieMutex);
         if (Cookies.HasSignedInSession()) {
-            const std::string ProfileOrigin = "https://" + Profile.Host;
-            Request.Headers["Cookie"] = Cookies.ToHeader();
-            Request.Headers["Authorization"] = SapisidHash::BuildAuthorization(Cookies, ProfileOrigin, NowUnix());
-            Request.Headers["X-Goog-AuthUser"] = Config->SessionIndex;
+            ApplySessionHeaders(Request, Cookies, "https://" + Profile.Host, Active, NowUnix());
         }
     }
 
@@ -218,9 +309,10 @@ Result<nlohmann::json> InnerTubeClient::PostAs(const ClientProfile& Profile, con
 }
 
 Result<nlohmann::json> InnerTubeClient::PostOnce(const std::string_view Endpoint, const nlohmann::json& Body, const InnerTubeConfig& Config,
-                                                 const std::stop_token& Token) {
+                                                 const AccountIdentity& Active, const std::stop_token& Token) {
     nlohmann::json Payload = Body.is_object() ? Body : nlohmann::json::object();
-    Payload["context"] = BuildContext(Config, Http.GetUserAgent());
+    // Never send onBehalfOfUser without a session: it would mean nothing and only leak the page id.
+    Payload["context"] = BuildContext(Config, Http.GetUserAgent(), HasSession() ? Active : AccountIdentity{});
 
     HttpRequest Request;
     Request.Method = HttpMethod::Post;
@@ -238,9 +330,7 @@ Result<nlohmann::json> InnerTubeClient::PostOnce(const std::string_view Endpoint
     {
         std::scoped_lock Lock(CookieMutex);
         if (Cookies.HasSignedInSession()) {
-            Request.Headers["Cookie"] = Cookies.ToHeader();
-            Request.Headers["Authorization"] = SapisidHash::BuildAuthorization(Cookies, Origin, NowUnix());
-            Request.Headers["X-Goog-AuthUser"] = Config.SessionIndex;
+            ApplySessionHeaders(Request, Cookies, Origin, Active, NowUnix());
             Request.Headers["X-Youtube-Bootstrap-Logged-In"] = "true";
         } else {
             Request.Headers["Cookie"] = "SOCS=CAI"; // reject-all consent (see ContextBootstrap)

@@ -6,11 +6,13 @@
 #include "app/Public/Bridge/BridgeSupport.h"
 #include "engine/Public/Auth/WebView2Runtime.h"
 #include "engine/Public/Core/Paths.h"
+#include "engine/Public/Core/Settings.h"
 #include "engine/Public/Core/Version.h"
 
 namespace unsignedhx {
 
-EngineBridge::EngineBridge(Engine* InEngine, QObject* Parent) : QObject(Parent), EngineRef(InEngine) {
+EngineBridge::EngineBridge(Engine* InEngine, QObject* Parent, std::filesystem::path InSettingsFile)
+    : QObject(Parent), EngineRef(InEngine), SettingsFile(std::move(InSettingsFile)) {
     if (!EngineRef) {
         return;
     }
@@ -36,6 +38,21 @@ EngineBridge::EngineBridge(Engine* InEngine, QObject* Parent) : QObject(Parent),
             AccountPhoto = Q(E.Account.PhotoUrl);
             bPremium = E.Account.bIsPremium;
             emit accountChanged();
+        });
+    }));
+    Subscriptions.push_back(Bus.Subscribe<Events::IdentityChanged>([this, Self = QPointer<QObject>(this)](const Events::IdentityChanged& E) {
+        PostToGui(Self, [this, E] {
+            if (!SettingsFile.empty()) {
+                (void)PersistIdentity(SettingsFile, E.Identity);
+            }
+            for (AccountListEntry& Row : AccountRows) {
+                Row.bSelected = Row.Identity == E.Identity;
+            }
+            emit accountsChanged();
+            if (E.bDegraded && !E.Reason.empty()) {
+                emit toast(Q(E.Reason));
+            }
+            emit identityChanged(E.bDegraded);
         });
     }));
     Subscriptions.push_back(Bus.Subscribe<Events::BackendChanged>([this, Self = QPointer<QObject>(this)](const Events::BackendChanged& E) {
@@ -75,7 +92,7 @@ EngineBridge::EngineBridge(Engine* InEngine, QObject* Parent) : QObject(Parent),
 EngineBridge::~EngineBridge() = default;
 
 EngineBridge* EngineBridge::create(QQmlEngine* QmlEngine, QJSEngine*) {
-    auto* Bridge = new EngineBridge(AppContext::GetEngine());
+    auto* Bridge = new EngineBridge(AppContext::GetEngine(), nullptr, AppContext::GetEngine() ? Paths::GetSettingsFile() : std::filesystem::path{});
     QQmlEngine::setObjectOwnership(Bridge, QQmlEngine::JavaScriptOwnership);
     (void)QmlEngine;
     return Bridge;
@@ -116,6 +133,79 @@ void EngineBridge::signOut() {
         if (!R) {
             PostToGui(Self, [this, M = R.error().Message] { emit toast(QStringLiteral("Sign-out failed: %1").arg(Q(M))); });
         }
+    });
+}
+
+QVariantList EngineBridge::GetAccounts() const {
+    QVariantList Out;
+    for (const AccountListEntry& Row : AccountRows) {
+        Out.push_back(QVariantMap{
+            {"name", Q(Row.Name)},
+            {"handle", Q(Row.Handle)},
+            {"byline", Q(Row.Byline)},
+            {"photo", Q(Row.PhotoUrl)},
+            {"selected", Row.bSelected},
+            {"brand", Row.Identity.IsBrand()},
+            {"hasChannel", Row.bHasChannel},
+            {"disabled", Row.bDisabled},
+            {"authUser", Row.Identity.AuthUser},
+        });
+    }
+    return Out;
+}
+
+void EngineBridge::SetAccountRows(std::vector<AccountListEntry> Rows) {
+    AccountRows = std::move(Rows);
+    bAccountsLoading = false;
+    emit accountsChanged();
+}
+
+bool EngineBridge::PersistIdentity(const std::filesystem::path& File, const AccountIdentity& Identity) {
+    Settings Store;
+    (void)Store.Load(File); // re-read first: ThemeManager, SkinManager and SettingsBridge write the same file
+    Store.Set("account.auth_user", Identity.AuthUser);
+    Store.Set("account.page_id", Identity.PageId); // a page id is not a secret (ADR-0130); no names or emails here
+    return Store.Save().has_value();
+}
+
+void EngineBridge::refreshAccounts() {
+    if (!EngineRef || bAccountsLoading || !bSignedIn) {
+        return;
+    }
+    bAccountsLoading = true;
+    emit accountsChanged();
+    EngineRef->ListAccounts([this, Self = QPointer<QObject>(this)](Result<std::vector<AccountListEntry>> R) {
+        PostToGui(Self, [this, bOk = R.has_value(), Rows = R ? std::move(*R) : std::vector<AccountListEntry>{}, Message = R ? std::string() : R.error().Message]() mutable {
+            if (!bOk) {
+                bAccountsLoading = false;
+                emit accountsChanged();
+                emit toast(QStringLiteral("Couldn't load your accounts: %1").arg(Q(Message)));
+                return;
+            }
+            SetAccountRows(std::move(Rows));
+        });
+    });
+}
+
+void EngineBridge::switchAccount(const int Row) {
+    if (!EngineRef || bSwitchingAccount || Row < 0 || Row >= static_cast<int>(AccountRows.size())) {
+        return;
+    }
+    const AccountListEntry& Target = AccountRows[static_cast<std::size_t>(Row)];
+    if (Target.bSelected || Target.bDisabled) {
+        return;
+    }
+    bSwitchingAccount = true;
+    emit accountsChanged();
+    EngineRef->SwitchIdentity(Target.Identity, [this, Self = QPointer<QObject>(this)](Result<AccountInfo> R) {
+        PostToGui(Self, [this, bOk = R.has_value(), Name = R ? R->Name : std::string(), Message = R ? std::string() : R.error().Message] {
+            bSwitchingAccount = false;
+            emit accountsChanged();
+            emit toast(bOk ? QStringLiteral("Switched to %1").arg(Q(Name)) : QStringLiteral("Couldn't switch accounts: %1").arg(Q(Message)));
+            if (!bOk) {
+                refreshAccounts(); // the list may have changed (that is usually why it failed)
+            }
+        });
     });
 }
 

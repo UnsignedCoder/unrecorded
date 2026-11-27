@@ -291,6 +291,52 @@ HistoryModel::HistoryModel(QObject* Parent) : VariantListModel(HistoryRoleKeys()
         Subscribe(EngineRef->Events());
     }
     reload();
+    refreshImport();
+}
+
+void HistoryModel::ApplyImportStatus(const HistoryImportStatus& Status) {
+    switch (Status.State) {
+        case BackfillState::NotStarted: ImportState = QStringLiteral("notStarted"); break;
+        case BackfillState::InProgress: ImportState = QStringLiteral("interrupted"); break;
+        case BackfillState::Done:       ImportState = QStringLiteral("done"); break;
+    }
+    if (Status.bRunning) {
+        ImportState = QStringLiteral("running");
+    }
+    ImportedCount = Status.Rows;
+    emit importChanged();
+}
+
+void HistoryModel::refreshImport() {
+    if (!EngineRef) {
+        return;
+    }
+    EngineRef->GetHistoryImportStatus([this, Self = QPointer<QObject>(this)](Result<HistoryImportStatus> R) {
+        PostToGui(Self, [this, R = std::move(R)] {
+            if (R) {
+                ApplyImportStatus(*R);
+            }
+        });
+    });
+}
+
+void HistoryModel::importFromYouTube() {
+    if (!EngineRef || ImportState == QStringLiteral("running") || ImportState == QStringLiteral("done")) {
+        return;
+    }
+    ImportState = QStringLiteral("running");
+    emit importChanged();
+    EngineRef->ImportYouTubeHistory([this, Self = QPointer<QObject>(this)](Result<HistoryImportStatus> R) {
+        PostToGui(Self, [this, R = std::move(R)] {
+            if (R) {
+                ApplyImportStatus(*R);
+                emit importFinished(true, QStringLiteral("Imported %1 songs from YouTube Music").arg(R->Rows));
+            } else {
+                emit importFinished(false, QStringLiteral("Couldn't import: %1").arg(Q(R.error().Message)));
+                refreshImport();
+            }
+        });
+    });
 }
 
 HistoryModel::HistoryModel(LoaderFn InLoader, DeleterFn InDeleter, QObject* Parent)

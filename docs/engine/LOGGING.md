@@ -31,7 +31,7 @@ To add one, declare it in `LogCategories.h` with `YTM_DECLARE_LOG_CATEGORY` and 
 
 - Line format: `[2026-11-25T19:15:55.075Z][INFO ][LogCore] message` (UTC, millisecond precision).
 - Console: colour per level (Windows console attributes) plus `OutputDebugString`.
-- File: `%LOCALAPPDATA%\ytm-desktop\logs\ytm.log`. The previous session's log rotates to `ytm.1.log` … `ytm.N.log` on startup (N = 5), and mid-session at 8MB. Error and Critical lines are flushed immediately.
+- File: `%LOCALAPPDATA%\Unrecorded\logs\ytm.log`. The previous session's log rotates to `ytm.1.log` … `ytm.N.log` on startup (N = 5), and mid-session at 8MB. Error and Critical lines are flushed immediately.
 
 ## Redaction
 

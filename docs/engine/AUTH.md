@@ -48,6 +48,78 @@ flowchart LR
 
 `SAPISIDHASH <ts>_<sha1(ts + " " + SAPISID + " " + origin)>`, computed with Windows CNG SHA-1.
 
+## Accounts and brand accounts (1.7.3)
+
+```mermaid
+flowchart LR
+    subgraph S["One Google browser session (cookies.bin)"]
+        G0["Google account<br/>X-Goog-AuthUser: 0"]
+        G1["Google account<br/>X-Goog-AuthUser: 1"]
+        B0["Brand account<br/>page id under 0"]
+        G0 --- B0
+    end
+    L["GET /getAccountSwitcherEndpoint<br/>(fallback: account/accounts_list)"] -->|ParseAccountsList<br/>validated ids| AL["AccountListEntry[]<br/>name · handle · avatar · AuthUser · page id"]
+    AL --> SW{"SwitchIdentity"}
+    SW --> ID["AccountIdentity<br/>AuthUser 0..9, page id = 10..32 digits"]
+    ID --> H["every request:<br/>X-Goog-AuthUser: N<br/>X-Goog-PageId + context.user.onBehalfOfUser (brand)<br/>SAPISIDHASH unchanged"]
+    ID --> F["per-identity files<br/>metadata-KEY.json · queue-KEY.json · listening-KEY.db"]
+    ID --> ST["settings.json<br/>account.auth_user · account.page_id"]
+```
+
+Every account signed in to the same Google session shares one cookie set, so one `cookies.bin` covers all of them. The engine picks which one a request acts as with an `AccountIdentity`:
+
+- **Google accounts** are indexed by `X-Goog-AuthUser` (0, 1, 2 …), the order Google signed them in.
+- **Brand accounts** (channels) under one of them are selected with the page id, sent as `context.user.onBehalfOfUser` and, as the web client does with a delegated session, the `X-Goog-PageId` header.
+- **SAPISIDHASH does not change.** It signs `ts + SAPISID + origin`; SAPISID belongs to the session, not the account.
+- **ytcfg per account.** `ContextBootstrap` fetches `https://music.youtube.com/?authuser=N` for a non-zero index and caches which index the config belongs to (`FetchedForAuthUser`), because `IS_SUBSCRIBER` and `DATASYNC_ID` are per account. For a brand account `DATASYNC_ID` becomes `<pageId>||<userId>` (the web client's delegated form), which PoToken binding reads.
+
+**Recon (2026-11-27, read only, the user's Chrome).** Opening the avatar menu and then "Switch account" on music.youtube.com sends `GET /getAccountSwitcherEndpoint` (cookies only, the answer starts with `)]}'`). The answer is `{"code":"SUCCESS","data":{…}}`; `data.actions[0].getMultiPageMenuAction.menu.multiPageMenuRenderer.sections[]` holds `accountSectionListRenderer`s, one per Google account, each with `accountItemSectionRenderer.contents[]` of `accountItem`s (`accountName`, `accountPhoto`, `channelHandle`, `accountByline`, `isSelected`, `isDisabled`, `hasChannel`) and `serviceEndpoint.selectActiveIdentityEndpoint.supportedTokens[]`: `accountStateToken`, `offlineCacheKeyToken`, `accountSigninToken.signinUrl` (`/signin?…&authuser=N&next=…`) and `datasyncIdToken` (`<userId>||` for a Google account). The session had five Google accounts (AuthUser 0 to 4) and no brand account under the active one, so the brand-account shape (`pageIdToken.pageId`, `pageid=` in the sign-in URL, a delegated `datasyncIdToken` `<pageId>||<userId>`) is taken from how YouTube's web client and yt-dlp read it; the parser accepts all three. No raw capture was kept: the answer holds names and emails, so only the redacted shape went into `tests/fixtures/synthetic/accounts_list.json`.
+
+### Switching
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant UI as Title bar / Settings
+    participant EB as EngineBridge
+    participant E as Engine (pool, IdentityMutex)
+    participant IT as InnerTubeClient
+    UI->>EB: switchAccount(row)
+    EB->>E: SwitchIdentity(identity of that row)
+    E->>IT: FetchAccountsList (1 request)
+    alt not listed or disabled
+        E-->>EB: NotFound, list refreshed
+    else listed
+        E->>E: stop playback, flush playback reports, save queue
+        E->>IT: SetIdentity (AuthUser, page id)
+        E->>E: Library.Rebind + warm start, open listening-KEY.db, load queue-KEY.json
+        E-->>EB: Events::IdentityChanged
+        E->>IT: account_menu (+ ytcfg for the AuthUser), backend decision
+        E-->>EB: AccountChanged, BackendChanged
+        EB->>EB: persist account.auth_user / account.page_id
+        EB-->>UI: identityChanged: pages rebuilt from the start page
+    end
+```
+
+- **Per-identity state:** library cache, queue and listening history live in files keyed by `AccountIdentity::StorageSuffix()` (16 hex digits of SHA-256 over the identity; the page id never appears in a file name). The default identity (AuthUser 0, no brand) keeps the old names, so existing installs see no change. A library sync that started for the previous identity cannot publish into the new one (`LibraryCacheManager` epoch).
+- **Shared state:** the audio cache, offline pins, thumbnails, lyrics cache and lyrics nudges. They hold no account data.
+- **Sign-in and sign-out** reset to the default identity: another session's AuthUser indices can mean other people.
+
+### Stale identities (security)
+
+```mermaid
+stateDiagram-v2
+    [*] --> Active: startup with account.auth_user / page_id
+    Active --> Check: startup (non-default only), or a 401/403 as a non-default identity (at most every 10 min)
+    Check --> Active: still listed, or the list request failed (offline)
+    Check --> GoogleAccount: brand page id gone, its Google account listed
+    Check --> Default: Google account gone
+    GoogleAccount --> [*]: IdentityChanged(bDegraded) + toast
+    Default --> [*]: IdentityChanged(bDegraded) + toast
+```
+
+A brand account the user lost access to must not fail every request. The engine never retries a failed request as another identity by itself (a like or playlist edit would land on the wrong account); it re-checks the accounts list and switches as a whole, with a toast that says why (`AccountManager::ChooseFallback`).
+
 ## Design decisions
 
 | Decision | Detail |
@@ -55,10 +127,54 @@ flowchart LR
 | Login in WebView2 | A `LoginWindow` with a navigation filter locked to `accounts.google.com`, `*.google.com` and `music.youtube.com`. It shares its WebView2 environment with the fallback player. |
 | Minimum WebView2 runtime | `RunInteractiveLogin` checks `WebView2Runtime::CheckInstalled()` before opening any window. Below `157.0.4341.46` (CVE-2026-125350 fix) it returns `WebViewOutdated` and the UI asks the user to update Edge WebView2; the password is never typed into a runtime with a known exploited bug (ADR-0022) |
 | Cookie import fallback | Netscape `cookies.txt`, for when Google blocks embedded sign-in. |
-| Storage | `cookies.bin` in `%APPDATA%\ytm-desktop`, DPAPI-encrypted and user-bound. |
+| Storage | `cookies.bin` in `%APPDATA%\Unrecorded`: DPAPI (user-bound) plus, with a TPM, an AES-GCM layer whose key is wrapped by a TPM key (machine-bound). See "At-rest protection" below (ADR-0140). |
 | Secrets never leave the engine | Cookies are never logged, never committed and never handed to the UI layer. `Logger::Redact` is a safety net only. |
 | Premium gate | Non-Premium accounts get the fallback player so ads still play (doc §8.1). |
 | Re-auth | InnerTube 401 triggers re-auth (see `INNERTUBE.md`). |
+| Identities | `AccountIdentity` (AuthUser 0..9, page id of 10 to 32 digits) is only built through `Make()`, which validates it; ids come from untrusted responses and a hand-editable settings file (ADR-0130). |
+| Account switcher endpoint | `GET /getAccountSwitcherEndpoint`, what the web client calls, with InnerTube `account/accounts_list` as the fallback (ADR-0131). |
+
+## At-rest protection (M0-09, ADR-0140)
+
+```mermaid
+flowchart LR
+    J["CookieJar JSON"] --> D["DPAPI protect<br/>user-bound, app entropy"]
+    D --> Q{"TPM usable?"}
+    Q -->|no| B1["cookies.bin = DPAPI blob<br/>(pre-0140 format)"]
+    Q -->|yes| K["random 256-bit K"]
+    K --> G["AES-256-GCM(K, DPAPI blob)<br/>AAD = envelope header"]
+    K --> W["RSA-OAEP wrap of K<br/>TPM key, Platform Crypto Provider<br/>user-scoped, non-exportable"]
+    G --> B2["cookies.bin = UNRT envelope"]
+    W --> B2
+```
+
+```mermaid
+sequenceDiagram
+    participant E as Engine start
+    participant CS as CredentialStore
+    participant SP as SecretProtector
+    participant T as TPM
+    E->>CS: Load()
+    CS->>SP: Unprotect(blob)
+    alt UNRT envelope
+        SP->>T: NCryptDecrypt (unwrap K), ~90 ms
+        SP->>SP: AES-GCM open, then DPAPI unprotect
+    else DPAPI-only (older build)
+        SP->>SP: DPAPI unprotect
+        CS->>SP: Protect again (TPM), write atomically
+        Note over CS: migrated in place, the old file is kept on failure
+    end
+    SP-->>CS: cookies
+```
+
+| Attacker | Before | Now |
+|---|---|---|
+| Another Windows user, offline disk theft, backups | blocked (DPAPI) | blocked |
+| Stolen `cookies.bin` plus the user's DPAPI master keys, password or hash, decrypted elsewhere | **decrypts** | blocked: the wrap key never leaves this TPM |
+| Malware running as the user on this PC | decrypts | **still decrypts** (it can ask the TPM too). A mitigation, not a fix |
+| TPM cleared, new motherboard, roaming profile on another PC | (DPAPI only) | the session can't be opened: sign in again |
+
+`CryptoError` (tampered, wrong user, TPM key gone) means "sign in again". `DeviceError` (the TPM failed this time) leaves the file alone.
 
 ## Tasks (from the plan)
 
@@ -70,12 +186,13 @@ flowchart LR
 - [ ] 1.4.2 Unit test with a known vector
 - [ ] 1.7.1 `AccountManager`: name, handle, avatar, channel from `account/account_menu`
 - [ ] 1.7.2 Premium detection and fallback routing
-- [ ] 1.7.3 Brand account and AuthUser switching
+- [x] 1.7.3 Brand account and AuthUser switching (ADR-0130, ADR-0131)
 - [ ] 1.8.1 `ytm-cli whoami` prints the name and `premium: true`
 
 ## Security rules
 
 - Log under `LogAuth`, but never the cookie values, the hash input or the `Authorization` header.
+- Account names, handles, emails and page ids are never logged. Logs name an identity by its storage key and AuthUser index only.
 - Tests use synthetic cookies. Real captures stay in `local/`.
 - Sign-out deletes `cookies.bin` **and wipes the WebView2 profile** (below). A failed wipe is returned to the caller as `IoError` and logged as a Warning, never ignored.
 
@@ -115,6 +232,6 @@ sequenceDiagram
 
 - Exact cookie set needed for a working session (record the minimum after recon).
 - How often SAPISID rotates and how we detect a stale `cookies.bin` before a 401.
-- Brand account switching: is `X-Goog-AuthUser` enough, or is `onBehalfOfUser` in the context also needed?
+- ~~Brand account switching: is `X-Goog-AuthUser` enough, or is `onBehalfOfUser` in the context also needed?~~ Both: AuthUser picks the Google account, `onBehalfOfUser` (plus `X-Goog-PageId`) the brand account. Not yet exercised live against a real brand account (the recon session had none).
 - What Google does when it blocks the embedded login (error page to detect, so we can offer cookie import automatically).
 - Known test vector for SapisidHash (source and value).

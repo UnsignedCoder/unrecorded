@@ -1,0 +1,36 @@
+// Windows resources for the app executable (9.10.5, 9.11.2). Configured by app/CMakeLists.txt;
+// every number comes from project(VERSION) in the root CMakeLists.txt.
+#include <winres.h>
+
+// Qt's Windows platform plugin uses IDI_ICON1 as the window-class icon (title bar, taskbar,
+// Alt+Tab); Explorer and the Start menu show the first icon resource.
+IDI_ICON1 ICON "@YTM_BRAND_ICO@"
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION @PROJECT_VERSION_MAJOR@,@PROJECT_VERSION_MINOR@,@PROJECT_VERSION_PATCH@,0
+ PRODUCTVERSION @PROJECT_VERSION_MAJOR@,@PROJECT_VERSION_MINOR@,@PROJECT_VERSION_PATCH@,0
+ FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+ FILEFLAGS @YTM_RC_FILEFLAGS@
+ FILEOS VOS_NT_WINDOWS32
+ FILETYPE VFT_APP
+ FILESUBTYPE VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", "Unsigned Hub"
+            VALUE "FileDescription", "Unrecorded"
+            VALUE "FileVersion", "@PROJECT_VERSION@"
+            VALUE "InternalName", "Unrecorded"
+            VALUE "LegalCopyright", "Copyright (c) 2026 Unsigned Hub. PolyForm Noncommercial 1.0.0."
+            VALUE "OriginalFilename", "Unrecorded.exe"
+            VALUE "ProductName", "Unrecorded"
+            VALUE "ProductVersion", "@YTM_RC_PRODUCT_VERSION@"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

@@ -94,7 +94,7 @@ Context menus everywhere: play next, add to queue, add to playlist, start radio,
 - Page size per `fetchMore` call.
 - Palette extraction algorithm and caching per artwork.
 - Mini player: separate `QQuickWindow` sharing models, or its own bridge instance?
-- Keyboard shortcut map (shared with accessibility work in Phase 9).
+- ~~Keyboard shortcut map~~: see Accessibility (9.8) below.
 
 ## As built: bridges and models (6.2)
 
@@ -118,7 +118,7 @@ flowchart LR
 
 | Type | QML | What it does |
 |---|---|---|
-| `EngineBridge` | singleton | `signedIn`, `accountName/Handle/Photo`, `premium`, `backend` + `backendReason` + `showFallbackBanner`, `online`, `syncing` + `syncStatus`, `libraryRevision`; `signIn()`, `signOut()`, `syncLibrary()`, `searchLibrary(q, playlistId)`, `playTracks(tracks, i, title)`, `playRadio(id)`, `rateTrack(id, like/dislike/none)`, `isPlayable(id)`; `toast(message)` signal |
+| `EngineBridge` | singleton | `signedIn`, `accountName/Handle/Photo`, `premium`, `backend` + `backendReason` + `showFallbackBanner`, `online`, `syncing` + `syncStatus`, `libraryRevision`; `signIn()`, `signOut()`, `syncLibrary()`, `searchLibrary(q, playlistId)`, `playTracks(tracks, i, title)`, `playRadio(id)`, `rateTrack(id, like/dislike/none)`, `isPlayable(id)`; `toast(message)` signal. Accounts (1.7.3): `accounts` (rows of name, handle, byline, photo, selected, brand, hasChannel, disabled, authUser; no page ids or emails), `accountsLoading`, `switchingAccount`, `refreshAccounts()`, `switchAccount(row)`, `identityChanged(degraded)` signal |
 | `PlayerBridge` | singleton | `state`, `playing`, `hasTrack`, `track` (map), `position`/`duration` (ms), `source` (native/fallback/cache), `ad`, `lastError`, `volume`; `togglePause/next/previous/seek/stop/setVolume` |
 | `TrackListModel` | element | `kind` (playlist/album/liked) + `sourceId` → rows of tracks, `header` map, `loading`/`error`; `playAt(i)`, `shuffleAll()` |
 | `ShelfPageModel` | element | `browseId` (home, explore, ...) → rows of shelves (title, strapline, moreBrowseId, cards[], tracks[]); `chips`, `topResult`; `search(q, chip)`; continuations via `canFetchMore`/`fetchMore` |
@@ -288,15 +288,35 @@ flowchart LR
 
 ### Settings (7.12)
 
+### Account switching (1.7.3)
+
+```mermaid
+flowchart LR
+    TB["TitleBar account button"] -->|click, signed in| AM["AccountMenu<br/>rows · check on current · Account settings"]
+    SP["Settings › Account › Switch account"] --> EB
+    AM -->|aboutToShow: refreshAccounts()| EB["EngineBridge.accounts<br/>(names only)"]
+    AM -->|switchAccount(row)| EB
+    EB -->|SwitchIdentity| E["Engine"]
+    E -->|IdentityChanged| EB
+    EB -->|PersistIdentity| S["settings.json<br/>account.auth_user · account.page_id"]
+    EB -->|identityChanged| M["Main.qml: Router.reset + page Loader rebuilt"]
+```
+
+- The title-bar button opens `AccountMenu` when signed in (sign-in otherwise). Opening it fetches the list (one rate-limited request); rows show the name and handle with a check on the current identity, brand accounts indented under their Google account.
+- QML never sees an identity: it switches by row index, and the bridge keeps the `AccountIdentity` values. A skin can't make the engine act as an arbitrary page id.
+- On `identityChanged` the shell drops back/forward (those pages belong to the previous identity), stays on Settings or Themes if that is where the switch happened, otherwise opens the start page, and rebuilds the page Loader so every model reloads. A fallback (`degraded`) also shows the engine's reason as a toast.
+- `account.auth_user` and `account.page_id` are written by `EngineBridge::PersistIdentity` (re-read, set, save, like the other writers) and read at startup by `SettingsBridge::ApplyToEngineOptions`, which drops values that fail validation. They are not in `AppSettings`' allowlist, so QML can't write them.
+
 `SettingsPage` (route `settings`, sidebar "Settings") binds every control to an `AppSettings` key:
 
 | Section | Keys / actions | Applied |
 |---|---|---|
-| Account | `EngineBridge.accountName/Photo/premium`, sign in, sign out (confirm dialog) | now |
+| Account | `EngineBridge.accountName/Photo/premium`, sign in, sign out (confirm dialog); **Switch account** (1.7.3): the session's Google accounts and their brand accounts (indented) from `EngineBridge.accounts`, the current one checked, a Switch button on the others, Refresh | now |
 | Playback | `playback.quality` (auto/normal/low), `playback.codec` (auto/aac/opus, stored), `playback.normalize`, `playback.crossfade_seconds` (0..12), `playback.gapless` (stored), `playback.output_device` (from `outputDevices`, enumerated off the GUI thread), `playback.exclusive` | normalise and crossfade live; the rest after a restart |
 | Storage | `cache.max_mb` (256 MB..100 GB), folder (read-only), Clear cache (downloads kept), downloads list with Remove | live |
 | General | `library.sync_interval_minutes` (manual, 15 min..1 day; signed in only), `startup.page` (home/explore/library), Appearance shortcut, `jam.server_url` (https/wss only, stored) | live / next start |
 | Windows (9.1 to 9.6) | `windows.close_to_tray`, `windows.autostart`, `windows.prevent_sleep`, `windows.track_toasts`, `windows.link_protocol` (+ Remove), `hotkeys.<action>` (click, press a chord; `Desktop.hotkeyStatus` shows conflicts), `discord.enabled`, `discord.client_id` (17 to 20 digits). See `docs/PLATFORM_WINDOWS.md` | live (through the `Desktop` singleton) |
+| About + updates (9.10.3) | Version (`AppSettings.appVersion`: `x.y.z-dev+<sha>` in dev builds), copyright, `updates.check` (daily, default on), "Check now", status and "View release" (the `Updates` singleton; the banner in `Main.qml` shows a newer release). Notify only, see `docs/PLATFORM_WINDOWS.md` | live |
 | Shortcuts | the current key map (display) | |
 | Logs | Open folder (only the logs folder, allowed by ExternalUrlGuard), `logs.levels.<Category>` per category | live |
 | About | version, API level, PolyForm Noncommercial, third-party licences (from `docs/DEPENDENCIES.md`) | |
@@ -524,6 +544,45 @@ sequenceDiagram
 
 **Tests:** `PlaybackController.NextShowsTheNewTrackAsLoadingBeforeItsStreamResolves`, `RapidNextsResolveOnlyTheNewestTrack`, `StopCancelsAQueuedLoad`; `ytm_app_tests` `PlayerBridgeTogglesPlayPauseOptimistically`, `QueueModelTrackChangesTouchOnlyTwoRows`; `ytm_shell_tests` `WindowChromeHandlesQueuedMessagesWithoutAResult`; `tst_router.qml` (cards carry their header into the route, placeholder states).
 
+## Accessibility (9.8, ADR-0057)
+
+```mermaid
+flowchart LR
+    subgraph IN["input"]
+        K["Tab / arrows / Home / End / F6"] --> EF["A11y event filter"]
+        M["mouse / touch press"] --> EF
+        WM["WM_SETTINGCHANGE<br/>WM_SYSCOLORCHANGE"] --> NF["A11y native filter"]
+    end
+    EF -->|"keyboardNavigation"| FR["FocusRing<br/>shown && keyboardNavigation"]
+    NF --> Q["QuerySystemAccessibility<br/>SPI_GETCLIENTAREAANIMATION<br/>SPI_GETHIGHCONTRAST + GetSysColor"]
+    Q -->|"SetSystemOverrides"| TH["Theme<br/>motion.* = 0<br/>colours = system colours"]
+    TH --> ALL["every component<br/>(they only read Theme)"]
+    subgraph SHELL["Main.qml"]
+        AF["activeFocusItem changed"] -->|"keyboard"| EV["A11y.ensureVisible<br/>scrolls every Flickable"]
+        SP["Space shortcut"] -->|"unless A11y.handlesSpace(focus)"| PB["play / pause"]
+        F6["F6 / Shift+F6"] --> RG["title bar > sidebar > page > player bar"]
+    end
+```
+
+**Keyboard model.**
+
+| Where | Keys |
+|---|---|
+| Everywhere | Tab / Shift+Tab move in reading order (title bar, sidebar, page, player bar, queue drawer when open). F6 / Shift+F6 jump between those regions. Esc backs out: share editor, then full-screen lyrics, then Now Playing, then the queue; in a field it clears; in a dialog or menu it closes. |
+| Buttons, chips, switches, nav entries, cards, rows | Enter or Space activates (Qt Quick maps only Space on Windows; our components add Enter/Return). Menu key or Shift+F10 opens a row's or card's menu. |
+| Lists and grids | One Tab stop each (roving focus): shelves (Left/Right, Home/End), card grids (all arrows), the library and search song lists, the playlist/album track list and the sidebar playlists (Up/Down). Rows in plain Repeaters (song shelves, history, Now Playing's related) stay Tab stops and also step with Up/Down. |
+| Queue | Up/Down step, Enter plays, Ctrl+Up / Ctrl+Down move the row, Delete removes it. |
+| Lyrics | The list is one Tab stop; Up/Down pick a line, Enter seeks there. |
+| Settings | Every control is named after its row's title (the note becomes its description). Shortcut fields record only after Enter, Space or a click, so Tab never gets trapped (WCAG 2.1.2); Esc cancels recording. |
+
+**Focus rings.** `FocusRing { shown: control.activeFocus }` draws in `Theme.focus` only while `A11y.keyboardNavigation` is true: Tab or an arrow key turns it on, any mouse or touch press turns it off (the `:focus-visible` rule). Rows and cards also reveal their "more" button for keyboard focus. Keyboard focus that lands off-screen scrolls into view in every enclosing list or page (`A11y.ensureVisible`).
+
+**Names.** Every interactive control has `Accessible.name`: text buttons their text, icon-only buttons their tooltip, rows "title, artists" (plus availability), cards "title, subtitle", lists their heading, links (artists, album, queue context) their text with `Accessible.Link` and a press action, and landmarks (`Navigation`, `Player`, `Lyrics`). Controls whose label sits outside them take `accessibleName` (Select, Toggle, Slider, TextField).
+
+**Windows settings.** `A11y` reads "Animation effects" and contrast themes at start and again on `WM_SETTINGCHANGE` / `WM_SYSCOLORCHANGE`, and pushes them into `Theme.SetSystemOverrides`: every `Theme.motion.*` becomes 0 (the infinite animations, skeleton shimmer, spinner, lyrics backdrop, already stop at 0) and every colour token maps to a system colour (window, window text, highlight, gray text, hot-light). Loading or exporting a theme keeps the theme's own values; turning the setting off restores them.
+
+**Verified** (2026-11-26, `local/a11y/`): a UI Automation dump of the running app (signed out, throwaway `YTM_DESKTOP_HOME`, keys posted to the app's own window) found 44 keyboard-focusable elements on Home and 0 without a name; Tab walks title bar, sidebar, mood chips and shelf rows; on Settings it reaches all 31 controls, all named, through to "Save diagnostic bundle". Screenshots of the focus ring: `tab-07.png` (sidebar), `tab-23.png` (shelf row with its menu button), `settings-tab18.png` (a switch, page scrolled to it). Test: `tst_accessibility.qml`.
+
 ## Lyrics view and share cards (Phase 8 UI, ADR-0044 to ADR-0046)
 
 ```mermaid
@@ -548,3 +607,66 @@ flowchart TB
 - `pragma ComponentBehavior: Bound` in the lyrics files and NowPlaying (delegates reach outer ids without qmllint `unqualified` warnings). No `Qt.` global functions in the new QML (they fail in this static module): `Binding` elements, a zero-interval `Timer`, hex colours.
 - **Found on the way:** a Loader sized to its item (`width: item.width`) resized the card back and broke the tall layout (the Loader now has no size); the shared `SegmentedControl`'s highlight is placed only while its row is laid out, so the overflow choice (shown late) uses Chips.
 - **Verified:** screenshots of the real view and editor on a fixture document (`local/p8-lyrics/`), frame timing in `docs/PERFORMANCE.md`, the app started clean with the new module. Not exercised live: real lyrics from the engine (the adapter gives plain lyrics; the synced path is tested with fixtures), the share sheet opening (needs an interactive session).
+
+## The Jam (10.7, ADR-0076)
+
+```mermaid
+flowchart TB
+    subgraph QML["app/qml/jam"]
+        PAGE["JamPage<br/>lobby: start / join (prefilled by a deep link)<br/>room: share link, now playing, host transport,<br/>reactions bar, Up next (added by), People (host badge)"]
+        PILL["JamPill<br/>Resyncing / Reconnecting / You're the host /<br/>Basic sync (backup player)"]
+        CHAT["JamChatDrawer<br/>plain text, rate-limited send"]
+        FLOAT["JamReactionLayer<br/>floating emoji, at most 24"]
+    end
+    MENU["TrackMenu: Add to Jam"] --> JB
+    SIDE["Sidebar: Jam / Jam (live)"] --> PAGE
+    LINK["unrecorded://jam/token<br/>(WindowsIntegration)"] -- "openRoute('jam', {joinToken})" --> PAGE
+    PAGE & CHAT & FLOAT & PILL --> JB["JamBridge (singleton Jam)"]
+    JB -- "commands" --> ENG["Engine::Jam() (JamClient)"]
+    ENG -- "JamChanged / JamChat / JamReactions / JamNoticeRaised<br/>(PostToGui)" --> JB
+    JB -- "toast" --> TOAST["Main.qml ToastHost"]
+    SET["Settings: Jam server URL<br/>(empty by default)"] -. "read on start / join" .-> JB
+```
+
+**`Jam` (JamBridge, `app/Public/Bridge/JamBridge.h`):**
+- **Properties:**
+  - `active`, `connection`, `isHost`
+  - `roomName`, `shareLink`
+  - `participants`: host first, each `{id, name, avatar, channelId, isHost, isSelf}`
+  - `nowPlaying`, `queue`: rows carry `addedBy`, the adder's claimed name, or "Someone who left"
+  - `chat`
+  - `syncState`, `driftMs`, `resyncing`, `unavailableHere`, `hardSeekOnly`
+  - `endReason`, `reactionSet`, `chatMaxChars`
+- **Commands:**
+  - anyone: `start`, `join`, `leave`, `addTracks`, `sendChat`, `react`, `copyLink`
+  - host only: `play`, `pause`, `skip`, `removeItem`, `kick`, `transferHost`, `rotateLink`
+- **Signals:** `changed`, `chatChanged`, `reaction(emoji, count)`, `toast(message)`.
+- **Engine and server:** it reads the server from `jam.server_url` at each start or join.
+- **Helper:** `validateJoinInput` validates the join field live.
+
+**Rules:**
+- **Plain text:** everything a participant typed renders as `Text.PlainText` (`Label`, or explicit on raw `Text`). `AppBridgeTests::JamQmlUsesPlainTextOnly` fails on rich text or `onLinkActivated` in `qml/jam`.
+- **Claims:** names, avatars and channel ids are labelled as what each person says about themselves. Avatars go through `Artwork`, the image provider with its host allowlist.
+- **Deep links:** a deep link only fills in the join field and shows a warning; joining is the user's click.
+- **No default server:** without a server, the page explains why one is needed and links to Settings.
+- **The room drives playback (ADR-0073):** the host uses the transport on the Jam page. The player bar still shows the track, but its buttons aren't routed to the room yet.
+- **Notices:** they toast on any page (a `Connections` on `Jam` in Main.qml).
+
+**Tests:**
+- `AppBridgeTests::JamJoinInputValidation` and `JamBridgeMapsTheRoom`, which uses a snapshot and no engine.
+- `tst_jam.qml`:
+  - the lobby renders;
+  - a deep link fills in the join field but never joins;
+  - the join field validates;
+  - the reaction cap holds.
+
+**Exercised in the running app** (2026-11-27) against a local server, with `ytm-cli jam-client` as the host:
+- `--url unrecorded://jam/…` opened the prefilled page.
+- Join (invoked through UI Automation) showed the room: queue with "added by", people with the host badge, and the chat backfill.
+- Reactions sent from the app reached the CLI host.
+- Leave removed the participant.
+
+**Open:**
+- Route the player bar's transport to the room when `Jam.isHost`.
+- Reorder the room queue by drag (`MoveInQueue` exists in the engine).
+- Show a key fingerprint beside names, the JAM_PROTOCOL.md open question.

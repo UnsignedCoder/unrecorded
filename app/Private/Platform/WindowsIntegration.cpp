@@ -59,18 +59,25 @@ namespace {
         return Image;
     }
 
-    /** The tray icon: our own mark (a rounded accent tile with the play glyph), no third-party art. */
+    /**
+     * The tray icon: the Unrecorded mark (9.11.2), pre-rendered per size by tools/brand/make_brand.py
+     * (small sizes use the simplified two-groove mark). The closest size at or above Size is
+     * scaled down; nothing is drawn at runtime.
+     */
     QImage TrayImage(const int Size) {
-        QImage Image(Size, Size, QImage::Format_ARGB32_Premultiplied);
-        Image.fill(Qt::transparent);
-        QPainter Painter(&Image);
-        Painter.setRenderHint(QPainter::Antialiasing);
-        QPainterPath Tile;
-        Tile.addRoundedRect(QRectF(0.5, 0.5, Size - 1.0, Size - 1.0), Size * 0.28, Size * 0.28);
-        Painter.fillPath(Tile, QColor(0xE8, 0x3A, 0x5A));
-        const int Glyph = static_cast<int>(Size * 0.7);
-        Painter.drawImage(QPoint((Size - Glyph) / 2 + Size / 24, (Size - Glyph) / 2), Rasterise("play", Glyph, Qt::white));
-        return Image;
+        int Pick = 64;
+        for (const int Candidate : {16, 20, 24, 32, 40, 48, 64}) {
+            if (Candidate >= Size) {
+                Pick = Candidate;
+                break;
+            }
+        }
+        QImage Image(QStringLiteral(":/qt/qml/YtmDesktop/resources/brand/tray-%1.png").arg(Pick));
+        if (Image.isNull()) {
+            YTM_LOG(LogPlatform, Warning, "Tray icon tray-{}.png didn't load", Pick);
+            return Image;
+        }
+        return Pick == Size ? Image : Image.scaled(Size, Size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
     }
 
     QString StatusName(const int Status) {

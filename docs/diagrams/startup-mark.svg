@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 300" width="520" height="300" font-family="Segoe UI, sans-serif">
+  <!-- The startup animation (9.11.3, ADR-0085): grooves grow from the bottom, the dot lands, the name is revealed.
+       SMIL only, no script. Loops every 3 s here; the app plays it once (1.2 s cold, 0.6 s warm). -->
+  <defs>
+    <linearGradient id="g" x1="40" y1="40" x2="216" y2="216" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#2EC4B6"/><stop offset="1" stop-color="#7B5CFF"/>
+    </linearGradient>
+    <clipPath id="reveal"><rect x="0" y="0" width="0" height="300">
+      <animate attributeName="width" values="0;0;520;520" keyTimes="0;0.3;0.55;1" dur="3s" repeatCount="indefinite"/>
+    </rect></clipPath>
+  </defs>
+  <rect width="520" height="300" fill="#15121F" rx="16"/>
+  <g transform="translate(70 20) scale(0.8)" fill="none" stroke="url(#g)" stroke-width="15" stroke-linecap="round">
+    <!-- Each groove is drawn as two halves from the bottom centre, so it grows symmetrically toward its gap. -->
+    <g>
+      <path d="M128 210A86 86 0 0 1 82.43 51.07" pathLength="1" stroke-dasharray="1" stroke-dashoffset="1">
+        <animate attributeName="stroke-dashoffset" values="1;0;0" keyTimes="0;0.25;1" dur="3s" repeatCount="indefinite"/></path>
+      <path d="M128 210A86 86 0 0 0 173.57 51.07" pathLength="1" stroke-dasharray="1" stroke-dashoffset="1">
+        <animate attributeName="stroke-dashoffset" values="1;0;0" keyTimes="0;0.25;1" dur="3s" repeatCount="indefinite"/></path>
+    </g>
+    <g>
+      <path d="M128 185A61 61 0 0 1 99.36 70.14" pathLength="1" stroke-dasharray="1" stroke-dashoffset="1">
+        <animate attributeName="stroke-dashoffset" values="1;1;0;0" keyTimes="0;0.05;0.3;1" dur="3s" repeatCount="indefinite"/></path>
+      <path d="M128 185A61 61 0 0 0 156.64 70.14" pathLength="1" stroke-dasharray="1" stroke-dashoffset="1">
+        <animate attributeName="stroke-dashoffset" values="1;1;0;0" keyTimes="0;0.05;0.3;1" dur="3s" repeatCount="indefinite"/></path>
+    </g>
+    <g>
+      <path d="M128 160A36 36 0 0 1 114.51 90.62" pathLength="1" stroke-dasharray="1" stroke-dashoffset="1">
+        <animate attributeName="stroke-dashoffset" values="1;1;0;0" keyTimes="0;0.1;0.35;1" dur="3s" repeatCount="indefinite"/></path>
+      <path d="M128 160A36 36 0 0 0 141.49 90.62" pathLength="1" stroke-dasharray="1" stroke-dashoffset="1">
+        <animate attributeName="stroke-dashoffset" values="1;1;0;0" keyTimes="0;0.1;0.35;1" dur="3s" repeatCount="indefinite"/></path>
+    </g>
+    <circle cx="128" cy="124" r="0" fill="url(#g)" stroke="none">
+      <animate attributeName="r" values="0;0;16;13;13" keyTimes="0;0.18;0.3;0.36;1" dur="3s" repeatCount="indefinite"/>
+    </circle>
+  </g>
+  <text x="300" y="130" fill="#ECEAF5" font-size="34" font-weight="700" letter-spacing="1.5" clip-path="url(#reveal)">Unrecorded</text>
+  <text x="300" y="170" fill="#9C98B0" font-size="13">grooves form, dot lands,</text>
+  <text x="300" y="190" fill="#9C98B0" font-size="13">name revealed; any key or click skips</text>
+</svg>

@@ -14,9 +14,12 @@ add_library(ytm_engine STATIC
         Private/Core/Json.cpp
         Private/Core/ProcessHardening.cpp
         Private/Core/AtomicFile.cpp
+        Private/Core/SafeFs.cpp
+        Private/Core/Version.cpp
         # --- Crypto ---
         Private/Crypto/Hash.cpp
         Private/Crypto/AesGcm.cpp
+        Private/Crypto/SecretProtector.cpp
         # --- Cache ---
         Private/Cache/EncryptedFile.cpp
         Private/Cache/AudioCacheManager.cpp
@@ -36,6 +39,7 @@ add_library(ytm_engine STATIC
         # --- Net ---
         Private/Net/HttpClient.cpp
         # --- Auth ---
+        Private/Auth/AccountIdentity.cpp
         Private/Auth/CookieJar.cpp
         Private/Auth/SapisidHash.cpp
         Private/Auth/CredentialStore.cpp
@@ -50,11 +54,13 @@ add_library(ytm_engine STATIC
         # --- Audio ---
         Private/Audio/ByteSource.cpp
         Private/Audio/Mp4EditList.cpp
+        Private/Audio/Mp4Validator.cpp
         Private/Audio/MiniaudioImpl.cpp
         Private/Audio/Player.cpp
         Private/Audio/RangeFetcher.cpp
         # --- History ---
         Private/History/HistoryRecorder.cpp
+        Private/History/HistoryBackfill.cpp
         # --- Queue ---
         Private/Queue/QueueModel.cpp
         # --- Library ---
@@ -70,6 +76,8 @@ add_library(ytm_engine STATIC
         Private/Lyrics/LyricsCache.cpp
         Private/Lyrics/LyricsOffsetStore.cpp
         Private/Lyrics/LyricsService.cpp
+        # --- Update ---
+        Private/Update/UpdateChecker.cpp
         # --- Model ---
         Private/Model/Models.cpp
         # --- DevTools ---
@@ -87,6 +95,10 @@ add_library(ytm_engine STATIC
         Private/Jam/JamLink.cpp
         Private/Jam/EngineJamPlayer.cpp
         Private/Jam/SimulatedJamPlayer.cpp
+        # --- Diagnostics (9.9) ---
+        Private/Diagnostics/BundleRedactor.cpp
+        Private/Diagnostics/ZipWriter.cpp
+        Private/Diagnostics/DiagnosticBundle.cpp
 )
 
 if (WIN32)
@@ -135,10 +147,36 @@ find_path(MINIAUDIO_INCLUDE_DIR miniaudio.h REQUIRED)
 target_include_directories(ytm_engine SYSTEM PRIVATE ${MINIAUDIO_INCLUDE_DIR})
 
 target_include_directories(ytm_engine PUBLIC ${PROJECT_BINARY_DIR}/generated)
+
+# Version stamping (9.10.5): the git short SHA, refreshed on every build; only Version.cpp
+# includes it. BYPRODUCTS lets Ninja see that an unchanged header means nothing to rebuild.
+find_package(Git QUIET)
+set(_ytmGitRevisionHeader ${PROJECT_BINARY_DIR}/generated/engine/Private/Core/GitRevision.h)
+add_custom_target(ytm_git_revision
+        COMMAND ${CMAKE_COMMAND} -DSOURCE_DIR=${PROJECT_SOURCE_DIR} -DOUTPUT=${_ytmGitRevisionHeader}
+                "-DGIT_EXECUTABLE=${GIT_EXECUTABLE}" -P ${PROJECT_SOURCE_DIR}/cmake/GitRevision.cmake
+        BYPRODUCTS ${_ytmGitRevisionHeader}
+        COMMENT "Stamping the git revision"
+        VERBATIM)
+add_dependencies(ytm_engine ytm_git_revision)
+set_source_files_properties(Private/Core/Version.cpp PROPERTIES
+        COMPILE_DEFINITIONS "YTM_PROJECT_VERSION=\"${PROJECT_VERSION}\";YTM_RELEASE_BUILD=$<BOOL:${YTM_RELEASE_BUILD}>")
 target_link_libraries(ytm_engine
         PUBLIC ytm_compile_options nlohmann_json::nlohmann_json
         PRIVATE valijson CURL::libcurl)
 
 if (WIN32)
-    target_link_libraries(ytm_engine PUBLIC shell32 ole32 PRIVATE bcrypt crypt32 winhttp)
+    target_link_libraries(ytm_engine PUBLIC shell32 ole32 PRIVATE bcrypt crypt32 ncrypt winhttp)
+    # M9-08: system DLLs that aren't KnownDLLs would be resolved from the exe's folder first
+    # (a planted copy wins). Every executable that links the engine delay-loads them instead,
+    # and the delay-load hook in ProcessHardening.cpp loads them from System32 only.
+    # /IGNORE:4199: an exe that never calls into one of them (ytm-cli has no crash reporter UI,
+    # tests skip WebView2) gets "no imports found"; that's expected, not a new problem.
+    set(YTM_DELAYLOAD_SYSTEM_DLLS bcrypt.dll crypt32.dll dbghelp.dll ncrypt.dll mfplat.dll mfreadwrite.dll userenv.dll winhttp.dll wintrust.dll
+        CACHE INTERNAL "System DLLs every executable delay-loads from System32 (M9-08)")
+    foreach (_ytmDll IN LISTS YTM_DELAYLOAD_SYSTEM_DLLS)
+        target_link_options(ytm_engine INTERFACE /DELAYLOAD:${_ytmDll})
+    endforeach ()
+    target_link_options(ytm_engine INTERFACE /IGNORE:4199)
+    target_link_libraries(ytm_engine INTERFACE delayimp)
 endif ()

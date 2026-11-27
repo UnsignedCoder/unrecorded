@@ -51,6 +51,33 @@ flowchart LR
 | **vitest** 5.1.2 | 13 direct dependencies (chai, tinyexec, picomatch, magic-string, es-module-lexer, …) plus vite's tree with native binaries (esbuild/rollup platform packages, some with install scripts). `node:test` gives us `test`, `assert`, `--test` discovery and TypeScript through type stripping with zero packages (ADR-0064). |
 | JSON-Schema-to-TS generators (json-schema-to-typescript and similar) | Each brings a dependency tree (lodash, prettier, …). Our generator is `protocol/jam/tools/gen-types.ts`, ~200 lines, and refuses unknown keywords (ADR-0065). |
 
+## Phase 10 Jam client (2026-11-27): nothing new installed
+
+The gate question was whether the C++ Jam client needed a WebSocket library or an Ed25519 library. It needed neither (ADR-0071, ADR-0072).
+- **libcurl 8.23.0:** has WebSocket support, but our triplet builds it with `CURL_DISABLE_WEBSOCKETS=ON` and only the HTTP and HTTPS protocols (`curl_version_info` reports `HTTP HTTPS`). It stays that way: re-enabling WebSockets would widen curl's surface for the whole app.
+- **WinHTTP's WebSocket API** (`WinHttpWebSocketCompleteUpgrade`) ships with Windows, and the engine already linked `winhttp`. It is used for the Jam's WebSocket and REST calls, on its own sessions with cookies, redirects and automatic logon off.
+- **Ed25519:** CNG has none (`BCRYPT_ECC_CURVE_25519` is X25519 only). We use our own RFC 8032 implementation on CNG's SHA-512, tested against the RFC vectors and Node's `crypto`. No vendored code.
+- **valijson** (already pinned) validates the Jam frames against the embedded `protocol/jam/schemas`.
+- **`server/jam` npm packages:** unchanged (ws 8.23.0, from the server audit). `npm ci --ignore-scripts` on the lockfile is needed only to run the integration tests; `npm audit` reports 0 vulnerabilities.
+- **`tools/drift-meter`:** only Windows system libraries (`mmdevapi`, `ole32`) and our own radix-2 FFT.
+
+## Open findings pass (2026-11-27): nothing new installed
+
+- **M0-09 (ADR-0140):** `ncrypt.dll` (CNG key storage, Microsoft Platform Crypto Provider) is an OS library. It is linked and delay-loaded from System32 like the other non-KnownDLLs (M9-08).
+- **M9-06 (ADR-0143):** `wintrust.dll` and `crypt32.dll` are OS libraries and were already delay-loaded.
+- **M6-23 (ADR-0142):** Media Foundation's in-box `mfmp4srcsnk.dll` and `MSAudDecMFT.dll` are OS components, loaded from System32 only. The MP4 validator is our own code.
+- **M9-47 (ADR-0144):** `signtool.exe` comes from the Windows SDK that is already installed with the build tools. `tools/signing.ps1` uses the newest SDK copy and refuses it unless its Authenticode signer is Microsoft Corporation. The optional Azure Artifact Signing client (`Microsoft.Azure.ArtifactSigningClientTools`, its `Azure.CodeSigning.Dlib.dll`) is not installed. When the user sets it up, it goes through the gate: pin the version, check CVEs, and check provenance via winget's Microsoft-signed package. The script also refuses a dlib that isn't Microsoft-signed.
+
+## Phase 9 packaging and brand (2026-11-26)
+
+| Tool | Pin | Source | CVE check | Provenance | Verdict |
+|---|---|---|---|---|---|
+| **Inno Setup** (build tool, not shipped) | **7.1.1** (tag `is-7_1_1`, commit `57f93bac`, released 2026-10-28) | `https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe` (linked from jrsoftware.org/isdl.php) | NVD keyword search: only **CVE-2025-15595** (DLL hijacking, Inno Setup **≤ 6.2.1**, fixed long before 7.x). OSV: same single record (`last_affected` 6.2.1). GHSA: no advisories on `jrsoftware/issrc`. 7.1.1 is not affected. | SHA-256 `8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0` matches GitHub's asset digest. `gh release verify-asset` checks the GitHub release attestation: **OK**. Authenticode **Valid**, signer `CN=Pyrsys B.V., O=Pyrsys B.V., Noord-Holland, NL` (the vendor's documented publisher since 6.4.2), issuer Sectigo Public Code Signing CA R36, thumbprint `E0AB19C8D38CBF9C44709925122A7A02F8C70CB7`, RFC 3161 timestamp. Downloaded into its own empty folder and run from another working directory. | **USE.** Installed **per user** without admin: `/VERYSILENT /CURRENTUSER /DIR="%LOCALAPPDATA%\Programs\Inno Setup 7" /NOICONS` (exit 0); `ISCC.exe` is signed by the same publisher. `tools/package.ps1` and the release workflow re-check the signer (and the workflow the hash) before every use. |
+
+Nothing else was installed. Brand assets are made by `tools/brand/make_brand.py` with the Python standard library only (no Pillow or ImageMagick). The release workflow adds three GitHub actions, pinned to full SHAs resolved through the GitHub API: `actions/upload-artifact` v7.0.2 (`cf430e03…`), `actions/download-artifact` v8.0.2 (`9000827c…`) and `actions/attest-build-provenance` v4.2.2 (`4d101475…`, released 2026-08-06). `actions/cache/restore` and `/save` use the same commit as the already pinned `actions/cache` v6.1.0.
+
+**What ships, and its licence notices:** the installer adds no runtime code of its own beyond Inno Setup's uninstaller stub (`unins000.exe`, Inno Setup licence: free for any use, including commercial). The app-local **Microsoft Visual C++ runtime** (`msvcp140*.dll`, `vcruntime140*.dll`, `concrt140.dll`, `vccorlib140.dll` from the VS 2026 `VCToolsRedistDir`) is redistributable under the Visual Studio licence terms.
+
 ## Phase 8 UI (2026-11-26): nothing new installed
 
 - **Qt ShaderTools 6.12.1** (`qsb`, `qt_add_shaders`): part of the already pinned and audited Qt 6.12.1 build, used at **build time only** to compile `app/shaders/meshgradient.frag` to `.qsb`. Nothing new ships.

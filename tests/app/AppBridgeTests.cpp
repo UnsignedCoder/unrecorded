@@ -794,6 +794,26 @@ private slots:
         QCOMPARE(T.GetAccent(), DefaultAccent);
     }
 
+    // 9.8: Windows "animations off" and contrast themes layer over any theme and come off again.
+    void ThemeSystemOverridesLayerOverTheTheme() {
+        const auto Owner = Theme::MakeStandalone();
+        Theme& T = *Owner;
+        const QColor OwnBackground = T.GetBackground();
+        QVERIFY(T.GetMotion().value("normal").toInt() > 0);
+        T.SetSystemOverrides(true, {{"background", QColor("#000000")}, {"textPrimary", QColor("#ffffff")}, {"focus", QColor("#ffff00")}});
+        QCOMPARE(T.GetMotion().value("normal").toInt(), 0);
+        QCOMPARE(T.GetMotion().value("slow").toInt(), 0);
+        QCOMPARE(T.GetBackground(), QColor("#000000"));
+        QCOMPARE(T.GetFocus(), QColor("#ffff00"));
+        QVERIFY(T.ToJson().value("motion").toObject().value("normal").toInt() > 0); // export keeps the theme's own values
+        QCOMPARE(QColor(T.ToJson().value("colors").toObject().value("background").toString()), OwnBackground);
+        T.Load(QJsonObject{{"colors", QJsonObject{{"background", "#123456"}}}});
+        QCOMPARE(T.GetBackground(), QColor("#000000")); // a theme change doesn't punch through
+        T.SetSystemOverrides(false, {});
+        QCOMPARE(T.GetBackground(), QColor("#123456"));
+        QVERIFY(T.GetMotion().value("normal").toInt() > 0);
+    }
+
     void ThemeManagerBuiltinsApplyAndPersist() {
         QTemporaryDir Dir;
         const std::filesystem::path Themes = Dir.filePath("themes").toStdWString();
@@ -1421,6 +1441,51 @@ private slots:
         Logger::GetLogger().SetCategoryLevel("LogCache", LogLevel::Info);
     }
 
+    // --- 9.9 diagnostic bundle ---
+
+    void DiagnosticSummaryHidesFreeTextSettings() {
+        QTemporaryDir Dir;
+        SettingsBridge Bridge(Dir.filePath("settings.json").toStdWString(), nullptr);
+        QVERIFY(Bridge.setValue("discord.client_id", "123456789012345678").isEmpty());
+        QVERIFY(Bridge.setValue("jam.server_url", "wss://jam.example.org/").isEmpty());
+        QVERIFY(Bridge.setValue("playback.quality", "low").isEmpty());
+        QVERIFY(Bridge.setValue("hotkeys.next", "Ctrl+Alt+Right").isEmpty());
+        const QString Summary = Bridge.DiagnosticSettingsSummary();
+        QVERIFY2(Summary.contains("playback.quality = low"), qPrintable(Summary));
+        QVERIFY(Summary.contains("discord.client_id = <set>"));
+        QVERIFY(Summary.contains("jam.server_url = <set>"));
+        QVERIFY(Summary.contains("playback.output_device = <empty>"));
+        QVERIFY(Summary.contains("hotkeys.next = Ctrl+Alt+Right"));
+        QVERIFY(Summary.contains("windows.prevent_sleep = true"));
+        QVERIFY(!Summary.contains("123456789012345678"));
+        QVERIFY(!Summary.contains("example.org"));
+    }
+
+    void DiagnosticBundleRefusesNonLocalFolders() {
+        QTemporaryDir Dir;
+        SettingsBridge Bridge(Dir.filePath("settings.json").toStdWString(), nullptr);
+        QSignalSpy Saved(&Bridge, &SettingsBridge::diagnosticBundleSaved);
+        Bridge.saveDiagnosticBundle(QUrl("https://example.org/upload"));
+        Bridge.saveDiagnosticBundle(QUrl("file://server/share"));
+        QCOMPARE(Saved.count(), 2);
+        QCOMPARE(Saved.at(0).at(0).toBool(), false);
+        QCOMPARE(Saved.at(1).at(0).toBool(), false);
+        QVERIFY(!Bridge.IsDiagnosticsBusy());
+    }
+
+    void DiagnosticBundleIsWrittenToThePickedFolder() {
+        QTemporaryDir Dir;
+        SettingsBridge Bridge(Dir.filePath("settings.json").toStdWString(), nullptr);
+        QSignalSpy Saved(&Bridge, &SettingsBridge::diagnosticBundleSaved);
+        Bridge.saveDiagnosticBundle(QUrl::fromLocalFile(Dir.path()));
+        QVERIFY(Bridge.IsDiagnosticsBusy());
+        QVERIFY(Saved.wait(20000));
+        QCOMPARE(Saved.at(0).at(0).toBool(), true);
+        const QString Path = Saved.at(0).at(1).toString();
+        QVERIFY2(QFileInfo(Path).isFile() && Path.endsWith(".zip"), qPrintable(Path));
+        QVERIFY(!Bridge.IsDiagnosticsBusy()); // (the clipboard part is checked live: this runner has no GUI)
+    }
+
     // --- 7.14 error UX ---
 
     void PlayerBridgeReportsRegionUnavailableTracksAndErrors() {
@@ -1462,6 +1527,58 @@ private slots:
         Bridge.ReportSignInFailure(ErrorCode::NetworkUnavailable, "offline");
         QCOMPARE(Finished.count(), 1);
         QVERIFY(!Finished.last().first().toBool());
+    }
+
+    // 1.7.3: the account switcher shows names only (no page ids reach QML), switching by row; the
+    // choice round-trips through settings.json into EngineOptions, and hostile values are dropped.
+    void AccountSwitcherRowsAndPersistedIdentity() {
+        EngineBridge Bridge(nullptr);
+        QSignalSpy Changed(&Bridge, &EngineBridge::accountsChanged);
+        AccountListEntry Main;
+        Main.Name = "Main";
+        Main.bSelected = true;
+        AccountListEntry Brand;
+        Brand.Identity = *AccountIdentity::Make(1, "100000000000000000001");
+        Brand.Name = "Brand";
+        Brand.Handle = "@brand";
+        Bridge.SetAccountRows({Main, Brand});
+        QCOMPARE(Changed.count(), 1);
+        const QVariantList Rows = Bridge.GetAccounts();
+        QCOMPARE(Rows.size(), 2);
+        const QVariantMap Second = Rows[1].toMap();
+        QCOMPARE(Second.value("name").toString(), QStringLiteral("Brand"));
+        QVERIFY(Second.value("brand").toBool());
+        QCOMPARE(Second.value("authUser").toInt(), 1);
+        for (const QVariant& Value : Second) {
+            QVERIFY(!Value.toString().contains(QStringLiteral("100000000000000000001"))); // the page id stays in C++
+        }
+        Bridge.switchAccount(5);  // out of range: ignored
+        Bridge.switchAccount(-1); // ditto, and no engine: nothing to call
+        QCOMPARE(Bridge.IsSwitchingAccount(), false);
+
+        QTemporaryDir Dir;
+        const std::filesystem::path File = std::filesystem::path(Dir.path().toStdWString()) / "settings.json";
+        {
+            Settings Other;
+            (void)Other.Load(File);
+            Other.Set("ui.theme", std::string("dark")); // somebody else's key survives
+            QVERIFY(Other.Save().has_value());
+        }
+        QVERIFY(EngineBridge::PersistIdentity(File, Brand.Identity));
+        Settings Saved;
+        QVERIFY(Saved.Load(File).has_value());
+        QCOMPARE(Saved.Get<std::string>("ui.theme", ""), std::string("dark"));
+        EngineOptions Options;
+        SettingsBridge::ApplyToEngineOptions(Saved, Options);
+        QCOMPARE(Options.AuthUser, 1);
+        QCOMPARE(Options.PageId, std::string("100000000000000000001"));
+
+        Saved.Set("account.auth_user", 99);
+        Saved.Set("account.page_id", std::string("..\\..\\evil"));
+        EngineOptions Hostile;
+        SettingsBridge::ApplyToEngineOptions(Saved, Hostile);
+        QVERIFY(Hostile.AuthUser >= 0 && Hostile.AuthUser <= AccountIdentity::MaxAuthUser);
+        QVERIFY(Hostile.PageId.empty());
     }
 
     // User report 2026-11-26 "everything is laggy": freezes are now logged with the GUI stack.

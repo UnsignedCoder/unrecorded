@@ -5,6 +5,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <stop_token>
 #include <string>
 #include <vector>
@@ -62,6 +63,12 @@ namespace unsignedhx {
      *
      * Saves are schema-validated and atomic (temp + rename). An unchanged library (same
      * checksum) doesn't re-notify listeners.
+     *
+     * The library belongs to one account identity (1.7.3): Rebind() points the manager at another
+     * identity's file and bumps the epoch, so a sync that started for the previous identity can't
+     * publish into the new one (Publish with ExpectedEpoch).
+     *
+     * @note Thread-safe: MetadataFile, Current, CurrentChecksum, Epoch and OnUpdated are guarded by Mutex.
      */
     class LibraryCacheManager {
     public:
@@ -73,15 +80,35 @@ namespace unsignedhx {
         Result<void> LoadFromDisk();
         /** @brief Current snapshot (never null; empty before the first load or sync). */
         std::shared_ptr<const LibrarySnapshot> GetLibrary() const;
-        /** @brief Saves and swaps in a new snapshot. Returns false if it's identical to the current one. */
-        Result<bool> Publish(LibrarySnapshot Snapshot);
+        /**
+         * @brief Saves and swaps in a new snapshot. Returns false if it's identical to the current one.
+         * @param ExpectedEpoch GetEpoch() when the snapshot's sync started; Cancelled if a Rebind happened since.
+         */
+        Result<bool> Publish(LibrarySnapshot Snapshot, std::optional<std::uint64_t> ExpectedEpoch = std::nullopt);
         void SetUpdatedCallback(UpdatedCallback Callback);
 
+        /**
+         * @brief Switches to another identity's file (account switch, 1.7.3): the current snapshot
+         *        becomes empty and the epoch is bumped. Call LoadFromDisk() next for a warm start.
+         *        Listeners are not notified (the engine publishes after loading).
+         */
+        void Rebind(std::filesystem::path InMetadataFile);
+
+        /** @brief Bumped by every Rebind. */
+        std::uint64_t GetEpoch() const;
+
     private:
+        /** metadata.json of the active identity. */
         std::filesystem::path MetadataFile;
+        /** Guards every member. */
         mutable std::mutex Mutex;
+        /** Current snapshot (never null). */
         std::shared_ptr<const LibrarySnapshot> Current;
+        /** Checksum of Current without fetched_at. */
         std::string CurrentChecksum;
+        /** Rebind counter. */
+        std::uint64_t Epoch = 0;
+        /** Listener for published snapshots. */
         UpdatedCallback OnUpdated;
     };
 

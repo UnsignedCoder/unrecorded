@@ -12,6 +12,11 @@ import YtmDesktop
 ListView {
     id: page
     required property var router
+    // The track list is one Tab stop after the header's buttons; Up/Down move between rows (9.8).
+    activeFocusOnTab: true
+    keyNavigationEnabled: true
+    Accessible.role: Accessible.List
+    Accessible.name: page.searchScopeName
     property string kind: "playlist"   // "playlist", "album", "liked"
     property string sourceId: ""
     property bool editing: false
@@ -247,14 +252,18 @@ ListView {
         }
     }
 
-    delegate: Item {
+    delegate: FocusScope {
         id: rowItem
         required property var model
         required property int index
         width: page.width - page.leftMargin - page.rightMargin
         height: trackRow.height
+        focus: ListView.isCurrentItem
         TrackRow {
             id: trackRow
+            rovingFocus: true
+            focus: true
+            onActiveFocusChanged: if (activeFocus) rowItem.ListView.view.currentIndex = rowItem.index
             width: parent.width - (page.editing ? editTools.width + Theme.spacing.s : 0)
             track: rowItem.model
             number: page.isAlbum ? rowItem.model.sourceIndex + 1 : -1

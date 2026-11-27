@@ -15,6 +15,10 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <dbghelp.h>
+
+#include <cwctype>
+#pragma comment(lib, "dbghelp.lib")
 #endif
 
 using namespace unsignedhx;
@@ -76,5 +80,63 @@ TEST(ProcessHardening, HardenProcessRemovesWebView2Overrides) {
     HardenProcess();
     EXPECT_FALSE(CrtEnv(L"WEBVIEW2_RELEASE_CHANNEL_PREFERENCE"));
     EXPECT_EQ(GetEnvironmentVariableW(L"QT_QPA_PLATFORM_PLUGIN_PATH", nullptr, 0), 0u);
+}
+
+namespace {
+    /** Lower-cased System32 folder with a trailing backslash. */
+    std::wstring SystemFolder() {
+        wchar_t Buffer[MAX_PATH];
+        const UINT Length = GetSystemDirectoryW(Buffer, MAX_PATH);
+        std::wstring Out(Buffer, Length);
+        for (wchar_t& Character : Out) {
+            Character = static_cast<wchar_t>(std::towlower(Character));
+        }
+        return Out + L"\\";
+    }
+} // namespace
+
+TEST(ProcessHardening, LoadSystemLibraryRefusesPathsAndLoadsFromSystem32) {
+    EXPECT_EQ(LoadSystemLibrary(L""), nullptr);
+    EXPECT_EQ(LoadSystemLibrary(L"..\\dbghelp.dll"), nullptr);
+    EXPECT_EQ(LoadSystemLibrary(L"C:\\attacker\\dbghelp.dll"), nullptr);
+    EXPECT_EQ(LoadSystemLibrary(L"sub/dbghelp.dll"), nullptr);
+    EXPECT_EQ(LoadSystemLibrary(L"c:dbghelp.dll"), nullptr);
+    EXPECT_EQ(LoadSystemLibrary(L"no-such-library-ytm.dll"), nullptr);
+    ASSERT_NE(LoadSystemLibrary(L"wintrust.dll"), nullptr);
+    EXPECT_TRUE(LoadedModulePath(L"wintrust.dll").starts_with(SystemFolder()));
+}
+
+// M9-08: dbghelp.dll is delay-loaded by every executable that links the engine; the first
+// call goes through the hook, which loads it from System32 only (never the exe's folder).
+TEST(ProcessHardening, DelayLoadedImportsComeFromSystem32) {
+    const API_VERSION* Version = ImagehlpApiVersion(); // first call into dbghelp
+    ASSERT_NE(Version, nullptr);
+    const std::wstring Path = LoadedModulePath(L"dbghelp.dll");
+    ASSERT_FALSE(Path.empty());
+    EXPECT_TRUE(Path.starts_with(SystemFolder())) << "dbghelp came from outside System32";
+}
+
+// M9-20: after HardenProcess a system DLL name loaded later (as a Qt plugin's imports are)
+// comes from System32 even with a same-named file planted next to the exe.
+TEST(ProcessHardening, PlantedCopyNextToTheExeLosesToSystem32) {
+    // wtsapi32.dll: imported by Qt's platform plugin, not a KnownDLL. The "planted" copy is a
+    // different real DLL renamed, so a wrong load is visible from its path.
+    wchar_t ExePath[MAX_PATH];
+    const DWORD Length = GetModuleFileNameW(nullptr, ExePath, MAX_PATH);
+    std::wstring Planted(ExePath, Length);
+    Planted = Planted.substr(0, Planted.find_last_of(L'\\') + 1) + L"wtsapi32.dll";
+    ASSERT_TRUE(CopyFileW((SystemFolder() + L"version.dll").c_str(), Planted.c_str(), FALSE));
+    HardenProcess();
+    PROCESS_MITIGATION_IMAGE_LOAD_POLICY Policy{};
+    EXPECT_TRUE(GetProcessMitigationPolicy(GetCurrentProcess(), ProcessImageLoadPolicy, &Policy, sizeof(Policy)));
+    EXPECT_EQ(Policy.NoRemoteImages, 1u);
+    const HMODULE Loaded = LoadLibraryW(L"wtsapi32.dll"); // how a plugin's import resolves it
+    const std::wstring From = LoadedModulePath(L"wtsapi32.dll");
+    if (Loaded) {
+        FreeLibrary(Loaded);
+    }
+    DeleteFileW(Planted.c_str());
+    ASSERT_NE(Loaded, nullptr);
+    EXPECT_TRUE(From.starts_with(SystemFolder())) << "the planted copy was loaded";
 }
 #endif

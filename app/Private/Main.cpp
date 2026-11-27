@@ -18,11 +18,17 @@
 #include "engine/Public/Core/Settings.h"
 #include "engine/Public/Core/Version.h"
 
+#include <QIcon>
+#include <QTimer>
+#include <future>
+#include <memory>
+#include <optional>
 #include <QQuickWindow>
 
 #ifdef Q_OS_WIN
 #include <windows.h>
 #include <shellapi.h>
+#include <shobjidl_core.h>
 
 #include "app/Public/Platform/Win/SingleInstance.h"
 #endif
@@ -70,6 +76,11 @@ namespace {
  */
 int main(int ArgCount, char* Args[]) {
     HardenProcess();
+#ifdef Q_OS_WIN
+    // The same id as the installer's Start-menu shortcut (tools/installer/Unrecorded.iss), so the
+    // taskbar button, pinning and notifications belong to that shortcut (9.10.2).
+    SetCurrentProcessExplicitAppUserModelID(L"Unsignedhx.Unrecorded");
+#endif
 
     const Result<void> PathsReady = Paths::Initialise();
 
@@ -105,7 +116,10 @@ int main(int ArgCount, char* Args[]) {
     } else {
         YTM_LOG(LogCore, Error, "{}", PathsReady.error().ToString());
     }
-    YTM_LOG(LogCore, Info, "ytm-desktop {} starting", EngineVersion);
+    YTM_LOG(LogCore, Info, "Unrecorded {} starting", BuildVersion);
+    for (const std::string& Line : Paths::GetMigrationReport()) {
+        YTM_LOG(LogCore, Info, "Data folder: {}", Line); // the ytm-desktop -> Unrecorded rename (9.11.4)
+    }
     if (!LaunchProblem.empty()) {
         YTM_LOG(LogPlatform, Warning, "Ignoring the command line: {}", LaunchProblem);
     }
@@ -122,14 +136,11 @@ int main(int ArgCount, char* Args[]) {
     int QtArgCount = 1;
     char* QtArgs[] = {Args[0], nullptr};
     qInstallMessageHandler(&RouteQtMessages);
-    QGuiApplication App(QtArgCount, QtArgs);
-    // Logs the GUI thread's stack whenever it stops processing events for > 250 ms.
-    const UiStallWatchdog StallWatchdog;
-    QGuiApplication::setApplicationName("YTM Desktop");
-    QGuiApplication::setOrganizationName("unsignedhx");
 
-    // The engine first: QML's singletons and models read it through AppContext. It starts its
-    // network work (account, backend choice) in the background, so this returns quickly.
+    // The engine is Qt-free, so it starts on a worker thread while Qt initialises: opening the
+    // TPM-wrapped secrets (cookies.bin, the cache key; ~90 ms each, ADR-0140) and the rest of
+    // Engine::Create overlap QGuiApplication and the window setup instead of delaying the first
+    // frame (9.7.1). It starts its network work (account, backend choice) in the background.
     // Settings page values that only apply at startup (quality, device, exclusive, cache size),
     // plus per-category log levels (7.12). A corrupt file is quarantined by Load: defaults then.
     EngineOptions Options;
@@ -139,14 +150,31 @@ int main(int ArgCount, char* Args[]) {
         SettingsBridge::ApplyToEngineOptions(Store, Options);
         SettingsBridge::ApplyLogLevels(Store);
     }
-    Result<std::unique_ptr<Engine>> Core = Engine::Create(Options);
-    if (!Core) {
-        YTM_LOG(LogCore, Critical, "Engine failed to start: {}", Core.error().ToString());
-        return 1;
+    std::future<Result<std::unique_ptr<Engine>>> EngineStart = std::async(std::launch::async, [Options] { return Engine::Create(Options); });
+
+    QGuiApplication App(QtArgCount, QtArgs);
+    // Logs the GUI thread's stack whenever it stops processing events for > 250 ms.
+    // YTM_NO_STALL_WATCHDOG=1 turns it off (memory and startup measurements, 9.7).
+    std::optional<UiStallWatchdog> StallWatchdog;
+    if (qEnvironmentVariableIntValue("YTM_NO_STALL_WATCHDOG") != 1) {
+        StallWatchdog.emplace();
     }
-    AppContext::SetEngine(Core->get());
+    QGuiApplication::setApplicationName("Unrecorded");
+    QGuiApplication::setApplicationVersion(QString::fromUtf8(BuildVersion));
+    {
+        // The window icon from PNGs (Qt's built-in decoder; the .ico decoder plugin isn't shipped).
+        QIcon WindowIcon;
+        for (const int Size : {16, 20, 24, 32, 40, 48, 64}) {
+            WindowIcon.addFile(QStringLiteral(":/qt/qml/YtmDesktop/resources/brand/tray-%1.png").arg(Size), QSize(Size, Size));
+        }
+        WindowIcon.addFile(QStringLiteral(":/qt/qml/YtmDesktop/resources/brand/icon-256.png"), QSize(256, 256));
+        QGuiApplication::setWindowIcon(WindowIcon);
+    }
+    QGuiApplication::setOrganizationName("unsignedhx");
 
     int ExitCode = 0;
+    // Owns the engine; filled when the worker joins (inside the scope) and outlives every QML object.
+    std::unique_ptr<Engine> EngineHolder;
     {
         const QString AppDir = QCoreApplication::applicationDirPath();
         const QString SkinsDir = QString::fromStdWString(Paths::GetSkinsDir().wstring());
@@ -174,6 +202,16 @@ int main(int ArgCount, char* Args[]) {
         // ...and no file: loads outside the app folder and the *active* skin's folder, never UNC (NTLM leak).
         static SafeUrlInterceptor SafeUrls({AppDir}, SkinsDir);
         Qml.addUrlInterceptor(&SafeUrls);
+        // Join the engine (started on a worker before QGuiApplication) as late as possible: the URL
+        // guard and the QML engine setup above overlap its TPM unwraps. Everything from here on
+        // (managers, image provider, QML singletons and models) reads it through AppContext.
+        Result<std::unique_ptr<Engine>> Core = EngineStart.get();
+        if (!Core) {
+            YTM_LOG(LogCore, Critical, "Engine failed to start: {}", Core.error().ToString());
+            return 1;
+        }
+        EngineHolder = std::move(*Core);
+        AppContext::SetEngine(EngineHolder.get());
         ThemeManager::create(&Qml, nullptr); // restores the saved theme before the first frame
         SkinManager* Skins = SkinManager::create(&Qml, nullptr);
         Skins->SetUrlInterceptor(&SafeUrls);
@@ -183,6 +221,40 @@ int main(int ArgCount, char* Args[]) {
         // Phase 9: SMTC, tray, taskbar, hotkeys, links, Discord, all on the main window.
         auto* Desktop = Qml.singletonInstance<WindowsIntegration*>("YtmDesktop", "Desktop");
         auto* MainWindow = Qml.rootObjects().isEmpty() ? nullptr : qobject_cast<QQuickWindow*>(Qml.rootObjects().first());
+#ifdef Q_OS_WIN
+        // 9.7.1: time from process creation to the first frame on screen (the window takes input
+        // from then on). Logged once; docs/PERFORMANCE.md reads it from the log.
+        if (MainWindow) {
+            auto bLogged = std::make_shared<bool>(false);
+            QObject::connect(MainWindow, &QQuickWindow::frameSwapped, MainWindow, [bLogged] {
+                if (*bLogged) {
+                    return;
+                }
+                *bLogged = true;
+                FILETIME Created{}, Exited{}, Kernel{}, User{}, Now{};
+                if (!GetProcessTimes(GetCurrentProcess(), &Created, &Exited, &Kernel, &User)) {
+                    return;
+                }
+                GetSystemTimePreciseAsFileTime(&Now);
+                const auto Ticks = [](const FILETIME& T) { return (static_cast<unsigned long long>(T.dwHighDateTime) << 32) | T.dwLowDateTime; };
+                YTM_LOG(LogUI, Info, "First frame {} ms after process start", (Ticks(Now) - Ticks(Created)) / 10'000);
+            }, Qt::DirectConnection);
+        }
+#endif
+#ifdef Q_OS_WIN
+        // 9.7.2: minimised or hidden in the tray nothing is drawn, so drop the scene graph's
+        // caches (glyphs, textures, unused pipelines) and hand the idle pages back to Windows.
+        // Playback runs on its own threads and is unaffected; restoring pages things back in.
+        if (MainWindow) {
+            QObject::connect(MainWindow, &QWindow::visibilityChanged, MainWindow, [MainWindow](const QWindow::Visibility State) {
+                if (State != QWindow::Minimized && State != QWindow::Hidden) {
+                    return;
+                }
+                MainWindow->releaseResources();
+                QTimer::singleShot(1500, MainWindow, [] { SetProcessWorkingSetSize(GetCurrentProcess(), static_cast<SIZE_T>(-1), static_cast<SIZE_T>(-1)); });
+            });
+        }
+#endif
         if (Desktop && MainWindow) {
             Desktop->Attach(MainWindow);
 #ifdef Q_OS_WIN
@@ -201,7 +273,7 @@ int main(int ArgCount, char* Args[]) {
 #endif
     }
     AppContext::SetEngine(nullptr);
-    Core->reset();
-    YTM_LOG(LogCore, Info, "ytm-desktop exiting with code {}", ExitCode);
+    EngineHolder.reset();
+    YTM_LOG(LogCore, Info, "Unrecorded exiting with code {}", ExitCode);
     return ExitCode;
 }

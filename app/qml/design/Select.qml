@@ -18,7 +18,9 @@ T.ComboBox {
     font.family: Theme.fontFamily
     font.pixelSize: Theme.font.body
     focusPolicy: Qt.StrongFocus
-    Accessible.name: displayText
+    /** Accessible name when the visible label sits outside the control (a settings row's title), 9.8. */
+    property string accessibleName: ""
+    Accessible.name: accessibleName !== "" ? accessibleName : displayText
     // Assigned, not bound: ComboBox writes currentIndex itself on a pick, which would break a binding.
     function syncIndex() {
         const items = model || []
@@ -52,7 +54,7 @@ T.ComboBox {
         radius: Theme.radius.m
         color: control.hovered ? Theme.hover : Theme.surfaceRaised
         border.color: Theme.divider
-        FocusRing { visible: control.visualFocus; radius: Theme.radius.m + 2 }
+        FocusRing { shown: control.activeFocus; radius: Theme.radius.m + 2 }
     }
     delegate: T.ItemDelegate {
         id: entry

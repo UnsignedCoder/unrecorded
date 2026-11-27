@@ -81,6 +81,16 @@ namespace unsignedhx {
         /** @brief Allowlisted colour token names. */
         static const QStringList& ColourTokens();
 
+        /**
+         * @brief Windows accessibility settings layered over whatever theme is loaded (9.8):
+         *        reduced motion makes every `motion.*` 0; high contrast replaces colour tokens
+         *        with the given system colours. Theme loads, resets and exports (ToJson) keep
+         *        the theme's own values, so turning the setting off restores them.
+         * @param bReducedMotion Windows "Animation effects" is off.
+         * @param HighContrastColours Token → system colour; empty = no contrast theme.
+         */
+        void SetSystemOverrides(bool bReducedMotion, QMap<QString, QColor> HighContrastColours);
+
         QColor GetBackground() const { return Colour("background"); }
         QColor GetSurface() const { return Colour("surface"); }
         QColor GetSurfaceRaised() const { return Colour("surfaceRaised"); }
@@ -100,7 +110,7 @@ namespace unsignedhx {
         QVariantMap GetFont() const { return Font; }
         QVariantMap GetSpacing() const { return Spacing; }
         QVariantMap GetRadius() const { return Radius; }
-        QVariantMap GetMotion() const { return Motion; }
+        QVariantMap GetMotion() const;
         QString GetName() const { return Name; }
 
     signals:
@@ -108,8 +118,16 @@ namespace unsignedhx {
 
     private:
         explicit Theme(QObject* Parent = nullptr);
-        QColor Colour(const char* Key) const { return Colours.value(QString::fromLatin1(Key)); }
+        /** A colour token: the system's high-contrast colour when one is set, else the theme's. */
+        QColor Colour(const char* Key) const {
+            const QString Token = QString::fromLatin1(Key);
+            return SystemColours.contains(Token) ? SystemColours.value(Token) : Colours.value(Token);
+        }
 
+        /** Windows "Animation effects" off: GetMotion() returns zeros. */
+        bool bSystemReducedMotion = false;
+        /** High-contrast colours from the system (empty when no contrast theme is on). */
+        QMap<QString, QColor> SystemColours;
         QString Name;
         QMap<QString, QColor> Colours;
         QString FontFamily;

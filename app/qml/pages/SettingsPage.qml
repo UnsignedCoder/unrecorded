@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Dialogs
 import YtmDesktop
 
 // Settings (plan 7.12). Every control is bound to one AppSettings key (settings.json through the
@@ -64,6 +65,25 @@ Flickable {
         property bool restart: false
         default property alias control: slot.data
         width: parent ? parent.width : 400
+        // The row's title names its control for screen readers; the note describes it (9.8).
+        Component.onCompleted: {
+            // The control itself, or the first named-able control inside a Row (field + Save button).
+            let controls = []
+            for (let i = 0; i < slot.children.length; ++i) {
+                const c = slot.children[i]
+                if ("accessibleName" in c)
+                    controls.push(c)
+                else
+                    for (let j = 0; j < c.children.length; ++j)
+                        if ("accessibleName" in c.children[j]) { controls.push(c.children[j]); break }
+            }
+            for (const c of controls) {
+                if (c.accessibleName === "")
+                    c.accessibleName = row2.title
+                if (row2.note !== "" && !c.Accessible.description)
+                    c.Accessible.description = row2.note
+            }
+        }
         height: Math.max(texts.implicitHeight, slot.childrenRect.height)
         Column {
             id: texts
@@ -107,22 +127,38 @@ Flickable {
                 height: 36
                 radius: Theme.radius.s
                 color: Theme.surfaceRaised
-                border.width: capture.activeFocus || hotkeyRow.status === "conflict" ? 2 : 1
-                border.color: capture.activeFocus ? Theme.accent : hotkeyRow.status === "conflict" ? Theme.danger : Theme.divider
+                border.width: capture.armed || hotkeyRow.status === "conflict" ? 2 : 1
+                border.color: capture.armed ? Theme.accent : hotkeyRow.status === "conflict" ? Theme.danger : Theme.divider
                 Label {
                     anchors.centerIn: parent
-                    secondary: !capture.activeFocus && hotkeyRow.chord === ""
-                    text: capture.activeFocus ? qsTr("Press a shortcut…") : (hotkeyRow.chord !== "" ? hotkeyRow.chord : qsTr("Not set"))
+                    secondary: !capture.armed && hotkeyRow.chord === ""
+                    text: capture.armed ? qsTr("Press a shortcut…") : (hotkeyRow.chord !== "" ? hotkeyRow.chord : qsTr("Not set"))
                 }
                 Item {
                     id: capture
+                    /**
+                     * Listening for a chord. Only after Enter, Space or a click: a focused but idle
+                     * field lets Tab through, so it is never a keyboard trap (9.8, WCAG 2.1.2).
+                     */
+                    property bool armed: false
                     anchors.fill: parent
                     activeFocusOnTab: true
+                    onActiveFocusChanged: if (!activeFocus) armed = false
                     Accessible.role: Accessible.Button
                     Accessible.name: qsTr("Shortcut for %1").arg(hotkeyRow.title)
+                    Accessible.description: armed ? qsTr("Press the new shortcut, or Esc to cancel") : qsTr("Enter to record a new shortcut")
+                    Accessible.onPressAction: armed = true
+                    FocusRing { shown: capture.activeFocus && !capture.armed; radius: Theme.radius.s + 2 }
                     Keys.onPressed: (event) => {
+                        if (!armed) {
+                            if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
+                                armed = true
+                                event.accepted = true
+                            }
+                            return // Tab, arrows and the rest go on as usual
+                        }
                         event.accepted = true
-                        if (event.key === Qt.Key_Escape) { capture.focus = false; return }
+                        if (event.key === Qt.Key_Escape) { armed = false; return }
                         if ([Qt.Key_Control, Qt.Key_Shift, Qt.Key_Alt, Qt.Key_Meta, Qt.Key_AltGr].indexOf(event.key) >= 0)
                             return // wait for the actual key
                         const result = Desktop.chordFromKey(event.key, event.modifiers)
@@ -130,10 +166,10 @@ Flickable {
                             EngineBridge.showToast(result.error)
                         else
                             page.save("hotkeys." + hotkeyRow.action, result.chord)
-                        capture.focus = false
+                        armed = false
                     }
                 }
-                MouseArea { anchors.fill: parent; onClicked: capture.forceActiveFocus() }
+                MouseArea { anchors.fill: parent; onClicked: { capture.forceActiveFocus(); capture.armed = true } }
             }
             Button {
                 variant: "text"
@@ -208,6 +244,96 @@ Flickable {
                     spacing: Theme.spacing.s
                     Button { visible: !EngineBridge.signedIn; text: qsTr("Sign in"); iconName: "person"; onClicked: EngineBridge.signIn() }
                     Button { visible: EngineBridge.signedIn; variant: "tonal"; text: qsTr("Sign out"); onClicked: signOutConfirm.open() }
+                }
+            }
+
+            // 1.7.3: the session's Google accounts and brand accounts. Each identity keeps its own
+            // library, queue and history; the audio cache is shared.
+            Column {
+                id: accountSwitcher
+                visible: EngineBridge.signedIn
+                width: parent.width
+                spacing: Theme.spacing.xs
+                Component.onCompleted: if (EngineBridge.signedIn) EngineBridge.refreshAccounts()
+                Item {
+                    width: parent.width
+                    height: switcherTitle.implicitHeight
+                    Label { id: switcherTitle; role: "title"; text: qsTr("Switch account") }
+                    Button {
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        variant: "text"
+                        text: EngineBridge.accountsLoading ? qsTr("Loading…") : qsTr("Refresh")
+                        enabled: !EngineBridge.accountsLoading
+                        onClicked: EngineBridge.refreshAccounts()
+                    }
+                }
+                Label {
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                    role: "caption"
+                    secondary: true
+                    text: qsTr("Accounts signed in to the same Google session, and their brand accounts. Each keeps its own library, queue and listening history.")
+                }
+                Repeater {
+                    model: EngineBridge.accounts
+                    delegate: Item {
+                        required property var modelData
+                        required property int index
+                        width: accountSwitcher.width
+                        height: 52
+                        Artwork {
+                            id: rowAvatar
+                            x: modelData.brand ? Theme.spacing.xl : 0
+                            width: 36
+                            height: 36
+                            anchors.verticalCenter: parent.verticalCenter
+                            round: true
+                            url: modelData.photo
+                            sizePx: 72
+                        }
+                        Column {
+                            anchors.left: rowAvatar.right
+                            anchors.leftMargin: Theme.spacing.m
+                            anchors.right: rowAction.left
+                            anchors.rightMargin: Theme.spacing.m
+                            anchors.verticalCenter: parent.verticalCenter
+                            Label { width: parent.width; text: modelData.name }
+                            Label {
+                                width: parent.width
+                                role: "caption"
+                                secondary: true
+                                text: [modelData.brand ? qsTr("Brand account") : qsTr("Google account %1").arg(modelData.authUser + 1), modelData.handle, modelData.byline]
+                                      .filter((s) => s !== "").join(" · ")
+                            }
+                        }
+                        Item {
+                            id: rowAction
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: Math.max(currentMark.implicitWidth, switchButton.implicitWidth)
+                            height: switchButton.implicitHeight
+                            Row {
+                                id: currentMark
+                                visible: modelData.selected
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: Theme.spacing.xs
+                                Icon { name: "check"; size: 18; color: Theme.accent; anchors.verticalCenter: parent.verticalCenter }
+                                Label { text: qsTr("Current"); secondary: true; anchors.verticalCenter: parent.verticalCenter }
+                            }
+                            Button {
+                                id: switchButton
+                                visible: !modelData.selected
+                                anchors.right: parent.right
+                                variant: "tonal"
+                                text: qsTr("Switch")
+                                enabled: !modelData.disabled && !EngineBridge.switchingAccount
+                                Accessible.name: qsTr("Switch to %1").arg(modelData.name)
+                                onClicked: EngineBridge.switchAccount(index)
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -531,6 +657,19 @@ Flickable {
                 note: AppSettings.logsDirectory
                 Button { variant: "tonal"; iconName: "folder"; text: qsTr("Open"); onClicked: if (!AppSettings.openLogsFolder()) EngineBridge.showToast(qsTr("Couldn't open the logs folder")) }
             }
+            // 9.9: a redacted zip for bug reports (ADR-0055). Nothing is uploaded.
+            Row2 {
+                title: qsTr("Diagnostic bundle")
+                note: qsTr("Saves a zip with versions, a settings summary, recent logs and crash reports, redacted again (cookies, tokens, e-mails, your account name and profile folder). Nothing is uploaded; the path goes to the clipboard.")
+                Button {
+                    variant: "tonal"
+                    iconName: "download"
+                    text: AppSettings.diagnosticsBusy ? qsTr("Saving…") : qsTr("Save diagnostic bundle")
+                    enabled: !AppSettings.diagnosticsBusy
+                    Accessible.description: qsTr("Choose a folder for a redacted zip of logs and crash reports")
+                    onClicked: bundleFolder.open()
+                }
+            }
             Label { role: "caption"; secondary: true; text: qsTr("Detail per area. Logs never contain cookies or tokens.") }
             Flow {
                 width: parent.width
@@ -559,6 +698,20 @@ Flickable {
         Section {
             title: qsTr("About")
             Label { text: qsTr("Unrecorded %1 · engine API v%2").arg(AppSettings.appVersion).arg(EngineBridge.apiVersion) }
+            Label { secondary: true; text: qsTr("© 2026 Unsigned Hub") }
+            // 9.10.3: notify only; nothing is ever downloaded or installed by the app.
+            Toggle {
+                width: parent.width
+                text: qsTr("Check for updates once a day (asks GitHub for the latest release; nothing is downloaded)")
+                checked: page.setting("updates.check") === true
+                onToggled: page.save("updates.check", checked)
+            }
+            Row {
+                spacing: Theme.spacing.s
+                Button { variant: "tonal"; text: qsTr("Check now"); enabled: !Updates.checking; onClicked: Updates.check(true) }
+                Button { visible: Updates.available; text: qsTr("View release"); onClicked: Updates.openReleasePage() }
+                Label { anchors.verticalCenter: parent.verticalCenter; secondary: true; text: Updates.status }
+            }
             Label {
                 width: parent.width
                 wrapMode: Text.Wrap
@@ -602,6 +755,11 @@ Flickable {
         destructive: true
         Label { width: 420; wrapMode: Text.Wrap; text: qsTr("This deletes the stored session from this PC. Downloads stay, but full songs need you to sign in again.") }
         onAccepted: EngineBridge.signOut()
+    }
+    FolderDialog {
+        id: bundleFolder
+        title: qsTr("Save the diagnostic bundle in")
+        onAccepted: AppSettings.saveDiagnosticBundle(selectedFolder)
     }
     Dialog {
         id: clearConfirm

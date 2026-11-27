@@ -26,6 +26,21 @@ namespace unsignedhx::Events {
         AccountInfo Account;
     };
 
+    /**
+     * The identity requests act as changed (v7): a user switch, a reset to the default identity
+     * on sign-in or sign-out, or a fallback because the stored brand account or Google account
+     * is no longer in the session (bDegraded, with Reason for the toast). The library, queue
+     * and history now belong to Identity; UIs reload their pages. AccountChanged follows.
+     */
+    struct IdentityChanged {
+        /** The identity now active. */
+        AccountIdentity Identity;
+        /** True when the engine fell back on its own (the chosen identity was not available). */
+        bool bDegraded = false;
+        /** Why it fell back (empty for a user switch). No names or ids. */
+        std::string Reason;
+    };
+
     /** Native vs. fallback decision (startup, or a later canary). */
     struct BackendChanged {
         BackendDecision Decision;
@@ -69,22 +84,22 @@ namespace unsignedhx::Events {
         std::string Error;
     };
 
-    /** The Jam's state changed (connection, room, participants, queue, sync). v6. */
+    /** The Jam's state changed (connection, room, participants, queue, sync). v8. */
     struct JamChanged {
         JamClientSnapshot Snapshot;
     };
 
-    /** A Jam chat message arrived. Text is plain text from another participant. v6. */
+    /** A Jam chat message arrived. Text is plain text from another participant. v8. */
     struct JamChat {
         JamChatMessage Message;
     };
 
-    /** A Jam reaction burst arrived (floating emoji). v6. */
+    /** A Jam reaction burst arrived (floating emoji). v8. */
     struct JamReactions {
         std::vector<JamReaction> Reactions;
     };
 
-    /** Something to tell the user about the Jam ("You're the DJ now", rate limited, ended). v6. */
+    /** Something to tell the user about the Jam ("You're the DJ now", rate limited, ended). v8. */
     struct JamNoticeRaised {
         JamNotice Notice;
     };

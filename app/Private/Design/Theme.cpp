@@ -128,6 +128,23 @@ QStringList Theme::Load(const QJsonObject& Document) {
     return Problems;
 }
 
+void Theme::SetSystemOverrides(const bool bReducedMotion, QMap<QString, QColor> HighContrastColours) {
+    bSystemReducedMotion = bReducedMotion;
+    SystemColours = std::move(HighContrastColours);
+    emit changed();
+}
+
+QVariantMap Theme::GetMotion() const {
+    if (!bSystemReducedMotion) {
+        return Motion;
+    }
+    QVariantMap Still;
+    for (auto It = Motion.begin(); It != Motion.end(); ++It) {
+        Still.insert(It.key(), 0);
+    }
+    return Still;
+}
+
 QJsonObject Theme::ToJson() const {
     QJsonObject C;
     for (auto It = Colours.begin(); It != Colours.end(); ++It) {

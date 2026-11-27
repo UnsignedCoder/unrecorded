@@ -8,14 +8,18 @@
 |---|---|---|
 | P0 Foundation & recon | **Done (M0, 2026-11-26)**: core, build, tests, docs, recon, Hello-Qt (Debug + Release, self-contained), M0 security pass | merged to `main` |
 | P1 Auth + InnerTube | **Code complete**; live sign-in check pending (user must sign in in the login window) | merged to `main` |
-| P2 Parsers | **Code complete** (models, nav, renderers, pages, MusicApi, browse CLI; synthetic-fixture tests); real-fixture validation + 2.1.2 schema + live mutation tests pending sign-in | merged to `main` |
+| P2 Parsers | **Done (2026-11-26)**: recorded scrubbed fixtures for every read parser, one LIVE_ smoke test per family, self-reverting LIVE_ mutation tests (all passed live, account restored) | `phase/02-live-tests`, merged into `phase/09-windows` |
 | P4 Audio | **Code complete**: MF AAC decode (ADR-0014), RangeFetcher, Player, gapless/crossfade, rate control, loudness, devices, exclusive mode, PlaybackReporter, `ytm-cli play`. Pending: M4 exit check with the Premium session (full tracks, plays in YTM history) | merged to `main` |
-| P5 Library/Queue/Cache | **Done except 5.9.6**: QueueModel, SyncService+LibraryCacheManager (schema), SearchEngine (0.29 ms/50k), AES-GCM cache (ADR-0015), ThumbnailCache, NetworkMonitor, HistoryRecorder (SQLite), **PlaybackController** (cache-first playback, prefetch of the next 2, offline skip, fallback retry, reporting). Pending: 5.9.6 history backfill (needs sign-in) | merged to `main` |
+| P5 Library/Queue/Cache | **Done** (5.9.6 history import on `phase/13-assistant`): QueueModel, SyncService+LibraryCacheManager (schema), SearchEngine (0.29 ms/50k), AES-GCM cache (ADR-0015), ThumbnailCache, NetworkMonitor, HistoryRecorder (SQLite), **PlaybackController** (cache-first playback, prefetch of the next 2, offline skip, fallback retry, reporting). | merged to `main` |
 | P3 Stream | **Native path works end to end**: sandboxed sig/n solver (ADR-0016), StreamResolver with client chain, URL lifecycle (proactive + 403 refresh), canary + backend policy, WebView2 FallbackBackend (live-verified), `ytm-cli resolve/canary/play`. Signed out, native streams are cut off after ~1 min (ADR-0017). **Premium verified 2026-11-26**: AAC 256 kbps (itag 141), full tracks, no PoToken (ADR-0035) | merged to `main` |
 | P6 Qt foundations | **Code complete (M6 exit criteria met 2026-11-26)**: engine API v2 + Qt bridge/models, artwork + palette, design system (20 components, own icons), shell with Snap Layouts + router, themes (4 built-ins, safe import, live editor), skins (consent, offline QML, hot reload), 42 UI tests. **M1 to M6 security pass done 2026-11-26** (35 findings, all closed except 2 planned for packaging) | merged to `main` |
-| P7 Pages + player UI | **In progress** | `phase/07-pages` |
-| P10 Jam core | **Server side code complete** (2026-11-26): protocol v1 schemas + generated types, single-node server (gateway/orchestrator over a Bus), identity handshake, all FR integration tests (76 tests), clock-sync server side, Dockerfile + deploy guide. Pending: JamClient (10.6), Jam UI (10.7), verification (10.8), the hosting decision (10.9) | `phase/10-jam-server` |
-| P8, P9, P11–P13 | See their sections | |
+| P7 Pages + player UI | **Code complete**; M7 sign-off waits for the user's listening session in the Release build | `phase/07-pages` |
+| P8 Lyrics + share cards | **Code complete (2026-11-26)**: providers (YTM timed, LRCLIB, YTM plain), LRC parser, cursor, cache, view, share mode and cards; M8 exit (30-track drift check, share sheet opening) pending | `phase/08-lyrics` |
+| P9 Windows + v1.0 | **Code complete (2026-11-27)**: 9.1 to 9.11 ticked (9.7 budget revised by ADR-0058); Exit M9 clean-VM install test pending, for the user | `phase/09-windows` |
+| P10 Jam core | **Code complete except two steps** (2026-11-27): the protocol and single-node server (76 tests) and the C++ client, Jam UI and verification (10.6 to 10.8) are done. Still open, for the user: the 10.8.2 measurement on two real instances, and 10.9 hosting | `phase/10-jam-server`, `phase/10-jam-client` |
+| P11 Jam scale-out | **In progress** | `phase/11-jam-scale` |
+| P12 ui/web | **Scaffold done**: web shell, JSON-RPC bridge, generated TS client, Vite placeholder; 12.3 is the collaborator's | `ui/web` |
+| P13 AI & MCP | **In progress** (5.9.6, MCP, consent, assistant, Liner Notes) | `phase/13-mcp`, `phase/13-assistant` |
 
 ```mermaid
 flowchart LR
@@ -26,7 +30,7 @@ flowchart LR
     P9 --> P10[P10 Jam core] --> P11[P11 Jam scale-out]
     P6 -. API freeze .-> P12[P12 ui/web branch]
     classDef active fill:#1f6feb,stroke:#58a6ff,color:#fff
-    class P7 active
+    class P10 active
 ```
 
 ---
@@ -127,7 +131,7 @@ ytm-desktop/
 **Goal:** a reproducible toolchain, the new repo layout, the core libraries, test/CI infrastructure, YTM reconnaissance captured, and the documentation system in place.
 
 - [x] 0.1 **Preserve legacy:** `git tag legacy-electron` and create branch `phase/00-foundation`.
-- [ ] 0.2 **Toolchain:**
+- [x] 0.2 **Toolchain:**
   - [x] 0.2.1 Install vcpkg (clone + bootstrap) and set `VCPKG_ROOT`.
   - [x] 0.2.2 Install Qt 6 LTS msvc2022_64 (`qtbase qtdeclarative qtshadertools qtsvg qtimageformats`) with `python -m pip install aqtinstall`, then set `QT_ROOT`.
   - [x] 0.2.3 Put CMake and Ninja on PATH (the copies bundled with CLion or Rider, or a winget install).
@@ -160,9 +164,9 @@ ytm-desktop/
   - [x] 0.5.6 `Settings`, a JSON-backed store with schema version and migrations.
   - [x] 0.5.7 `RateLimiter` (token bucket).
   - [x] 0.5.8 `SchemaValidator` (valijson, doc §4.8).
-- [ ] 0.6 **Tests/CI:**
+- [x] 0.6 **Tests/CI:**
   - [x] 0.6.1 GoogleTest target and a `ctest` preset.
-  - [ ] 0.6.2 GitHub Actions `windows-latest` workflow: vcpkg binary cache, build and test (the app target is skipped in CI because Qt is source-built locally). **The workflow is written but hasn't run, because nothing has been pushed. Pushing to GitHub is the user's decision.**
+  - [x] 0.6.2 ~~GitHub Actions `windows-latest` workflow~~ Local CI/CD instead (the project left GitHub, 2026-11-27): `tools/ci/run-ci.ps1` (checkout into a detached worktree, hygiene, configure, build with the app, ctest, optional package stage) driven by `tools/ci/ci-agent.ps1`, which watches git HEAD and the Diversion commit id; results on the dev board. First run 354/354 green. See TESTING.md.
  **(workflow written; not yet run: needs a push to GitHub, which is the user's decision)**
   - [x] 0.6.3 Live tests (anything needing the account) marked `LIVE_` and skipped in CI.
 - [x] 0.7 **Hello Qt:** an `app` window with a QML label showing the engine version through `EngineBridge`. This proves the CMake + Qt + engine linkage.
@@ -180,11 +184,12 @@ ytm-desktop/
   - [x] 1.1.3 Timeouts, retry with exponential backoff and jitter, 429/503 handling.
   - [x] 1.1.4 System proxy support.
   - [x] 1.1.5 Request and response logging under the `LogNet` category, with redaction.
-- [ ] 1.2 **Login flow:**
+- [x] 1.2 **Login flow:**
   - [x] 1.2.1 A Windows `LoginWindow`: a WebView2 window locked by a navigation filter to `accounts.google.com`, `*.google.com` and `music.youtube.com`.
   - [x] 1.2.2 Once it lands on music.youtube.com, read the cookies through `CoreWebView2CookieManager` (SAPISID, __Secure-3PAPISID, SID, HSID, SSID, APISID, LOGIN_INFO and friends), then destroy the window.
   - [x] 1.2.3 Alternative path: import a Netscape `cookies.txt` (covers Google blocking the embedded login).
 - [x] 1.3 **CredentialStore:** a DPAPI-encrypted `cookies.bin`, user-bound. It is never logged and never handed to the UI layer.
+  - [x] 1.3.1 Open findings pass (2026-11-27): TPM-wrapped layer over DPAPI for `cookies.bin` and the cache key, with in-place migration (M0-09, ADR-0140); link-safe file replacement everywhere (M0-10, ADR-0141); MP4 validation gate in front of Media Foundation (M6-23, ADR-0142); Discord pipe server signer check (M9-06, ADR-0143); optional Authenticode signing pipeline, certificate pending (M9-47, ADR-0144). See SECURITY.md "Open findings pass (2026-11-27)".
 - [x] 1.4 **SapisidHash:**
   - [x] 1.4.1 `SAPISIDHASH <ts>_<sha1(ts + " " + SAPISID + " " + origin)>` using CNG SHA-1.
   - [x] 1.4.2 Unit test with a known vector.
@@ -196,10 +201,10 @@ ytm-desktop/
   - [x] 1.6.2 Error mapping: 401 triggers re-auth, 403 is reported as forbidden or bot-check, 429 triggers backoff.
   - [x] 1.6.3 Continuation helper.
   - [x] 1.6.4 Global rate limiter.
-- [ ] 1.7 **AccountManager:**
+- [x] 1.7 **AccountManager:**
   - [x] 1.7.1 Read the account name, handle, avatar and channel from `account/account_menu`.
-  - [ ] 1.7.2 **Premium detection**: if the account isn't Premium, the native engine is disabled and the user is sent to the fallback player so ads still play (keeps the doc's §8.1 promise).
-  - [ ] 1.7.3 Brand account and AuthUser switching.
+  - [x] 1.7.2 **Premium detection**: if the account isn't Premium, the native engine is disabled and the user is sent to the fallback player so ads still play (keeps the doc's §8.1 promise). (`ChooseBackend` with `AccountInfo::bIsPremium`; tests in `FallbackBackendTests.cpp`; live: "Backend: native (Premium: native engine)")
+  - [x] 1.7.3 Brand account and AuthUser switching. `AccountIdentity` on every request (`X-Goog-AuthUser`, `onBehalfOfUser` + `X-Goog-PageId`), the account switcher parsed from `getAccountSwitcherEndpoint` (fallback `account/accounts_list`), per-identity library/queue/history, stale-identity fallback with a toast, Engine API v7, title-bar menu and Settings list (ADR-0130, ADR-0131). The read-only live tests are written but were not run: there was no stored session on the dev machine (2026-11-27).
 - [x] 1.8 **Tools:**
   - [x] 1.8.1 `ytm-cli whoami` and `ytm-cli raw <endpoint> <json>`.
   - [x] 1.8.2 `tools/fixture-recorder`, which saves responses to `local/`.
@@ -267,7 +272,7 @@ ytm-desktop/
 - [x] 3.4 **FormatSelector:** (AAC only, per ADR-0014: Auto 141→140, Normal 140, Low 139)
   - [x] 3.4.1 Quality setting: Auto (Premium 256k), High, Normal, Low, plus a codec preference (Opus or AAC).
   - [x] 3.4.2 Prefer audio-only formats.
-- [ ] 3.5 **URL lifecycle:**
+- [x] 3.5 **URL lifecycle:**
   - [x] 3.5.1 Parse `expire`.
   - [x] 3.5.2 Re-resolve proactively before expiry. (`StreamUrlLifecycle`, 5 min margin)
   - [x] 3.5.3 Fetch in ranged chunks of ≤10MB (`&range=`) to avoid throttling.
@@ -364,7 +369,7 @@ ytm-desktop/
   - [x] 5.9.3 Play-instance recorder on rendered media time (crossfade, rate, Jam, fallback, suspend, DST, 15s checkpoints)
   - [x] 5.9.4 ATV/OMV canonicalisation, multi-artist credit
   - [x] 5.9.5 Privacy: incognito, pause recording, delete range/all (rollups, audit, backups, VACUUM), export JSON/CSV, retention + monthly coarsening, first-run notice
-  - [ ] 5.9.6 One-time `FEmusic_history` backfill into `imported_history` (excluded from stats)
+  - [x] 5.9.6 One-time `FEmusic_history` backfill into `imported_history` (excluded from stats): `HistoryBackfill`, user-triggered from the History page or `ytm-cli history-import`, one request at a time, 20-page cap, resumable (progress committed per page), done is final (ADR-0120). Live 2026-11-26: 200 rows in 1 request
   - [x] 5.9.7 Simulated-clock recorder tests + 100k-play perf budget
 **Exit M5:**
 - With the network disconnected, the app browses the library and plays cached and pinned tracks.
@@ -496,44 +501,52 @@ For each page, first check the matching YTM page in the browser for **informatio
 - [x] 9.4 **Taskbar:** thumbnail toolbar (prev/play/next) and progress on the taskbar button. Partial verification: not yet seen with real playback (the dev run had no signed-in session).
 - [x] 9.5 **Single instance**, plus a `music.youtube.com` link handler (paste or protocol `ytmdesktop://`) and a jam link handler. The protocol is `unrecorded://` (the app was renamed), HKCU only and opt-in; strict `LinkRouter` allowlist; closed command-line grammar; Jam links show "Jam arrives in Phase 10". ADR-0048.
 - [x] 9.6 Autostart option; prevent sleep while playing; optional Discord Rich Presence; optional track-change toast notifications. Toasts are tray balloons (ADR-0047). Discord needs the user's own application id (ADR-0050) and is tested against a stand-in pipe, not yet against the real Discord client.
-- [ ] 9.7 **Performance budget**, measured and recorded in `docs/PERFORMANCE.md`:
-  - [ ] 9.7.1 Warm start to an interactive library in under 800ms.
-  - [ ] 9.7.2 Under 150MB RAM while playing.
-  - [ ] 9.7.3 Under 1% CPU while playing with the window minimised.
-  - [ ] 9.7.4 Under 30MB installer excluding Qt runtime.
-  - [ ] 9.7.5 Profile with ETW/WPA and the QML profiler.
-- [ ] 9.8 **Accessibility:** full keyboard navigation, focus rings, `Accessible.name`.
-- [ ] 9.9 **Crash handling:** minidumps plus a "copy diagnostic bundle" button (logs redacted).
-- [ ] 9.10 **Packaging:**
-  - [ ] 9.10.1 `windeployqt` + `qmlimportscanner`.
-    - Rule (M6): imageformats only `qjpeg`, `qwebp`, `qsvg` (png is built in); no `qmltooling`; never an absolute-path `qt.conf`. Already enforced by `app/CMakeLists.txt` and a test (`docs/BUILD.md`).
-  - [ ] 9.10.2 Inno Setup installer with per-user install.
-  - [ ] 9.10.3 Update check against GitHub Releases.
-  - [ ] 9.10.4 Release workflow in CI.
-  - [ ] 9.10.5 Version stamping.
+- [x] 9.7 **Performance budget**, measured and recorded in `docs/PERFORMANCE.md`: (pass 2026-11-27, Release, signed-in Premium profile; RAM budget revised by ADR-0058)
+  - [x] 9.7.1 Warm start to an interactive library in under 800ms. (618–636 ms to the first frame, logged at startup)
+  - [x] 9.7.2 ~~Under 150MB RAM while playing.~~ Revised (ADR-0058): minimised while playing under 50 MB working set (measured 14–38 MB); visible while playing under 180 MB (measured 160–170 MB, was 238 MB before the DbgHelp fix).
+  - [x] 9.7.3 Under 1% CPU while playing with the window minimised. (0.17 % of the machine)
+  - [x] 9.7.4 Under 30MB installer excluding Qt runtime. (26.4 MB including Qt)
+  - [x] 9.7.5 Profile with ETW/WPA and the QML profiler. Done with our own tools instead (the user's call, 2026-11-27: no new install for a solved problem): the in-process UI stall watchdog's stack samples, `VirtualQueryEx` region walks and diffs, process counters, and the first-frame log line. WPA (ADK) and the QML profiler (`qmltooling`, not shipped) were not used.
+- [x] 9.8 **Accessibility:** full keyboard navigation, focus rings, `Accessible.name`. ADR-0057: one Tab stop per list with arrow keys inside, Enter/Space/Esc everywhere, F6 between regions, Menu/Shift+F10 menus, queue reordering by keyboard, rings only for keyboard input, Windows "Animation effects" and contrast themes applied through Theme. Verified with a UI Automation dump of the running app (0 unnamed focusable elements on Home and Settings) and `tst_accessibility.qml`; screenshots in `local/a11y/`. Not covered: Narrator walked by hand, and song shelves still have a Tab stop per row.
+- [x] 9.9 **Crash handling:** minidumps plus a "copy diagnostic bundle" button (logs redacted). No minidumps, deliberately (ADR-0054): stack memory holds cookie and SAPISIDHASH headers, so crash reports stay text (code, meaning, symbolized frames, file names only); abort, terminate, pure virtual calls and invalid CRT parameters now reach the same writer, tested by crashing a child process four ways. Settings > Logs > "Save diagnostic bundle" writes a stored zip (own ZipWriter) into a folder the user picks and puts its path on the clipboard: versions, settings summary, the last 2 MB of each log and the ten newest crash reports, redacted again by BundleRedactor (ADR-0055).
+- [x] 9.10 **Packaging** (2026-11-26, branch `phase/09-package-brand`; ADR-0080, ADR-0081, ADR-0083, ADR-0086; M9 part 2 pass in `docs/SECURITY.md`):
+  - [x] 9.10.1 `windeployqt` + `qmlimportscanner`: `tools/package.ps1` stages `out/dist/Unrecorded/` and fails on PDBs (symbols go to a separate zip), debug Qt, banned or unexpected image plugins, `qmltooling` or an absolute `qt.conf`. App-local MSVC runtime. WebView2: system Evergreen by default, `-WebView2RuntimeDir` bundles a Microsoft-signed Fixed Version runtime (not by default: ~200 MB and every Edge fix would need a release).
+    - Rule (M6): imageformats only `qjpeg`, `qwebp`, `qsvg` (png is built in); no `qmltooling`; never an absolute-path `qt.conf`. Enforced by `app/CMakeLists.txt`, a test, and the package checks (`docs/BUILD.md`).
+  - [x] 9.10.2 Inno Setup 7.1.1 installer (passed the dependency gate), per user: `%LOCALAPPDATA%\Programs\Unrecorded`, Start-menu shortcut with AppUserModelID `Unsignedhx.Unrecorded`, nothing else registered; uninstall removes our opt-in protocol/autostart entries and asks before deleting user data. 26.4 MB. Optional Authenticode signing of dist, uninstaller and setup.exe in `tools/package.ps1` (M9-47, ADR-0144; tested with `tools/signing-selftest.ps1`); releases stay unsigned until the user has a certificate.
+  - [x] 9.10.3 Update check against GitHub Releases: **notify only** (never downloads or runs anything), pinned HTTPS host, no redirects, 256 KB cap, strict semver, page URL rebuilt from the tag; daily by default (`updates.check`), "Check now" in Settings > About. Fixture tests, no network.
+  - [x] 9.10.4 Release workflow (`.github/workflows/release.yml`): `v*` tags, SHA-pinned actions, least privilege, tag = `project(VERSION)`, Qt from the cached verified source build, provenance attestation, **draft** release with installer, portable zip, symbols and `SHA256SUMS`. Not triggered yet.
+  - [x] 9.10.5 Version stamping: `project(VERSION)` into `Version.h`, VERSIONINFO, About, the update check, the installer and the tag check; dev builds show `-dev+<git short SHA>`.
 
-- [ ] 9.11 **Brand + animated startup**
-  - [ ] 9.11.1 Pick the app name: shortlist, then check it against existing apps, trademarks (USPTO/EUIPO/WIPO), the Microsoft Store, GitHub and domains. No "YouTube"/"YTM" in the product name (Google trademarks). The user makes the final choice. **Chosen: "Unrecorded"** (2026-11-25). Initial search: no app or software by that name; the nearest mark is USPTO "UNRECORD" reg. 7646473 (Drama Studios, video game, Class 9), a different product. Formal clearance still to do
-  - [ ] 9.11.2 Logo: an original vector mark (SVG master), monochrome and colour variants, sized app icon set (.ico 16–256, tray, taskbar), installer art
-  - [ ] 9.11.3 Animated startup: a short (≤1.2s), smooth QML/Shader animation of the logo forming plus the name reveal. **It plays while the warm-start library load runs, so it never adds to the 800ms startup budget.** Skippable (click/key), shortened on warm starts, honours Windows "reduce animations", runs at 60fps on the GPU
-  - [ ] 9.11.4 Rename across the app: window titles, About, installer, `%APPDATA%` folder migration (ytm-desktop to the new name, moving existing data), README, and docs
+- [x] 9.11 **Brand + animated startup** (2026-11-26; ADR-0082, ADR-0084, ADR-0085, ADR-0087)
+  - [x] 9.11.1 Pick the app name: shortlist, then check it against existing apps, trademarks (USPTO/EUIPO/WIPO), the Microsoft Store, GitHub and domains. No "YouTube"/"YTM" in the product name (Google trademarks). The user makes the final choice. **Chosen: "Unrecorded"** (2026-11-25). Clearance check done (ADR-0087): no app or mark named "Unrecorded" found; nearest mark USPTO "UNRECORD" (Drama Studios, video game, Class 9; a 2026 application 99681858 with unread goods is flagged for the user); `unrecorded.com` parked for sale, `unrecorded.app` taken (no site).
+  - [x] 9.11.2 Logo: three open record grooves forming a "U" around a dot; SVG masters (colour, app tile, mono black/white), `.ico` 16 to 256, tray/taskbar PNGs, installer art, all from `tools/brand/make_brand.py` (stdlib only). Wired into the exe resource, the window icon and the tray.
+  - [x] 9.11.3 Animated startup: a fragment-shader mark forming plus a clipped name reveal, 1.2 s cold / 0.6 s warm, an overlay that takes no input (clicks pass through; any key or click skips), not created with Windows animations off. Debug measurement in `docs/PERFORMANCE.md`; **release fps measurement pending** (the dev desktop stopped exposing windows during the session).
+  - [x] 9.11.4 Rename across the app: window title, application name, About, installer, README, docs; `%APPDATA%`/`%LOCALAPPDATA%` `ytm-desktop` to `Unrecorded` moved on first start in one rename (never merged; a junction is never followed; DPAPI files verified after the move). Repo and binary names unchanged.
 
-**Exit M9:** clean-VM install, sign in, play, uninstall. Release `v1.0.0` drafted.
+**Exit M9:** clean-VM install, sign in, play, uninstall (**pending, for the user**). Release `v1.0.0` drafted (bump `project(VERSION)` and push the tag when ready).
 
 ---
+
+## Miscellaneous: separately shippable tools (only with the user's express permission at that time)
+
+These came out of the work and could be released on their own for other projects. **Nothing here is built or published until the user explicitly says so for that item.**
+
+- [ ] M.1 **UI stall watchdog** (from 9.7 and the 2026-11-26 lag reports): heartbeat on the GUI thread, a watcher that samples the frozen thread's stack with `RtlVirtualUnwind` while it's suspended (no allocation, so no allocator deadlock), symbols resolved afterwards and released after each report. Would become a small Qt-agnostic Windows library.
+- [ ] M.2 **Process memory profiler** (from 9.7.2): `VirtualQueryEx` walk grouping private commit by allocation, a before/after diff, and process-counter sampling scripts. Would become a standalone CLI.
+- [ ] M.3 **First-frame startup probe** (from 9.7.1): process creation to first swapped frame for Qt Quick apps.
 
 ## Phase 10: The Jam, core (single-node, all FRs) → M10 "Listen together"
 
 - [x] 10.1 **`protocol/jam`:** **Done 2026-11-26** (`phase/10-jam-server`).
   - [x] 10.1.1 JSON Schemas for the envelope `{type, seq, ts, payload}` and every event in doc §9 (`state_delta`, `state_snapshot`, `playhead`, `reaction_burst`, `chat_message`, `host_changed`, `participant_joined/left`, `error`), plus the client→server commands. Payloads defined from our reading of doc §9 (the doc is not in the repo); private `challenge`/`welcome`/`host_granted`/`ack`/`pong`/`room_closed`/`join_token_rotated` added.
   - [x] 10.1.2 REST contracts (CreateRoom, AddToQueue, Skip, TransferHost, Meta). `rest.schema.json`, plus ResolveJoin (`GET /v1/join/{token}`).
-  - [x] 10.1.3 Generate TS types; validate in C++ with valijson. Own generator `protocol/jam/tools/gen-types.ts` and subset validator (ADR-0065). The valijson side is specified in JAM_PROTOCOL.md and is implemented with 10.6.
+  - [x] 10.1.3 Generate TS types; validate in C++ with valijson. Own generator `protocol/jam/tools/gen-types.ts` and subset validator (ADR-0065). The valijson side is implemented in `JamProtocol` (10.6).
 - [x] 10.2 **Server (`server/jam`, TypeScript on Node with uWebSockets.js, vitest):** **Done 2026-11-26**: `ws` 8.23.0 and `node:test` instead (uWebSockets.js failed the dependency gate, ADR-0064).
   - [x] 10.2.1 Modules mirror the doc's split from day one: `orchestrator/` (authority, validation, queue rules) and `gateway/` (sockets, per-room `seq`, fan-out), talking over a `Bus` interface (in-process implementation now, Redis in Phase 11). In-process Bus: FIFO, asynchronous (ADR-0067).
   - [x] 10.2.2 `StateStore` interface with an in-memory implementation.
   - [x] 10.2.3 The single process runs both. `node src/main.ts`, no build step.
 - [x] 10.3 **Identity and security:** **Server side done 2026-11-26**; M10 (server) mini pass in SECURITY.md, findings M10-01 to M10-24.
-  - [x] 10.3.1 Per-install Ed25519 keypair, plus the YTM display name, avatar and channelId from the account. Sign the handshake. Server: signed challenge (single-use nonce bound to the room). Client key storage and reading the name/avatar/channelId from the account are 10.6.
+  - [x] 10.3.1 Per-install Ed25519 keypair, plus the YTM display name, avatar and channelId from the account. Sign the handshake. Server: signed challenge (single-use nonce bound to the room). Client key storage is done in 10.6 (DPAPI `jam-key.bin`, ADR-0071). The name and avatar are read from the account; the channel id isn't available from `AccountInfo` yet, so it isn't sent.
   - [x] 10.3.2 `host_token`. Key-bound, rotated on transfer and failover.
   - [x] 10.3.3 **Join links are 128-bit random tokens, separate from session_id.** Rotatable by the host.
   - [x] 10.3.4 Room denylist (FR-14). Plus `rotate_join_token`, since a new key can reuse the link.
@@ -550,26 +563,26 @@ For each page, first check the matching YTM page in the browser for **informatio
   - [x] 10.4.8 Kick with no rejoin (FR-14).
   - [x] 10.4.9 `GET /meta` (FR-15).
 - [x] 10.5 **Clock sync:** repeated ping/pong samples; `offset = server_ts − (local_ts − RTT/2)` taken from the minimum-RTT sample; periodic refresh. **Server side done 2026-11-26**: gateway-answered pong with protocol (monotonic, epoch-anchored), wall and monotonic times; client algorithm in JAM_CLIENT_SYNC.md (client side lands with 10.6).
-- [ ] 10.6 **Engine JamClient (C++):**
-  - [ ] 10.6.1 Connection: WS client, reconnect with backoff, seq-gap detection → snapshot resync.
-  - [ ] 10.6.2 Host sends the 1s `pos_ms` pulse from the **audio sample clock**.
-  - [ ] 10.6.3 Guest **DriftController**:
+- [x] 10.6 **Engine JamClient (C++):** **Done 2026-11-27** (`phase/10-jam-client`; JAM_CLIENT_SYNC.md; ADR-0071 to ADR-0076). It has its own thread, WinHTTP WebSocket and REST, valijson on the embedded schemas, our own Ed25519 with a DPAPI key, and Engine API v8.
+  - [x] 10.6.1 Connection: WS client, reconnect with backoff, seq-gap detection → snapshot resync. Backoff is 0.5 to 15 s with ±30% jitter; a keep-alive watchdog runs alongside.
+  - [x] 10.6.2 Host sends the 1s `pos_ms` pulse from the **audio sample clock**.
+  - [x] 10.6.3 Guest **DriftController**: median of 5, hysteresis from 50 down to 20 ms, a proportional rate capped at ±2%, and an adaptive seek lead (ADR-0074). A 2% cap removes 20 ms/s, so 1 to 2 s convergence holds only for small drifts.
     - under 50ms: do nothing
     - 50–300ms: RateController ±2%, converging over 1–2s
     - over 300ms: hard seek
-  - [ ] 10.6.4 Resilience: 10s open-loop on disconnect; 2s jitter buffer.
-  - [ ] 10.6.5 **Track transition handshake**: pre-resolve the next stream and start at `next_track_start_at` (≥500ms lead).
-  - [ ] 10.6.6 Regional licensing: on UNPLAYABLE, mute locally, show "Unavailable in your region" and keep following the playhead (doc §11).
-  - [ ] 10.6.7 With the fallback backend: hard-seek-only mode, flagged in the UI.
-- [ ] 10.7 **Jam UI:**
-  - [ ] 10.7.1 Start and join (deep link or paste), share link.
-  - [ ] 10.7.2 Participants with a host badge; queue items show "added by".
-  - [ ] 10.7.3 Floating emoji reactions; chat drawer.
-  - [ ] 10.7.4 "Resyncing" pill; kick and transfer host.
-- [ ] 10.8 **Verification:**
-  - [ ] 10.8.1 `ytm-cli jam-client` headless participants.
-  - [ ] 10.8.2 `tools/drift-meter`: captures loopback from two instances and cross-correlates to measure real audio drift. Target p95 under 300ms; aim for under 50ms.
-  - [ ] 10.8.3 Chaos-lite: kill the host process, drop the network for 2s at a transition.
+  - [x] 10.6.4 Resilience: 10s open-loop on disconnect; 2s jitter buffer. The jitter buffer is the Player's 2 s ring (4.8).
+  - [x] 10.6.5 **Track transition handshake**: pre-resolve the next stream and start at `next_track_start_at` (≥500ms lead). The prefetcher caches the next item. The host skips one lead before its track ends, and listeners load the new item 400 ms before its start.
+  - [x] 10.6.6 Regional licensing: on UNPLAYABLE, mute locally, show "Unavailable in your region" and keep following the playhead (doc §11).
+  - [x] 10.6.7 With the fallback backend: hard-seek-only mode, flagged in the UI ("Basic sync (backup player)").
+- [x] 10.7 **Jam UI:** **Done 2026-11-27** (QT_UI.md, "The Jam"; ADR-0076). Exercised in the running app against a local server, with a host played by `ytm-cli jam-client`.
+  - [x] 10.7.1 Start and join (deep link or paste), share link. A deep link fills in the join field; joining takes a click. There is no default server.
+  - [x] 10.7.2 Participants with a host badge; queue items show "added by". Names and avatars are labelled as claims.
+  - [x] 10.7.3 Floating emoji reactions; chat drawer. Chat is plain text and respects the rate limits.
+  - [x] 10.7.4 "Resyncing" pill; kick and transfer host. Plus "Add to Jam" in track menus and link rotation.
+- [ ] 10.8 **Verification:** 10.8.1 and 10.8.3 are done; 10.8.2 is partial.
+  - [x] 10.8.1 `ytm-cli jam-client` headless participants. Simulated silent player; ran live with three processes and the host killed.
+  - [ ] 10.8.2 `tools/drift-meter`: captures loopback from two instances and cross-correlates to measure real audio drift. Target p95 under 300ms; aim for under 50ms. **The tool is done**: WASAPI process loopback, FFT cross-correlation, 23 synthetic tests, and a smoke test that measured 0.00 ms for the same process captured twice and −251.5 ms for two players started 300 ms apart. **To do, for the user:** the measurement on two signed-in instances (procedure in JAM_CLIENT_SYNC.md).
+  - [x] 10.8.3 Chaos-lite: kill the host process, drop the network for 2s at a transition. Integration tests cover a host crash (failover about 1.5 s after a 1.5 s grace), a 2 s drop at a transition and a 2 s server freeze; a live run killed a host process.
 - [ ] 10.9 **Deploy single node:** Dockerfile and a deploy guide. **Decision point:** ask the user where to host (VPS, Fly.io, home server) before deploying. **Dockerfile and guide done 2026-11-26** (`server/jam/Dockerfile`, Node 26 LTS by digest, non-root; JAM_OPERATIONS.md covers a VPS, Fly.io and a home server). **Not deployed: waiting for the user to choose the host.**
 - [ ] 10.10 **Unrecorded Connect (cross-device playback, requested 2026-11-26, ADR-0036):** Spotify Connect–style control of one listener's own devices, reusing the Jam server, protocol and sync code.
   - [ ] 10.10.1 Device pairing: a private "Connect group" per user. A new device joins by scanning a QR code or typing a short one-time code shown on a device already in the group (the server can't verify Google accounts, so pairing, not the YouTube login, decides who's in the group). Per-device Ed25519 keys (10.3.1); remove a device from any other.

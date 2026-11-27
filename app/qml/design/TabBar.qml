@@ -40,7 +40,7 @@ T.TabBar {
                     color: Theme.textPrimary
                     visible: tab.checked
                 }
-                FocusRing { visible: tab.visualFocus }
+                FocusRing { shown: tab.activeFocus }
             }
         }
     }

@@ -292,6 +292,8 @@ Item {
         reuseItems: false
         Accessible.role: Accessible.List
         Accessible.name: qsTr("Lyrics")
+        activeFocusOnTab: true
+        keyNavigationEnabled: true
 
         // Room above the first line and below the last, so either can sit a third from the top.
         header: Item { width: list.width; height: view.synced ? list.height / 3 : Theme.spacing.m }

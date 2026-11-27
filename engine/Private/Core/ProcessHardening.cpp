@@ -12,6 +12,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <delayimp.h>
 
 #include <cstdlib>
 #endif
@@ -32,7 +33,49 @@ namespace {
         }
         return true;
     }
+#ifdef _WIN32
+    /**
+     * System DLLs imported by Qt modules that load after main() (qwindows: dwmapi, d3d9,
+     * uxtheme, winmm, wtsapi32, mscms, uiautomationcore; qschannelbackend: ncrypt, secur32;
+     * QtQuick native style: uxtheme), from `dumpbin /dependents` on the deployed folder.
+     */
+    constexpr std::array<const wchar_t*, 9> PreloadedSystemLibraries = {
+        L"dwmapi.dll", L"d3d9.dll", L"uxtheme.dll", L"winmm.dll", L"wtsapi32.dll", L"mscms.dll", L"uiautomationcore.dll", L"ncrypt.dll", L"secur32.dll"};
+#endif
 } // namespace
+
+void* LoadSystemLibrary(const std::wstring_view FileName) {
+#ifdef _WIN32
+    if (FileName.empty() || FileName.size() > MAX_PATH || FileName.find_first_of(L"\\/:") != std::wstring_view::npos) {
+        return nullptr;
+    }
+    const std::wstring Name(FileName);
+    return LoadLibraryExW(Name.c_str(), nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+#else
+    (void)FileName;
+    return nullptr;
+#endif
+}
+
+std::wstring LoadedModulePath(const std::wstring_view FileName) {
+#ifdef _WIN32
+    const std::wstring Name(FileName);
+    const HMODULE Module = GetModuleHandleW(Name.c_str());
+    if (!Module) {
+        return {};
+    }
+    std::wstring Path(MAX_PATH * 2, L'\0');
+    const DWORD Length = GetModuleFileNameW(Module, Path.data(), static_cast<DWORD>(Path.size()));
+    Path.resize(Length);
+    for (wchar_t& Character : Path) {
+        Character = static_cast<wchar_t>(std::towlower(Character));
+    }
+    return Path;
+#else
+    (void)FileName;
+    return {};
+#endif
+}
 
 bool IsLoaderEnvironmentVariable(const std::wstring_view Name) {
     constexpr std::array<std::wstring_view, 3> Prefixes = {L"QT_", L"QML", L"WEBVIEW2_"};
@@ -82,6 +125,22 @@ void HardenProcess() {
     SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
     SetDllDirectoryW(L"");
     HeapSetInformation(nullptr, HeapEnableTerminationOnCorruption, nullptr, 0);
+    // M9-20: Qt loads its platform plugin and TLS backend after main(), and their import
+    // tables name system DLLs that aren't KnownDLLs. Loading those from System32 now means
+    // the later imports bind to the already-loaded module (the loader matches by base name),
+    // so a same-named file planted next to the exe is never mapped. Measured: setting
+    // PreferSystem32Images at runtime does not change name-based loads (it only works at
+    // process creation), so it isn't relied on.
+    for (const wchar_t* Name : PreloadedSystemLibraries) {
+        LoadSystemLibrary(Name);
+    }
+    // Never map images from network shares or files with a low integrity label.
+    PROCESS_MITIGATION_IMAGE_LOAD_POLICY ImageLoad{};
+    ImageLoad.NoRemoteImages = 1;
+    ImageLoad.NoLowMandatoryLabelImages = 1;
+    if (!SetProcessMitigationPolicy(ProcessImageLoadPolicy, &ImageLoad, sizeof(ImageLoad))) {
+        YTM_LOG(LogCore, Warning, "Image load policy not applied (error {})", GetLastError());
+    }
 #endif
     for (const std::string& Name : ClearLoaderEnvironment()) {
         YTM_LOG(LogCore, Warning, "Ignored environment variable {} (it can redirect what the app loads)", Name);
@@ -89,3 +148,24 @@ void HardenProcess() {
 }
 
 } // namespace unsignedhx
+
+#ifdef _WIN32
+namespace {
+    /**
+     * Delay-load hook (M9-08): every delay-loaded import is a system DLL, so it comes from
+     * System32 only. Returning null for a name with a path (never ours) falls back to the
+     * default loader, which then fails the same way it would have.
+     */
+    FARPROC WINAPI OnDelayLoad(const unsigned Notification, PDelayLoadInfo Info) {
+        if (Notification != dliNotePreLoadLibrary || !Info || !Info->szDll) {
+            return nullptr;
+        }
+        const std::string_view Narrow(Info->szDll);
+        const std::wstring Wide(Narrow.begin(), Narrow.end()); // DLL names are ASCII
+        return reinterpret_cast<FARPROC>(unsignedhx::LoadSystemLibrary(Wide));
+    }
+} // namespace
+
+// The linker's delay-load helper (delayimp.lib) calls this before each LoadLibrary.
+extern "C" const PfnDliHook __pfnDliNotifyHook2 = OnDelayLoad;
+#endif

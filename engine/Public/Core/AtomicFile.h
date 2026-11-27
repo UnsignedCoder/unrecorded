@@ -8,7 +8,13 @@
 namespace unsignedhx {
     /**
      * @brief Crash-safe file replacement: write a sibling `<target>.tmp`, flush it to disk, then
-     *        swap it in with `MoveFileExW(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)`.
+     *        rename it over the target through the still-open handle and flush again.
+     *
+     * Link-safe (M0-10, SafeFs): the temp file is created fresh with `CREATE_NEW` +
+     * `FILE_FLAG_OPEN_REPARSE_POINT` after unlinking anything at its name, its final path is
+     * verified, the rename goes through the exclusive handle (`FileRenameInfo`, the
+     * `MOVEFILE_REPLACE_EXISTING` equivalent) while the destination folder is pinned, and a target
+     * or folder that is a junction or symlink is refused.
      *
      * A crash or power loss leaves either the old file or the new one, never a torn mix. A
      * leftover `.tmp` from a crash is harmless; owners sweep them at startup (AudioCacheManager,

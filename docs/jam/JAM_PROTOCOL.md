@@ -194,7 +194,7 @@ npm run gen          # regenerate protocol/jam/generated/jam-types.ts after a sc
 npm run gen:check    # fails if the generated file is stale (also runs in npm test)
 ```
 
-### C++ validation with valijson (for 10.6, not implemented yet)
+### C++ validation with valijson (implemented in 10.6: `engine/*/Jam/JamProtocol`)
 
 The engine already links valijson. The plan for `JamClient`:
 
@@ -212,7 +212,7 @@ The engine already links valijson. The plan for `JamClient`:
 
 - [x] 10.1.1 Schemas for envelope, events and commands
 - [x] 10.1.2 REST contracts
-- [x] 10.1.3 TS type generation (`gen-types.ts`); valijson validation in C++ is specified above and lands with 10.6
+- [x] 10.1.3 TS type generation (`gen-types.ts`); valijson validation in C++ (`JamProtocol`, 10.6), tested on every example frame
 - [x] 10.3 Identity and security (keypair handshake, `host_token`, join tokens, denylist, rate limits, ADR-0063)
 
 ## Open questions

@@ -3,6 +3,7 @@
 #include <QtEndian>
 #include <QtTest>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <thread>
@@ -28,6 +29,15 @@
 #include "app/Public/Bridge/SettingsBridge.h"
 
 using namespace unsignedhx;
+
+#ifdef Q_OS_WIN
+namespace {
+    /** A pipe base name only this test run uses (never Discord's own `discord-ipc-`). */
+    std::wstring TestPipeBase(const wchar_t* Tag) {
+        return L"\\\\.\\pipe\\unrecorded-test-discord-" + std::wstring(Tag) + L"-" + std::to_wstring(GetCurrentProcessId()) + L"-";
+    }
+} // namespace
+#endif
 
 /** Phase 9 Windows integration: the testable logic and the Win32 pieces that can run headless. */
 class PlatformTests : public QObject {
@@ -149,8 +159,8 @@ private slots:
 
     /** The registered command quotes both the exe and %1, and nothing else. */
     void RegisteredCommandsAreQuoted() {
-        QCOMPARE(LaunchArguments::ProtocolCommand(QStringLiteral("C:\\Program Files\\Unrecorded\\ytm-desktop.exe")),
-                 QStringLiteral("\"C:\\Program Files\\Unrecorded\\ytm-desktop.exe\" --url \"%1\""));
+        QCOMPARE(LaunchArguments::ProtocolCommand(QStringLiteral("C:\\Program Files\\Unrecorded\\Unrecorded.exe")),
+                 QStringLiteral("\"C:\\Program Files\\Unrecorded\\Unrecorded.exe\" --url \"%1\""));
         QCOMPARE(LaunchArguments::AutostartCommand(QStringLiteral("C:\\a b\\u.exe")), QStringLiteral("\"C:\\a b\\u.exe\" --autostart"));
         // An exe path containing "%2" isn't re-substituted.
         QCOMPARE(LaunchArguments::ProtocolCommand(QStringLiteral("C:\\x%2\\u.exe")), QStringLiteral("\"C:\\x%2\\u.exe\" --url \"%1\""));
@@ -255,6 +265,39 @@ private slots:
         QVERIFY(!DiscordFrame::IsValidClientId(QStringLiteral("12345678901234567a")));
     }
 
+    /** M9-06 policy: only a same-session server whose image is validly signed by exactly "Discord Inc." is trusted. */
+    void DiscordServerPolicyTrustsOnlyDiscordSignedServers() {
+        DiscordServerIdentity Discord;
+        Discord.bSameSession = true;
+        Discord.ProcessId = 1234;
+        Discord.ImageName = QStringLiteral("Discord.exe");
+        Discord.Signature = DiscordSignature::Valid;
+        Discord.SignerOrganization = QStringLiteral("Discord Inc.");
+        QVERIFY(DiscordFrame::IsTrustedServer(Discord));
+        auto With = [&](auto Change) {
+            DiscordServerIdentity Copy = Discord;
+            Change(Copy);
+            return DiscordFrame::IsTrustedServer(Copy);
+        };
+        // Revocation data unavailable offline still trusts a verified chain; PTB/Canary share the signer.
+        QVERIFY(With([](DiscordServerIdentity& S) { S.Signature = DiscordSignature::RevocationUnknown; }));
+        QVERIFY(With([](DiscordServerIdentity& S) { S.ImageName = QStringLiteral("DiscordCanary.exe"); }));
+        // Trust failures.
+        QVERIFY(!With([](DiscordServerIdentity& S) { S.Signature = DiscordSignature::Unsigned; }));
+        QVERIFY(!With([](DiscordServerIdentity& S) { S.Signature = DiscordSignature::Invalid; }));
+        QVERIFY(!With([](DiscordServerIdentity& S) { S.Signature = DiscordSignature::Revoked; }));
+        // Another session, even with Discord's signature.
+        QVERIFY(!With([](DiscordServerIdentity& S) { S.bSameSession = false; }));
+        // Anyone else's signature, look-alikes included.
+        QVERIFY(!With([](DiscordServerIdentity& S) { S.SignerOrganization.clear(); }));
+        QVERIFY(!With([](DiscordServerIdentity& S) { S.SignerOrganization = QStringLiteral("Microsoft Corporation"); }));
+        QVERIFY(!With([](DiscordServerIdentity& S) { S.SignerOrganization = QStringLiteral("Discord Inc"); }));
+        QVERIFY(!With([](DiscordServerIdentity& S) { S.SignerOrganization = QStringLiteral("discord inc."); }));
+        QVERIFY(!With([](DiscordServerIdentity& S) { S.SignerOrganization = QStringLiteral("Discord Inc. "); }));
+        QVERIFY(!With([](DiscordServerIdentity& S) { S.SignerOrganization = QStringLiteral("Discord Inc.​"); }));
+        QVERIFY(!With([](DiscordServerIdentity& S) { S.SignerOrganization = QStringLiteral("Not Discord Inc."); }));
+    }
+
     // --- 9.1 / 9.4 state mapping ---
 
     /** Player states map to SMTC status, taskbar progress, keep-awake and the tooltip. */
@@ -296,13 +339,13 @@ private slots:
     void ShellRegistrationWritesAndRemovesHkcuKeys() {
         const std::wstring Root = L"Software\\UnrecordedTests\\" + std::to_wstring(GetCurrentProcessId());
         const ShellRegistration Registry(Root + L"\\Classes", Root + L"\\Run");
-        const std::wstring Exe = L"C:\\Program Files\\Unrecorded\\ytm-desktop.exe";
+        const std::wstring Exe = L"C:\\Program Files\\Unrecorded\\Unrecorded.exe";
         QVERIFY(!Registry.GetProtocolCommand());
         QVERIFY(Registry.RegisterProtocol(Exe));
-        QCOMPARE(QString::fromStdWString(*Registry.GetProtocolCommand()), QStringLiteral("\"C:\\Program Files\\Unrecorded\\ytm-desktop.exe\" --url \"%1\""));
+        QCOMPARE(QString::fromStdWString(*Registry.GetProtocolCommand()), QStringLiteral("\"C:\\Program Files\\Unrecorded\\Unrecorded.exe\" --url \"%1\""));
         QVERIFY(!Registry.RegisterProtocol(L"C:\\x\" --evil \"y.exe")); // a quote can't get into the command
         QVERIFY(Registry.EnableAutostart(Exe));
-        QCOMPARE(QString::fromStdWString(*Registry.GetAutostartCommand()), QStringLiteral("\"C:\\Program Files\\Unrecorded\\ytm-desktop.exe\" --autostart"));
+        QCOMPARE(QString::fromStdWString(*Registry.GetAutostartCommand()), QStringLiteral("\"C:\\Program Files\\Unrecorded\\Unrecorded.exe\" --autostart"));
         QVERIFY(Registry.UnregisterProtocol());
         QVERIFY(Registry.DisableAutostart());
         QVERIFY(!Registry.GetProtocolCommand());
@@ -349,17 +392,14 @@ private slots:
     }
 
     /**
-     * 9.6 against a stand-in Discord on `discord-ipc-9`: handshake with the configured id, READY,
-     * then a SET_ACTIVITY with only title, artist and timestamps. Skipped when a real Discord
-     * (or anything else) serves a lower pipe number, so we never talk to the real client.
+     * 9.6 against a stand-in Discord on a test-only pipe name: handshake with the configured id,
+     * READY, then a SET_ACTIVITY with only title, artist and timestamps. The stand-in (this
+     * unsigned test exe) would fail the M9-06 signer check, so this test explicitly allow-lists
+     * it through DiscordPresenceOptions::VerifyServer; the real Discord pipes are never touched.
      */
     void DiscordPresenceSpeaksTheIpcProtocol() {
-        for (int N = 0; N < 9; ++N) {
-            if (WaitNamedPipeW((L"\\\\.\\pipe\\discord-ipc-" + std::to_wstring(N)).c_str(), 0) || GetLastError() != ERROR_FILE_NOT_FOUND) {
-                QSKIP("A Discord IPC pipe exists on this machine");
-            }
-        }
-        HANDLE Server = CreateNamedPipeW(L"\\\\.\\pipe\\discord-ipc-9", PIPE_ACCESS_DUPLEX, PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT, 1, 65536, 65536, 0, nullptr);
+        const std::wstring Base = TestPipeBase(L"speaks");
+        HANDLE Server = CreateNamedPipeW((Base + L"0").c_str(), PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT, 1, 65536, 65536, 0, nullptr);
         QVERIFY(Server != INVALID_HANDLE_VALUE);
         std::atomic<bool> bDone{false};
         QByteArray Handshake;
@@ -384,8 +424,12 @@ private slots:
             bDone = true;
         });
         std::atomic<int> Connected{0};
+        std::atomic<int> Verified{0};
         {
-            DiscordPresence Presence([&](DiscordPresence::Status S) { if (S == DiscordPresence::Status::Connected) ++Connected; });
+            DiscordPresenceOptions Options;
+            Options.PipeBaseName = Base;
+            Options.VerifyServer = [&](void*) { ++Verified; return true; }; // test-only allow-list of the stand-in
+            DiscordPresence Presence([&](DiscordPresence::Status S) { if (S == DiscordPresence::Status::Connected) ++Connected; }, Options);
             Presence.SetActivity(DiscordActivity{QStringLiteral("Probe Song"), QStringLiteral("Probe Artist"), 1000, 2000});
             Presence.Configure(true, QStringLiteral("123456789012345678"));
             QTRY_VERIFY_WITH_TIMEOUT(bDone.load(), 10000);
@@ -393,6 +437,7 @@ private slots:
         Fake.join();
         CloseHandle(Server);
         QCOMPARE(Connected.load(), 1);
+        QVERIFY(Verified.load() >= 1); // the verifier ran before the handshake reached the server
         QCOMPARE(QJsonDocument::fromJson(Handshake).object().value("client_id").toString(), QStringLiteral("123456789012345678"));
         const QJsonObject Sent = QJsonDocument::fromJson(Activity).object();
         QCOMPARE(Sent.value("cmd").toString(), QStringLiteral("SET_ACTIVITY"));
@@ -400,6 +445,111 @@ private slots:
         QCOMPARE(A.value("details").toString(), QStringLiteral("Probe Song"));
         QCOMPARE(A.value("state").toString(), QStringLiteral("Probe Artist"));
         QCOMPARE(A.keys(), (QStringList{"details", "state", "timestamps", "type"}));
+    }
+
+    /**
+     * M9-06 with the real check: a stand-in server that isn't signed by Discord (this unsigned
+     * test exe) is refused before anything is written. The server sees the client connect, reads
+     * zero bytes and then the hang-up; the status never becomes Connected.
+     */
+    void DiscordPresenceRefusesAnUnverifiedServer() {
+        const std::wstring Base = TestPipeBase(L"refuses");
+        HANDLE Server = CreateNamedPipeW((Base + L"0").c_str(), PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
+                                         PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT, 1, 65536, 65536, 0, nullptr);
+        QVERIFY(Server != INVALID_HANDLE_VALUE);
+        HANDLE Event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        QVERIFY(Event);
+        std::atomic<bool> bClientCame{false};
+        std::atomic<bool> bHungUp{false};
+        std::atomic<bool> bDone{false};
+        std::atomic<unsigned long> BytesSeen{0};
+        std::thread Fake([&] {
+            // Wait (at most 10 s) for the client, overlapped so the test can't hang.
+            OVERLAPPED Accept{};
+            Accept.hEvent = Event;
+            bool bConnected = ConnectNamedPipe(Server, &Accept) != FALSE;
+            if (!bConnected) {
+                const DWORD Error = GetLastError();
+                DWORD Ignored = 0;
+                if (Error == ERROR_PIPE_CONNECTED) {
+                    bConnected = true;
+                } else if (Error == ERROR_IO_PENDING) {
+                    if (WaitForSingleObject(Event, 10000) == WAIT_OBJECT_0) {
+                        bConnected = GetOverlappedResult(Server, &Accept, &Ignored, FALSE) != FALSE;
+                    } else {
+                        CancelIoEx(Server, &Accept);
+                        GetOverlappedResult(Server, &Accept, &Ignored, TRUE);
+                    }
+                }
+            }
+            bClientCame = bConnected;
+            // Read for up to 3 s: an unverified server must get nothing at all, then the hang-up.
+            const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+            while (bConnected && std::chrono::steady_clock::now() < Deadline) {
+                char Buffer[256];
+                DWORD Got = 0;
+                OVERLAPPED Io{};
+                ResetEvent(Event);
+                Io.hEvent = Event;
+                if (ReadFile(Server, Buffer, sizeof(Buffer), &Got, &Io)) {
+                    BytesSeen += Got;
+                    continue;
+                }
+                DWORD Error = GetLastError();
+                if (Error == ERROR_IO_PENDING) {
+                    const auto Left = std::chrono::duration_cast<std::chrono::milliseconds>(Deadline - std::chrono::steady_clock::now()).count();
+                    if (WaitForSingleObject(Event, static_cast<DWORD>(std::max<long long>(Left, 0))) != WAIT_OBJECT_0) {
+                        CancelIoEx(Server, &Io);
+                    }
+                    if (GetOverlappedResult(Server, &Io, &Got, TRUE)) {
+                        BytesSeen += Got;
+                        continue;
+                    }
+                    Error = GetLastError();
+                }
+                bHungUp = Error == ERROR_BROKEN_PIPE;
+                break;
+            }
+            bDone = true;
+        });
+        std::atomic<int> Connected{0};
+        {
+            DiscordPresenceOptions Options;
+            Options.PipeBaseName = Base; // the default (real) verifier
+            DiscordPresence Presence([&](DiscordPresence::Status S) { if (S == DiscordPresence::Status::Connected) ++Connected; }, Options);
+            Presence.SetActivity(DiscordActivity{QStringLiteral("Probe Song"), QStringLiteral("Probe Artist"), 1000, 2000});
+            Presence.Configure(true, QStringLiteral("123456789012345678"));
+            (void)QTest::qWaitFor([&] { return bDone.load(); }, 20000); // checked below, after the join
+        }
+        Fake.join();
+        CloseHandle(Event);
+        CloseHandle(Server);
+        QVERIFY(bClientCame.load());
+        QCOMPARE(BytesSeen.load(), 0ul);
+        QVERIFY(bHungUp.load());
+        QCOMPARE(Connected.load(), 0);
+    }
+
+    /** IdentifyServer reads the server process through the pipe: our session, our image, unsigned (this test exe). */
+    void DiscordIdentifyServerReadsTheServerProcess() {
+        const std::wstring Name = TestPipeBase(L"identify") + L"0";
+        HANDLE Server = CreateNamedPipeW(Name.c_str(), PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT, 1, 4096, 4096, 0, nullptr);
+        QVERIFY(Server != INVALID_HANDLE_VALUE);
+        HANDLE Client = CreateFileW(Name.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, nullptr);
+        const bool bOpened = Client != INVALID_HANDLE_VALUE;
+        DiscordServerIdentity Seen;
+        if (bOpened) {
+            Seen = DiscordPresence::IdentifyServer(Client);
+            CloseHandle(Client);
+        }
+        CloseHandle(Server);
+        QVERIFY(bOpened);
+        QVERIFY(Seen.bSameSession);
+        QCOMPARE(Seen.ProcessId, static_cast<std::uint32_t>(GetCurrentProcessId()));
+        QCOMPARE(Seen.ImageName.toLower(), QStringLiteral("ytm_platform_tests.exe"));
+        QCOMPARE(Seen.Signature, DiscordSignature::Unsigned);
+        QVERIFY(Seen.SignerOrganization.isEmpty());
+        QVERIFY(!DiscordFrame::IsTrustedServer(Seen));
     }
 
     /**
