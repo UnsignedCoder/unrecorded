@@ -26,6 +26,39 @@ namespace unsignedhx {
         bool operator==(const DiscordActivity& Other) const = default;
     };
 
+    /** Outcome of the Authenticode check on the pipe server's image (M9-06). */
+    enum class DiscordSignature {
+        /** The file carries no signature (or couldn't be read). */
+        Unsigned,
+        /** Signed, but the signature, the chain or the hash doesn't verify. */
+        Invalid,
+        /** A certificate in the chain is revoked (from cached revocation data). */
+        Revoked,
+        /** Chain and signature verify; revocation couldn't be checked offline. */
+        RevocationUnknown,
+        /** Chain, signature and (cached) revocation all verify. */
+        Valid,
+    };
+
+    /**
+     * @brief Who serves a Discord IPC pipe, as DiscordPresence::IdentifyServer saw it.
+     *
+     * Everything here comes from Windows (pipe, process and WinVerifyTrust), not from the
+     * process itself, but the signer name and image name are still treated as data.
+     */
+    struct DiscordServerIdentity {
+        /** The pipe's server and its process both run in our logon session. */
+        bool bSameSession = false;
+        /** Server process id (0 if unknown). */
+        std::uint32_t ProcessId = 0;
+        /** File name of the server's image (no folder: logs only). */
+        QString ImageName;
+        /** Authenticode verdict for the image. */
+        DiscordSignature Signature = DiscordSignature::Unsigned;
+        /** Organisation (O=) of the leaf signer certificate; empty unless the signature verified. */
+        QString SignerOrganization;
+    };
+
     /**
      * @brief Discord's local RPC framing, written from the protocol description, no SDK (ADR-0050).
      *
@@ -75,5 +108,20 @@ namespace unsignedhx {
 
         /** @brief Activity text as Discord accepts it: trimmed, at most 128 characters, or empty if under 2. */
         static QString FitText(const QString& Text);
+
+        /**
+         * @brief The organisation Discord signs its Windows clients with (Discord, PTB and Canary
+         *        share it). Compared exactly, case and spacing included.
+         */
+        static constexpr QStringView TrustedSigner = u"Discord Inc.";
+
+        /**
+         * @brief The M9-06 policy: may anything (the handshake included) be sent to this server?
+         *
+         * Yes only if the server is in our session, its image's Authenticode signature verifies
+         * (Valid, or RevocationUnknown when Windows has no cached revocation data offline) and
+         * the leaf signer's organisation is exactly TrustedSigner. Everything else is refused.
+         */
+        static bool IsTrustedServer(const DiscordServerIdentity& Server);
     };
 } // namespace unsignedhx

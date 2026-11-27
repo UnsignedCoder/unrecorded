@@ -234,6 +234,9 @@ if (WIN32)
             Private/Platform/Win/GlobalHotkeys.cpp     Public/Platform/Win/GlobalHotkeys.h
             Private/Platform/Win/TaskbarButton.cpp     Public/Platform/Win/TaskbarButton.h
             Private/Platform/Win/DiscordPresence.cpp   Public/Platform/Win/DiscordPresence.h)
+    # M9-06: DiscordPresence checks the pipe server's Authenticode signer (OS libraries,
+    # delay-loaded from System32 through YTM_DELAYLOAD_SYSTEM_DLLS on ytm_engine).
+    target_link_libraries(ytm_ui PRIVATE wintrust crypt32)
     # C++/WinRT headers from the Windows SDK are large; /bigobj for the one file that uses them.
     set_source_files_properties(Private/Platform/Win/SmtcSession.cpp PROPERTIES COMPILE_OPTIONS "/bigobj")
 endif ()

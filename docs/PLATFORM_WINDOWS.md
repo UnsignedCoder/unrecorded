@@ -93,7 +93,37 @@ stateDiagram-v2
 | Autostart | `HKCU\...\Run\Unrecorded = "<exe>" --autostart`; starts hidden in the tray with close-to-tray, else minimised | `windows.autostart` (off) |
 | Keep awake | `SetThreadExecutionState(ES_CONTINUOUS \| ES_SYSTEM_REQUIRED)` only in the Playing state (not buffering, not paused); never `ES_DISPLAY_REQUIRED` | `windows.prevent_sleep` (on) |
 | Track-change notification | Tray balloon (`NIF_INFO`, `NIIF_RESPECT_QUIET_TIME`), shown by Windows as a toast; only when a new track plays and the window isn't active (ADR-0047) | `windows.track_toasts` (off) |
-| Discord Rich Presence | Own client over `\\.\pipe\discord-ipc-0..9` (ADR-0050): handshake opcode 0, frames opcode 1, JSON; only title, artist and timestamps; at most one update per 4 s; retries every 15 s | `discord.enabled` (off), `discord.client_id` (empty: the user creates a Discord application and pastes its id) |
+| Discord Rich Presence | Own client over `\\.\pipe\discord-ipc-0..9` (ADR-0050): handshake opcode 0, frames opcode 1, JSON; only title, artist and timestamps; at most one update per 4 s; retries every 15 s. Only a server signed by Discord Inc. gets anything (below) | `discord.enabled` (off), `discord.client_id` (empty: the user creates a Discord application and pastes its id) |
+
+### Discord pipe server verification (M9-06, ADR-0143)
+
+```mermaid
+sequenceDiagram
+    participant W as DiscordPresence worker
+    participant P as pipe discord-ipc-N
+    participant K as Windows (kernel, WinVerifyTrust)
+    participant D as pipe server (Discord?)
+    W->>P: CreateFileW(SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION)
+    P-->>W: handle (nothing written yet)
+    W->>K: GetNamedPipeServerProcessId / SessionId, ProcessIdToSessionId
+    W->>K: OpenProcess(QUERY_LIMITED) + QueryFullProcessImageNameW
+    W->>K: WinVerifyTrust(image, GENERIC_VERIFY_V2, no UI, cached revocation only)
+    K-->>W: verdict + leaf signer O=
+    alt same session, signature valid, O = "Discord Inc."
+        W->>D: handshake {v:1, client_id}
+        D-->>W: READY
+        W->>D: SET_ACTIVITY (title, artist, timestamps)
+    else anything else
+        W->>P: CloseHandle (zero bytes sent)
+        Note over W: log once per process (Warning), try N+1
+    end
+```
+
+- **Why.** Any process of the same user can create `discord-ipc-0` before Discord does and would receive the handshake (our client id) and every track we play. Now nothing, not even the handshake, is written until the server is verified.
+- **The check** (`DiscordPresence::IdentifyServer`, policy `DiscordFrame::IsTrustedServer`): the pipe's server and its process run in our logon session; the process image has a valid Authenticode signature (`WINTRUST_ACTION_GENERIC_VERIFY_V2`, `WTD_UI_NONE`, whole-chain revocation from **cached** data only with `WTD_CACHE_ONLY_URL_RETRIEVAL`, so no network; "revocation unknown" offline is accepted, "revoked" is not); and the leaf signer's organisation is exactly `Discord Inc.` (Discord, Discord PTB and Discord Canary share it). The image path never leaves the process: logs show only the file name, the verdict and the signer.
+- **Cost.** One hash of the server's image per connection. A refused process (id plus start time) is remembered, so a squatter isn't re-hashed or re-logged on every 15 s retry.
+- **Tests.** `DiscordServerPolicyTrustsOnlyDiscordSignedServers` (policy table, look-alike names), `DiscordPresenceRefusesAnUnverifiedServer` (a stand-in server in the unsigned test exe on a test-only pipe name: the client connects, the server reads zero bytes and sees the hang-up), `DiscordIdentifyServerReadsTheServerProcess`, and `DiscordPresenceSpeaksTheIpcProtocol`, which allow-lists its stand-in through `DiscordPresenceOptions::VerifyServer`. The options are a constructor argument only: no setting, environment variable or switch reaches them, and the app uses the defaults.
+- **Not covered.** A same-user attacker can still run the real, signed `Discord.exe` with a modified `resources` folder (the Electron `app.asar` and `discord_desktop_core` aren't covered by the exe's signature), or inject into a running Discord. That attacker can already read the screen and our process; the check stops the cheap pipe squatter, not a compromised account.
 
 ## Crash handling and the diagnostic bundle (9.9)
 
