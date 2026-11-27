@@ -47,12 +47,16 @@ namespace unsignedhx {
         Q_PROPERTY(QColor focus READ GetFocus NOTIFY changed)
         Q_PROPERTY(QColor danger READ GetDanger NOTIFY changed)
         Q_PROPERTY(QColor success READ GetSuccess NOTIFY changed)
+        /** The dark translucent "acrylic" tint drawn over the visualizer background (UI polish 2026-11-27). */
+        Q_PROPERTY(QColor visualizerAcrylic READ GetVisualizerAcrylic NOTIFY changed)
         // --- Typography / spacing / radii / motion (maps of numbers, see Defaults()) ---
         Q_PROPERTY(QString fontFamily READ GetFontFamily NOTIFY changed)
         Q_PROPERTY(QVariantMap font READ GetFont NOTIFY changed)
         Q_PROPERTY(QVariantMap spacing READ GetSpacing NOTIFY changed)
         Q_PROPERTY(QVariantMap radius READ GetRadius NOTIFY changed)
         Q_PROPERTY(QVariantMap motion READ GetMotion NOTIFY changed)
+        /** Visualizer layer: `opacity` (0..1) and `resolution` (0.1..1, fraction of the window it renders at; lower is softer and cheaper). */
+        Q_PROPERTY(QVariantMap visualizer READ GetVisualizer NOTIFY changed)
         /** Name of the loaded theme. */
         Q_PROPERTY(QString name READ GetName NOTIFY changed)
 
@@ -106,11 +110,13 @@ namespace unsignedhx {
         QColor GetFocus() const { return Colour("focus"); }
         QColor GetDanger() const { return Colour("danger"); }
         QColor GetSuccess() const { return Colour("success"); }
+        QColor GetVisualizerAcrylic() const { return Colour("visualizerAcrylic"); }
         QString GetFontFamily() const { return FontFamily; }
         QVariantMap GetFont() const { return Font; }
         QVariantMap GetSpacing() const { return Spacing; }
         QVariantMap GetRadius() const { return Radius; }
         QVariantMap GetMotion() const;
+        QVariantMap GetVisualizer() const { return Visualizer; }
         QString GetName() const { return Name; }
 
     signals:
@@ -135,5 +141,7 @@ namespace unsignedhx {
         QVariantMap Spacing;
         QVariantMap Radius;
         QVariantMap Motion;
+        /** Visualizer layer numbers (opacity, resolution). */
+        QVariantMap Visualizer;
     };
 } // namespace unsignedhx

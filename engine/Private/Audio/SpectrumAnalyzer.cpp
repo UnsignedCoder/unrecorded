@@ -118,25 +118,30 @@ const AudioSpectrum& SpectrumAnalyzer::Analyze(const std::span<const float> Wind
     std::fill(Re.begin(), Re.begin() + static_cast<std::ptrdiff_t>(Pad), 0.0f);
     std::copy(Window.end() - static_cast<std::ptrdiff_t>(N), Window.end(), Re.begin() + static_cast<std::ptrdiff_t>(Pad));
 
+    // Raw pointers in the per-sample loops: checked iterators cost ~10x in a Debug build.
+    float* const R = Re.data();
+    float* const I = Im.data();
+    const float* const HannCoefficients = Hann.data();
+
     // Levels from the newest samples, before windowing.
     float SumSquares = 0.0f;
     float RawPeak = 0.0f;
-    for (std::size_t I = FftSize - LevelWindow; I < FftSize; ++I) {
-        SumSquares += Re[I] * Re[I];
-        RawPeak = std::max(RawPeak, std::abs(Re[I]));
+    for (std::size_t K = FftSize - LevelWindow; K < FftSize; ++K) {
+        SumSquares += R[K] * R[K];
+        RawPeak = std::max(RawPeak, std::abs(R[K]));
     }
     const float Rms = std::sqrt(SumSquares / static_cast<float>(LevelWindow));
     const float RawRms = std::clamp((20.0f * std::log10(Rms + 1e-9f) + 60.0f) / 60.0f, 0.0f, 1.0f);
 
-    for (std::size_t I = 0; I < FftSize; ++I) {
-        Re[I] *= Hann[I];
+    for (std::size_t K = 0; K < FftSize; ++K) {
+        R[K] *= HannCoefficients[K];
+        I[K] = 0.0f;
     }
-    std::fill(Im.begin(), Im.end(), 0.0f);
     Transform.Forward(Re, Im);
 
-    // A Hann-windowed sine of amplitude A peaks at A·N/4, so 4/N turns a bin into an amplitude.
+    // A Hann-windowed sine of amplitude A peaks at AÂ·N/4, so 4/N turns a bin into an amplitude.
     constexpr float AmplitudeScale = 4.0f / static_cast<float>(FftSize);
-    const auto PowerAt = [this](const std::uint32_t Bin) { return Re[Bin] * Re[Bin] + Im[Bin] * Im[Bin]; };
+    const auto PowerAt = [R, I](const std::uint32_t Bin) { return R[Bin] * R[Bin] + I[Bin] * I[Bin]; };
     for (std::size_t B = 0; B < AudioSpectrum::BandCount; ++B) {
         const BandBins& Map = Bins[B];
         float Magnitude = 0.0f;

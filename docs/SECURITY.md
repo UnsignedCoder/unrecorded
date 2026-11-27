@@ -470,3 +470,16 @@ Tests:
 - SignPath Foundation doesn't apply: it needs a public, OSI-licensed repository, and this project is private and PolyForm Noncommercial.
 
 Re-check the prices before buying.
+
+### Visualizer mini pass (2026-11-27, UI polish, branch `ui/visualizer`)
+
+**Scope:** the engine audio tap, `SpectrumAnalyzer`, `Engine::GetAudioSpectrum` (v8), `AudioVisualizer`, the visualizer and cover-backdrop QML, four new shaders, the visualizer settings and theme tokens, the `VisualizerBackground` skin component. No new network access, no new dependency (our own FFT), no new file I/O.
+
+| Finding | Severity | Fix | Test |
+|---|---|---|---|
+| V-01: a skin could ship compiled shader bytecode (`.qsb`) for its own ShaderEffect, straight to the GPU driver | Low | Skin reading refuses `.qsb` files (the skin is invalid; consent can't override). Residual: a renamed file isn't detected by content; skins are consented code | `SkinsCantBringShadersAndCanOverrideTheVisualizer` |
+| V-02: `visualizer.style` is concatenated into the shader URL | Info | Settings allowlist plus a QML allowlist that maps anything else to `aurora` | `EveryStyleCompilesAndDraws` (a traversal string) |
+| V-03: the tap runs on the real-time audio thread | Info | Lock-free overwriting ring, no allocation, locks or logging, off when unused; overruns detected, never returned as data | `ConcurrentReadsAreNeverTornAndOverrunsAreReported` |
+
+**Research applied:** GPU driver shader-compiler bugs reached through untrusted shader bytecode (the reason WebGL validates and translates shaders, and why skins don't get to bring any); music-player visualizer presets as code (Winamp/MilkDrop) as the precedent for keeping visual extensions built-in or consented; unbounded waits in audio callbacks (the reason the tap never waits for the reader).
+

@@ -107,6 +107,14 @@ const std::vector<SettingsBridge::Spec>& SettingsBridge::Specs() {
         {"updates.check", K::Bool, true},
         // 8.4.5: lyrics text size (the lyrics view's text-size button).
         {"lyrics.font_size", K::String, QStringLiteral("medium"), 0, 0, {QStringLiteral("small"), QStringLiteral("medium"), QStringLiteral("large")}},
+        // UI polish 2026-11-27 (ADR-0161): the visualizer background. On by default; the layer
+        // and the engine's audio tap run only while it is on screen.
+        {"visualizer.enabled", K::Bool, true},
+        {"visualizer.style", K::String, QStringLiteral("aurora"), 0, 0,
+         {QStringLiteral("aurora"), QStringLiteral("bars"), QStringLiteral("radial"), QStringLiteral("waves")}},
+        {"visualizer.intensity", K::Int, 70, 0, 100},
+        // What full-screen surfaces (Now Playing, full-screen lyrics) draw behind themselves.
+        {"visualizer.fullscreen_background", K::String, QStringLiteral("visualizer"), 0, 0, {QStringLiteral("visualizer"), QStringLiteral("cover")}},
     };
     return All;
 }

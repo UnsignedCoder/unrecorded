@@ -607,3 +607,45 @@ flowchart TB
 - `pragma ComponentBehavior: Bound` in the lyrics files and NowPlaying (delegates reach outer ids without qmllint `unqualified` warnings). No `Qt.` global functions in the new QML (they fail in this static module): `Binding` elements, a zero-interval `Timer`, hex colours.
 - **Found on the way:** a Loader sized to its item (`width: item.width`) resized the card back and broke the tall layout (the Loader now has no size); the shared `SegmentedControl`'s highlight is placed only while its row is laid out, so the overflow choice (shown late) uses Chips.
 - **Verified:** screenshots of the real view and editor on a fixture document (`local/p8-lyrics/`), frame timing in `docs/PERFORMANCE.md`, the app started clean with the new module. Not exercised live: real lyrics from the engine (the adapter gives plain lyrics; the synced path is tested with fixtures), the share sheet opening (needs an interactive session).
+
+## Visualizer background (UI polish 2026-11-27, ADR-0160 to ADR-0162)
+
+```mermaid
+flowchart TB
+    subgraph WIN["Main.qml (z order, bottom to top)"]
+        direction TB
+        VB["Loader: VisualizerBackground<br/>(skin component, z -1)"] --> AC["acrylic tint<br/>Theme.visualizerAcrylic"]
+        AC --> UI["title bar + sidebar (transparent while shown),<br/>pages, player bar"]
+    end
+    subgraph VBI["VisualizerBackground.qml"]
+        direction TB
+        FA["FrameAnimation<br/>running: on screen, not minimised,<br/>motion on, not settled"] -->|"tick()"| AV["AudioVisualizer (C++)"]
+        AV -->|"Engine::GetAudioSpectrum<br/>(shared, one FFT per frame)"| ENG["engine tap + analyzer"]
+        AV -->|"band0..band7 (vec4), rms, beat,<br/>idle, time: one signal"| FX["ShaderEffect<br/>visualizer_{aurora,bars,radial,waves}.frag.qsb"]
+        PAL["PaletteExtractor<br/>(album colours, eased)"] --> FX
+        FX -->|"layer.textureSize = window × Theme.visualizer.resolution<br/>(¼ by default), bilinear upscale"| SOFT["soft, cheap 'blur'"]
+    end
+    NP["Now Playing / full-screen lyrics"] -->|"visualizer.fullscreen_background"| MODE{"visualizer · cover · palette"}
+    MODE -->|visualizer| VB2["its own VisualizerBackground<br/>(main one paused while covered)"]
+    MODE -->|cover| CB["CoverBackdrop: artwork,<br/>MultiEffect blur, acrylic"]
+    MODE -->|"palette (visualizer off)"| PW["the palette wash, lyrics mesh"]
+```
+
+**What the user gets.** The music moves behind the whole app, under a dark translucent tint so text keeps its contrast. Settings > Visualizer: on/off (**on by default**, ADR-0161), style (Aurora, Mirrored bars, Radial, Waves), intensity 0–100 %, and the full-screen background (visualizer or cover art) for Now Playing and full-screen lyrics. Every style is tinted by the album palette (`PaletteExtractor`), with colours easing on a track change.
+
+**Pieces.**
+
+| Piece | File | Notes |
+|---|---|---|
+| `AudioVisualizer` | `app/Public/Visualizer/AudioVisualizer.h` | One `tick()` per frame: one `Engine::GetAudioSpectrum` read (through `VisualizerBackend`, faked in tests), eight `vec4` band properties plus `rms`, `peak`, `beat`, `idle` and `time`, one `levelsChanged`. `active` turns the engine tap on (reference-counted across visualizers); reads less than 4 ms apart share one FFT. `idle` eases to 1 without fresh audio and the shaders blend in a synthetic motion; `time` runs at a speed that follows the loudness and eases to 0 when not playing; `settled` stops the FrameAnimation once at rest |
+| `VisualizerBackground.qml` | `app/qml/visualizer/` | The skin component. `running` (the host's "not covered"), `style`, `intensity`, `playing`, `paletteSource`, `acrylic`. Draws only while `running`, the window is shown and not minimised, and motion is on |
+| Shaders | `app/shaders/visualizer_*.frag` | Four styles, one uniform block (`time, aspect, intensity, rms, beat, idle, shade, band0..7, color0..3`), compiled by `qsb` at build time (Qt ShaderTools, as for the lyrics mesh). ALU only, no textures, no loops over pixels |
+| `CoverBackdrop.qml` | `app/qml/visualizer/` | The "cover art" full-screen background: a 120 px decode of the artwork, `MultiEffect` blur, the acrylic tint. Static: no per-frame work |
+
+**Acrylic, cheaply.** A real blur of a layer that changes every frame needs a multi-pass filter every frame. Instead the shader renders into a `layer` at a quarter of the window size (`Theme.visualizer.resolution`) and the scene graph upscales it with bilinear filtering: a sixteenth of the pixels, and the upscale is the softness. The shaders already use soft edges, so nothing aliases. A dark translucent fill (`Theme.visualizerAcrylic`, 70 % near-black by default) sits on top; the title bar and sidebar turn transparent while the visualizer is shown (`Binding`s in Main.qml, restored when it is off), the player bar keeps its surface.
+
+**When it runs.** Minimised or hidden: no frames and the tap is off (the window also releases its graphics resources, 9.7.3). Covered by Now Playing: the window's instance pauses while Now Playing's own one runs. Paused or stopped: the levels ease to rest over about a second, then the animation stops. The WebView2 fallback has no PCM: the idle motion plays while music plays and Settings says why. Windows "Animation effects" off (or the app's own motion setting, through `Theme.motion`): a still palette gradient, tap off. High contrast: no visualizer at all.
+
+**Skins** override `VisualizerBackground` like any component (`docs/ui/THEMING_AND_SKINS.md`); themes set `visualizerAcrylic` and the `visualizer` group (`opacity`, `resolution`). Skins can't bring shaders: the four `.qsb` files are compiled into the app.
+
+Tests: `ytm_visualizer_tests` (the model with a fake backend: tap on only while active, one signal per frame, bands in order, idle and time follow playback, settles after stop; every style compiles and draws in a real window; an unknown style falls back; not running hides it and turns the tap off; motion off is a still gradient with the tap never enabled). With `YTM_SCREENSHOT_DIR` set it also writes `visualizer-<style>.png` and measures frame times (`docs/PERFORMANCE.md`).

@@ -523,6 +523,10 @@ For each page, first check the matching YTM page in the browser for **informatio
   - [x] 9.11.3 Animated startup: a fragment-shader mark forming plus a clipped name reveal, 1.2 s cold / 0.6 s warm, an overlay that takes no input (clicks pass through; any key or click skips), not created with Windows animations off. Debug measurement in `docs/PERFORMANCE.md`; **release fps measurement pending** (the dev desktop stopped exposing windows during the session).
   - [x] 9.11.4 Rename across the app: window title, application name, About, installer, README, docs; `%APPDATA%`/`%LOCALAPPDATA%` `ytm-desktop` to `Unrecorded` moved on first start in one rename (never merged; a junction is never followed; DPAPI files verified after the move). Repo and binary names unchanged.
 
+### UI polish (2026-11-27)
+
+- [x] **Visualizer background** (branch `ui/visualizer`; ADR-0160, ADR-0161, ADR-0162): a lock-free, pre-volume audio tap and our own FFT in the engine (Engine API v8: `SetAudioSpectrumEnabled`, `GetAudioSpectrum`), four palette-tinted shader styles (aurora, mirrored bars, radial, waves) behind a dark acrylic tint, Settings for on/off, style, intensity and the full-screen background (visualizer or blurred cover art), skinnable, still gradient with motion off, nothing running while minimised or covered. Measurements in `docs/PERFORMANCE.md` "Visualizer".
+
 **Exit M9:** clean-VM install, sign in, play, uninstall (**pending, for the user**). Release `v1.0.0` drafted (bump `project(VERSION)` and push the tag when ready).
 
 ---

@@ -20,6 +20,7 @@ namespace {
             {"spacing", {{"xs", {0, 16}}, {"s", {0, 24}}, {"m", {0, 32}}, {"l", {0, 48}}, {"xl", {0, 64}}, {"xxl", {0, 96}}}},
             {"radius", {{"s", {0, 32}}, {"m", {0, 48}}, {"l", {0, 64}}, {"pill", {0, 999}}}},
             {"motion", {{"fast", {0, 1000}}, {"normal", {0, 2000}}, {"slow", {0, 4000}}}},
+            {"visualizer", {{"opacity", {0, 1}}, {"resolution", {0.1, 1}}}},
         };
         return Groups;
     }
@@ -56,7 +57,8 @@ Theme* Theme::create(QQmlEngine*, QJSEngine*) {
 
 const QStringList& Theme::ColourTokens() {
     static const QStringList Tokens = {"background", "surface", "surfaceRaised", "overlay", "textPrimary", "textSecondary", "textDisabled", "accent",
-                                       "accentText", "divider",    "hover",         "pressed", "focus",       "danger",        "success"};
+                                       "accentText", "divider",    "hover",         "pressed", "focus",       "danger",        "success",
+                                       "visualizerAcrylic"};
     return Tokens;
 }
 
@@ -69,6 +71,8 @@ void Theme::Reset() {
         {"textDisabled", QColor("#5c5c66")}, {"accent", QColor("#e8445a")},       {"accentText", QColor("#ffffff")},
         {"divider", QColor("#26ffffff")},    {"hover", QColor("#14ffffff")},      {"pressed", QColor("#24ffffff")},
         {"focus", QColor("#7aa2ff")},        {"danger", QColor("#f2545b")},       {"success", QColor("#3fb950")},
+        // 70% near-black over the visualizer: text keeps its contrast, the music shows through.
+        {"visualizerAcrylic", QColor("#b3070709")},
     };
     // Windows 11's own variable UI font (ADR-0019); Segoe UI as the fallback on Windows 10.
     FontFamily = QStringLiteral("Segoe UI Variable Text");
@@ -76,6 +80,7 @@ void Theme::Reset() {
     Spacing = {{"xs", 4}, {"s", 8}, {"m", 12}, {"l", 16}, {"xl", 24}, {"xxl", 32}};
     Radius = {{"s", 4}, {"m", 8}, {"l", 12}, {"pill", 999}};
     Motion = {{"fast", 120}, {"normal", 200}, {"slow", 320}};
+    Visualizer = {{"opacity", 1.0}, {"resolution", 0.25}};
     emit changed();
 }
 
@@ -104,7 +109,7 @@ QStringList Theme::Load(const QJsonObject& Document) {
             Problems << QStringLiteral("fontFamily must be a plain font name");
         }
     }
-    QMap<QString, QVariantMap*> Targets = {{"font", &Font}, {"spacing", &Spacing}, {"radius", &Radius}, {"motion", &Motion}};
+    QMap<QString, QVariantMap*> Targets = {{"font", &Font}, {"spacing", &Spacing}, {"radius", &Radius}, {"motion", &Motion}, {"visualizer", &Visualizer}};
     for (auto Group = NumericGroups().begin(); Group != NumericGroups().end(); ++Group) {
         const QJsonObject In = Document.value(Group.key()).toObject();
         for (auto It = In.begin(); It != In.end(); ++It) {
@@ -119,7 +124,7 @@ QStringList Theme::Load(const QJsonObject& Document) {
         }
     }
     for (auto It = Document.begin(); It != Document.end(); ++It) {
-        static const QStringList Known = {"name", "colors", "fontFamily", "font", "spacing", "radius", "motion", "version", "author"};
+        static const QStringList Known = {"name", "colors", "fontFamily", "font", "spacing", "radius", "motion", "visualizer", "version", "author"};
         if (!Known.contains(It.key())) {
             Problems << QStringLiteral("unknown section '%1' ignored").arg(It.key().left(40));
         }
@@ -156,7 +161,8 @@ QJsonObject Theme::ToJson() const {
             {"font", QJsonObject::fromVariantMap(Font)},
             {"spacing", QJsonObject::fromVariantMap(Spacing)},
             {"radius", QJsonObject::fromVariantMap(Radius)},
-            {"motion", QJsonObject::fromVariantMap(Motion)}};
+            {"motion", QJsonObject::fromVariantMap(Motion)},
+            {"visualizer", QJsonObject::fromVariantMap(Visualizer)}};
 }
 
 } // namespace unsignedhx

@@ -874,6 +874,39 @@
       "title": "Account switch mixing one identity's data into another's",
       "technique": "A library sync, playback report or open play started as identity A completing after the switch to B and being written to B's library, history or stats",
       "fix": "The switch stops playback (closing the open play in A's history), flushes playback reports and saves A's queue before changing identity; LibraryCacheManager rejects a publish whose epoch predates the rebind; history, library and queue are separate files per identity"
+    },
+    {
+      "id": "V-01",
+      "milestone": "UI polish",
+      "area": "Skins",
+      "severity": "low",
+      "status": "mitigated",
+      "kind": "review",
+      "title": "Skins shipping compiled shader bytecode",
+      "technique": "A skin's own ShaderEffect loading a .qsb from its folder hands DXBC/SPIR-V bytecode to the GPU driver (driver shader-compiler bugs are a known exploitation route); the visualizer makes shader backgrounds a natural thing for skins to want",
+      "fix": "Skin reading refuses any .qsb file (invalid skin, consent can't override); the visualizer and lyrics shaders are compiled into qrc at build time. Residual: a renamed bytecode file is not detected by content; skins are already consented code (ADR-0161)"
+    },
+    {
+      "id": "V-02",
+      "milestone": "UI polish",
+      "area": "UI",
+      "severity": "info",
+      "status": "fixed",
+      "kind": "review",
+      "title": "Visualizer style value reaching a resource URL",
+      "technique": "visualizer.style from a hand-edited settings.json concatenated into the shader URL (path traversal inside qrc or to a file URL)",
+      "fix": "SettingsBridge allowlists the four styles (anything else reads as the default) and VisualizerBackground maps any unknown value to aurora before building the qrc URL"
+    },
+    {
+      "id": "V-03",
+      "milestone": "UI polish",
+      "area": "Audio",
+      "severity": "info",
+      "status": "fixed",
+      "kind": "review",
+      "title": "Audio tap on the real-time thread",
+      "technique": "A reader-side lock, allocation or wait in the audio callback causing glitches (denial of service on playback), or torn reads producing garbage",
+      "fix": "Overwriting SPSC ring with relaxed atomics, no allocation, locks or logging on the audio thread, gated off when nobody reads; seqlock check reports overruns (ConcurrentReadsAreNeverTornAndOverrunsAreReported, 20 repeats)"
     }
   ]
 }

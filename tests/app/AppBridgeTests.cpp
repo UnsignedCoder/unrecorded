@@ -1083,6 +1083,29 @@ private slots:
         QCOMPARE(M.GetActiveId(), QString());
     }
 
+    // V-01 (visualizer pass): a skin can't ship compiled shader bytecode for the GPU driver, and
+    // the visualizer background is an overridable component that resolves to the built-in file.
+    void SkinsCantBringShadersAndCanOverrideTheVisualizer() {
+        QTemporaryDir Dir;
+        const QString Skins = Dir.filePath("skins");
+        WriteSkin(Skins + "/shader");
+        WriteFile(Skins + "/shader/fx/glow.QSB", "QSB bytes");
+        SkinManager M(Skins.toStdWString(), Dir.filePath("settings.json").toStdWString());
+        bool bFound = false;
+        for (const QVariant& V : M.GetSkins()) {
+            const QVariantMap Skin = V.toMap();
+            if (Skin.value("id").toString() == QLatin1String("shader")) {
+                bFound = true;
+                QVERIFY(!Skin.value("valid").toBool());
+                QVERIFY(Skin.value("problems").toStringList().join(" ").contains("compiled shader"));
+            }
+        }
+        QVERIFY(bFound);
+        QVERIFY(!M.trust(QStringLiteral("shader")));
+        QVERIFY(SkinManager::OverridableComponents().contains(QStringLiteral("VisualizerBackground")));
+        QCOMPARE(M.componentUrl(QStringLiteral("VisualizerBackground")), QUrl(QStringLiteral("qrc:/qt/qml/YtmDesktop/qml/visualizer/VisualizerBackground.qml")));
+    }
+
     void SkinLoadsAreConfinedToTheActiveSkin() {
         QTemporaryDir Dir;
         const QString Skins = QDir::cleanPath(Dir.filePath("skins"));

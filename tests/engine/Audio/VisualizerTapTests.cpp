@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
+#include <cstdio>
 #include <cmath>
 #include <complex>
 #include <numbers>
@@ -205,6 +207,33 @@ TEST(SpectrumAnalyzer, BeatFiresOnABassOnsetNotOnASteadyTone) {
     }
     B.Analyze(Sine(5000.0, 44100.0, SpectrumAnalyzer::FftSize, 0.8f), 44100.0f, 1.0f / 60.0f);
     EXPECT_LT(B.GetCurrent().Beat, 0.01f);
+}
+
+// The per-frame cost on the UI thread (docs/PERFORMANCE.md "Visualizer"): copy from the tap,
+// window, FFT, bands, smoothing. Printed, with a loose bound so a debug build under load passes.
+TEST(SpectrumAnalyzer, CostPerFrame) {
+    AudioTap Tap;
+    Tap.SetSampleRate(44100);
+    const std::vector<float> Tone = Sine(1000.0, 44100.0, 512, 0.5f);
+    SpectrumAnalyzer A;
+    constexpr int Frames = 2000;
+    std::chrono::steady_clock::duration Reading{};
+    std::chrono::steady_clock::duration Analysing{};
+    std::vector<float> Window(SpectrumAnalyzer::FftSize);
+    for (int Frame = 0; Frame < Frames; ++Frame) {
+        Tap.Push(Tone.data(), Tone.size(), 1); // new audio every frame, as while playing (the audio thread's part, not timed)
+        const auto T0 = std::chrono::steady_clock::now();
+        std::uint64_t Count = 0;
+        Tap.ReadLatest(Window.data(), Window.size(), Count);
+        const auto T1 = std::chrono::steady_clock::now();
+        A.Analyze(Window, 44100.0f, 1.0f / 60.0f);
+        Analysing += std::chrono::steady_clock::now() - T1;
+        Reading += T1 - T0;
+    }
+    const double ReadUs = std::chrono::duration<double, std::micro>(Reading).count() / Frames;
+    const double AnalyseUs = std::chrono::duration<double, std::micro>(Analysing).count() / Frames;
+    std::printf("Per frame: tap copy %.1f us + analysis %.1f us = %.1f us\n", ReadUs, AnalyseUs, ReadUs + AnalyseUs);
+    EXPECT_LT(ReadUs + AnalyseUs, 5000.0);
 }
 
 // --- AudioTap ---

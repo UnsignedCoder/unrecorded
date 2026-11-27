@@ -134,7 +134,7 @@ A skin is a folder in `%APPDATA%/…/skins/<id>/` (`id`: lower-case letters, dig
 - `skin.json`: `{"name", "version", "author", "overrides": ["PlayerBar", "Sidebar"]}`
 - one `<Component>.qml` per override, at the top of the folder.
 
-**Overridable components:** `PlayerBar`, `Sidebar`, `LyricsView` and `ShareCard` (Phase 8). Sidebar replacements receive `property var router` after load (Router: `current`, `go(page, props)`, `back()`, `forward()`). A `LyricsView` receives `lyrics` (a `LyricsModel`), `fullScreen` and `paletteSource` (a `PaletteExtractor`) after load and should emit `fullScreenToggled()`; a `ShareCard` must keep ShareCard.qml's properties (`lines`, `pages`, `page`, `template`, `aspect`, `tall`, `fontPx`, ...) because the share editor binds them and `ShareCardRenderer` steps `page` when saving. Skins also get `LyricsBackdrop`, `LyricsLine`, `GapDots` and `LyricsModel` from `import YtmDesktop`.
+**Overridable components:** `PlayerBar`, `Sidebar`, `LyricsView`, `ShareCard` (Phase 8) and `VisualizerBackground` (UI polish 2026-11-27; it receives `running`, and in Now Playing `paletteSource`, after load, and should keep `style`, `intensity`, `playing` and `acrylic`; it gets `AudioVisualizer` and the four built-in shaders, never its own). Sidebar replacements receive `property var router` after load (Router: `current`, `go(page, props)`, `back()`, `forward()`). A `LyricsView` receives `lyrics` (a `LyricsModel`), `fullScreen` and `paletteSource` (a `PaletteExtractor`) after load and should emit `fullScreenToggled()`; a `ShareCard` must keep ShareCard.qml's properties (`lines`, `pages`, `page`, `template`, `aspect`, `tall`, `fontPx`, ...) because the share editor binds them and `ShareCardRenderer` steps `page` when saving. Skins also get `LyricsBackdrop`, `LyricsLine`, `GapDots` and `LyricsModel` from `import YtmDesktop`.
 
 **What a skin may use:** `import YtmDesktop` gives every design component (Button, IconButton, Slider, Card, TrackRow, Artwork, Icon, Label, …), `Theme` (tokens), `EngineBridge`, `PlayerBridge`, `ThemeManager` and the models (`ShelfPageModel`, `TrackListModel`, `QueueListModel`, `LibraryModel`). The example is `docs/examples/skins/compact-sidebar/` (icon-only sidebar).
 
@@ -176,3 +176,21 @@ stateDiagram-v2
 **`Qt.openUrlExternally` is gated (research: Follina `ms-msdt:` CVE-2022-30190, `search-ms:` remote search lures, `ms-officecmd:` argument injection, `ms-appinstaller:` abuse, `file://host/share` NTLM leaks).** `ExternalUrlGuard` is installed as the `QDesktopServices` handler for every guarded scheme: a fixed list of common and abused schemes, `""` and all single letters (`C:/x.exe` parses as scheme `c`), and every URL protocol registered in HKCR at startup (368 on the dev machine, ~100 ms). Only `https` to `music.youtube.com`, `www.youtube.com`, `youtube.com` and `github.com/blackingg/ytm-desktop…` pass, plus the skins folder itself ("Open skins folder"). Everything else is logged at Warning (scheme only) and dropped.
 
 **Remaining risk (documented):** a trusted skin still runs with the user's in-app powers (bridge commands such as `EngineBridge.signOut`, `rateTrack`) and can call `SkinManager.trust`/`activate` itself; it can't add files to its own folder (no file APIs), so it can't extend itself. A URL protocol registered by another program after the app started isn't guarded until the next start.
+
+## Visualizer tokens (UI polish 2026-11-27, ADR-0161)
+
+```mermaid
+flowchart LR
+    T["theme JSON"] -->|"colors.visualizerAcrylic (hex, allowlisted)"| A["acrylic tint over the visualizer<br/>and the cover backdrop"]
+    T -->|"visualizer.opacity 0..1"| O["layer opacity"]
+    T -->|"visualizer.resolution 0.1..1"| R["layer render size<br/>(lower = softer, cheaper)"]
+```
+
+| Token | Default Dark | AMOLED | Nord | Catppuccin Mocha | Range |
+|---|---|---|---|---|---|
+| `colors.visualizerAcrylic` | `#b3070709` | `#c7000000` | `#a6242933` | `#b311111b` | any `#RGB`/`#RRGGBB`/`#AARRGGBB` |
+| `visualizer.opacity` | 1 | 1 | 1 | 1 | 0..1 |
+| `visualizer.resolution` | 0.25 | 0.25 | 0.25 | 0.25 | 0.1..1 |
+
+Same validation as every token: unknown keys are reported and ignored, out-of-range numbers are refused. A theme can make the visualizer subtler or crisper; it can't load a shader.
+

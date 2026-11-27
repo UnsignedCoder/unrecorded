@@ -5,6 +5,7 @@
     "background": "#2e3440", "surface": "#3b4252", "surfaceRaised": "#434c5e", "overlay": "#cc242933",
     "textPrimary": "#eceff4", "textSecondary": "#c0c8d6", "textDisabled": "#616e88",
     "accent": "#88c0d0", "accentText": "#2e3440", "divider": "#26eceff4", "hover": "#14eceff4",
-    "pressed": "#24eceff4", "focus": "#81a1c1", "danger": "#bf616a", "success": "#a3be8c"
-  }
+    "pressed": "#24eceff4", "focus": "#81a1c1", "danger": "#bf616a", "success": "#a3be8c", "visualizerAcrylic": "#a6242933"
+  },
+  "visualizer": { "opacity": 1, "resolution": 0.25 }
 }

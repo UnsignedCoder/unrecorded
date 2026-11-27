@@ -183,7 +183,8 @@ SkinManager* SkinManager::create(QQmlEngine* QmlEngine, QJSEngine*) {
 }
 
 const QStringList& SkinManager::OverridableComponents() {
-    static const QStringList Names = {QStringLiteral("PlayerBar"), QStringLiteral("Sidebar"), QStringLiteral("LyricsView"), QStringLiteral("ShareCard")};
+    static const QStringList Names = {QStringLiteral("PlayerBar"), QStringLiteral("Sidebar"), QStringLiteral("LyricsView"), QStringLiteral("ShareCard"),
+                                      QStringLiteral("VisualizerBackground")};
     return Names;
 }
 
@@ -232,6 +233,12 @@ SkinManager::Inspection SkinManager::InspectFolder(const QString& Dir) {
         }
         if (IsNativeSuffix(Info.suffix())) {
             Out.Problems << QStringLiteral("%1 is native code (not allowed in a skin)").arg(Relative.left(80));
+            continue;
+        }
+        // V-01: compiled shaders go straight to the GPU driver. Skins use the app's own (the
+        // visualizer and lyrics shaders in qrc); they don't bring their own.
+        if (Info.suffix().compare(QLatin1String("qsb"), Qt::CaseInsensitive) == 0) {
+            Out.Problems << QStringLiteral("%1 is a compiled shader (not allowed in a skin)").arg(Relative.left(80));
             continue;
         }
         FilesByRelative.emplace(Relative, Info.absoluteFilePath());
@@ -391,9 +398,12 @@ QUrl SkinManager::componentUrl(const QString& Name) const {
     if (!OverridableComponents().contains(Name)) {
         return {};
     }
-    // Shell components live in qml/shell, the lyrics surfaces (8.4, 8.5) in qml/lyrics.
+    // Shell components live in qml/shell, the lyrics surfaces (8.4, 8.5) in qml/lyrics, the
+    // visualizer background (UI polish 2026-11-27) in qml/visualizer.
     const bool bLyrics = Name == QLatin1String("LyricsView") || Name == QLatin1String("ShareCard");
-    return QUrl(QStringLiteral("qrc:/qt/qml/YtmDesktop/qml/%1/%2.qml").arg(bLyrics ? QStringLiteral("lyrics") : QStringLiteral("shell"), Name));
+    const bool bVisualizer = Name == QLatin1String("VisualizerBackground");
+    const QString Folder = bLyrics ? QStringLiteral("lyrics") : bVisualizer ? QStringLiteral("visualizer") : QStringLiteral("shell");
+    return QUrl(QStringLiteral("qrc:/qt/qml/YtmDesktop/qml/%1/%2.qml").arg(Folder, Name));
 }
 
 bool SkinManager::activate(const QString& Id) {

@@ -409,6 +409,58 @@ Flickable {
             }
         }
 
+        // --- Visualizer background (UI polish 2026-11-27, ADR-0161) ---
+        Section {
+            title: qsTr("Visualizer")
+            Toggle {
+                width: parent.width
+                text: qsTr("Show a visualizer behind the app while music plays")
+                checked: page.setting("visualizer.enabled") === true
+                onToggled: page.save("visualizer.enabled", checked)
+            }
+            Row2 {
+                title: qsTr("Style")
+                enabled: page.setting("visualizer.enabled") === true
+                Select {
+                    model: [{ value: "aurora", label: qsTr("Aurora") }, { value: "bars", label: qsTr("Mirrored bars") },
+                            { value: "radial", label: qsTr("Radial") }, { value: "waves", label: qsTr("Waves") }]
+                    selectedValue: page.setting("visualizer.style")
+                    onPicked: (v) => page.save("visualizer.style", v)
+                }
+            }
+            Row2 {
+                title: qsTr("Intensity")
+                note: qsTr("%1 %").arg(Number(page.setting("visualizer.intensity") || 0))
+                enabled: page.setting("visualizer.enabled") === true
+                Slider {
+                    width: 260
+                    from: 0
+                    to: 100
+                    stepSize: 5
+                    value: Number(page.setting("visualizer.intensity") || 0)
+                    onValueChanged: if (Math.round(value) !== Number(page.setting("visualizer.intensity") || 0)) page.save("visualizer.intensity", Math.round(value))
+                    Accessible.name: qsTr("Visualizer intensity")
+                }
+            }
+            Row2 {
+                title: qsTr("Full-screen background")
+                note: qsTr("Behind Now Playing and full-screen lyrics.")
+                Select {
+                    model: [{ value: "visualizer", label: qsTr("Visualizer") }, { value: "cover", label: qsTr("Cover art") }]
+                    selectedValue: page.setting("visualizer.fullscreen_background")
+                    onPicked: (v) => page.save("visualizer.fullscreen_background", v)
+                }
+            }
+            Label {
+                width: parent.width
+                role: "caption"
+                secondary: true
+                wrapMode: Text.Wrap
+                text: (PlayerBridge.source === "fallback" ? qsTr("Playing through YouTube's own player right now: ") : "")
+                      + qsTr("YouTube's own player (the fallback) gives the app no audio to analyse, so the visualizer shows a gentle idle animation there. With Windows animation effects off it is a still gradient. It stops while the window is minimised.")
+            }
+        }
+
         // --- 7.12.3 Cache and downloads ---
         Section {
             title: qsTr("Storage")

@@ -31,11 +31,18 @@ bool Fft::Forward(std::span<float> Re, std::span<float> Im) const {
     if (Re.size() != Size || Im.size() != Size) {
         return false;
     }
+    // Raw pointers in the loops: checked iterators made a Debug build ~10x slower, and the sizes
+    // were checked above.
+    float* const R = Re.data();
+    float* const I = Im.data();
+    const std::uint32_t* const Reverse = BitReverse.data();
+    const float* const Cos = CosTable.data();
+    const float* const Sin = SinTable.data();
     for (std::size_t N = 0; N < Size; ++N) {
-        const std::size_t R = BitReverse[N];
-        if (R > N) {
-            std::swap(Re[N], Re[R]);
-            std::swap(Im[N], Im[R]);
+        const std::size_t M = Reverse[N];
+        if (M > N) {
+            std::swap(R[N], R[M]);
+            std::swap(I[N], I[M]);
         }
     }
     // Butterflies: span 2, 4, ..., N. Twiddle for position J in a span of Len is table[J * N / Len].
@@ -44,16 +51,16 @@ bool Fft::Forward(std::span<float> Re, std::span<float> Im) const {
         const std::size_t Step = Size / Len;
         for (std::size_t Base = 0; Base < Size; Base += Len) {
             for (std::size_t J = 0; J < Half; ++J) {
-                const float Wr = CosTable[J * Step];
-                const float Wi = SinTable[J * Step];
+                const float Wr = Cos[J * Step];
+                const float Wi = Sin[J * Step];
                 const std::size_t A = Base + J;
                 const std::size_t B = A + Half;
-                const float Tr = Re[B] * Wr - Im[B] * Wi;
-                const float Ti = Re[B] * Wi + Im[B] * Wr;
-                Re[B] = Re[A] - Tr;
-                Im[B] = Im[A] - Ti;
-                Re[A] += Tr;
-                Im[A] += Ti;
+                const float Tr = R[B] * Wr - I[B] * Wi;
+                const float Ti = R[B] * Wi + I[B] * Wr;
+                R[B] = R[A] - Tr;
+                I[B] = I[A] - Ti;
+                R[A] += Tr;
+                I[A] += Ti;
             }
         }
     }
