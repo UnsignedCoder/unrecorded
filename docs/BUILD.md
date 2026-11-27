@@ -11,7 +11,7 @@ flowchart LR
     B --> E["ytm_engine.lib"]
     B --> C["ytm-cli.exe"]
     B --> T["ytm_engine_tests.exe → ctest"]
-    B --> A["ytm-desktop.exe (Qt)"]
+    B --> A["Unrecorded.exe (Qt)"]
 ```
 
 ## Toolchain (Windows)
@@ -98,7 +98,7 @@ powershell -ExecutionPolicy Bypass -File tools\package.ps1 -SkipBuild # repackag
 - **Stale QML build output shadows the module.** The app folder is on the QML import path, so a leftover `qmldir`/`qml/*.qml` there (from an older module layout) overrides the compiled module and fails with odd errors ("Component is not a type", "Qt was a singleton at compile time"). The module now builds into `app/YtmDesktop/`; after layout changes, delete stale `qmldir`/`*.qmltypes`/`qml/*.qml` next to the exe (windeployqt's `qml/QtQml`, `qml/QtQuick` stay).
 - **Win32 macros** (`IsMaximized`, `CreateWindow`, `GetObject`, ...) rename methods with the same name once `windows.h` is included. Pick names that don't collide.
 
-- **The app runs self-contained, never from PATH.** A post-build `windeployqt` step copies the needed Qt DLLs, plugins and QML modules next to `ytm-desktop.exe`, exactly like the installer will. `HardenProcess()` removes PATH and the CWD from DLL search, so a dev run that relied on Qt's `bin` being on PATH fails with "Cannot load library …qtquick2plugind.dll". That's the hardening working as intended.
+- **The app runs self-contained, never from PATH.** A post-build `windeployqt` step copies the needed Qt DLLs, plugins and QML modules next to `Unrecorded.exe`, exactly like the installer will. `HardenProcess()` removes PATH and the CWD from DLL search, so a dev run that relied on Qt's `bin` being on PATH fails with "Cannot load library …qtquick2plugind.dll". That's the hardening working as intended.
 - **Deployed Qt plugins are an allowlist (M6).** windeployqt runs with `--exclude-plugins qgif,qico,qtga,qtiff,qwbmp,qicns,qpdf --skip-plugin-types qmltooling` (`YTM_DEPLOY_EXCLUDES` in `app/CMakeLists.txt`): image decoders ship only as `qjpeg`, `qwebp` and `qsvg` (our icons), png is built into QtGui, and no QML debugger/profiler plugins. windeployqt never deletes, so a post-build step removes those files if an older build left them. `DeployedRuntimeHasNoRiskyPluginsOrAbsoluteQtConf` fails if one comes back. `tools/package.ps1` uses the same flags and checks the staged release folder the same way.
 - **Never ship an absolute-path `qt.conf`.** Nothing generates one today: our Qt is relocatable, so it finds its prefix from the app folder. A `qt.conf` with `Prefix=C:/Qt/...` or any absolute `Plugins=`/`QmlImports=` would make the app load plugins from a folder an attacker may be able to create. If one is ever needed, it uses relative paths only (`Prefix = .`); the deploy test checks it.
 - Screenshot or measure the running app with `tools\snap-window.ps1 -Exe <exe> -Out <png>`.

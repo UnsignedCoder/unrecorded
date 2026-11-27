@@ -19,7 +19,7 @@
   #define RepoRoot "..\.."
 #endif
 #define AppName "Unrecorded"
-#define AppExe "ytm-desktop.exe"
+#define AppExe "Unrecorded.exe"
 ; Must match kAppUserModelId in app/Private/Main.cpp.
 #define AppUserModelId "Unsignedhx.Unrecorded"
 #define Brand RepoRoot + "\app\resources\brand"
@@ -30,11 +30,8 @@ AppId={{6F0C3B7E-2A4D-4B8E-9C61-5D2E8A7F1B43}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
-AppPublisher=Odetunde Mubarak and Okpeta Daniel
-AppPublisherURL=https://github.com/blackingg/ytm-desktop
-AppSupportURL=https://github.com/blackingg/ytm-desktop/issues
-AppUpdatesURL=https://github.com/blackingg/ytm-desktop/releases
-AppCopyright=Copyright (c) 2026 Odetunde Mubarak and Okpeta Daniel
+AppPublisher=Unsigned Hub
+AppCopyright=Copyright (c) 2026 Unsigned Hub
 VersionInfoVersion={#AppVersion}
 VersionInfoProductName={#AppName}
 VersionInfoDescription={#AppName} installer
@@ -69,6 +66,10 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 [Files]
 ; Everything the package step staged (already checked: no PDBs, plugin allowlist, no qt.conf).
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+[InstallDelete]
+; Builds before 2026-11-27 named the exe ytm-desktop.exe; an upgrade removes it.
+Type: files; Name: "{app}\ytm-desktop.exe"
 
 [Icons]
 ; One Start-menu entry, no folder, no desktop icon. The AppUserModelID ties the taskbar button,

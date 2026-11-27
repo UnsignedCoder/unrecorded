@@ -54,7 +54,7 @@ if (-not $SkipBuild) {
 $cache = Get-Content (Join-Path $Build 'CMakeCache.txt') -Raw
 if ($cache -notmatch 'YTM_RELEASE_BUILD:BOOL=ON') { throw 'build\win-release was not configured with YTM_RELEASE_BUILD=ON (run without -SkipBuild)' }
 $AppBin = Join-Path $Build 'app'
-$Exe = Join-Path $AppBin 'ytm-desktop.exe'
+$Exe = Join-Path $AppBin 'Unrecorded.exe'
 if (-not (Test-Path $Exe)) { throw "missing $Exe" }
 
 # --- 2. Stage ---
@@ -79,7 +79,7 @@ if (-not (Test-Path $windeployqt)) { throw "windeployqt not found at $windeployq
 # qmlimportscanner over app/qml to find the QML modules the UI imports.
 & $windeployqt --release --qmldir (Join-Path $Root 'app\qml') --no-translations --no-system-d3d-compiler --no-opengl-sw `
     --no-compiler-runtime --exclude-plugins qgif,qico,qtga,qtiff,qwbmp,qicns,qpdf --skip-plugin-types qmltooling `
-    (Join-Path $Dist 'ytm-desktop.exe')
+    (Join-Path $Dist 'Unrecorded.exe')
 if ($LASTEXITCODE -ne 0) { throw "windeployqt failed ($LASTEXITCODE)" }
 
 if ($WebView2RuntimeDir) {
@@ -112,7 +112,7 @@ Write-Host 'dist check passed (no PDBs, imageformats allowlist, no qmltooling, n
 $symbols = Join-Path $Out "Unrecorded-$Version-symbols.zip"
 $portable = Join-Path $Out "Unrecorded-$Version-portable.zip"
 Remove-Item -Force $symbols, $portable -ErrorAction SilentlyContinue
-$pdbFiles = @('ytm-desktop.pdb', 'ytm-jsbox.pdb') | ForEach-Object { Join-Path $AppBin $_ } | Where-Object { Test-Path $_ }
+$pdbFiles = @('Unrecorded.pdb', 'ytm-jsbox.pdb') | ForEach-Object { Join-Path $AppBin $_ } | Where-Object { Test-Path $_ }
 if ($pdbFiles) { Compress-Archive -Path $pdbFiles -DestinationPath $symbols }
 Compress-Archive -Path $Dist -DestinationPath $portable
 

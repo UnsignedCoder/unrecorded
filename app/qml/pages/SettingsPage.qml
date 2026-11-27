@@ -608,7 +608,7 @@ Flickable {
         Section {
             title: qsTr("About")
             Label { text: qsTr("Unrecorded %1 · engine API v%2").arg(AppSettings.appVersion).arg(EngineBridge.apiVersion) }
-            Label { secondary: true; text: qsTr("© 2026 Odetunde Mubarak and Okpeta Daniel") }
+            Label { secondary: true; text: qsTr("© 2026 Unsigned Hub") }
             // 9.10.3: notify only; nothing is ever downloaded or installed by the app.
             Toggle {
                 width: parent.width

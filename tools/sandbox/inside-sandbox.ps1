@@ -13,7 +13,7 @@ function Note([string]$Text) { "$(Get-Date -Format 'HH:mm:ss')  $Text" | Tee-Obj
 $AppDir = Join-Path $env:LOCALAPPDATA 'Programs\Unrecorded'
 
 if ($Uninstall) {
-    Get-Process ytm-desktop -ErrorAction SilentlyContinue | ForEach-Object { $null = $_.CloseMainWindow(); $_.WaitForExit(10000) | Out-Null }
+    Get-Process Unrecorded -ErrorAction SilentlyContinue | ForEach-Object { $null = $_.CloseMainWindow(); $_.WaitForExit(10000) | Out-Null }
     $Uninstaller = Get-ChildItem $AppDir -Filter 'unins*.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
     if (-not $Uninstaller) { Note 'FAIL no uninstaller found'; exit 1 }
     $p = Start-Process $Uninstaller.FullName -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -PassThru -Wait
@@ -37,11 +37,11 @@ Note ("SHA256 matches SHA256SUMS: {0}" -f ($Sums -and $Sums.ToLowerInvariant().C
 Note ("WebView2 Evergreen in the sandbox: {0}" -f ((Get-ItemProperty 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}' -ErrorAction SilentlyContinue).pv))
 $p = Start-Process $Setup.FullName -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=$Results\setup.log" -PassThru -Wait
 Note "installer exit code $($p.ExitCode)"
-Note ("installed to {0}: {1}" -f $AppDir, (Test-Path (Join-Path $AppDir 'ytm-desktop.exe')))
+Note ("installed to {0}: {1}" -f $AppDir, (Test-Path (Join-Path $AppDir 'Unrecorded.exe')))
 $Shortcut = Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Recurse -Filter 'Unrecorded*.lnk' -ErrorAction SilentlyContinue
 Note ("start-menu shortcut: {0}" -f [bool]$Shortcut)
 Note ("nothing registered under unrecorded:// (opt-in only): {0}" -f (-not (Test-Path 'HKCU:\Software\Classes\unrecorded')))
-$App = Start-Process (Join-Path $AppDir 'ytm-desktop.exe') -PassThru
+$App = Start-Process (Join-Path $AppDir 'Unrecorded.exe') -PassThru
 Start-Sleep -Seconds 15
 $Log = Get-ChildItem "$env:LOCALAPPDATA\Unrecorded\logs" -Filter 'ytm.log' -ErrorAction SilentlyContinue | Select-Object -First 1
 if ($Log) {

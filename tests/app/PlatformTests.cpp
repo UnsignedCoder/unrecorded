@@ -149,8 +149,8 @@ private slots:
 
     /** The registered command quotes both the exe and %1, and nothing else. */
     void RegisteredCommandsAreQuoted() {
-        QCOMPARE(LaunchArguments::ProtocolCommand(QStringLiteral("C:\\Program Files\\Unrecorded\\ytm-desktop.exe")),
-                 QStringLiteral("\"C:\\Program Files\\Unrecorded\\ytm-desktop.exe\" --url \"%1\""));
+        QCOMPARE(LaunchArguments::ProtocolCommand(QStringLiteral("C:\\Program Files\\Unrecorded\\Unrecorded.exe")),
+                 QStringLiteral("\"C:\\Program Files\\Unrecorded\\Unrecorded.exe\" --url \"%1\""));
         QCOMPARE(LaunchArguments::AutostartCommand(QStringLiteral("C:\\a b\\u.exe")), QStringLiteral("\"C:\\a b\\u.exe\" --autostart"));
         // An exe path containing "%2" isn't re-substituted.
         QCOMPARE(LaunchArguments::ProtocolCommand(QStringLiteral("C:\\x%2\\u.exe")), QStringLiteral("\"C:\\x%2\\u.exe\" --url \"%1\""));
@@ -296,13 +296,13 @@ private slots:
     void ShellRegistrationWritesAndRemovesHkcuKeys() {
         const std::wstring Root = L"Software\\UnrecordedTests\\" + std::to_wstring(GetCurrentProcessId());
         const ShellRegistration Registry(Root + L"\\Classes", Root + L"\\Run");
-        const std::wstring Exe = L"C:\\Program Files\\Unrecorded\\ytm-desktop.exe";
+        const std::wstring Exe = L"C:\\Program Files\\Unrecorded\\Unrecorded.exe";
         QVERIFY(!Registry.GetProtocolCommand());
         QVERIFY(Registry.RegisterProtocol(Exe));
-        QCOMPARE(QString::fromStdWString(*Registry.GetProtocolCommand()), QStringLiteral("\"C:\\Program Files\\Unrecorded\\ytm-desktop.exe\" --url \"%1\""));
+        QCOMPARE(QString::fromStdWString(*Registry.GetProtocolCommand()), QStringLiteral("\"C:\\Program Files\\Unrecorded\\Unrecorded.exe\" --url \"%1\""));
         QVERIFY(!Registry.RegisterProtocol(L"C:\\x\" --evil \"y.exe")); // a quote can't get into the command
         QVERIFY(Registry.EnableAutostart(Exe));
-        QCOMPARE(QString::fromStdWString(*Registry.GetAutostartCommand()), QStringLiteral("\"C:\\Program Files\\Unrecorded\\ytm-desktop.exe\" --autostart"));
+        QCOMPARE(QString::fromStdWString(*Registry.GetAutostartCommand()), QStringLiteral("\"C:\\Program Files\\Unrecorded\\Unrecorded.exe\" --autostart"));
         QVERIFY(Registry.UnregisterProtocol());
         QVERIFY(Registry.DisableAutostart());
         QVERIFY(!Registry.GetProtocolCommand());

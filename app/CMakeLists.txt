@@ -254,6 +254,8 @@ if (WIN32)
     target_sources(ytm-desktop PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/Unrecorded.exe.manifest)
 endif ()
 target_link_libraries(ytm-desktop PRIVATE ytm_ui ytm_uiplugin)
+# The target keeps its working name; the file users see is Unrecorded.exe.
+set_target_properties(ytm-desktop PROPERTIES OUTPUT_NAME Unrecorded)
 
 # --- Brand and version stamping (9.10.5, 9.11.2) ---
 # The icon and VERSIONINFO resource, numbers from project(VERSION). Assets come from
@@ -313,7 +315,7 @@ add_custom_command(TARGET ytm-desktop POST_BUILD
                 --no-translations --no-system-d3d-compiler --no-opengl-sw --no-compiler-runtime ${YTM_DEPLOY_EXCLUDES}
                 $<IF:$<CONFIG:Debug>,--debug,--release>
                 "$<TARGET_FILE:ytm-desktop>"
-        COMMENT "windeployqt: deploying Qt runtime next to ytm-desktop.exe"
+        COMMENT "windeployqt: deploying Qt runtime next to Unrecorded.exe"
         VERBATIM)
 ytm_remove_banned_plugins(ytm-desktop)
 

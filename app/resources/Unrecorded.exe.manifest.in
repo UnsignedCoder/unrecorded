@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <!--
-  Application manifest for ytm-desktop.exe (Unrecorded), configured by app/CMakeLists.txt (version from project(VERSION)). Replaces Qt's generated template (Qt skips
+  Application manifest for Unrecorded.exe, configured by app/CMakeLists.txt (version from project(VERSION)). Replaces Qt's generated template (Qt skips
   its own when a target lists a .manifest source). Keep in step with Qt's app.exe.manifest.in.
   - longPathAware and Windows 10/11 compatibility: as Qt's template.
   - No heapType: SegmentHeap was measured in the 9.7 pass (2026-11-27) and made no difference to
