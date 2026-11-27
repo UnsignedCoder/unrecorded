@@ -3,12 +3,15 @@
 #include <set>
 #include <thread>
 
+#include <QAbstractItemModelTester>
+#include <QElapsedTimer>
 #include <QSignalSpy>
 #include <QtTest>
 
 #include "app/Public/Bridge/BridgeSupport.h"
 #include "app/Public/Models/ArtistPageModel.h"
 #include "app/Public/Models/CollectionPageModel.h"
+#include "engine/Public/Api/Events.h"
 #include "engine/Public/Library/LibraryCache.h"
 
 using namespace unsignedhx;
@@ -387,8 +390,12 @@ private slots:
         Model.SetSourceId(QStringLiteral("PLlong"));
         QCOMPARE(Model.rowCount(), 4); // the library copy, at once
         QVERIFY(Model.IsComplete());
+        QSignalSpy Resets(&Model, &QAbstractItemModel::modelReset);
         QTRY_COMPARE(Model.rowCount(), 300); // swapped in whole once the refresh had every batch
-        QCOMPARE(Inserts.count(), 0);         // the stale list never grew mid-refresh
+        // The stale list never grew mid-refresh (three batches would be three inserts): the swap
+        // lands at once, as a diff the view animates (ADR-0180), not as a reset.
+        QVERIFY(Inserts.count() <= 1);
+        QCOMPARE(Resets.count(), 0);
         QCOMPARE(Ytm.Continuations.load(), 2);
         QCOMPARE(Model.GetHeader().value("trackCount").toInt(), 300);
     }
@@ -627,6 +634,337 @@ private slots:
         QTRY_COMPARE(Model.get(0).value("title").toString(), QStringLiteral("Top songs ZZ"));
         QCOMPARE(Asked, (QStringList{"US", "ZZ"}));
         QCOMPARE(Model.GetCountryName(), QStringLiteral("Global"));
+    }
+
+    // --- Cached pages and animated refreshes (ADR-0180 to ADR-0182) ---
+
+    static Card AlbumCard(const std::string& Id, const std::string& Title) {
+        return Card{.Kind = ItemKind::Album, .Title = Title, .BrowseId = Id};
+    }
+
+    static ShelfPage HomeV1() {
+        ShelfPage Page;
+        Page.Title = "Home";
+        Page.ContinuationToken = "tok-v1";
+        Page.Shelves.push_back(Shelf{.Title = "Quick picks", .Tracks = {Song("aaaaaaaaaaa", "One", "A"), Song("bbbbbbbbbbb", "Two", "B")}});
+        Page.Shelves.push_back(Shelf{.Title = "New releases", .MoreBrowseId = "FEmusic_new", .Cards = {AlbumCard("MPREb_1", "One"), AlbumCard("MPREb_2", "Two"), AlbumCard("MPREb_3", "Three")}});
+        Page.Shelves.push_back(Shelf{.Title = "Mixed for you", .Cards = {AlbumCard("MPREb_9", "Mix")}});
+        Page.Shelves.push_back(Shelf{.Title = "Gone tomorrow", .Cards = {AlbumCard("MPREb_8", "Old")}});
+        return Page;
+    }
+
+    /** The same Home a few minutes later: shelves reordered, one gone, one new; cards inside a shelf moved, added and dropped. */
+    static ShelfPage HomeV2() {
+        ShelfPage Page;
+        Page.Title = "Home";
+        Page.ContinuationToken = "tok-v2";
+        Page.Shelves.push_back(Shelf{.Title = "New releases", .MoreBrowseId = "FEmusic_new", .Cards = {AlbumCard("MPREb_3", "Three"), AlbumCard("MPREb_1", "One (Deluxe)"), AlbumCard("MPREb_4", "Four")}});
+        Page.Shelves.push_back(Shelf{.Title = "Quick picks", .Tracks = {Song("aaaaaaaaaaa", "One", "A"), Song("bbbbbbbbbbb", "Two", "B")}});
+        Page.Shelves.push_back(Shelf{.Title = "Brand new shelf", .Cards = {AlbumCard("MPREb_7", "Seven")}});
+        Page.Shelves.push_back(Shelf{.Title = "Mixed for you", .Cards = {AlbumCard("MPREb_9", "Mix")}});
+        return Page;
+    }
+
+    static QStringList ShelfTitles(const VariantListModel& Model) {
+        QStringList Out;
+        for (int I = 0; I < Model.rowCount(); ++I) {
+            Out << Model.get(I).value("title").toString();
+        }
+        return Out;
+    }
+
+    static QStringList EntryTitles(QObject* Items) {
+        QStringList Out;
+        auto* Model = qobject_cast<VariantListModel*>(Items);
+        for (int I = 0; Model && I < Model->rowCount(); ++I) {
+            Out << Model->get(I).value("entry").toMap().value("title").toString();
+        }
+        return Out;
+    }
+
+    void AShelfPageOpensFromTheCacheAndRefreshesAsADiff() {
+        ShelfPageModel::ClearMemory();
+        const qint64 Now = 10'000'000;
+        ShelfPageModel Model;
+        int Requests = 0;
+        std::function<void(Result<ShelfPageModel::Loaded>)> Pending;
+        Model.SetClock([&] { return Now; });
+        Model.SetCacheLookup([&](const QString& Id, const QString&) -> std::optional<CachedShelfPage> {
+            if (Id != QStringLiteral("FEmusic_home")) {
+                return std::nullopt;
+            }
+            return CachedShelfPage{HomeV1(), Now - 10 * 60 * 1000}; // ten minutes old: stale
+        });
+        Model.SetLoader([&](const QString&, const QString&, const QString&, bool, std::function<void(Result<ShelfPageModel::Loaded>)> Done) {
+            ++Requests;
+            Pending = std::move(Done);
+        });
+        Model.SetBrowseId(QStringLiteral("FEmusic_home"));
+        // Shown in the same call, from the cache: no wait, no skeleton (count > 0), a quiet refresh.
+        QCOMPARE(ShelfTitles(Model), (QStringList{"Quick picks", "New releases", "Mixed for you", "Gone tomorrow"}));
+        QVERIFY(Model.IsFromCache());
+        QVERIFY(Model.IsRefreshing());
+        QVERIFY(!Model.IsReplacing());
+        QCOMPARE(Requests, 1);
+        // Model checks from here on (the tester calls fetchMore itself, which would have counted as a request above).
+        QAbstractItemModelTester Tester(&Model, QAbstractItemModelTester::FailureReportingMode::QtTest);
+        QObject* NewReleases = Model.itemsAt(1);
+        QObject* Mixed = Model.itemsAt(2);
+        QVERIFY(NewReleases && Mixed);
+        QCOMPARE(EntryTitles(NewReleases), (QStringList{"One", "Two", "Three"}));
+
+        QSignalSpy Reset(&Model, &QAbstractItemModel::modelReset);
+        QSignalSpy Moved(&Model, &QAbstractItemModel::rowsMoved);
+        QSignalSpy Inserted(&Model, &QAbstractItemModel::rowsInserted);
+        QSignalSpy Removed(&Model, &QAbstractItemModel::rowsRemoved);
+        auto* Cards = qobject_cast<VariantListModel*>(NewReleases);
+        QAbstractItemModelTester CardTester(Cards, QAbstractItemModelTester::FailureReportingMode::QtTest);
+        QSignalSpy CardReset(Cards, &QAbstractItemModel::modelReset);
+        QSignalSpy CardInserted(Cards, &QAbstractItemModel::rowsInserted);
+        QSignalSpy CardRemoved(Cards, &QAbstractItemModel::rowsRemoved);
+        QSignalSpy CardMoved(Cards, &QAbstractItemModel::rowsMoved);
+        QSignalSpy CardChanged(Cards, &QAbstractItemModel::dataChanged);
+        Pending(ShelfPageModel::Loaded{HomeV2(), std::nullopt});
+        QTRY_VERIFY(!Model.IsFromCache()); // the answer landed (the tester may then ask for more itself)
+        QCOMPARE(ShelfTitles(Model), (QStringList{"New releases", "Quick picks", "Brand new shelf", "Mixed for you"}));
+        QCOMPARE(Reset.count(), 0);    // never a reset of a page on screen
+        QCOMPARE(Removed.count(), 1);  // "Gone tomorrow"
+        QCOMPARE(Inserted.count(), 1); // "Brand new shelf"
+        QCOMPARE(Moved.count(), 1);    // the two top shelves swapped: one move
+        // Shelves that stayed kept their card models, which applied their own diff.
+        QCOMPARE(Model.itemsAt(0), NewReleases);
+        QCOMPARE(Model.itemsAt(3), Mixed);
+        QCOMPARE(EntryTitles(NewReleases), (QStringList{"Three", "One (Deluxe)", "Four"}));
+        QCOMPARE(CardReset.count(), 0);
+        QCOMPARE(CardRemoved.count(), 1);
+        QCOMPARE(CardInserted.count(), 1);
+        QCOMPARE(CardMoved.count(), 1);
+        QVERIFY(CardChanged.count() >= 1); // "One" became "One (Deluxe)" in place
+        QVERIFY(!Model.IsFromCache());
+    }
+
+    void AFreshCacheIsShownWithoutAskingTheNetwork() {
+        ShelfPageModel::ClearMemory();
+        ShelfPageModel Model;
+        int Requests = 0;
+        Model.SetClock([] { return qint64{50'000'000}; });
+        Model.SetCacheLookup([](const QString&, const QString&) { return std::optional<CachedShelfPage>(CachedShelfPage{HomeV1(), 50'000'000 - 60'000}); });
+        Model.SetLoader([&](const QString&, const QString&, const QString&, bool, std::function<void(Result<ShelfPageModel::Loaded>)>) { ++Requests; });
+        Model.SetBrowseId(QStringLiteral("FEmusic_home"));
+        QCOMPARE(Model.rowCount(), 4);
+        QCOMPARE(Requests, 0); // a minute old: younger than freshForMs, so no request (rule 6)
+        QVERIFY(!Model.IsLoading());
+        QVERIFY(Model.canFetchMore({})); // the cached continuation token still loads more
+        Model.reload();                  // Retry / F5 always asks
+        QCOMPARE(Requests, 1);
+        QCOMPARE(Model.rowCount(), 4);   // and keeps the page on screen meanwhile
+    }
+
+    void APageNeverSeenShowsSkeletonsAndLoads() {
+        ShelfPageModel::ClearMemory();
+        ShelfPageModel Model;
+        Model.SetCacheLookup([](const QString&, const QString&) { return std::optional<CachedShelfPage>(); });
+        std::function<void(Result<ShelfPageModel::Loaded>)> Pending;
+        Model.SetLoader([&](const QString&, const QString&, const QString&, bool, std::function<void(Result<ShelfPageModel::Loaded>)> Done) { Pending = std::move(Done); });
+        Model.SetBrowseId(QStringLiteral("FEmusic_explore"));
+        QVERIFY(Model.IsLoading());
+        QCOMPARE(Model.rowCount(), 0); // the page shows its skeleton (loading && count === 0)
+        QVERIFY(!Model.IsRefreshing());
+        QSignalSpy Reset(&Model, &QAbstractItemModel::modelReset);
+        Pending(ShelfPageModel::Loaded{HomeV1(), std::nullopt});
+        QTRY_COMPARE(Model.rowCount(), 4);
+        QCOMPARE(Reset.count(), 1); // the first fill is one reset (nothing to animate from)
+    }
+
+    void TheSessionCopyKeepsContinuationsAndTheScrollPosition() {
+        ShelfPageModel::ClearMemory();
+        qint64 Now = 70'000'000;
+        const qint64 Saved = Now - 1000;
+        const auto Lookup = [&](const QString&, const QString&) { return std::optional<CachedShelfPage>(CachedShelfPage{HomeV1(), Saved}); };
+        int Requests = 0;
+        const auto Loader = [&](const QString&, const QString&, const QString& Continuation, bool, std::function<void(Result<ShelfPageModel::Loaded>)> Done) {
+            ++Requests;
+            ShelfPage Page = Continuation.isEmpty() ? HomeV1() : ShelfPage{};
+            if (!Continuation.isEmpty()) {
+                Page.Shelves.push_back(Shelf{.Title = "From a continuation", .Cards = {AlbumCard("MPREb_50", "Later")}});
+            }
+            Done(ShelfPageModel::Loaded{std::move(Page), std::nullopt});
+        };
+        {
+            ShelfPageModel First;
+            First.SetClock([&] { return Now; });
+            First.SetCacheLookup(Lookup);
+            First.SetLoader(Loader);
+            First.SetBrowseId(QStringLiteral("FEmusic_home"));
+            QCOMPARE(First.rowCount(), 4);
+            First.fetchMore({});
+            QTRY_COMPARE(First.rowCount(), 5);
+            First.saveScroll(640);
+        } // the page is left (the router destroys it)
+        QCOMPARE(Requests, 1);
+        ShelfPageModel Back;
+        Back.SetClock([&] { return Now; });
+        Back.SetCacheLookup(Lookup);
+        Back.SetLoader(Loader);
+        Back.SetBrowseId(QStringLiteral("FEmusic_home"));
+        QCOMPARE(Back.rowCount(), 5); // every shelf that was loaded, continuation included
+        QCOMPARE(Back.GetSavedScroll(), qreal(640));
+        QCOMPARE(Requests, 1);        // fresh: nothing asked
+
+        // Another identity's (or no) cached page invalidates this session's copy.
+        ShelfPageModel Other;
+        Other.SetClock([&] { return Now; });
+        Other.SetCacheLookup([&](const QString&, const QString&) { return std::optional<CachedShelfPage>(CachedShelfPage{HomeV2(), Now - 500}); });
+        Other.SetLoader(Loader);
+        Other.SetBrowseId(QStringLiteral("FEmusic_home"));
+        QCOMPARE(ShelfTitles(Other), (QStringList{"New releases", "Quick picks", "Brand new shelf", "Mixed for you"}));
+        QCOMPARE(Other.GetSavedScroll(), qreal(0));
+    }
+
+    void OpeningACachedHomeTakesAFewMilliseconds() {
+        // A Home the size YTM sends signed in: 14 shelves, Quick picks with 20 songs, 15 cards in the others.
+        ShelfPage Home;
+        Home.Title = "Home";
+        Home.ContinuationToken = "tok";
+        Shelf Quick{.Title = "Quick picks"};
+        for (int I = 0; I < 20; ++I) {
+            Quick.Tracks.push_back(Song("q", "Song", "Artist"));
+            Quick.Tracks.back().VideoId = "qqqqqqqq" + std::to_string(100 + I);
+        }
+        Home.Shelves.push_back(Quick);
+        for (int S = 0; S < 13; ++S) {
+            Shelf Row{.Title = "Shelf " + std::to_string(S), .MoreBrowseId = "VLPL" + std::to_string(S)};
+            for (int C = 0; C < 15; ++C) {
+                Row.Cards.push_back(Card{.Kind = ItemKind::Album, .Title = "Album " + std::to_string(C), .Subtitle = "Album • Artist • 2026",
+                                         .BrowseId = "MPREb_" + std::to_string(S * 100 + C), .ThumbnailUrl = "https://lh3.googleusercontent.com/x=w226-h226",
+                                         .Artists = {{"UC1", "Artist"}}});
+            }
+            Home.Shelves.push_back(Row);
+        }
+        const qint64 Now = 90'000'000;
+        const auto Lookup = [&](const QString&, const QString&) { return std::optional<CachedShelfPage>(CachedShelfPage{Home, Now - 1000}); };
+        ShelfPageModel::ClearMemory();
+        QElapsedTimer Timer;
+        double FromDiskMs = 0;
+        double FromMemoryMs = 0;
+        {
+            ShelfPageModel Model;
+            Model.SetClock([&] { return Now; });
+            Model.SetCacheLookup(Lookup);
+            Model.SetLoader([](const QString&, const QString&, const QString&, bool, std::function<void(Result<ShelfPageModel::Loaded>)>) {});
+            Timer.start();
+            Model.SetBrowseId(QStringLiteral("FEmusic_home"));
+            FromDiskMs = static_cast<double>(Timer.nsecsElapsed()) / 1e6;
+            QCOMPARE(Model.rowCount(), 14);
+        }
+        {
+            ShelfPageModel Model;
+            Model.SetClock([&] { return Now; });
+            Model.SetCacheLookup(Lookup);
+            Model.SetLoader([](const QString&, const QString&, const QString&, bool, std::function<void(Result<ShelfPageModel::Loaded>)>) {});
+            Timer.start();
+            Model.SetBrowseId(QStringLiteral("FEmusic_home"));
+            FromMemoryMs = static_cast<double>(Timer.nsecsElapsed()) / 1e6;
+            QCOMPARE(Model.rowCount(), 14);
+        }
+        // The refresh diff on screen: two shelves swapped, a card replaced in every shelf.
+        ShelfPage Fresh = Home;
+        std::swap(Fresh.Shelves[1], Fresh.Shelves[2]);
+        for (Shelf& Row : Fresh.Shelves) {
+            if (!Row.Cards.empty()) {
+                Row.Cards[3].BrowseId += "_new";
+            }
+        }
+        ShelfPageModel Model;
+        Model.SetClock([&] { return Now; });
+        Model.SetFreshForMs(0);
+        Model.SetCacheLookup(Lookup);
+        std::function<void(Result<ShelfPageModel::Loaded>)> Pending;
+        Model.SetLoader([&](const QString&, const QString&, const QString&, bool, std::function<void(Result<ShelfPageModel::Loaded>)> Done) { Pending = std::move(Done); });
+        Model.SetBrowseId(QStringLiteral("FEmusic_home"));
+        QVERIFY(Pending);
+        QSignalSpy Reset(&Model, &QAbstractItemModel::modelReset);
+        Timer.start();
+        Pending(ShelfPageModel::Loaded{Fresh, std::nullopt});
+        while (Model.IsFromCache() && Timer.elapsed() < 5000) {
+            QCoreApplication::processEvents(); // the answer is posted to the GUI thread, as from an engine worker
+        }
+        QVERIFY(!Model.IsFromCache());
+        const double DiffMs = static_cast<double>(Timer.nsecsElapsed()) / 1e6;
+        QCOMPARE(Reset.count(), 0);
+        qInfo("[ cached Home ] 14 shelves / 215 items: open from the engine cache %.2f ms, from this session's copy %.2f ms, refresh diff %.2f ms",
+              FromDiskMs, FromMemoryMs, DiffMs);
+        QVERIFY2(FromDiskMs < 100 && FromMemoryMs < 100, "debug build budget");
+    }
+
+    void ACollectionRefreshMovesDuplicatesAndRemovalsWithoutAReset() {
+        CollectionStore Store;
+        CollectionPageModel Model;
+        Model.SetStore(&Store);
+        QAbstractItemModelTester Tester(&Model, QAbstractItemModelTester::FailureReportingMode::QtTest);
+        // The same song twice (two playlist entries), as YTM allows.
+        std::vector<Track> Before = {Song("aaaaaaaaaaa", "A", "X", "E1"), Song("bbbbbbbbbbb", "B", "X", "E2"), Song("aaaaaaaaaaa", "A", "X", "E3"),
+                                     Song("ccccccccccc", "C", "X", "E4"), Song("ddddddddddd", "D", "X", "E5")};
+        Store.Put("playlist", "PLdup", OwnedHeader(), Before);
+        Model.SetKind(QStringLiteral("playlist"));
+        Model.SetSourceId(QStringLiteral("PLdup"));
+        QCOMPARE(Model.rowCount(), 5);
+        QSignalSpy Reset(&Model, &QAbstractItemModel::modelReset);
+        QSignalSpy Moved(&Model, &QAbstractItemModel::rowsMoved);
+        QSignalSpy Inserted(&Model, &QAbstractItemModel::rowsInserted);
+        QSignalSpy Removed(&Model, &QAbstractItemModel::rowsRemoved);
+        QSignalSpy Changed(&Model, &QAbstractItemModel::dataChanged);
+        // The refresh: the second copy of A is gone, D moved to the top, C renamed, E added.
+        std::vector<Track> After = {Song("ddddddddddd", "D", "X", "E5"), Song("aaaaaaaaaaa", "A", "X", "E1"), Song("bbbbbbbbbbb", "B", "X", "E2"),
+                                    Song("ccccccccccc", "C (Live)", "X", "E4"), Song("eeeeeeeeeee", "E", "X", "E6")};
+        Store.Put("playlist", "PLdup", OwnedHeader(), After);
+        QCOMPARE(Titles(Model), (QStringList{"D", "A", "B", "C (Live)", "E"}));
+        QCOMPARE(Reset.count(), 0);
+        QCOMPARE(Removed.count(), 1);
+        QCOMPARE(Moved.count(), 1);
+        QCOMPARE(Inserted.count(), 1);
+        QVERIFY(Changed.count() >= 1);
+        // A filter change is instant (one reset), not an animation of thousands of rows.
+        Model.SetFilter(QStringLiteral("a"));
+        QCOMPARE(Reset.count(), 1);
+    }
+
+    void AnOwnerRemovalAnimatesAsOneRemovedRow() {
+        CollectionStore Store;
+        CollectionPageModel Model;
+        Model.SetStore(&Store);
+        Model.SetSignedInCheck([] { return true; });
+        Model.SetMutator([](const QString&, std::vector<PlaylistEdit>, std::function<void(Result<void>)> Done) { Done({}); });
+        Store.Put("playlist", "PL123", OwnedHeader(), Playlist4());
+        Model.SetKind(QStringLiteral("playlist"));
+        Model.SetSourceId(QStringLiteral("PL123"));
+        QSignalSpy Reset(&Model, &QAbstractItemModel::modelReset);
+        QSignalSpy Removed(&Model, &QAbstractItemModel::rowsRemoved);
+        Model.removeAt(1);
+        QCOMPARE(Removed.count(), 1);
+        QCOMPARE(Reset.count(), 0);
+        QCOMPARE(Titles(Model), (QStringList{"Crazy in Love", "Umbrella", "Énergie"}));
+    }
+
+    void TheLibraryAppliesASyncAsADiff() {
+        EventBus Bus;
+        LibraryModel Model;
+        Model.SubscribeTo(Bus);
+        QAbstractItemModelTester Tester(&Model, QAbstractItemModelTester::FailureReportingMode::QtTest);
+        LibrarySnapshot Library;
+        Library.Playlists = {Playlist{.Id = "LM", .Title = "Liked"}, Playlist{.Id = "PL1", .Title = "One"}, Playlist{.Id = "PL2", .Title = "Two"}};
+        Model.Show(Library);
+        QCOMPARE(Model.rowCount(), 3);
+        QSignalSpy Reset(&Model, &QAbstractItemModel::modelReset);
+        QSignalSpy Inserted(&Model, &QAbstractItemModel::rowsInserted);
+        QSignalSpy Removed(&Model, &QAbstractItemModel::rowsRemoved);
+        LibrarySnapshot Synced;
+        Synced.Playlists = {Playlist{.Id = "LM", .Title = "Liked"}, Playlist{.Id = "PL3", .Title = "Three"}, Playlist{.Id = "PL2", .Title = "Two"}};
+        Bus.Publish(Events::LibraryUpdated{std::make_shared<const LibrarySnapshot>(Synced)});
+        QTRY_COMPARE(Model.get(1).value("title").toString(), QStringLiteral("Three"));
+        QCOMPARE(Reset.count(), 0);
+        QCOMPARE(Inserted.count(), 1);
+        QCOMPARE(Removed.count(), 1);
     }
 
     void ShelfMapsCarryTheirSeeAllParams() {

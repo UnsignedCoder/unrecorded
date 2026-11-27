@@ -1,10 +1,15 @@
 #include "app/Public/Models/PageModels.h"
 
 #include <algorithm>
+#include <map>
 #include <random>
 #include <unordered_set>
 
 #include <QCollator>
+#include <QDateTime>
+#include <QElapsedTimer>
+#include <QSet>
+#include <QTimer>
 
 #include "app/Public/Bridge/BridgeSupport.h"
 #include "engine/Public/Core/LogCategories.h"
@@ -159,8 +164,116 @@ void TrackListModel::shuffleAll() {
 
 // --- ShelfPageModel ---
 
+namespace {
+    /** A browse page as this session last showed it (ADR-0182). GUI thread only. */
+    struct ShelfMemoryEntry {
+        /** Every shown shelf (continuations too), without their item models. */
+        QList<QVariantMap> Shelves;
+        int FirstPageRows = 0;
+        QString Title;
+        QVariantList Chips;
+        QString Token;
+        /** When the first page was fetched. */
+        qint64 FetchedAtMs = 0;
+        /** The engine cache's SavedAtMs for the same page: the entry is valid only while they agree (same identity, not signed out since). */
+        qint64 EngineSavedAtMs = -1;
+        qreal Scroll = 0;
+        quint64 Used = 0;
+    };
+
+    std::map<QString, ShelfMemoryEntry>& ShelfMemory() {
+        static std::map<QString, ShelfMemoryEntry> Memory;
+        return Memory;
+    }
+
+    quint64 NextShelfUse() {
+        static quint64 Clock = 0;
+        return ++Clock;
+    }
+
+    QList<QVariantMap> ShelfRows(const ShelfPage& Page) {
+        QList<QVariantMap> Out;
+        Out.reserve(static_cast<qsizetype>(Page.Shelves.size()));
+        for (const Shelf& Row : Page.Shelves) {
+            Out.push_back(Convert::ToVariant(Row));
+        }
+        return Out;
+    }
+
+    QVariantList ChipsOf(const ShelfPage& Page) {
+        QVariantList Out;
+        for (const auto& [Label, Params] : Page.Chips) {
+            Out.push_back(QVariantMap{{"label", Q(Label)}, {"params", Q(Params)}});
+        }
+        return Out;
+    }
+
+    /** Item models outlive their shelf for a moment, so a shelf fading out keeps its cards. */
+    void Retire(QObject* Items) {
+        if (Items) {
+            QTimer::singleShot(2000, Items, &QObject::deleteLater);
+        }
+    }
+
+    QObject* ItemsOf(const QVariantMap& Row) {
+        return Row.value("items").value<QObject*>();
+    }
+} // namespace
+
 ShelfPageModel::ShelfPageModel(QObject* Parent)
-    : VariantListModel({"title", "strapline", "moreBrowseId", "moreBrowseParams", "cards", "tracks"}, Parent), Loader(DefaultLoader()) {}
+    : VariantListModel({"title", "strapline", "moreBrowseId", "moreBrowseParams", "cards", "tracks", "items"}, Parent), Loader(DefaultLoader()) {
+    CacheLookup = [](const QString& Id, const QString& Params) -> std::optional<CachedShelfPage> {
+        Engine* E = AppContext::GetEngine();
+        return E ? E->GetCachedPage(S(Id), S(Params)) : std::nullopt;
+    };
+    Clock = [] { return QDateTime::currentMSecsSinceEpoch(); };
+}
+
+ShelfPageModel::~ShelfPageModel() = default;
+
+QString ShelfPageModel::ShelfKey(const QVariantMap& Shelf) {
+    const QString Title = Shelf.value("title").toString();
+    const QString More = Shelf.value("moreBrowseId").toString();
+    if (!Title.isEmpty() || !More.isEmpty()) {
+        return Title + QChar(0x1f) + More;
+    }
+    // An untitled shelf: known by its first item.
+    const QVariantList Cards = Shelf.value("cards").toList();
+    const QVariantList Tracks = Shelf.value("tracks").toList();
+    return QStringLiteral("untitled:") + (!Cards.isEmpty() ? ItemKey(Cards.front().toMap()) : !Tracks.isEmpty() ? ItemKey(Tracks.front().toMap()) : QString());
+}
+
+QString ShelfPageModel::ItemKey(const QVariantMap& Item) {
+    if (!Item.contains("kind")) {
+        return QStringLiteral("track:") + Item.value("videoId").toString(); // a track map
+    }
+    for (const char* Field : {"browseId", "playlistId", "videoId"}) {
+        if (const QString Id = Item.value(Field).toString(); !Id.isEmpty()) {
+            return Item.value("kind").toString() + QLatin1Char(':') + Id + QLatin1Char(':') + Item.value("browseParams").toString();
+        }
+    }
+    return Item.value("kind").toString() + QStringLiteral(":title:") + Item.value("title").toString();
+}
+
+QString ShelfPageModel::CacheKey() const {
+    return Q(PageCache::KeyOf(S(BrowseId), S(ChipParams)));
+}
+
+bool ShelfPageModel::HasCached(const QString& InBrowseId, const QString& Params) {
+    if (InBrowseId.isEmpty()) {
+        return false;
+    }
+    Engine* E = AppContext::GetEngine();
+    return E && E->GetCachedPage(S(InBrowseId), S(Params)).has_value();
+}
+
+void ShelfPageModel::ClearMemory() {
+    ShelfMemory().clear();
+}
+
+QObject* ShelfPageModel::itemsAt(const int Row) const {
+    return Row >= 0 && Row < Rows.size() ? ItemsOf(Rows[Row]) : nullptr;
+}
 
 void ShelfPageModel::SetBrowseId(const QString& Value) {
     if (BrowseId == Value && !bSearch) {
@@ -169,7 +282,7 @@ void ShelfPageModel::SetBrowseId(const QString& Value) {
     BrowseId = Value;
     bSearch = false;
     emit sourceChanged();
-    reload();
+    Open();
 }
 
 void ShelfPageModel::SetBrowseParams(const QString& Value) {
@@ -179,7 +292,7 @@ void ShelfPageModel::SetBrowseParams(const QString& Value) {
     ChipParams = Value; // browse mode reuses the chip/params slot
     emit sourceChanged();
     if (!BrowseId.isEmpty()) {
-        reload();
+        Open();
     }
 }
 
@@ -187,12 +300,90 @@ void ShelfPageModel::search(const QString& InQuery, const QString& InChipParams)
     Query = InQuery.trimmed();
     ChipParams = InChipParams;
     bSearch = true;
-    reload();
+    bFromCache = false;
+    ContinuationToken.clear();
+    ApplyShelves({}, false);
+    bRefresh = bReplacing = false;
+    Load({});
 }
 
 void ShelfPageModel::reload() {
+    if (bSearch) {
+        search(Query, ChipParams);
+        return;
+    }
+    // Keep what is shown; the answer is applied as a diff.
+    bRefresh = !Rows.isEmpty();
+    bReplacing = false;
+    Load({});
+}
+
+void ShelfPageModel::Open() {
+    if (BrowseId.isEmpty()) {
+        return;
+    }
+    Error.clear();
+    QElapsedTimer OpenTimer;
+    OpenTimer.start();
+    const bool bShowing = !Rows.isEmpty();
+    const std::optional<CachedShelfPage> Disk = CacheLookup ? CacheLookup(BrowseId, ChipParams) : std::nullopt;
+    qint64 FetchedAt = -1;
+    std::map<QString, ShelfMemoryEntry>& Memory = ShelfMemory();
+    const auto Kept = Memory.find(CacheKey());
+    const bool bFromSession = Kept != Memory.end() && Disk && Disk->SavedAtMs == Kept->second.EngineSavedAtMs;
+    if (bFromSession) {
+        // This session's copy: every loaded shelf and where the page was scrolled.
+        ShelfMemoryEntry& E = Kept->second;
+        E.Used = NextShelfUse();
+        Title = E.Title;
+        Chips = E.Chips;
+        ContinuationToken = E.Token;
+        FirstPageRows = E.FirstPageRows;
+        SavedScroll = E.Scroll;
+        FetchedAt = E.FetchedAtMs;
+        ApplyShelves(E.Shelves, bShowing);
+        OnPageShown(Disk->Page);
+    } else if (Disk) {
+        // A page fetched in an earlier run (or by another page of this run): its first page.
+        if (Kept != Memory.end()) {
+            Memory.erase(Kept); // another identity's, or from before a sign-out
+        }
+        Title = Q(Disk->Page.Title);
+        Chips = ChipsOf(Disk->Page);
+        ContinuationToken = Q(Disk->Page.ContinuationToken);
+        QList<QVariantMap> Shelves = ShelfRows(Disk->Page);
+        FirstPageRows = static_cast<int>(Shelves.size());
+        SavedScroll = 0;
+        FetchedAt = Disk->SavedAtMs;
+        ApplyShelves(std::move(Shelves), bShowing);
+        OnPageShown(Disk->Page);
+    }
+    if (FetchedAt >= 0) {
+        TopResult.clear();
+        bFromCache = true;
+        emit pageChanged();
+        Remember(FetchedAt, Disk->SavedAtMs);
+        const bool bFresh = Clock() - FetchedAt < FreshForMs;
+        YTM_LOG(LogUI, Info, "Shelf page '{}' shown from {} in {:.2f} ms ({} shelves, {} s old, {})", S(BrowseId),
+                bFromSession ? "this session's copy" : "the page cache",
+                static_cast<double>(OpenTimer.nsecsElapsed()) / 1e6, Rows.size(), (Clock() - FetchedAt) / 1000, bFresh ? "fresh" : "refreshing");
+        if (bFresh) {
+            ++Generation; // a request still in flight for another page (a chip clicked before) must not land on this one
+            bLoading = false;
+            emit loadingChanged();
+            return; // fresh enough: no request (CLAUDE.md rule 6)
+        }
+        bRefresh = true;
+        bReplacing = false;
+        Load({});
+        return;
+    }
+    // Never seen as this identity: load it (skeletons only if nothing else is on screen).
+    bFromCache = false;
+    SavedScroll = 0;
+    bRefresh = bShowing;
+    bReplacing = bShowing; // a Home chip: the old shelves dim until the new ones arrive
     ContinuationToken.clear();
-    SetRows({});
     Load({});
 }
 
@@ -230,52 +421,196 @@ ShelfPageModel::LoaderFn ShelfPageModel::DefaultLoader() {
     };
 }
 
+VariantListModel* ShelfPageModel::ItemsFor(const QVariantMap& Shelf, VariantListModel* Reuse) {
+    const QVariantList Cards = Shelf.value("cards").toList();
+    const QVariantList Entries = !Cards.isEmpty() ? Cards : Shelf.value("tracks").toList();
+    QList<QVariantMap> ItemRows;
+    QStringList Keys;
+    ItemRows.reserve(Entries.size());
+    for (const QVariant& Entry : Entries) {
+        const QVariantMap Map = Entry.toMap();
+        const QString Key = ItemKey(Map);
+        ItemRows.push_back(QVariantMap{{"key", Key}, {"entry", Map}});
+        Keys.push_back(Key);
+    }
+    if (Reuse) {
+        Reuse->ApplyKeyedRows(std::move(ItemRows), std::move(Keys), 48);
+        return Reuse;
+    }
+    auto* Made = new VariantListModel({"key", "entry"}, this);
+    Made->SetKeyedRows(std::move(ItemRows), std::move(Keys));
+    return Made;
+}
+
+void ShelfPageModel::ApplyShelves(QList<QVariantMap> Shelves, const bool bAnimate) {
+    QStringList Keys = KeysOf(Shelves, &ShelfPageModel::ShelfKey);
+    if (!bAnimate || RowKeys.size() != Rows.size()) {
+        for (const QVariantMap& Row : Rows) {
+            Retire(ItemsOf(Row));
+        }
+        for (QVariantMap& Row : Shelves) {
+            Row.insert("items", QVariant::fromValue<QObject*>(ItemsFor(Row, nullptr)));
+        }
+        SetKeyedRows(std::move(Shelves), std::move(Keys));
+        return;
+    }
+    // A shelf that stays keeps its item model, which takes the shelf's new cards as its own
+    // diff: the carousel animates inside while the page animates the shelves.
+    QHash<QString, QList<QObject*>> OldItems;
+    for (qsizetype I = 0; I < Rows.size(); ++I) {
+        OldItems[RowKeys[I]].push_back(ItemsOf(Rows[I]));
+    }
+    QSet<QObject*> Kept;
+    for (qsizetype I = 0; I < Shelves.size(); ++I) {
+        QList<QObject*>& Candidates = OldItems[Keys[I]];
+        VariantListModel* Reuse = Candidates.isEmpty() ? nullptr : qobject_cast<VariantListModel*>(Candidates.takeFirst());
+        VariantListModel* Items = ItemsFor(Shelves[I], Reuse);
+        Kept.insert(Items);
+        Shelves[I].insert("items", QVariant::fromValue<QObject*>(Items));
+    }
+    for (const QVariantMap& Row : Rows) {
+        if (QObject* Old = ItemsOf(Row); Old && !Kept.contains(Old)) {
+            Retire(Old);
+        }
+    }
+    if (!ApplyKeyedRows(std::move(Shelves), std::move(Keys), 48)) {
+        YTM_LOG(LogUI, Debug, "Shelf page '{}' changed too much to animate: reset", S(CacheKey()));
+    }
+}
+
+void ShelfPageModel::AppendShelves(QList<QVariantMap> Shelves) {
+    QSet<QString> Shown(RowKeys.begin(), RowKeys.end());
+    QList<QVariantMap> Fresh;
+    QStringList Keys;
+    for (QVariantMap& Row : Shelves) {
+        const QString Key = ShelfKey(Row);
+        if (RowKeys.size() == Rows.size() && Shown.contains(Key)) {
+            continue; // a refresh kept an older continuation chain: never show a shelf twice
+        }
+        Shown.insert(Key);
+        Row.insert("items", QVariant::fromValue<QObject*>(ItemsFor(Row, nullptr)));
+        Keys.push_back(Key);
+        Fresh.push_back(std::move(Row));
+    }
+    AppendKeyedRows(Fresh, Keys);
+}
+
+void ShelfPageModel::Remember(const qint64 FetchedAtMs, const qint64 EngineSavedAtMs) {
+    if (bSearch || BrowseId.isEmpty()) {
+        return;
+    }
+    std::map<QString, ShelfMemoryEntry>& Memory = ShelfMemory();
+    ShelfMemoryEntry& E = Memory[CacheKey()];
+    E.Shelves = Rows;
+    for (QVariantMap& Row : E.Shelves) {
+        Row.remove("items"); // this model's children: the next page builds its own
+    }
+    E.FirstPageRows = FirstPageRows;
+    E.Title = Title;
+    E.Chips = Chips;
+    E.Token = ContinuationToken;
+    E.Scroll = SavedScroll;
+    E.Used = NextShelfUse();
+    if (FetchedAtMs >= 0) {
+        E.FetchedAtMs = FetchedAtMs;
+        E.EngineSavedAtMs = EngineSavedAtMs;
+    }
+    while (static_cast<int>(Memory.size()) > MaxMemoryPages) {
+        const auto Oldest = std::min_element(Memory.begin(), Memory.end(), [](const auto& A, const auto& B) { return A.second.Used < B.second.Used; });
+        Memory.erase(Oldest);
+    }
+}
+
+void ShelfPageModel::saveScroll(const qreal ContentY) {
+    SavedScroll = std::max<qreal>(0, ContentY);
+    if (bSearch || BrowseId.isEmpty()) {
+        return;
+    }
+    if (const auto It = ShelfMemory().find(CacheKey()); It != ShelfMemory().end()) {
+        It->second.Scroll = SavedScroll;
+    }
+}
+
 void ShelfPageModel::Load(const QString& Continuation) {
     const QString Key = bSearch ? Query : BrowseId;
     if (Key.isEmpty() || !Loader) {
         return;
     }
-    const int ThisLoad = Continuation.isEmpty() ? ++Generation : Generation;
+    const bool bFirst = Continuation.isEmpty();
+    const int ThisLoad = bFirst ? ++Generation : Generation;
     bLoading = true;
+    bLoadingMore = !bFirst;
+    if (!bFirst) {
+        bRefresh = bReplacing = false;
+    }
     Error.clear();
     emit loadingChanged();
-    Loader(Key, ChipParams, Continuation, bSearch, [this, Self = QPointer<QObject>(this), ThisLoad, bFirst = Continuation.isEmpty()](Result<Loaded> R) {
+    Loader(Key, ChipParams, Continuation, bSearch, [this, Self = QPointer<QObject>(this), ThisLoad, bFirst](Result<Loaded> R) {
         PostToGui(Self, [this, ThisLoad, bFirst, R = std::move(R)]() mutable {
             if (ThisLoad != Generation) {
                 YTM_LOG(LogUI, Debug, "Shelf page reply {} dropped (current load is {})", ThisLoad, Generation);
                 return;
             }
+            const bool bWasRefresh = bRefresh;
+            const bool bWasReplacing = bReplacing;
             bLoading = false;
+            bLoadingMore = false;
+            bRefresh = bReplacing = false;
             if (!R) {
                 YTM_LOG(LogUI, Warning, "Shelf page '{}' failed: {}", S(bSearch ? Query : BrowseId), R.error().ToString());
-                Error = Q(R.error().Message);
+                // A background refresh that fails keeps the cached page and stays quiet (offline, a blip).
+                if (!(bFirst && bWasRefresh && !bWasReplacing)) {
+                    Error = Q(R.error().Message);
+                }
                 emit loadingChanged();
                 return;
             }
             YTM_LOG(LogUI, Debug, "Shelf page '{}': {} shelves applied", S(bSearch ? Query : BrowseId), R->Page.Shelves.size());
-            QList<QVariantMap> Shelves;
-            for (const Shelf& Row : R->Page.Shelves) {
-                Shelves.push_back(Convert::ToVariant(Row));
-            }
+            QList<QVariantMap> Shelves = ShelfRows(R->Page);
             if (bFirst) {
                 Title = Q(R->Page.Title);
                 // A filtered search's chips point back to "all" results: keep the unfiltered
                 // set for the same query, so the filter row stays put while you switch (7.9.2).
                 const bool bKeepChips = bSearch && !ChipParams.isEmpty() && ChipsQuery == Query && !Chips.isEmpty();
                 if (!bKeepChips) {
-                    Chips.clear();
-                    for (const auto& [Label, Params] : R->Page.Chips) {
-                        Chips.push_back(QVariantMap{{"label", Q(Label)}, {"params", Q(Params)}});
-                    }
+                    Chips = ChipsOf(R->Page);
                     ChipsQuery = bSearch ? Query : QString();
                 }
                 TopResult = R->TopResult ? Convert::ToVariant(*R->TopResult) : QVariantMap{};
-                SetRows(std::move(Shelves));
+                QString Token = Q(R->Page.ContinuationToken);
+                const int NewFirst = static_cast<int>(Shelves.size());
+                if (bWasRefresh && !bWasReplacing && !bSearch && FirstPageRows < Rows.size()) {
+                    // Shelves loaded from continuations stay below the fresh first page (the page never
+                    // shrinks under the reader), with the chain they came from.
+                    const QStringList FreshKeys = KeysOf(Shelves, &ShelfPageModel::ShelfKey);
+                    const QSet<QString> Fresh(FreshKeys.begin(), FreshKeys.end());
+                    for (qsizetype I = FirstPageRows; I < Rows.size(); ++I) {
+                        if (!Fresh.contains(RowKeys.value(I))) {
+                            QVariantMap Tail = Rows[I];
+                            Tail.remove("items");
+                            Shelves.push_back(std::move(Tail));
+                        }
+                    }
+                    if (Shelves.size() > NewFirst) {
+                        Token = ContinuationToken;
+                    }
+                }
+                ContinuationToken = Token;
+                FirstPageRows = NewFirst;
+                ApplyShelves(std::move(Shelves), !bSearch && !Rows.isEmpty());
+                bFromCache = false;
                 emit pageChanged();
+                OnPageShown(R->Page);
+                if (!bSearch) {
+                    // The engine stored this page before answering: remember its stamp to validate the memory copy.
+                    const std::optional<CachedShelfPage> Saved = CacheLookup ? CacheLookup(BrowseId, ChipParams) : std::nullopt;
+                    Remember(Clock(), Saved ? Saved->SavedAtMs : -1);
+                }
             } else {
-                AppendRows(Shelves);
+                AppendShelves(std::move(Shelves));
+                ContinuationToken = Q(R->Page.ContinuationToken);
+                Remember();
             }
-            ContinuationToken = Q(R->Page.ContinuationToken);
             emit loadingChanged();
         });
     });
@@ -572,7 +907,7 @@ void LibraryModel::SubscribeTo(EventBus& Bus) {
         PostToGui(Self, [this, Library = E.Library] {
             if (Library) {
                 Snapshot = Library; // the published snapshot itself: a mutation's edit shows in the same frame
-                Rebuild();
+                Rebuild(true); // a sync or an edit: rows move, appear and vanish (ADR-0180)
             }
         });
     }));
@@ -617,7 +952,7 @@ void LibraryModel::Show(const LibrarySnapshot& Library) {
     Rebuild();
 }
 
-void LibraryModel::Rebuild() {
+void LibraryModel::Rebuild(const bool bAnimate) {
     if (!Snapshot) {
         TotalCount = 0;
         SetRows({});
@@ -660,7 +995,14 @@ void LibraryModel::Rebuild() {
         }
     }
     SortRows(NewRows, Sort, bSongs);
-    SetRows(std::move(NewRows)); // emits countChanged, which totalCount shares
+    // Rows are keyed by what they open (ShelfPageModel::ItemKey); countChanged also covers totalCount.
+    QStringList Keys = KeysOf(NewRows, &ShelfPageModel::ItemKey);
+    if (bAnimate && !Rows.isEmpty()) {
+        ApplyKeyedRows(std::move(NewRows), std::move(Keys), 64);
+        emit countChanged(); // totalCount may change while the visible count does not
+    } else {
+        SetKeyedRows(std::move(NewRows), std::move(Keys));
+    }
 }
 
 void LibraryModel::playAt(const int Index) {

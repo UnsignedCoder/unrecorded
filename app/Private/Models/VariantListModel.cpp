@@ -3,6 +3,8 @@
 #include <QHash>
 #include <QSet>
 
+#include "engine/Public/Core/ListDiff.h"
+
 namespace unsignedhx {
 
 VariantListModel::VariantListModel(QStringList InRoleKeys, QObject* Parent) : QAbstractListModel(Parent), RoleKeys(std::move(InRoleKeys)) {}
@@ -43,6 +45,7 @@ QVariantList VariantListModel::rows() const {
 void VariantListModel::SetRows(QList<QVariantMap> NewRows) {
     beginResetModel();
     Rows = std::move(NewRows);
+    RowKeys.clear(); // unknown until the next keyed apply
     endResetModel();
     emit countChanged();
 }
@@ -53,131 +56,134 @@ void VariantListModel::AppendRows(const QList<QVariantMap>& More) {
     }
     beginInsertRows({}, static_cast<int>(Rows.size()), static_cast<int>(Rows.size() + More.size() - 1));
     Rows.append(More);
+    RowKeys.clear(); // AppendKeyedRows keeps keys; a plain append drops them
     endInsertRows();
     emit countChanged();
 }
 
 bool VariantListModel::ApplyRows(QList<QVariantMap> NewRows, const QString& IdKey, const int MaxSteps) {
-    // Ids must exist and be unique on both sides, or matching rows means nothing.
-    QStringList Target;
-    QHash<QString, qsizetype> TargetIndex;
+    // Ids must exist and be unique on both sides here (a queue item id means one row).
+    QStringList Keys;
+    QSet<QString> Seen;
     for (const QVariantMap& Row : NewRows) {
         const QString Id = Row.value(IdKey).toString();
-        if (Id.isEmpty() || TargetIndex.contains(Id)) {
+        if (Id.isEmpty() || Seen.contains(Id)) {
             SetRows(std::move(NewRows));
             return false;
         }
-        TargetIndex.insert(Id, Target.size());
-        Target.push_back(Id);
+        Seen.insert(Id);
+        Keys.push_back(Id);
     }
-    QStringList Order;
-    QSet<QString> OldIds;
+    Seen.clear();
+    QStringList OldKeys;
     for (const QVariantMap& Row : Rows) {
         const QString Id = Row.value(IdKey).toString();
-        if (Id.isEmpty() || OldIds.contains(Id)) {
+        if (Id.isEmpty() || Seen.contains(Id)) {
             SetRows(std::move(NewRows));
             return false;
         }
-        OldIds.insert(Id);
-        Order.push_back(Id);
+        Seen.insert(Id);
+        OldKeys.push_back(Id);
     }
+    RowKeys = std::move(OldKeys);
+    return ApplyKeyedRows(std::move(NewRows), std::move(Keys), MaxSteps);
+}
 
-    // Plan on ids only, then apply: so a big reshuffle can reset in one go instead.
-    // 1. Removals (back to front, contiguous runs): [First, Last].
-    QList<std::pair<qsizetype, qsizetype>> Removals;
-    for (qsizetype I = Order.size() - 1; I >= 0;) {
-        if (TargetIndex.contains(Order[I])) {
-            --I;
-            continue;
-        }
-        qsizetype First = I;
-        while (First > 0 && !TargetIndex.contains(Order[First - 1])) {
-            --First;
-        }
-        Removals.push_back({First, I});
-        Order.remove(First, I - First + 1);
-        I = First - 1;
+QStringList VariantListModel::KeysOf(const QList<QVariantMap>& Of, const KeyFn& Key) {
+    QStringList Out;
+    Out.reserve(Of.size());
+    for (const QVariantMap& Row : Of) {
+        Out.push_back(Key(Row));
     }
-    // 2. Walk the new order. A row that only slid down (everything after it moved up one) is
-    //    moved down in one step; otherwise the wanted row moves up, or is inserted.
-    enum class Kind { MoveDown, MoveUp, Insert };
-    struct Step {
-        Kind Type;
-        qsizetype From;
-        qsizetype To;
-    };
-    QList<Step> Steps;
-    for (qsizetype I = 0; I < Target.size();) {
-        if (I < Order.size() && Order[I] == Target[I]) {
-            ++I;
-            continue;
-        }
-        if (Steps.size() >= MaxSteps) {
-            SetRows(std::move(NewRows));
-            return false;
-        }
-        if (I + 1 < Order.size() && Order[I + 1] == Target[I] && TargetIndex.value(Order[I]) > I) {
-            // Before the first later row that belongs after it (or at the end).
-            const qsizetype Wanted = TargetIndex.value(Order[I]);
-            qsizetype To = Order.size() - 1;
-            for (qsizetype J = I + 1; J < Order.size(); ++J) {
-                if (TargetIndex.value(Order[J]) > Wanted) {
-                    To = J - 1;
-                    break;
-                }
-            }
-            Steps.push_back({Kind::MoveDown, I, To});
-            Order.move(I, To);
-            continue; // re-check the same position
-        }
-        const qsizetype At = Order.indexOf(Target[I], I + 1);
-        if (At >= 0) {
-            Steps.push_back({Kind::MoveUp, At, I});
-            Order.move(At, I);
-        } else {
-            Steps.push_back({Kind::Insert, I, I});
-            Order.insert(I, Target[I]);
-        }
-        ++I;
-    }
+    return Out;
+}
 
+bool VariantListModel::ApplyKeyedRows(QList<QVariantMap> NewRows, QStringList NewKeys, const int MaxSteps) {
+    if (NewKeys.size() != NewRows.size()) {
+        SetRows(std::move(NewRows));
+        return false;
+    }
+    if (RowKeys.size() != Rows.size()) {
+        // Rows were set without keys (SetRows, a plain AppendRows): nothing to match them by.
+        SetKeyedRows(std::move(NewRows), std::move(NewKeys));
+        return false;
+    }
+    const std::vector<QString> Old(RowKeys.begin(), RowKeys.end());
+    const std::vector<QString> New(NewKeys.begin(), NewKeys.end());
+    const ListDiff::Plan Plan = ListDiff::Compute<QString>(std::span<const QString>(Old), std::span<const QString>(New), static_cast<std::size_t>(std::max(0, MaxSteps)));
+    if (Plan.bTooMany) {
+        SetRows(std::move(NewRows));
+        RowKeys = std::move(NewKeys);
+        return false;
+    }
     const qsizetype OldCount = Rows.size();
-    for (const auto& [First, Last] : Removals) {
-        beginRemoveRows({}, static_cast<int>(First), static_cast<int>(Last));
-        Rows.remove(First, Last - First + 1);
-        endRemoveRows();
-    }
-    for (const Step& S : Steps) {
-        switch (S.Type) {
-            case Kind::MoveDown:
-                // Qt's destination is in pre-move coordinates: one past the target slot.
-                beginMoveRows({}, static_cast<int>(S.From), static_cast<int>(S.From), {}, static_cast<int>(S.To + 1));
-                Rows.move(S.From, S.To);
+    for (const ListDiff::Op& Step : Plan.Ops) {
+        switch (Step.Type) {
+            case ListDiff::Op::Kind::Remove:
+                beginRemoveRows({}, Step.At, Step.At + Step.Count - 1);
+                Rows.remove(Step.At, Step.Count);
+                RowKeys.remove(Step.At, Step.Count);
+                endRemoveRows();
+                break;
+            case ListDiff::Op::Kind::Move:
+                // Qt's destination is in pre-move coordinates: one past the target slot when moving down.
+                beginMoveRows({}, Step.At, Step.At, {}, Step.To > Step.At ? Step.To + 1 : Step.To);
+                Rows.move(Step.At, Step.To);
+                RowKeys.move(Step.At, Step.To);
                 endMoveRows();
                 break;
-            case Kind::MoveUp:
-                beginMoveRows({}, static_cast<int>(S.From), static_cast<int>(S.From), {}, static_cast<int>(S.To));
-                Rows.move(S.From, S.To);
-                endMoveRows();
-                break;
-            case Kind::Insert:
-                beginInsertRows({}, static_cast<int>(S.From), static_cast<int>(S.From));
-                Rows.insert(S.From, NewRows[S.From]);
+            case ListDiff::Op::Kind::Insert:
+                beginInsertRows({}, Step.At, Step.At + Step.Count - 1);
+                for (int I = 0; I < Step.Count; ++I) {
+                    Rows.insert(Step.At + I, NewRows[Step.NewIndex + I]);
+                    RowKeys.insert(Step.At + I, NewKeys[Step.NewIndex + I]);
+                }
                 endInsertRows();
                 break;
         }
     }
-    // Same ids in the same order now: refresh rows whose content changed.
+    // Same rows in the same order now: refresh the ones whose content changed, in runs.
     for (qsizetype I = 0; I < Rows.size(); ++I) {
-        if (Rows[I] != NewRows[I]) {
-            Rows[I] = NewRows[I];
-            emit dataChanged(index(static_cast<int>(I)), index(static_cast<int>(I)));
+        if (Rows[I] == NewRows[I]) {
+            continue;
         }
+        qsizetype Last = I;
+        Rows[I] = std::move(NewRows[I]);
+        while (Last + 1 < Rows.size() && Rows[Last + 1] != NewRows[Last + 1]) {
+            ++Last;
+            Rows[Last] = std::move(NewRows[Last]);
+        }
+        emit dataChanged(index(static_cast<int>(I)), index(static_cast<int>(Last)));
+        I = Last;
     }
     if (Rows.size() != OldCount) {
         emit countChanged();
     }
     return true;
+}
+
+void VariantListModel::SetKeyedRows(QList<QVariantMap> NewRows, QStringList NewKeys) {
+    beginResetModel();
+    Rows = std::move(NewRows);
+    RowKeys = NewKeys.size() == Rows.size() ? std::move(NewKeys) : QStringList{};
+    endResetModel();
+    emit countChanged();
+}
+
+void VariantListModel::AppendKeyedRows(const QList<QVariantMap>& More, const QStringList& MoreKeys) {
+    if (More.isEmpty()) {
+        return;
+    }
+    const bool bKeyed = RowKeys.size() == Rows.size() && MoreKeys.size() == More.size();
+    beginInsertRows({}, static_cast<int>(Rows.size()), static_cast<int>(Rows.size() + More.size() - 1));
+    Rows.append(More);
+    if (bKeyed) {
+        RowKeys.append(MoreKeys);
+    } else {
+        RowKeys.clear();
+    }
+    endInsertRows();
+    emit countChanged();
 }
 
 void VariantListModel::SetRow(const int Index, QVariantMap Row) {

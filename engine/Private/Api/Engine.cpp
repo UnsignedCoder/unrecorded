@@ -6,6 +6,7 @@
 #include <thread>
 
 #include "engine/Public/Auth/AccountDirectory.h"
+#include "engine/Public/Cache/PageCache.h"
 #include "engine/Public/Auth/CookieJar.h"
 #include "engine/Public/Auth/CredentialStore.h"
 #include "engine/Public/Auth/LoginWindow.h"
@@ -98,6 +99,8 @@ struct Engine::Impl {
     std::unique_ptr<AudioCacheManager> AudioCache;
     /** Bound to the active identity's file in Create (and on every switch). */
     LibraryCacheManager Library{Paths::GetDataDir() / "metadata.json"};
+    /** v14: the last first page of every shelf page, per identity (ADR-0181). Bound in Create and on every switch. */
+    PageCache Pages;
     std::unique_ptr<ILibrarySource> LibrarySource = MakeMusicApiLibrarySource(Api);
     SyncService Sync{*LibrarySource, Library};
     /**
@@ -249,6 +252,24 @@ struct Engine::Impl {
         return Paths::GetDataDir() / (std::string(Stem) + Suffix + std::string(Extension));
     }
 
+    /** v14: the identity's page cache file, `cache/pages<suffix>.json` (a cache: local, not roaming). */
+    static std::filesystem::path PageCacheFile(const std::string& Suffix) {
+        return Paths::GetCacheDir() / ("pages" + Suffix + ".json");
+    }
+
+    /** Runs a shelf-page fetch and keeps its result in the page cache under Key (first pages only). */
+    void BrowseCached(std::string Key, Completion<ShelfPage> Done, std::function<Result<ShelfPage>(const std::stop_token&)> Fetch) {
+        const std::uint64_t Epoch = Pages.GetEpoch(); // a switch while this runs drops the result from the cache
+        Run<ShelfPage>(std::move(Done), [this, Key = std::move(Key), Fetch = std::move(Fetch), Epoch](const std::stop_token& T) {
+            Result<ShelfPage> Page = Fetch(T);
+            if (Page) {
+                const std::int64_t NowMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+                (void)Pages.Put(Key, *Page, NowMs, Epoch);
+            }
+            return Page;
+        });
+    }
+
     /**
      * Takes a fresh accounts list into the directory and saves accounts.json if anything changed.
      * @return The directory as it was before (who was where last time), for ChooseStartIdentity.
@@ -301,6 +322,7 @@ struct Engine::Impl {
         const std::string Suffix = SuffixOf(Target);
         Scheduler->DropPendingRefreshes();
         Library.Rebind(IdentityFile(Suffix, "metadata", ".json"));
+        Pages.Rebind(PageCacheFile(Suffix)); // v14: its own pages; the previous identity's are gone from memory
         if (Result<void> Loaded = Library.LoadFromDisk(); !Loaded && Loaded.error().Code != ErrorCode::NotFound) {
             YTM_LOG(LogLibrary, Warning, "Library warm start skipped after the account switch: {}", Loaded.error().ToString());
         }
@@ -704,6 +726,9 @@ Result<std::unique_ptr<Engine>> Engine::Create(const EngineOptions& Options) {
     I.InnerTube.SetIdentity(StartIdentity);
     I.InnerTube.SetIdentityRejectedCallback([&I](const AccountIdentity&, ErrorCode) { I.OnIdentityRejected(); });
     I.Library.Rebind(Impl::IdentityFile(I.BoundSuffix, "metadata", ".json"));
+    // v14: the page cache is read on a worker, first thing; a GetCachedPage that comes before
+    // it is done waits for it (bounded by PageCache::MaxFileBytes; timing in docs/PERFORMANCE.md).
+    const std::uint64_t PagesEpoch = I.Pages.BeginRebind(Impl::PageCacheFile(I.BoundSuffix));
     I.QueueFile = Impl::IdentityFile(I.BoundSuffix, "queue", ".json");
     if (auto Cache = AudioCacheManager::Create(Paths::GetCacheDir() / "audio", Paths::GetDataDir() / "audio_cache_key.bin", Options.AudioCacheBytes); Cache) {
         I.AudioCache = std::move(*Cache);
@@ -778,6 +803,12 @@ Result<std::unique_ptr<Engine>> Engine::Create(const EngineOptions& Options) {
     I.Scheduler->SetPeriodicInterval(std::chrono::minutes{std::clamp(Options.LibrarySyncIntervalMinutes, 0, 24 * 60)});
     I.Scheduler->Start();
 
+    I.Pool.Submit([&I, PagesEpoch](std::stop_token) {
+        const auto Start = std::chrono::steady_clock::now();
+        const std::size_t Loaded = I.Pages.FinishLoad(PagesEpoch);
+        YTM_LOG(LogCache, Info, "Page cache warm start: {} pages in {} us", Loaded,
+                std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - Start).count());
+    });
     // Background startup: warm library from disk, then account + backend decision, then the
     // first sync if there is no library yet (or it is older than the periodic interval).
     I.Pool.Submit([&I](std::stop_token Token) {
@@ -897,6 +928,7 @@ void Engine::SignIn(Completion<AccountInfo> Done) {
         I.InnerTube.SetCookies(std::move(*Jar));
         I.Scheduler->DropPendingRefreshes(); // edits of the previous session are not re-fetched as this one
         I.ForgetAccounts();                   // a new session's AuthUser indices may mean other people
+        I.Pages.Clear();                      // v14: pages shown signed out (or to the last session) are not this account's
         I.ResetIdentity(Token, /*bThenDecide*/ false);
         if (!I.ResolveIdentity(Impl::ResolveCause::SignIn, Token)) { // v13: its first account's files, by key (one request)
             I.DecideBackend(Token);
@@ -932,6 +964,7 @@ void Engine::SignOut(Completion<void> Done) {
         I.Scheduler->DropPendingRefreshes();
         I.Bootstrap.Invalidate();
         I.ForgetAccounts();
+        I.Pages.Clear(); // v14: the account's cached pages (a personal Home) go with the session
         I.ResetIdentity(Token, /*bThenDecide*/ false); // nothing of another identity outlives the session
 
         // 2. Tear down the fallback player: it has the Google session in its WebView2 profile
@@ -964,11 +997,16 @@ void Engine::SignOut(Completion<void> Done) {
 // --- Browse / search ---
 
 void Engine::Browse(const std::string& BrowseId, Completion<ShelfPage> Done) {
-    Pimpl->Run<ShelfPage>(std::move(Done), [this, BrowseId](const std::stop_token& T) { return Pimpl->Api.GetShelfPage(BrowseId, {}, T); });
+    Pimpl->BrowseCached(PageCache::KeyOf(BrowseId, {}), std::move(Done), [this, BrowseId](const std::stop_token& T) { return Pimpl->Api.GetShelfPage(BrowseId, {}, T); });
 }
 
 void Engine::Browse(const std::string& BrowseId, const std::string& Params, Completion<ShelfPage> Done) {
-    Pimpl->Run<ShelfPage>(std::move(Done), [this, BrowseId, Params](const std::stop_token& T) { return Pimpl->Api.GetShelfPage(BrowseId, Params, T); });
+    Pimpl->BrowseCached(PageCache::KeyOf(BrowseId, Params), std::move(Done),
+                        [this, BrowseId, Params](const std::stop_token& T) { return Pimpl->Api.GetShelfPage(BrowseId, Params, T); });
+}
+
+std::optional<CachedShelfPage> Engine::GetCachedPage(const std::string& BrowseId, const std::string& Params) const {
+    return Pimpl->Pages.Get(PageCache::KeyOf(BrowseId, Params));
 }
 
 void Engine::BrowseContinuation(const std::string& Token, Completion<ShelfPage> Done) {
@@ -996,7 +1034,8 @@ void Engine::GetArtist(const std::string& ChannelId, Completion<Artist> Done) {
 }
 
 void Engine::GetCharts(const std::string& CountryCode, Completion<ShelfPage> Done) {
-    Pimpl->Run<ShelfPage>(std::move(Done), [this, CountryCode](const std::stop_token& T) { return Pimpl->Api.GetCharts(CountryCode, T); });
+    Pimpl->BrowseCached(PageCache::KeyOf("FEmusic_charts", CountryCode), std::move(Done),
+                        [this, CountryCode](const std::stop_token& T) { return Pimpl->Api.GetCharts(CountryCode, T); });
 }
 
 void Engine::Search(const std::string& Query, const std::string& ChipParams, Completion<Pages::SearchResults> Done) {

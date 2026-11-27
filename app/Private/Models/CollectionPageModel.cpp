@@ -5,6 +5,7 @@
 
 #include "app/Public/Bridge/BridgeSupport.h"
 #include "engine/Public/Core/LogCategories.h"
+#include "engine/Public/Core/ListDiff.h"
 #include "engine/Public/Library/LibraryCache.h"
 
 namespace unsignedhx {
@@ -91,7 +92,7 @@ CollectionPageModel::CollectionPageModel(QObject* Parent) : VariantListModel(Col
     Subscriptions.push_back(E->Events().Subscribe<Events::LibraryUpdated>([this, Self = QPointer<QObject>(this)](const Events::LibraryUpdated&) {
         PostToGui(Self, [this] {
             if (!Filter.isEmpty()) {
-                Rebuild();
+                Rebuild(true);
             }
         });
     }));
@@ -221,7 +222,7 @@ void CollectionPageModel::OnReset(const QString& InKey) {
     if (InKey != Key) {
         return;
     }
-    Rebuild();
+    Rebuild(true); // a refresh, an edit or a library change: animate the difference
     RefreshDownloads();
 }
 
@@ -239,7 +240,7 @@ void CollectionPageModel::OnAppended(const QString& InKey, const int From, const
             Added.push_back(I);
         }
     } else if (FilterSource == QStringLiteral("library")) {
-        Rebuild(); // the library index already covers the whole synced copy
+        Rebuild(true); // the library index already covers the whole synced copy
         return;
     } else {
         const QStringList Tokens = FilterTokens();
@@ -254,6 +255,10 @@ void CollectionPageModel::OnAppended(const QString& InKey, const int From, const
         const int First = static_cast<int>(Visible.size());
         beginInsertRows({}, First, First + static_cast<int>(Added.size()) - 1);
         Visible.insert(Visible.end(), Added.begin(), Added.end());
+        for (const int At : Added) {
+            VisibleKeys.push_back(TrackKey(All[static_cast<std::size_t>(At)]));
+            VisibleSigs.push_back(RowSignature(All[static_cast<std::size_t>(At)], At));
+        }
         endInsertRows();
         emit countChanged();
     }
@@ -431,7 +436,7 @@ void CollectionPageModel::SetFilter(const QString& Value) {
     Rebuild();
 }
 
-void CollectionPageModel::Rebuild() {
+void CollectionPageModel::Rebuild(const bool bAnimate) {
     const CollectionStore::Entry* E = Current();
     const std::vector<Track>& All = AllTracks();
     std::vector<int> NewVisible;
@@ -478,12 +483,117 @@ void CollectionPageModel::Rebuild() {
             }
         }
     }
-    beginResetModel();
-    Visible = std::move(NewVisible);
-    endResetModel();
-    emit countChanged();
+    ApplyVisible(std::move(NewVisible), bAnimate);
     FilterSource = Source;
     emit filterChanged();
+}
+
+QString CollectionPageModel::TrackKey(const Track& T) {
+    // The playlist entry id tells two copies of one song apart; albums and liked songs have none.
+    return T.SetVideoId.empty() ? QStringLiteral("v:") + Q(T.VideoId) : QStringLiteral("s:") + Q(T.SetVideoId);
+}
+
+std::size_t CollectionPageModel::RowSignature(const Track& T, const int SourceIndex) {
+    // What a row shows: if any of it changes, the row gets dataChanged after a diff.
+    std::size_t H = qHash(Q(T.Title));
+    for (const ArtistRef& A : T.Artists) {
+        H = H * 31 + qHash(Q(A.Name)) + qHash(Q(A.Id));
+    }
+    H = H * 31 + qHash(Q(T.ThumbnailUrl));
+    H = H * 31 + qHash(Q(T.Album.Name)) + qHash(Q(T.DurationLabel));
+    H = H * 31 + static_cast<std::size_t>(T.Like) * 7 + (T.bIsAvailable ? 1 : 0) + (T.bExplicit ? 2 : 0) + static_cast<std::size_t>(T.DurationSeconds);
+    return H * 31 + static_cast<std::size_t>(SourceIndex); // album numbering follows the position
+}
+
+void CollectionPageModel::ApplyVisible(std::vector<int> NewVisible, const bool bAnimate) {
+    const std::vector<Track>& All = AllTracks();
+    std::vector<QString> NewKeys;
+    std::vector<std::size_t> NewSigs;
+    NewKeys.reserve(NewVisible.size());
+    NewSigs.reserve(NewVisible.size());
+    for (const int At : NewVisible) {
+        const Track& T = All[static_cast<std::size_t>(At)];
+        NewKeys.push_back(TrackKey(T));
+        NewSigs.push_back(RowSignature(T, At));
+    }
+    const auto Reset = [&] {
+        beginResetModel();
+        Visible = std::move(NewVisible);
+        VisibleKeys = std::move(NewKeys);
+        VisibleSigs = std::move(NewSigs);
+        endResetModel();
+        emit countChanged();
+    };
+    // A first fill, a new filter or a different list resets; a refresh, an edit or a library
+    // change of the list on screen is a diff the view animates (ADR-0180).
+    if (!bAnimate || Visible.empty() || VisibleKeys.size() != Visible.size()) {
+        Reset();
+        return;
+    }
+    const ListDiff::Plan Plan = ListDiff::Compute<QString>(std::span<const QString>(VisibleKeys), std::span<const QString>(NewKeys), 64);
+    if (Plan.bTooMany) {
+        Reset();
+        return;
+    }
+    if (Plan.IsIdentity() && Visible == NewVisible && VisibleSigs == NewSigs) {
+        return;
+    }
+    // The tracks behind the indices have already changed: point every kept row at its track's
+    // new index first, so each intermediate state a view reads is right (removed rows read nothing).
+    std::vector<int> NewRowOfOld(Visible.size(), -1);
+    for (std::size_t J = 0; J < Plan.OldIndexOf.size(); ++J) {
+        if (Plan.OldIndexOf[J] >= 0) {
+            NewRowOfOld[static_cast<std::size_t>(Plan.OldIndexOf[J])] = static_cast<int>(J);
+        }
+    }
+    for (std::size_t R = 0; R < Visible.size(); ++R) {
+        Visible[R] = NewRowOfOld[R] >= 0 ? NewVisible[static_cast<std::size_t>(NewRowOfOld[R])] : -1;
+    }
+    const std::size_t OldCount = Visible.size();
+    for (const ListDiff::Op& Step : Plan.Ops) {
+        switch (Step.Type) {
+            case ListDiff::Op::Kind::Remove:
+                beginRemoveRows({}, Step.At, Step.At + Step.Count - 1);
+                Visible.erase(Visible.begin() + Step.At, Visible.begin() + Step.At + Step.Count);
+                VisibleKeys.erase(VisibleKeys.begin() + Step.At, VisibleKeys.begin() + Step.At + Step.Count);
+                VisibleSigs.erase(VisibleSigs.begin() + Step.At, VisibleSigs.begin() + Step.At + Step.Count);
+                endRemoveRows();
+                break;
+            case ListDiff::Op::Kind::Move: {
+                beginMoveRows({}, Step.At, Step.At, {}, Step.To > Step.At ? Step.To + 1 : Step.To);
+                const auto MoveOne = [&Step](auto& Vector) {
+                    auto Value = std::move(Vector[static_cast<std::size_t>(Step.At)]);
+                    Vector.erase(Vector.begin() + Step.At);
+                    Vector.insert(Vector.begin() + Step.To, std::move(Value));
+                };
+                MoveOne(Visible);
+                MoveOne(VisibleKeys);
+                MoveOne(VisibleSigs);
+                endMoveRows();
+                break;
+            }
+            case ListDiff::Op::Kind::Insert:
+                beginInsertRows({}, Step.At, Step.At + Step.Count - 1);
+                Visible.insert(Visible.begin() + Step.At, NewVisible.begin() + Step.NewIndex, NewVisible.begin() + Step.NewIndex + Step.Count);
+                VisibleKeys.insert(VisibleKeys.begin() + Step.At, NewKeys.begin() + Step.NewIndex, NewKeys.begin() + Step.NewIndex + Step.Count);
+                VisibleSigs.insert(VisibleSigs.begin() + Step.At, NewSigs.begin() + Step.NewIndex, NewSigs.begin() + Step.NewIndex + Step.Count);
+                endInsertRows();
+                break;
+        }
+    }
+    // Rows whose title, art, like or position changed in place.
+    for (std::size_t I = 0; I < VisibleSigs.size(); ++I) {
+        if (VisibleSigs[I] != NewSigs[I]) {
+            const QModelIndex Changed = index(static_cast<int>(I));
+            emit dataChanged(Changed, Changed);
+        }
+    }
+    Visible = std::move(NewVisible);
+    VisibleKeys = std::move(NewKeys);
+    VisibleSigs = std::move(NewSigs);
+    if (Visible.size() != OldCount) {
+        emit countChanged();
+    }
 }
 
 // --- Playback ---

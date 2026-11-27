@@ -16,6 +16,7 @@ add_executable(ytm_engine_tests
         engine/Core/JsonTests.cpp
         engine/Core/ProcessHardeningTests.cpp
         engine/Core/CrashReporterTests.cpp
+        engine/Core/ListDiffTests.cpp
         engine/Diagnostics/DiagnosticsTests.cpp
         engine/Auth/AccountIdentityTests.cpp
         engine/Auth/AccountDirectoryTests.cpp
@@ -55,6 +56,7 @@ add_executable(ytm_engine_tests
         engine/Mcp/MusicToolsTests.cpp
         engine/Mcp/McpTransportTests.cpp
         engine/Cache/ThumbnailTests.cpp
+        engine/Cache/PageCacheTests.cpp
         engine/Stream/StreamSpikeTests.cpp
         engine/Stream/JsSandboxTests.cpp
         engine/Stream/CipherSolverTests.cpp
