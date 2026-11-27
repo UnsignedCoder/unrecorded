@@ -493,7 +493,7 @@ Flickable {
             title: qsTr("General")
             Row2 {
                 title: qsTr("Sync the library")
-                note: qsTr("Only while signed in. F5 syncs now.")
+                note: qsTr("Also when you come back to the app after a few minutes. Signing in and switching accounts always sync. F5 syncs now.")
                 Select {
                     model: [{ value: 0, label: qsTr("Manually") }, { value: 15, label: qsTr("Every 15 minutes") }, { value: 30, label: qsTr("Every 30 minutes") },
                             { value: 60, label: qsTr("Every hour") }, { value: 180, label: qsTr("Every 3 hours") }, { value: 360, label: qsTr("Every 6 hours") },

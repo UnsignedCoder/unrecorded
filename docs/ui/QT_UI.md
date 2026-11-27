@@ -118,7 +118,7 @@ flowchart LR
 
 | Type | QML | What it does |
 |---|---|---|
-| `EngineBridge` | singleton | `signedIn`, `accountName/Handle/Photo`, `premium`, `backend` + `backendReason` + `showFallbackBanner`, `online`, `syncing` + `syncStatus`, `libraryRevision`; `signIn()`, `signOut()`, `syncLibrary()`, `searchLibrary(q, playlistId)`, `playTracks(tracks, i, title)`, `playRadio(id)`, `rateTrack(id, like/dislike/none)`, `isPlayable(id)`; `toast(message)` signal. Accounts (1.7.3): `accounts` (rows of name, handle, byline, photo, selected, brand, hasChannel, disabled, authUser; no page ids or emails), `accountsLoading`, `switchingAccount`, `refreshAccounts()`, `switchAccount(row)`, `identityChanged(degraded)` signal |
+| `EngineBridge` | singleton | `signedIn`, `accountName/Handle/Photo`, `premium`, `backend` + `backendReason` + `showFallbackBanner`, `online`, `syncing` + `syncStatus` + `syncTrigger` (v8), `libraryRevision`; `signIn()`, `signOut()`, `syncLibrary()`, `searchLibrary(q, playlistId)`, `playTracks(tracks, i, title)`, `playRadio(id)`, `rateTrack(id, like/dislike/none)`, `isPlayable(id)`; `toast(message)` signal. Accounts (1.7.3): `accounts` (rows of name, handle, byline, photo, selected, brand, hasChannel, disabled, authUser; no page ids or emails), `accountsLoading`, `switchingAccount`, `refreshAccounts()`, `switchAccount(row)`, `identityChanged(degraded)` signal |
 | `PlayerBridge` | singleton | `state`, `playing`, `hasTrack`, `track` (map), `position`/`duration` (ms), `source` (native/fallback/cache), `ad`, `lastError`, `volume`; `togglePause/next/previous/seek/stop/setVolume` |
 | `TrackListModel` | element | `kind` (playlist/album/liked) + `sourceId` → rows of tracks, `header` map, `loading`/`error`; `playAt(i)`, `shuffleAll()` |
 | `ShelfPageModel` | element | `browseId` (home, explore, ...) → rows of shelves (title, strapline, moreBrowseId, cards[], tracks[]); `chips`, `topResult`; `search(q, chip)`; continuations via `canFetchMore`/`fetchMore` |
@@ -314,7 +314,7 @@ flowchart LR
 | Account | `EngineBridge.accountName/Photo/premium`, sign in, sign out (confirm dialog); **Switch account** (1.7.3): the session's Google accounts and their brand accounts (indented) from `EngineBridge.accounts`, the current one checked, a Switch button on the others, Refresh | now |
 | Playback | `playback.quality` (auto/normal/low), `playback.codec` (auto/aac/opus, stored), `playback.normalize`, `playback.crossfade_seconds` (0..12), `playback.gapless` (stored), `playback.output_device` (from `outputDevices`, enumerated off the GUI thread), `playback.exclusive` | normalise and crossfade live; the rest after a restart |
 | Storage | `cache.max_mb` (256 MB..100 GB), folder (read-only), Clear cache (downloads kept), downloads list with Remove | live |
-| General | `library.sync_interval_minutes` (manual, 15 min..1 day; signed in only), `startup.page` (home/explore/library), Appearance shortcut, `jam.server_url` (https/wss only, stored) | live / next start |
+| General | `library.sync_interval_minutes` (manual, 15 min..1 day; signed in only; the engine runs it, plus the focus sync, ADR-0170), `startup.page` (home/explore/library), Appearance shortcut, `jam.server_url` (https/wss only, stored) | live / next start |
 | Windows (9.1 to 9.6) | `windows.close_to_tray`, `windows.autostart`, `windows.prevent_sleep`, `windows.track_toasts`, `windows.link_protocol` (+ Remove), `hotkeys.<action>` (click, press a chord; `Desktop.hotkeyStatus` shows conflicts), `discord.enabled`, `discord.client_id` (17 to 20 digits). See `docs/PLATFORM_WINDOWS.md` | live (through the `Desktop` singleton) |
 | About + updates (9.10.3) | Version (`AppSettings.appVersion`: `x.y.z-dev+<sha>` in dev builds), copyright, `updates.check` (daily, default on), "Check now", status and "View release" (the `Updates` singleton; the banner in `Main.qml` shows a newer release). Notify only, see `docs/PLATFORM_WINDOWS.md` | live |
 | Shortcuts | the current key map (display) | |
@@ -496,6 +496,41 @@ flowchart LR
 **Tests:** `ytm_app_tests` (optimistic seek and buffered ranges, rating with revert and signed-out explanation, shuffle/repeat/context and save-queue with dedupe and the signed-out refusal, volume/mute/mini position persistence that keeps other keys, `RelatedModel` laziness and stale-reply handling), `tst_player.qml` (time format, context labels, links and toggles, dialog layout, every surface builds idle), engine `Player.SwitchingTheOutputDeviceMidTrackKeepsPlayingWithoutLosingTime` and `PlaybackController.PublishesBufferedRangesAndForwardsTheOutputDevice`.
 
 **Live check** (screenshots in `local/reference/p7-player/`): the signed-out dev profile could not play (the WebView2 runtime was below the required version), so a local-only build seeded the encrypted cache with a generated tone under the queue's real video ids and the UI was driven by an in-app script with `grabToImage`. Player bar, shuffle/repeat/seek with the signed-out like toast, the device menu (real WASAPI devices), the queue drawer muted, the signed-out save dialog, Now Playing on all three tabs (Related loaded live from YouTube Music) and the mini player on the desktop were all checked. Drag reorder is covered by `QueueListModel` tests, not a live drag.
+
+## Library sync indicator and the library following edits (ADR-0170, ADR-0171)
+
+```mermaid
+sequenceDiagram
+    participant W as Window (QGuiApplication)
+    participant EB as EngineBridge
+    participant E as Engine (LibrarySyncScheduler)
+    participant LM as LibraryModel · ActionBridge · CollectionStore
+    participant Q as Sidebar · LibraryPage
+    W->>EB: applicationStateChanged
+    EB->>E: SetAppActive(active)
+    Note over E: sign-in · switch · first start · periodic · focus · F5
+    E-->>EB: LibrarySyncProgress {stage, done, total, trigger}
+    EB-->>Q: syncing · syncStatus · syncTrigger
+    Note over Q: small ring + "Syncing playlists 4/12" in place of the Playlists caption, ring next to the library's Sync button
+    E-->>LM: LibraryUpdated (sync, a mutation's local edit, a targeted refresh)
+    LM-->>Q: rows, counts, open playlist pages
+    E-->>EB: LibrarySyncProgress {finished, error, trigger}
+    alt user-facing trigger failed (manual, sign-in, switch, first start)
+        EB-->>Q: toast
+    else background (periodic, focus, startup)
+        Note over EB: quiet; it runs again later
+    end
+```
+
+**The indicator.** `EngineBridge.syncing`, `syncStatus` ("Syncing playlists 4/12", "Syncing liked songs…") and `syncTrigger` ("sign-in", "account-switch", "first-start", "startup", "periodic", "focus", "manual"). The sidebar swaps its "Playlists" caption for a 12 px `Spinner` and the status (`sidebarSyncIndicator`, an accessible status item); the library page shows the same ring next to its Sync button, which reads the status and is disabled while a sync runs. Nothing is modal and nothing moves the layout: the caption row keeps its height. A sync already running when QML builds the bridge is picked up from `Engine::IsLibrarySyncing()`. Empty states say what is happening ("Getting your playlists…", "Your library syncs by itself after you sign in") instead of asking for F5. Failures toast only for syncs the user waits on; a manual sync while signed out says "Sign in to sync your library".
+
+**Focus.** `EngineBridge` connects `QGuiApplication::applicationStateChanged` to `Engine::SetAppActive`; the engine decides (5 minutes away, 5 minutes since the last sync, 2 s debounce, off at "Manually").
+
+**Settings.** `library.sync_interval_minutes` goes to the engine (`EngineOptions::LibrarySyncIntervalMinutes` at start, `SetLibrarySyncInterval` live); the old `SettingsBridge` timer is gone, so the periodic sync no longer depends on the Settings singleton existing.
+
+**After a mutation.** The engine edits its library at once, so `LibraryModel` (which now shows the snapshot carried by `LibraryUpdated`), the sidebar's playlists and their counts, the add-to-playlist menu (`ActionBridge.playlists`) and the Songs and Albums tabs change in the same frame as the page's optimistic edit. `CollectionStore::FollowLibrary` keeps open playlist pages in step: a playlist that changed in the library between two snapshots replaces an idle entry's tracks if the copy is whole; an unchanged or short copy never replaces a page.
+
+**Tests:** `ytm_app_tests` `LibraryUpdatesAfterEachMutationsLocalEdit` (create, add, delete, unlike, album removal, then the server's answer, through a real `LibraryCacheManager` and `EventBus`), `SyncIndicatorShowsAutomaticSyncsAndToastsOnlyUserFacingFailures`; `ytm_page_tests` `TheOpenPlaylistFollowsItsLibraryCopyWhenItChanges`.
 
 ## Optimistic UI and responsiveness (ADR-0039)
 

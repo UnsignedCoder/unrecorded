@@ -85,8 +85,69 @@ CollectionStore& CollectionStore::Instance() {
     static QPointer<CollectionStore> Shared;
     if (!Shared) {
         Shared = new CollectionStore(QCoreApplication::instance());
+        if (Engine* E = AppContext::GetEngine()) {
+            Shared->LastLibrary = E->GetLibrary();
+            Shared->AttachToLibraryUpdates(E->Events());
+        }
     }
     return *Shared;
+}
+
+void CollectionStore::AttachToLibraryUpdates(EventBus& Bus) {
+    Subscriptions.push_back(Bus.Subscribe<Events::LibraryUpdated>([this, Self = QPointer<QObject>(this)](const Events::LibraryUpdated& E) {
+        PostToGui(Self, [this, Library = E.Library] { (void)FollowLibrary(Library); });
+    }));
+}
+
+QStringList CollectionStore::FollowLibrary(std::shared_ptr<const LibrarySnapshot> Next) {
+    QStringList Replaced;
+    if (!Next) {
+        return Replaced;
+    }
+    const std::shared_ptr<const LibrarySnapshot> Previous = std::exchange(LastLibrary, Next);
+    const auto SameEntries = [](const std::vector<Track>& A, const std::vector<Track>& B) {
+        return A.size() == B.size() &&
+               std::equal(A.begin(), A.end(), B.begin(), [](const Track& X, const Track& Y) { return X.VideoId == Y.VideoId && X.SetVideoId == Y.SetVideoId; });
+    };
+    for (auto& [Key, Owned] : Entries) {
+        Entry& E = *Owned;
+        if (E.Kind == QStringLiteral("album") || E.bLoadingFirst || E.bFetching || E.bRefreshing || !E.Error.isEmpty()) {
+            continue; // albums aren't in the library; a load in flight brings fresher data itself
+        }
+        const std::string Id = E.Kind == QStringLiteral("liked") ? std::string("LM") : S(E.Id);
+        const Playlist* Now = Next->FindPlaylist(Id);
+        if (!Now) {
+            continue;
+        }
+        const Playlist* Before = Previous ? Previous->FindPlaylist(Id) : nullptr;
+        const bool bChangedInLibrary = !Before || Before->TrackCount != Now->TrackCount || Before->Title != Now->Title || !SameEntries(Before->Tracks, Now->Tracks);
+        // YTM counts a few unavailable tracks it doesn't list (the same tolerance as the sync).
+        const long long Missing = static_cast<long long>(Now->TrackCount) - static_cast<long long>(Now->Tracks.size());
+        const bool bWhole = !Now->Tracks.empty() && Missing <= std::max(2LL, static_cast<long long>(Now->TrackCount) / 50);
+        if (!bChangedInLibrary || !bWhole) {
+            continue;
+        }
+        if (SameEntries(E.Tracks, Now->Tracks)) {
+            if (E.Header.value("trackCount").toInt() != Now->TrackCount && Now->TrackCount > 0) {
+                E.Header.insert("trackCount", Now->TrackCount); // same rows, new count (unlisted tracks)
+                E.SourceCount = Now->TrackCount;
+                emit stateChanged(Key);
+            }
+            continue;
+        }
+        E.Tracks = Now->Tracks;
+        E.Folded = FoldAll(E.Tracks);
+        E.Header.insert("trackCount", Now->TrackCount > 0 ? Now->TrackCount : static_cast<int>(E.Tracks.size()));
+        if (E.Kind != QStringLiteral("liked") && !Now->Title.empty()) {
+            E.Header.insert("title", Q(Now->Title));
+        }
+        E.SourceCount = E.Header.value("trackCount").toInt();
+        E.bComplete = true;
+        E.Generation = ++NextGeneration; // nothing older lands on top of it
+        Replaced.push_back(Key);
+        emit reset(Key);
+    }
+    return Replaced;
 }
 
 QString CollectionStore::KeyOf(const QString& Kind, const QString& Id) {

@@ -28,7 +28,7 @@ namespace unsignedhx {
     class ThumbnailCache;
 
     /** @brief Engine API level. Bumped on every change to this header or Events.h (ENGINE_API.md changelog). */
-    inline constexpr int EngineApiVersion = 9;
+    inline constexpr int EngineApiVersion = 10;
 
     /** @brief Completion of an async command. Runs on an engine worker thread, never the caller's. */
     template <typename T>
@@ -77,6 +77,12 @@ namespace unsignedhx {
         int AuthUser = 0;
         /** v7: brand account page id (digits) or empty. See AuthUser. */
         std::string PageId;
+        /**
+         * v8: minutes between background library syncs (`library.sync_interval_minutes`); 0 =
+         * manual only, which also turns off the focus and stale-startup syncs. Sign-in, account
+         * switch and a missing library always sync. SetLibrarySyncInterval() changes it live.
+         */
+        int LibrarySyncIntervalMinutes = 60;
     };
 
     /** @brief The one-time history import as the UI sees it (v6). The continuation token stays in the engine. */
@@ -207,8 +213,25 @@ namespace unsignedhx {
         // --- Library ---
         /** @brief Current library snapshot (never null). */
         std::shared_ptr<const LibrarySnapshot> GetLibrary() const;
-        /** @brief Runs a library sync (progress as Events::LibrarySyncProgress). Returns playlists re-fetched. */
+        /**
+         * @brief Asks for a library sync (progress as Events::LibrarySyncProgress). Returns playlists re-fetched.
+         *
+         * v8: goes through the sync scheduler (ADR-0170), so it coalesces with a sync that is
+         * already running or waiting (the one running answers this request too). The engine also
+         * syncs by itself on sign-in, account switch, first start without a library, periodically
+         * and when the app comes back to the foreground (SetAppActive).
+         */
         void SyncLibrary(Completion<int> Done);
+        /** @brief v8: a full library sync is running. */
+        bool IsLibrarySyncing() const;
+        /** @brief v8: the background sync interval in minutes (0 = manual only). See EngineOptions::LibrarySyncIntervalMinutes. */
+        void SetLibrarySyncInterval(int Minutes);
+        /**
+         * @brief v8: the app window went to the background (false) or came back (true). Coming back
+         *        after more than a few minutes away syncs the library (debounced, rate-limited, at
+         *        most every 5 minutes) to pick up edits made in the browser or on the phone.
+         */
+        void SetAppActive(bool bActive);
 
         // --- Playback / queue ---
         /** @brief Replaces the queue and starts playing at StartIndex. */
@@ -233,7 +256,18 @@ namespace unsignedhx {
         void GetRelated(const std::string& VideoId, Completion<ShelfPage> Done);
 
         // --- Mutations ---
+        // v8: each one edits the local library at once (LibraryEdits, restored if the request
+        // fails), publishes LibraryUpdated, and then re-fetches only the part it touched
+        // (debounced, rate-limited; ADR-0171): a playlist, the playlist list, liked songs, the
+        // saved albums or the subscriptions. If the server disagrees, the local copy follows it.
         void RateTrack(const std::string& VideoId, LikeStatus Rating, Completion<void> Done);
+        /**
+         * @brief v8: rates a playlist. For an album's audio playlist (Album::AudioPlaylistId,
+         *        "OLAK5uy_…") Like saves the album to the library and Indifferent removes it; for
+         *        another playlist Like saves it to the library and Indifferent removes it.
+         * @param AlbumBrowseId The album's browse id, so a removal can drop its card at once (may be empty).
+         */
+        void RatePlaylist(const std::string& PlaylistId, LikeStatus Rating, Completion<void> Done, const std::string& AlbumBrowseId = {});
         void CreatePlaylist(const std::string& Title, const std::string& Description, const std::string& Privacy, Completion<std::string> Done);
         /** @brief Creates a playlist that already holds VideoIds (one request; "save queue as playlist"). Returns its id. v3. */
         void CreatePlaylist(const std::string& Title, const std::string& Description, const std::string& Privacy, const std::vector<std::string>& VideoIds,

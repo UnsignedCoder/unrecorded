@@ -11,11 +11,14 @@
 #include <QString>
 #include <QVariantMap>
 
+#include "engine/Public/Core/EventBus.h"
 #include "engine/Public/Core/Result.h"
 #include "engine/Public/Model/Models.h"
 #include "engine/Public/Queue/QueueModel.h"
 
 namespace unsignedhx {
+    struct LibrarySnapshot;
+
     /** @brief What a collection loader hands back: the header, the first tracks and the token for the rest. */
     struct CollectionLoaded {
         /** Page header (title, owner, trackCount, durationLabel, playlistId, owned, ...). */
@@ -55,6 +58,12 @@ namespace unsignedhx {
      *
      * Track text is case- and diacritic-folded for the in-playlist filter on the engine worker
      * that delivered it, so a 5000-track list costs the GUI thread nothing per row.
+     *
+     * **Following the library (ADR-0171).** Every library update is compared with the previous
+     * one (FollowLibrary). A playlist whose library copy changed in between (a mutation made on
+     * another page, a refresh where the server disagreed, a sync that re-fetched it) replaces an
+     * open entry's tracks, if that copy is whole and the entry isn't loading. An unchanged copy
+     * is never taken over a page that may be fresher.
      *
      * @note GUI thread only. Every engine call is injectable for tests.
      * @see docs/ui/QT_UI.md (Full playlists)
@@ -157,6 +166,15 @@ namespace unsignedhx {
          */
         void FollowQueue(const QString& Key, QueueContext::Kind Type, const std::string& ContextId, std::size_t QueuedCount);
 
+        /**
+         * @brief A new library snapshot is live: entries whose playlist changed in the library
+         *        since the last one take over its copy (see the class comment). GUI thread.
+         * @return Keys that were replaced.
+         */
+        QStringList FollowLibrary(std::shared_ptr<const LibrarySnapshot> Next);
+        /** @brief Subscribes to the engine's library updates (the app-wide store; tests call FollowLibrary). */
+        void AttachToLibraryUpdates(EventBus& Bus);
+
         /** @brief Folds case and diacritics ("Beyoncé" → "beyonce"). */
         static QString Fold(const QString& Text);
         /** @brief The folded filter haystack of a track (title, artists, album). */
@@ -217,5 +235,9 @@ namespace unsignedhx {
         ContinuationFn Continuation;
         LibraryLookupFn LibraryLookup;
         QueueExtendFn QueueExtend;
+        /** The library as of the last FollowLibrary (what "changed" is measured against). */
+        std::shared_ptr<const LibrarySnapshot> LastLibrary;
+        /** LibraryUpdated subscription (AttachToLibraryUpdates). */
+        std::vector<EventSubscription> Subscriptions;
     };
 } // namespace unsignedhx

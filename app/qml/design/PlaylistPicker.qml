@@ -82,7 +82,7 @@ Dialog {
             wrapMode: Text.Wrap
             role: "caption"
             secondary: true
-            text: qsTr("No playlists of your own yet. Sync your library (F5), or create one below.")
+            text: EngineBridge.syncing ? qsTr("Getting your playlists…") : qsTr("No playlists of your own yet. Create one below.")
         }
         TextField {
             id: newName

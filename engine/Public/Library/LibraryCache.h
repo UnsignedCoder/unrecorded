@@ -44,6 +44,12 @@ namespace unsignedhx {
         virtual ~ILibrarySource() = default;
         virtual Result<std::vector<Card>> GetLibraryPlaylists(const std::stop_token& Token) = 0;
         virtual Result<Playlist> GetPlaylist(const std::string& Id, const std::stop_token& Token) = 0;
+        /**
+         * @brief The header and first batch of a playlist (one request; `ContinuationToken` set
+         *        when there is more). Lets a refresh confirm an unchanged playlist without
+         *        walking every continuation. The default fetches the whole playlist.
+         */
+        virtual Result<Playlist> GetPlaylistHead(const std::string& Id, const std::stop_token& Token) { return GetPlaylist(Id, Token); }
         virtual Result<std::vector<Card>> GetLibraryAlbums(const std::stop_token& Token) = 0;
         virtual Result<std::vector<Card>> GetLibraryArtists(const std::stop_token& Token) = 0;
         virtual Result<std::vector<Card>> GetLibrarySubscriptions(const std::stop_token& Token) = 0;
@@ -85,6 +91,15 @@ namespace unsignedhx {
          * @param ExpectedEpoch GetEpoch() when the snapshot's sync started; Cancelled if a Rebind happened since.
          */
         Result<bool> Publish(LibrarySnapshot Snapshot, std::optional<std::uint64_t> ExpectedEpoch = std::nullopt);
+        /**
+         * @brief Read-modify-publish as one step: Edit gets a copy of the current snapshot, and
+         *        no other Publish or Update can slip in between the read and the write (a
+         *        mutation's local edit and a targeted refresh never lose each other's changes).
+         * @param Edit Changes the copy; returns false to publish nothing.
+         * @param ExpectedEpoch As for Publish.
+         * @return Whether a changed snapshot was published.
+         */
+        Result<bool> Update(const std::function<bool(LibrarySnapshot&)>& Edit, std::optional<std::uint64_t> ExpectedEpoch = std::nullopt);
         void SetUpdatedCallback(UpdatedCallback Callback);
 
         /**
@@ -98,9 +113,14 @@ namespace unsignedhx {
         std::uint64_t GetEpoch() const;
 
     private:
+        /** Publish without taking WriteMutex (the caller holds it). */
+        Result<bool> PublishLocked(LibrarySnapshot Snapshot, std::optional<std::uint64_t> ExpectedEpoch);
+
         /** metadata.json of the active identity. */
         std::filesystem::path MetadataFile;
-        /** Guards every member. */
+        /** Serialises writers (Publish, Update) so a read-modify-publish is atomic. Taken before Mutex. */
+        std::mutex WriteMutex;
+        /** Guards every member below. */
         mutable std::mutex Mutex;
         /** Current snapshot (never null). */
         std::shared_ptr<const LibrarySnapshot> Current;
@@ -114,9 +134,46 @@ namespace unsignedhx {
 
     /** @brief Sync progress for the UI ("Syncing playlists 4/12"). */
     struct SyncProgress {
+        /** What is being synced ("liked songs", "playlists", ...). */
         std::string Stage;
+        /** Items finished so far. */
         int Done = 0;
+        /** Items in this stage (0 if unknown). */
         int Total = 0;
+    };
+
+    /** @brief One part of the library a targeted refresh re-fetches (after a mutation, ADR-0171). */
+    enum class LibrarySection : std::uint8_t {
+        /** One playlist's header and tracks (LibraryTarget::PlaylistId). */
+        Playlist,
+        /** Which playlists are in the library, their titles and counts (create, delete, save). */
+        PlaylistList,
+        /** Liked music ("LM"). */
+        Liked,
+        /** Saved albums. */
+        Albums,
+        /** Subscribed artists (the Subscriptions tab). */
+        Subscriptions,
+    };
+
+    /** @brief A targeted refresh: a section, plus the playlist id for LibrarySection::Playlist. */
+    struct LibraryTarget {
+        /** What to re-fetch. */
+        LibrarySection Section = LibrarySection::Liked;
+        /** Playlist id without "VL" (LibrarySection::Playlist only). */
+        std::string PlaylistId;
+
+        auto operator<=>(const LibraryTarget&) const = default;
+    };
+
+    /** @brief What a targeted refresh did. */
+    struct RefreshOutcome {
+        /** A changed snapshot was published (the server disagreed with the local copy). */
+        bool bChanged = false;
+        /** More targets this refresh found stale (new or recounted playlists after a list refresh). */
+        std::vector<LibraryTarget> FollowUps;
+        /** Requests sent. */
+        int Requests = 0;
     };
 
     /**
@@ -124,9 +181,14 @@ namespace unsignedhx {
      *
      * A playlist whose track count and title are unchanged since the previous snapshot is
      * reused without being re-fetched (fewer requests: faster, and kinder to the account's
-     * rate limits). Liked songs are always refreshed.
+     * rate limits). Liked songs carry no count in the playlist list, so they are checked with
+     * one request (the newest ~100) and spliced onto the old copy when the count adds up;
+     * only a change deeper in the list walks every continuation (ADR-0172).
      *
-     * @note Blocking. Run it on a TaskPool worker. Honours the stop token between requests.
+     * RefreshTarget re-fetches one part (a playlist, the playlist list, liked songs, albums or
+     * subscriptions) and edits it into the current snapshot (LibraryCacheManager::Update).
+     *
+     * @note Blocking. Run it on a worker (LibrarySyncScheduler). Honours the stop token between requests.
      */
     class SyncService {
     public:
@@ -137,8 +199,33 @@ namespace unsignedhx {
         /** @brief Runs one full sync. Returns the number of playlists actually re-fetched. */
         Result<int> RunOnce(const std::stop_token& Token, const ProgressCallback& OnProgress = {});
 
+        /**
+         * @brief Re-fetches one part of the library and makes the local copy follow the server.
+         * @return What changed; the error of the first failed request (the local copy then stays).
+         */
+        Result<RefreshOutcome> RefreshTarget(const LibraryTarget& Target, const std::stop_token& Token);
+
+        /** @brief The track count in a library card's subtitle ("Playlist • 1,234 songs" → 1234; 0 if none). */
+        static int ListedTrackCount(const std::string& Subtitle);
+
+        /**
+         * @brief Splices a playlist's first batch onto an older complete copy: the batch, then the
+         *        old tracks after the batch's last track. Used for liked songs, where changes land
+         *        at the top.
+         * @return The spliced tracks if they account for Head's track count exactly (the old
+         *         copy's gap of unlisted tracks kept); nullopt when a full fetch is needed.
+         */
+        static std::optional<std::vector<Track>> SpliceHead(const Playlist& Head, const Playlist* Old);
+
     private:
+        /** Liked songs: head + splice, else the whole list. Counts requests into Requests. */
+        Result<Playlist> FetchLiked(const Playlist* Old, const std::stop_token& Token, int& Requests);
+        /** One playlist: the head confirms an unchanged copy, else the whole list. */
+        Result<Playlist> FetchPlaylist(const std::string& Id, const Playlist* Old, const std::stop_token& Token, int& Requests);
+
+        /** Where library data comes from. */
         ILibrarySource& Source;
+        /** Where snapshots go. */
         LibraryCacheManager& Cache;
     };
 } // namespace unsignedhx

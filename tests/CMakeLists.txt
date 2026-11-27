@@ -40,6 +40,7 @@ add_executable(ytm_engine_tests
         engine/Cache/CacheTests.cpp
         engine/Queue/QueueModelTests.cpp
         engine/Library/LibrarySyncTests.cpp
+        engine/Library/LibraryAutoSyncTests.cpp
         engine/History/HistoryRecorderTests.cpp
         engine/History/HistoryBackfillTests.cpp
         engine/Stats/StatsServiceTests.cpp

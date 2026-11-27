@@ -46,6 +46,13 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: Theme.spacing.l
                 Label { id: heading; role: "display"; text: qsTr("Library") }
+                // The same sync indicator as the sidebar (ADR-0170): a ring next to the button.
+                Spinner {
+                    anchors.verticalCenter: parent.verticalCenter
+                    visible: EngineBridge.syncing
+                    size: Theme.spacing.l
+                    color: Theme.textSecondary
+                }
                 Button {
                     anchors.verticalCenter: parent.verticalCenter
                     visible: EngineBridge.signedIn
@@ -183,7 +190,8 @@ Item {
             visible: !page.signedOut && library.totalCount === 0
             iconName: "download"
             title: EngineBridge.syncing ? qsTr("Syncing your library…") : qsTr("Nothing here yet")
-            body: qsTr("Sync your library to see it here.")
+            body: EngineBridge.syncing ? qsTr("Your playlists, liked songs, albums and subscriptions are on their way. You can keep listening meanwhile.")
+                                       : qsTr("Your library syncs by itself after you sign in. Sync now to fetch it again.")
             actionText: EngineBridge.syncing ? "" : qsTr("Sync now")
             actionIcon: "download"
             onActionClicked: EngineBridge.syncLibrary()

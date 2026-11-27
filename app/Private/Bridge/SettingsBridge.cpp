@@ -171,6 +171,10 @@ void SettingsBridge::ApplyToEngineOptions(const Settings& Store, EngineOptions& 
     Options.bNormalizeLoudness = Store.Get<bool>("playback.normalize", true);
     Options.CrossfadeSeconds = std::clamp(Store.Get<int>("playback.crossfade_seconds", 0), 0, 12);
     Options.bLyricsLrclib = Store.Get<bool>("lyrics.lrclib", true);
+    // v8: the engine runs the periodic sync; the same allowlist as the Settings page (0 or 15..1440).
+    Options.LibrarySyncIntervalMinutes = Sanitised(*Find(QStringLiteral("library.sync_interval_minutes")),
+                                                   ReadSpec(Store, *Find(QStringLiteral("library.sync_interval_minutes"))))
+                                             .toInt();
     const QString Device = Q(Store.Get<std::string>("playback.output_device", ""));
     Options.OutputDeviceId = Device.size() <= 1024 && IsHex(Device) ? S(Device) : std::string();
     const int CacheMb = std::clamp(Store.Get<int>("cache.max_mb", 2048), 256, 102400);
@@ -200,14 +204,8 @@ SettingsBridge::SettingsBridge(std::filesystem::path InSettingsFile, Engine* InE
     for (const Spec& S : Specs()) {
         Values.insert(QLatin1String(S.Key), Sanitised(S, ReadSpec(Store, S)));
     }
-    SyncTimer.setSingleShot(false);
-    connect(&SyncTimer, &QTimer::timeout, this, [this] {
-        // Hourly-ish background sync, only with a session; the engine's RateLimiter paces the requests.
-        if (EngineRef && EngineRef->IsSignedIn()) {
-            EngineRef->SyncLibrary({});
-        }
-    });
-    RestartSyncTimer();
+    // The periodic library sync is the engine's (LibrarySyncScheduler, ADR-0170): it gets the
+    // interval from EngineOptions at startup and from ApplyLive when it changes.
     refreshCache();
 }
 
@@ -340,11 +338,11 @@ bool SettingsBridge::Persist(const QString& Key, const QVariant& Value) {
 }
 
 void SettingsBridge::ApplyLive(const QString& Key, const QVariant& Value) {
-    if (Key == QLatin1String("library.sync_interval_minutes")) {
-        RestartSyncTimer();
+    if (!EngineRef) {
         return;
     }
-    if (!EngineRef) {
+    if (Key == QLatin1String("library.sync_interval_minutes")) {
+        EngineRef->SetLibrarySyncInterval(Value.toInt()); // counted from the last sync; 0 = manual only
         return;
     }
     if (Key == QLatin1String("playback.output_device")) {
@@ -358,14 +356,6 @@ void SettingsBridge::ApplyLive(const QString& Key, const QVariant& Value) {
     } else if (Key == QLatin1String("cache.max_mb")) {
         EngineRef->SetAudioCacheLimit(static_cast<std::uint64_t>(Value.toInt()) * 1024 * 1024);
         QTimer::singleShot(500, this, &SettingsBridge::refreshCache); // eviction runs on a worker
-    }
-}
-
-void SettingsBridge::RestartSyncTimer() {
-    const int Minutes = Values.value(QStringLiteral("library.sync_interval_minutes")).toInt();
-    SyncTimer.stop();
-    if (Minutes > 0) {
-        SyncTimer.start(std::chrono::minutes{Minutes});
     }
 }
 

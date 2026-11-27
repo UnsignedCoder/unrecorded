@@ -27,6 +27,8 @@
 #include "engine/Public/Jam/JamIdentity.h"
 #include "engine/Public/Jam/JamTransport.h"
 #include "engine/Public/Library/LibraryCache.h"
+#include "engine/Public/Library/LibraryEdits.h"
+#include "engine/Public/Library/LibrarySyncScheduler.h"
 #include "engine/Public/Lyrics/LrclibProvider.h"
 #include "engine/Public/Lyrics/LyricsCache.h"
 #include "engine/Public/Lyrics/LyricsOffsetStore.h"
@@ -94,6 +96,11 @@ struct Engine::Impl {
     LibraryCacheManager Library{Paths::GetDataDir() / "metadata.json"};
     std::unique_ptr<ILibrarySource> LibrarySource = MakeMusicApiLibrarySource(Api);
     SyncService Sync{*LibrarySource, Library};
+    /**
+     * When the library syncs and the one worker every sync job runs on (ADR-0170). Built in
+     * Create; stopped first in ~Engine. Declared after Sync and Library, so it goes before them.
+     */
+    std::unique_ptr<LibrarySyncScheduler> Scheduler;
     /** The active identity's listening history; swapped on a switch. Read it through CurrentHistory(). */
     std::shared_ptr<HistoryRecorder> History;
     /** Guards History (the pointer, not the recorder: HistoryRecorder is thread-safe). */
@@ -219,7 +226,8 @@ struct Engine::Impl {
         // 2. Requests act as the new identity from here on (the ytcfg is re-read for its AuthUser).
         InnerTube.SetIdentity(Target);
 
-        // 3. Its own library, history and queue.
+        // 3. Its own library, history and queue. Refreshes queued for the old identity are dropped.
+        Scheduler->DropPendingRefreshes();
         Library.Rebind(IdentityFile(Target, "metadata", ".json"));
         if (Result<void> Loaded = Library.LoadFromDisk(); !Loaded && Loaded.error().Code != ErrorCode::NotFound) {
             YTM_LOG(LogLibrary, Warning, "Library warm start skipped after the account switch: {}", Loaded.error().ToString());
@@ -244,6 +252,58 @@ struct Engine::Impl {
         ApplyIdentity(Target);
         Bus.Publish(Events::IdentityChanged{Target, bDegraded, std::move(Reason)});
         DecideBackend(Token);
+        // The identity's library is its own (often still empty): sync it now, in the background.
+        Scheduler->RequestFullSync(SyncTrigger::AccountSwitch);
+    }
+
+    /** Track metadata for an optimistic library edit: the library first, then the play queue. */
+    std::optional<Track> LookupTrack(const std::string& VideoId) {
+        if (std::optional<Track> Known = LibraryEdits::FindTrack(*Library.GetLibrary(), VideoId)) {
+            return Known;
+        }
+        for (const QueueItem& Item : Queue.GetItems()) {
+            if (Item.Song.VideoId == VideoId) {
+                return Item.Song;
+            }
+        }
+        return std::nullopt;
+    }
+
+    /**
+     * A mutation, kept consistent with the local library (ADR-0171): LocalEdit runs on a copy of
+     * the snapshot first (the library updates at once); if Send fails, the touched Targets are
+     * restored from the snapshot taken before; if it succeeds, they are re-fetched (debounced)
+     * so the local copy follows the server. Blocking: pool only.
+     */
+    template <typename T>
+    Result<T> Mutate(const std::vector<LibraryTarget>& Targets, const std::function<bool(LibrarySnapshot&)>& LocalEdit, const std::function<Result<T>()>& Send) {
+        const std::uint64_t Epoch = Library.GetEpoch();
+        const std::shared_ptr<const LibrarySnapshot> Before = Library.GetLibrary();
+        bool bEdited = false;
+        if (LocalEdit) {
+            Result<bool> Applied = Library.Update(LocalEdit, Epoch);
+            bEdited = Applied && *Applied;
+            if (!Applied) {
+                YTM_LOG(LogLibrary, Warning, "Local library edit skipped: {}", Applied.error().ToString());
+            }
+        }
+        Result<T> Sent = Send();
+        if (!Sent) {
+            if (bEdited) {
+                (void)Library.Update([&Before, &Targets](LibrarySnapshot& Now) {
+                    bool bRestored = false;
+                    for (const LibraryTarget& Target : Targets) {
+                        bRestored = LibraryEdits::Restore(Now, *Before, Target) || bRestored;
+                    }
+                    return bRestored;
+                }, Epoch);
+            }
+            return Sent;
+        }
+        if (Library.GetEpoch() == Epoch) {
+            Scheduler->NoteLocalChange(Targets); // the old identity's edits are not re-fetched as the new one
+        }
+        return Sent;
     }
 
     /**
@@ -453,6 +513,9 @@ struct Engine::Impl {
 Engine::Engine() : Pimpl(std::make_unique<Impl>()) {}
 
 Engine::~Engine() {
+    if (Pimpl->Scheduler) {
+        Pimpl->Scheduler->Stop(); // a running sync stops at its next request
+    }
     {
         std::scoped_lock Lock(Pimpl->JamMutex);
         Pimpl->Jam.reset(); // leaves the room and joins its threads while the controller still runs
@@ -549,17 +612,39 @@ Result<std::unique_ptr<Engine>> Engine::Create(const EngineOptions& Options) {
     });
     I.Network.SetChangeCallback([&I](bool bOnline) { I.Bus.Publish(Events::NetworkChanged{bOnline}); });
     I.Library.SetUpdatedCallback([&I](std::shared_ptr<const LibrarySnapshot> Snapshot) { I.OnLibrary(std::move(Snapshot)); });
+    I.Scheduler = std::make_unique<LibrarySyncScheduler>(
+        I.Sync, LibrarySyncScheduler::Hooks{
+                    .HasSession = [&I] { return I.InnerTube.HasSession(); },
+                    .Now = {},
+                    .OnProgress = [&I](const SyncTrigger Trigger, const SyncProgress& P) {
+                        I.Bus.Publish(Events::LibrarySyncProgress{.Stage = P.Stage, .Done = P.Done, .Total = P.Total, .Trigger = Trigger});
+                    },
+                    .OnFinished = [&I](const SyncTrigger Trigger, const Result<int>& Outcome) {
+                        I.Bus.Publish(Events::LibrarySyncProgress{.bFinished = true, .Error = Outcome ? std::string() : Outcome.error().ToString(), .Trigger = Trigger});
+                    },
+                    .OnRefreshed = {},
+                });
+    I.Scheduler->SetPeriodicInterval(std::chrono::minutes{std::clamp(Options.LibrarySyncIntervalMinutes, 0, 24 * 60)});
+    I.Scheduler->Start();
 
-    // Background startup: warm library from disk, then account + backend decision.
+    // Background startup: warm library from disk, then account + backend decision, then the
+    // first sync if there is no library yet (or it is older than the periodic interval).
     I.Pool.Submit([&I](std::stop_token Token) {
-        if (Result<void> Loaded = I.Library.LoadFromDisk(); !Loaded && Loaded.error().Code != ErrorCode::NotFound) {
+        const Result<void> Loaded = I.Library.LoadFromDisk();
+        if (!Loaded && Loaded.error().Code != ErrorCode::NotFound) {
             YTM_LOG(LogLibrary, Warning, "Library warm start skipped: {}", Loaded.error().ToString());
         }
-        I.OnLibrary(I.Library.GetLibrary());
-        if (I.VerifyIdentity(Token)) {
-            return; // fell back to an available identity and decided the backend for it
+        const std::shared_ptr<const LibrarySnapshot> Warm = I.Library.GetLibrary();
+        I.OnLibrary(Warm);
+        const bool bFellBack = I.VerifyIdentity(Token); // a fallback decided the backend and queued its own sync
+        if (!bFellBack) {
+            I.DecideBackend(Token);
         }
-        I.DecideBackend(Token);
+        const std::int64_t NowUnix = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+        const std::chrono::seconds Age{std::max<std::int64_t>(0, NowUnix - Warm->FetchedAtUnix)};
+        // Only a full sync sets fetched_at: a file holding just a refreshed part (a like made
+        // after a sign-in sync failed) is not a library yet.
+        I.Scheduler->OnEngineStarted(Loaded.has_value() && Warm->FetchedAtUnix > 0, Age); // does nothing without a session
     });
     YTM_LOG(LogCore, Info, "Engine API v{} up ({})", EngineApiVersion, bSignedIn ? "signed in" : "signed out");
     return Self;
@@ -653,7 +738,10 @@ void Engine::SignIn(Completion<AccountInfo> Done) {
             return;
         }
         I.InnerTube.SetCookies(std::move(*Jar));
+        I.Scheduler->DropPendingRefreshes(); // edits of the previous session are not re-fetched as this one
         I.ResetIdentity(Token, /*bThenDecide*/ true); // a new session's AuthUser indices may mean other people
+        // The library on disk may be empty or another person's: sync it now, in the background (ADR-0170).
+        I.Scheduler->RequestFullSync(SyncTrigger::SignIn);
         std::optional<AccountInfo> Account;
         {
             std::scoped_lock Lock(I.StateMutex);
@@ -680,6 +768,7 @@ void Engine::SignOut(Completion<void> Done) {
             return Cleared;
         }
         I.InnerTube.SetCookies(CookieJar{});
+        I.Scheduler->DropPendingRefreshes();
         I.Bootstrap.Invalidate();
         I.ResetIdentity(Token, /*bThenDecide*/ false); // nothing of another identity outlives the session
 
@@ -781,14 +870,19 @@ std::shared_ptr<const LibrarySnapshot> Engine::GetLibrary() const {
 }
 
 void Engine::SyncLibrary(Completion<int> Done) {
-    Impl& I = *Pimpl;
-    I.Run<int>(std::move(Done), [&I](const std::stop_token& Token) {
-        Result<int> Refetched = I.Sync.RunOnce(Token, [&I](const SyncProgress& P) {
-            I.Bus.Publish(Events::LibrarySyncProgress{.Stage = P.Stage, .Done = P.Done, .Total = P.Total});
-        });
-        I.Bus.Publish(Events::LibrarySyncProgress{.bFinished = true, .Error = Refetched ? std::string() : Refetched.error().ToString()});
-        return Refetched;
-    });
+    Pimpl->Scheduler->RequestFullSync(SyncTrigger::Manual, std::move(Done));
+}
+
+bool Engine::IsLibrarySyncing() const {
+    return Pimpl->Scheduler->IsSyncing();
+}
+
+void Engine::SetLibrarySyncInterval(const int Minutes) {
+    Pimpl->Scheduler->SetPeriodicInterval(std::chrono::minutes{std::clamp(Minutes, 0, 24 * 60)});
+}
+
+void Engine::SetAppActive(const bool bActive) {
+    Pimpl->Scheduler->SetAppActive(bActive);
 }
 
 // --- Playback ---
@@ -872,31 +966,81 @@ void Engine::GetRelated(const std::string& VideoId, Completion<ShelfPage> Done) 
 // --- Mutations ---
 
 void Engine::RateTrack(const std::string& VideoId, const LikeStatus Rating, Completion<void> Done) {
-    Pimpl->Run<void>(std::move(Done), [this, VideoId, Rating](const std::stop_token& T) { return Pimpl->Api.RateTrack(VideoId, Rating, T); });
+    Impl& I = *Pimpl;
+    I.Run<void>(std::move(Done), [&I, VideoId, Rating](const std::stop_token& T) {
+        return I.Mutate<void>(
+            {{LibrarySection::Liked, {}}},
+            [&I, &VideoId, Rating](LibrarySnapshot& S) {
+                return LibraryEdits::ApplyTrackRating(S, VideoId, Rating, [&I](const std::string& Id) { return I.LookupTrack(Id); });
+            },
+            [&I, &VideoId, Rating, &T] { return I.Api.RateTrack(VideoId, Rating, T); });
+    });
+}
+
+void Engine::RatePlaylist(const std::string& PlaylistId, const LikeStatus Rating, Completion<void> Done, const std::string& AlbumBrowseId) {
+    Impl& I = *Pimpl;
+    I.Run<void>(std::move(Done), [&I, PlaylistId, Rating, AlbumBrowseId](const std::stop_token& T) {
+        const LibrarySection Section = LibraryEdits::IsAlbumPlaylist(PlaylistId) ? LibrarySection::Albums : LibrarySection::PlaylistList;
+        return I.Mutate<void>(
+            {{Section, {}}},
+            [&PlaylistId, Rating, &AlbumBrowseId](LibrarySnapshot& S) { return LibraryEdits::ApplyPlaylistRating(S, PlaylistId, Rating, AlbumBrowseId); },
+            [&I, &PlaylistId, Rating, &T] { return I.Api.RatePlaylist(PlaylistId, Rating, T); });
+    });
 }
 
 void Engine::CreatePlaylist(const std::string& Title, const std::string& Description, const std::string& Privacy, Completion<std::string> Done) {
-    Pimpl->Run<std::string>(std::move(Done),
-                            [this, Title, Description, Privacy](const std::stop_token& T) { return Pimpl->Api.CreatePlaylist(Title, Description, Privacy, {}, T); });
+    CreatePlaylist(Title, Description, Privacy, std::vector<std::string>{}, std::move(Done));
 }
 
 void Engine::CreatePlaylist(const std::string& Title, const std::string& Description, const std::string& Privacy, const std::vector<std::string>& VideoIds,
                             Completion<std::string> Done) {
-    Pimpl->Run<std::string>(std::move(Done), [this, Title, Description, Privacy, VideoIds](const std::stop_token& T) {
-        return Pimpl->Api.CreatePlaylist(Title, Description, Privacy, VideoIds, T);
+    Impl& I = *Pimpl;
+    I.Run<std::string>(std::move(Done), [&I, Title, Description, Privacy, VideoIds](const std::stop_token& T) -> Result<std::string> {
+        const std::uint64_t Epoch = I.Library.GetEpoch();
+        Result<std::string> Created = I.Api.CreatePlaylist(Title, Description, Privacy, VideoIds, T);
+        if (!Created) {
+            return Created;
+        }
+        // Only now is the id known: add it locally, then confirm the list and its tracks.
+        (void)I.Library.Update([&](LibrarySnapshot& S) {
+            return LibraryEdits::AddCreatedPlaylist(S, *Created, Title, Description, Privacy, VideoIds, [&I](const std::string& Id) { return I.LookupTrack(Id); });
+        }, Epoch);
+        if (I.Library.GetEpoch() == Epoch) {
+            I.Scheduler->NoteLocalChange({{LibrarySection::PlaylistList, {}}, {LibrarySection::Playlist, *Created}});
+        }
+        return Created;
     });
 }
 
 void Engine::DeletePlaylist(const std::string& PlaylistId, Completion<void> Done) {
-    Pimpl->Run<void>(std::move(Done), [this, PlaylistId](const std::stop_token& T) { return Pimpl->Api.DeletePlaylist(PlaylistId, T); });
+    Impl& I = *Pimpl;
+    I.Run<void>(std::move(Done), [&I, PlaylistId](const std::stop_token& T) {
+        return I.Mutate<void>(
+            {{LibrarySection::PlaylistList, {}}}, [&PlaylistId](LibrarySnapshot& S) { return LibraryEdits::RemovePlaylist(S, PlaylistId); },
+            [&I, &PlaylistId, &T] { return I.Api.DeletePlaylist(PlaylistId, T); });
+    });
 }
 
 void Engine::EditPlaylist(const std::string& PlaylistId, const std::vector<PlaylistEdit>& Edits, Completion<void> Done) {
-    Pimpl->Run<void>(std::move(Done), [this, PlaylistId, Edits](const std::stop_token& T) { return Pimpl->Api.EditPlaylist(PlaylistId, Edits, T); });
+    Impl& I = *Pimpl;
+    I.Run<void>(std::move(Done), [&I, PlaylistId, Edits](const std::stop_token& T) {
+        const std::string Bare = PlaylistId.starts_with("VL") ? PlaylistId.substr(2) : PlaylistId;
+        return I.Mutate<void>(
+            {{LibrarySection::Playlist, Bare}},
+            [&I, &Bare, &Edits](LibrarySnapshot& S) {
+                return LibraryEdits::ApplyPlaylistEdits(S, Bare, Edits, [&I](const std::string& Id) { return I.LookupTrack(Id); });
+            },
+            [&I, &PlaylistId, &Edits, &T] { return I.Api.EditPlaylist(PlaylistId, Edits, T); });
+    });
 }
 
 void Engine::SetSubscribed(const std::string& ChannelId, const bool bSubscribe, Completion<void> Done, const std::string& Params) {
-    Pimpl->Run<void>(std::move(Done), [this, ChannelId, bSubscribe, Params](const std::stop_token& T) { return Pimpl->Api.SetSubscribed(ChannelId, bSubscribe, T, Params); });
+    Impl& I = *Pimpl;
+    I.Run<void>(std::move(Done), [&I, ChannelId, bSubscribe, Params](const std::stop_token& T) {
+        return I.Mutate<void>(
+            {{LibrarySection::Subscriptions, {}}}, [&ChannelId, bSubscribe](LibrarySnapshot& S) { return LibraryEdits::ApplySubscription(S, ChannelId, bSubscribe); },
+            [&I, &ChannelId, bSubscribe, &T, &Params] { return I.Api.SetSubscribed(ChannelId, bSubscribe, T, Params); });
+    });
 }
 
 // --- Listening history (v3) ---

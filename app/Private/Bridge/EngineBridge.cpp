@@ -1,5 +1,6 @@
 #include "app/Public/Bridge/EngineBridge.h"
 
+#include <QGuiApplication>
 #include <QQmlEngine>
 
 #include "app/Public/Bridge/Artwork.h"
@@ -78,15 +79,48 @@ EngineBridge::EngineBridge(Engine* InEngine, QObject* Parent, std::filesystem::p
         });
     }));
     Subscriptions.push_back(Bus.Subscribe<Events::LibrarySyncProgress>([this, Self = QPointer<QObject>(this)](const Events::LibrarySyncProgress& E) {
-        PostToGui(Self, [this, E] {
-            bSyncing = !E.bFinished;
-            SyncStatus = E.bFinished ? QString() : QStringLiteral("Syncing %1 %2/%3").arg(Q(E.Stage)).arg(E.Done).arg(E.Total);
-            emit syncChanged();
-            if (E.bFinished && !E.Error.empty()) {
-                emit toast(QStringLiteral("Library sync failed: %1").arg(Q(E.Error)));
-            }
-        });
+        PostToGui(Self, [this, E] { ApplySyncProgress(E); });
     }));
+    // A sync may already be running (startup, before QML created this singleton).
+    if (EngineRef->IsLibrarySyncing()) {
+        bSyncing = true;
+        SyncStatus = tr("Syncing your library…");
+    }
+    // Back in the foreground after a while: pick up edits made in the browser or on the phone.
+    if (auto* Gui = qobject_cast<QGuiApplication*>(QCoreApplication::instance())) {
+        connect(Gui, &QGuiApplication::applicationStateChanged, this, &EngineBridge::OnApplicationStateChanged);
+    }
+}
+
+QString EngineBridge::FormatSyncStatus(const std::string& Stage, const int Done, const int Total) {
+    if (Stage.empty() || Stage == "done") {
+        return tr("Syncing your library…");
+    }
+    if (Total > 1) {
+        return tr("Syncing %1 %2/%3").arg(Q(Stage)).arg(std::min(Done + 1, Total)).arg(Total);
+    }
+    return tr("Syncing %1…").arg(Q(Stage));
+}
+
+void EngineBridge::ApplySyncProgress(const Events::LibrarySyncProgress& E) {
+    bSyncing = !E.bFinished;
+    SyncStatus = E.bFinished ? QString() : FormatSyncStatus(E.Stage, E.Done, E.Total);
+    SyncTrigger = E.bFinished ? QString() : QString::fromLatin1(ToString(E.Trigger));
+    emit syncChanged();
+    if (!E.bFinished || E.Error.empty() || !IsUserFacing(E.Trigger)) {
+        return; // a background sync that failed (offline, rate-limited) retries on its own
+    }
+    if (!bSignedIn) {
+        emit toast(tr("Sign in to sync your library"));
+        return;
+    }
+    emit toast(tr("Library sync failed: %1").arg(Q(E.Error)));
+}
+
+void EngineBridge::OnApplicationStateChanged(const Qt::ApplicationState State) {
+    if (EngineRef) {
+        EngineRef->SetAppActive(State == Qt::ApplicationActive);
+    }
 }
 
 EngineBridge::~EngineBridge() = default;
@@ -214,7 +248,8 @@ void EngineBridge::syncLibrary() {
         return;
     }
     bSyncing = true;
-    SyncStatus = QStringLiteral("Syncing…");
+    SyncStatus = tr("Syncing your library…");
+    SyncTrigger = QStringLiteral("manual");
     emit syncChanged();
     EngineRef->SyncLibrary({});
 }

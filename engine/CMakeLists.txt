@@ -79,6 +79,8 @@ add_library(ytm_engine STATIC
         # --- Library ---
         Private/Library/SearchEngine.cpp
         Private/Library/LibraryCache.cpp
+        Private/Library/LibraryEdits.cpp
+        Private/Library/LibrarySyncScheduler.cpp
         # --- Lyrics ---
         Private/Lyrics/LyricsText.cpp
         Private/Lyrics/LrcParser.cpp

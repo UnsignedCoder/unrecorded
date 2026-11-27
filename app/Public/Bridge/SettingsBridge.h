@@ -168,8 +168,6 @@ namespace unsignedhx {
         bool Persist(const QString& Key, const QVariant& Value);
         /** Pushes a live-applicable key to the engine. */
         void ApplyLive(const QString& Key, const QVariant& Value);
-        /** (Re)starts the library sync timer from library.sync_interval_minutes. */
-        void RestartSyncTimer();
 
         std::filesystem::path SettingsFile;
         Engine* EngineRef = nullptr;
@@ -180,6 +178,5 @@ namespace unsignedhx {
         int Revision = 0;
         /** A bundle is being written (one at a time). */
         bool bDiagnosticsBusy = false;
-        QTimer SyncTimer;
     };
 } // namespace unsignedhx
