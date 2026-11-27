@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <functional>
+#include <utility>
 #include <vector>
 
 #include <QAbstractListModel>
@@ -98,6 +99,8 @@ namespace unsignedhx {
             VerseStartRole,
             WordsRole,
             SelectedRole,
+            /** The row could be picked next without leaving a gap (contiguous selection, ADR-0180). */
+            SelectableRole,
         };
         Q_ENUM(Role)
 
@@ -169,17 +172,23 @@ namespace unsignedhx {
         Q_INVOKABLE void showDocument(const QVariantMap& Value);
 
         // --- Share selection (8.5.1) ---
+        // The selection is always one contiguous block of lines (ADR-0180): with nothing selected
+        // any line or verse starts it; after that it only grows at its ends, shrinks at its ends,
+        // and Shift+click fills up to a line. Nothing can leave a gap.
         /**
-         * @brief Selects with a click.
+         * @brief Selects with a click (or Enter on a focused line).
          * @param Row The clicked line.
-         * @param bExtend Shift held: select the range from the last clicked line (added to the selection).
+         * @param bExtend Shift held: the block grows to Row, filling the lines in between.
+         *        Without Shift: an empty selection starts at Row; the line just above or below the
+         *        block extends it; the block's first or last line is deselected; any other line
+         *        (inside the block, or not touching it) changes nothing.
          */
         Q_INVOKABLE void clickSelect(int Row, bool bExtend);
-        /** @brief Starts a drag selection at Row (remembers the selection to add the dragged range to). */
+        /** @brief Starts a drag at Row; ignored unless Row is free to pick (isSelectable). */
         Q_INVOKABLE void beginDragSelect(int Row);
-        /** @brief Drag moved over Row: the selection is the one at beginDragSelect plus the dragged range. */
+        /** @brief Drag moved over Row: the block at beginDragSelect grown to cover the dragged range. */
         Q_INVOKABLE void dragSelectTo(int Row);
-        /** @brief Selects every line of Row's verse (Line.Verse), added to the selection. */
+        /** @brief Adds Row's verse (Line.Verse) when nothing is selected or the verse touches the block. */
         Q_INVOKABLE void selectVerse(int Row);
         /** @brief Selects every line. */
         Q_INVOKABLE void selectAll();
@@ -187,6 +196,8 @@ namespace unsignedhx {
         Q_INVOKABLE void clearSelection();
         /** @brief True if Row is selected. */
         Q_INVOKABLE bool isSelected(int Row) const;
+        /** @brief True if Row can be picked next: nothing is selected, or Row touches the block. */
+        Q_INVOKABLE bool isSelectable(int Row) const;
 
         // --- C++ ---
         /** @brief Replaces the backend (tests). Resets nothing: call before setting videoId. */
@@ -232,8 +243,10 @@ namespace unsignedhx {
         qint64 ReadClock() const;
         /** Locates PositionMs and emits what changed. */
         void UpdateCursor();
-        /** Sets the selection flags in [From, To] (inclusive, any order) to bValue; emits per changed row. */
-        void SetRange(int From, int To, bool bValue);
+        /** The selected block as {first, last} rows, or {-1, -1} when nothing is selected. */
+        std::pair<int, int> SelectedBlock() const;
+        /** Replaces the selection with the rows [First, Last] (in order), or clears it when First < 0. */
+        void SelectBlock(int First, int Last);
         /** Replaces the whole selection with Flags (emits per changed row). */
         void SetSelection(const std::vector<char>& Flags);
 
@@ -245,8 +258,8 @@ namespace unsignedhx {
         std::vector<LineInfo> Info;
         /** Selection flags, parallel to Doc.Lines. */
         std::vector<char> Selected;
-        /** Selection when the current drag started. */
-        std::vector<char> DragBase;
+        /** The block when the current drag started ({-1, -1}: none). */
+        std::pair<int, int> DragBase{-1, -1};
         /** Monotonic time for interpolation. */
         QElapsedTimer Timer;
         /** Test override for Elapsed(). */

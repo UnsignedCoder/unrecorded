@@ -116,7 +116,7 @@ Lyrics::Cursor Lyrics::Locate(const Lyrics::Document& Doc, std::int64_t Position
 
 ```mermaid
 flowchart LR
-    SEL["select lines<br/>click, shift-click, drag,<br/>select verse, no limit"] --> TPL["template<br/>blurred art, palette,<br/>solid, minimal, mesh still"]
+    SEL["select one block of lines<br/>click next to it, Shift+click,<br/>drag, select verse, no limit"] --> TPL["template<br/>blurred art, palette,<br/>solid, minimal, mesh still"]
     TPL --> AR["aspect<br/>1:1, 4:5, 9:16"]
     AR --> FIT["auto-fit type<br/>tall layout or pages"]
     FIT --> R["ShareCardRenderer<br/>grabToImage at 3x"]
@@ -160,7 +160,7 @@ stateDiagram-v2
         manual --> following: Back to now
         following --> selecting: Share lyrics
         manual --> selecting: Share lyrics
-        selecting --> following: Cancel
+        selecting --> following: Cancel, or closing the card editor
     }
 ```
 
@@ -168,15 +168,47 @@ stateDiagram-v2
 |---|---|
 | `LyricsBackend` (`app/Public/Lyrics`) | The seam: Fetch, SetOffset, Clock, Locate. `MakeEngineLyricsBackend` is the only place that touches the Engine: `GetSyncedLyrics`, `SetLyricsOffset`, `GetPlaybackPosition` and `Lyrics::Locate`. |
 | `LyricsModel` | Rows (text, times, verse, words, selected), status (idle/loading/ready/none/error), cursor, fill, gap, offset nudge (±50 ms, clamped ±10 s), share selection |
-| `LyricsView.qml` | Side panel (Now Playing's Lyrics tab) and full screen (overlay on Now Playing; Esc leaves). Mesh-gradient palette background, toolbar (Share lyrics, nudge with "In sync"/"+150 ms", text size small/medium/large = `lyrics.font_size`, full screen), eased auto-scroll keeping the active line a third from the top, "Back to now" pill, attribution footer, skeleton / empty / ErrorState with Retry |
-| `LyricsLine.qml` | Active line bright and scaled 1.05 (laid out at the scaled width, so no reflow), past dimmed, upcoming muted; karaoke wipe per word; gap dots above the next line; click to seek |
+| `LyricsView.qml` | Side panel (Now Playing's Lyrics tab) and the full-screen card (below). Mesh-gradient palette background in the side panel, toolbar (Share lyrics, nudge with "In sync"/"+150 ms", text size small/medium/large = `lyrics.font_size`, full screen), eased auto-scroll keeping the active line a third from the top, "Back to now" pill, attribution footer, skeleton / empty / ErrorState with Retry |
+| `LyricsLine.qml` | Active line bright and scaled 1.05 (laid out at the scaled width, so no reflow), past dimmed, upcoming muted; karaoke wipe per word; gap dots above the next line; click (or Enter) to seek. In share mode Enter picks the focused line like a click, and lines that can't join the selection are dimmed further |
+| `FullScreenLyrics.qml` | The full-screen layer: background, the morphing card with a LyricsView in it, the compact player (`FullScreenPlayer.qml`) |
 | Unsynced lyrics | A plain list, no highlight, no seeking, still shareable |
+
+## Full-screen lyrics card (UI polish, ADR-0177)
+
+```mermaid
+stateDiagram-v2
+    [*] --> panel
+    panel --> morphingIn: full-screen button / F11
+    morphingIn --> card: progress reaches 1 (Theme.motion.slow, OutCubic)
+    morphingIn --> morphingOut: toggled back mid-way (retargets from where it is)
+    card --> morphingOut: Esc / F11 / exit button / Now Playing closes / Windows leaves full screen
+    morphingOut --> panel: progress reaches 0
+    morphingOut --> morphingIn: toggled again
+    state card {
+        [*] --> controls
+        controls --> idle: 3 s without pointer movement, focus not in the player
+        idle --> controls: pointer moves, a key, or Tab into the player
+    }
+    note right of panel
+        animation off: panel and card swap at once
+    end note
+```
+
+Full screen hides everything that isn't the lyrics: the window goes really full screen (`showFullScreen`, restored to maximised or normal on exit), the cover art is gone, and the side panel morphs into a centred card floating over the full-screen background.
+
+- **Layer:** `FullScreenLyrics` is built by Now Playing on first use and parented to the window's content item (z 9: above the title bar and player bar, under toasts and menus). It draws the background chosen in Settings (`visualizer.fullscreen_background`, ADR-0162: the visualizer, the blurred cover, or the palette mesh when the visualizer is off), fading in with the morph.
+- **Morph:** one `progress` value from 0 (the side panel's rectangle, re-mapped from the Lyrics tab's slot whenever the window changes size) to 1 (the centred card: 62 % of the width, 640 to 1100 px, full height less the player). x, y, width, height and the corner radius interpolate; the card is a dark acrylic `Surface` (`Theme.acrylic`, elevated). The LyricsView inside is laid out once at the card's final size, left-aligned, and fades in from 35 % of the morph, so no line re-wraps per frame.
+- **Bars:** `PlayerUi.lyricsImmersive` is true once the card covers the window. The title bar and player bar hide (TitleBar.qml, PlayerBar.qml), Now Playing is disabled (out of the Tab order), and its own background and side-panel lyrics pause. `WindowChrome` answers HTCLIENT everywhere in full screen (no resize borders, no caption).
+- **Header:** the LyricsView toolbar is the card's header (share, sync nudge with "In sync", text size, exit), set off by a hairline. Nothing else is under it any more, so nothing overlaps the tab labels as before.
+- **Compact player:** a slim acrylic bar under the card: art, title and artist, previous / play / next, a thin seek bar on its top edge, the times, mute and volume, and exit full screen. It fades out after 3 s without pointer movement (the cursor hides too) and comes back on movement or a key. It never hides while keyboard focus is in it, while hovered, or while a slider is dragged.
+- **Keys:** Esc leaves (Main.qml's innermost-first Esc), F11 toggles while Now Playing is open, Space still plays and pauses, Tab stays inside the layer.
+- **Kept:** active-line highlight and karaoke wipe, click to seek, manual scroll with "Back to now", share mode, accessible names ("Full-screen lyrics", "Player").
 
 ## Share cards as built (8.5, 8.6, ADR-0045, ADR-0046)
 
 ```mermaid
 flowchart LR
-    V["LyricsView selection<br/>click · Shift+click · drag ·<br/>double-click / Select verse · Select all"] -->|"selectedLines ('' = verse break)"| P["SharePanel"]
+    V["LyricsView selection (one block)<br/>click next to it · Shift+click · drag ·<br/>double-click / Select verse · Select all"] -->|"snapshot: lines, title, artist,<br/>art, palette (copied once)"| P["SharePanel"]
     P -->|"fitLyrics(lines, box, 32 → 16)"| R["ShareCardRenderer"]
     R -->|"fits"| C["ShareCard at that size"]
     R -->|"too long"| CH{"user picks"}
@@ -187,10 +219,13 @@ flowchart LR
 
 - **Templates:** blurred art + dark gradient, palette gradient, solid colour (8 swatches incl. two from the album, plus a hue slider), minimal dark, minimal light, mesh still. **Aspects:** 1:1 (1080²), 4:5 (1080 × 1350), 9:16 (1080 × 1920).
 - **Auto-fit threshold:** 32 down to 16 units on the 360-unit card (96 → 48 px exported). Below 16 the user picks a tall card or pages; pages keep verses together when they fit.
-- **Footer:** artwork thumbnail, title, artist, and the optional "Unrecorded" text mark (toggle); a page counter on multi-page cards.
+- **Footer:** artwork thumbnail, title, artist, and the Unrecorded mark: Off, Text (the wordmark), Icon (our logo mark, `resources/brand/unrecorded-mono*.svg` from `tools/brand/make_brand.py`) or Both (icon and wordmark side by side), a segmented control like Size (ADR-0178). The icon is drawn in the card's ink (white, or near-black on light cards) from the SVG at 4x its card size, 18 units alone and 13 beside the wordmark, at the footer's bottom right in every aspect (the footer is the same 360-unit strip on 1:1, 4:5 and 9:16). Not persisted, like the other card options. A page counter on multi-page cards.
+- **Selection is one block (ADR-0180):** with nothing selected any line or verse starts it. Then the line just above or below extends it, Shift+click (or Shift+Enter) fills up to any line, the block's first or last line deselects, and a click anywhere else (inside the block, or away from it) changes nothing; lines that can't join are dimmed. A verse joins only if it touches the block; a drag starts only on a line that could be picked. Emptying the block frees the next pick. Enter on a focused line follows the same rules.
+- **Snapshot (ADR-0179):** "Create card" copies the selected lines, title, artist, artwork URL and palette into the editor. The preview and every export read only that copy, so a track change, a lyrics reload or any player event leaves the card as it was. During line selection, a new song (or a reload) ends the selection with a toast ("The song changed, so the lyrics selection was cleared.").
+- **Closing the editor ends the share flow:** X or Esc clears the selection and returns the lyrics to normal (auto-scroll following the song), like Cancel.
 - **Save** opens the system file dialog (Pictures, "Title lyrics.png"); multi-page saves write `name-page-1.png` … beside it. **Copy** puts the image and "Title · Artist" on the clipboard. **Share** opens the Windows share sheet with the image (in memory). Results are toasts.
 - **Skins:** `LyricsView` and `ShareCard` are SkinManager components.
-- **Tests:** `ytm_lyrics_tests` (model, clock, fill, offset, selection, caps, fit and pages, save paths, golden card, tick cost), `tst_lyrics.qml` (highlight and auto-scroll, manual scroll, unsynced, selection gestures, share panel fit/pages/tall, Now Playing hosting).
+- **Tests:** `ytm_lyrics_tests` (model, clock, fill, offset, selection and its contiguity, caps, fit and pages, save paths, golden card, golden mark variants off/text/icon/both over 1:1, 4:5 and 9:16, tick cost; with `YTM_SCREENSHOT_DIR`, screenshots of the full-screen card at 1280x720 and 1920x1080), `tst_lyrics.qml` (highlight and auto-scroll, manual scroll, unsynced, selection gestures and keyboard, share panel fit/pages/tall, Now Playing hosting), `tst_fullscreen_lyrics.qml` (morph in and out, bars hidden while covering, morph origin, compact player auto-hide and focus, Tab stays in the layer, F11, the window goes full screen and back, mark variants, the card snapshot survives a track change and still copies, closing the editor ends the share flow).
 
 ## Design decisions
 

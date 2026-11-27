@@ -68,13 +68,14 @@ QVariant LyricsModel::data(const QModelIndex& Index, const int Role) const {
         case VerseStartRole: return Info[Row].bVerseStart;
         case WordsRole: return Info[Row].Words;
         case SelectedRole: return Selected[Row] != 0;
+        case SelectableRole: return isSelectable(Index.row());
     }
     return {};
 }
 
 QHash<int, QByteArray> LyricsModel::roleNames() const {
     return {{TextRole, "text"},         {StartRole, "startMs"}, {EndRole, "endMs"},          {VerseRole, "verse"},
-            {VerseStartRole, "verseStart"}, {WordsRole, "words"},   {SelectedRole, "selected"}};
+            {VerseStartRole, "verseStart"}, {WordsRole, "words"},   {SelectedRole, "selected"}, {SelectableRole, "selectable"}};
 }
 
 void LyricsModel::SetVideoId(const QString& Value) {
@@ -285,19 +286,27 @@ void LyricsModel::clickSelect(const int Row, const bool bExtend) {
     if (Row < 0 || Row >= rowCount()) {
         return;
     }
-    if (bExtend && SelectAnchor >= 0) {
-        SetRange(SelectAnchor, Row, true);
+    const auto [First, Last] = SelectedBlock();
+    if (First < 0) {
+        SelectBlock(Row, Row);
+    } else if (bExtend || Row == First - 1 || Row == Last + 1) {
+        SelectBlock(std::min(First, Row), std::max(Last, Row)); // Shift fills the gap
+    } else if (Row == First) {
+        SelectBlock(First == Last ? -1 : First + 1, Last);
+    } else if (Row == Last) {
+        SelectBlock(First, Last - 1);
     } else {
-        SetRange(Row, Row, !Selected[static_cast<std::size_t>(Row)]);
+        return; // inside the block, or not touching it: never a gap, never a split
     }
     SelectAnchor = Row;
 }
 
 void LyricsModel::beginDragSelect(const int Row) {
-    if (Row < 0 || Row >= rowCount()) {
+    if (!isSelectable(Row)) {
+        DragStart = -1;
         return;
     }
-    DragBase = Selected;
+    DragBase = SelectedBlock();
     DragStart = Row;
 }
 
@@ -305,13 +314,13 @@ void LyricsModel::dragSelectTo(const int Row) {
     if (DragStart < 0 || Row < 0 || Row >= rowCount()) {
         return;
     }
-    std::vector<char> Flags = DragBase;
-    const int From = std::min(DragStart, Row);
-    const int To = std::max(DragStart, Row);
-    for (int R = From; R <= To; ++R) {
-        Flags[static_cast<std::size_t>(R)] = 1;
+    int First = std::min(DragStart, Row);
+    int Last = std::max(DragStart, Row);
+    if (DragBase.first >= 0) {
+        First = std::min(First, DragBase.first);
+        Last = std::max(Last, DragBase.second);
     }
-    SetSelection(Flags);
+    SelectBlock(First, Last);
     SelectAnchor = Row;
 }
 
@@ -319,28 +328,46 @@ void LyricsModel::selectVerse(const int Row) {
     if (Row < 0 || Row >= rowCount()) {
         return;
     }
+    // The verse's run of consecutive lines around Row.
     const int Verse = Doc.Lines[static_cast<std::size_t>(Row)].Verse;
-    std::vector<char> Flags = Selected;
-    for (std::size_t R = 0; R < Doc.Lines.size(); ++R) {
-        if (Doc.Lines[R].Verse == Verse) {
-            Flags[R] = 1;
-        }
+    int VerseFirst = Row;
+    int VerseLast = Row;
+    while (VerseFirst > 0 && Doc.Lines[static_cast<std::size_t>(VerseFirst - 1)].Verse == Verse) {
+        --VerseFirst;
     }
-    SetSelection(Flags);
+    while (VerseLast + 1 < rowCount() && Doc.Lines[static_cast<std::size_t>(VerseLast + 1)].Verse == Verse) {
+        ++VerseLast;
+    }
+    const auto [First, Last] = SelectedBlock();
+    if (First < 0) {
+        SelectBlock(VerseFirst, VerseLast);
+    } else if (VerseFirst <= Last + 1 && VerseLast >= First - 1) {
+        SelectBlock(std::min(First, VerseFirst), std::max(Last, VerseLast));
+    } else {
+        return; // a verse that doesn't touch the block would leave a gap
+    }
     SelectAnchor = Row;
 }
 
 void LyricsModel::selectAll() {
-    SetSelection(std::vector<char>(Doc.Lines.size(), 1));
+    SelectBlock(0, rowCount() - 1);
 }
 
 void LyricsModel::clearSelection() {
-    SetSelection(std::vector<char>(Doc.Lines.size(), 0));
+    SelectBlock(-1, -1);
     SelectAnchor = -1;
 }
 
 bool LyricsModel::isSelected(const int Row) const {
     return Row >= 0 && Row < rowCount() && Selected[static_cast<std::size_t>(Row)] != 0;
+}
+
+bool LyricsModel::isSelectable(const int Row) const {
+    if (Row < 0 || Row >= rowCount()) {
+        return false;
+    }
+    const auto [First, Last] = SelectedBlock();
+    return First < 0 || (Row >= First - 1 && Row <= Last + 1);
 }
 
 // --- Private ---
@@ -469,10 +496,29 @@ void LyricsModel::UpdateCursor() {
     }
 }
 
-void LyricsModel::SetRange(const int From, const int To, const bool bValue) {
-    std::vector<char> Flags = Selected;
-    for (int R = std::min(From, To); R <= std::max(From, To); ++R) {
-        Flags[static_cast<std::size_t>(R)] = bValue ? 1 : 0;
+std::pair<int, int> LyricsModel::SelectedBlock() const {
+    if (SelectedCount == 0) {
+        return {-1, -1};
+    }
+    int First = -1;
+    int Last = -1;
+    for (std::size_t R = 0; R < Selected.size(); ++R) {
+        if (Selected[R]) {
+            if (First < 0) {
+                First = static_cast<int>(R);
+            }
+            Last = static_cast<int>(R);
+        }
+    }
+    return {First, Last};
+}
+
+void LyricsModel::SelectBlock(const int First, const int Last) {
+    std::vector<char> Flags(Selected.size(), 0);
+    if (First >= 0) {
+        for (int R = std::max(0, First); R <= std::min(Last, rowCount() - 1); ++R) {
+            Flags[static_cast<std::size_t>(R)] = 1;
+        }
     }
     SetSelection(Flags);
 }
@@ -494,6 +540,8 @@ void LyricsModel::SetSelection(const std::vector<char>& Flags) {
     }
     SelectedCount = Count;
     if (bChanged) {
+        // Which rows can be picked next follows the block's ends (one signal for the whole list).
+        emit dataChanged(index(0), index(static_cast<int>(Selected.size()) - 1), {SelectableRole});
         emit selectionChanged(); // selectedLines depends on which rows, not only how many
     }
 }

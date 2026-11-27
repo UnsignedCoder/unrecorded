@@ -16,6 +16,8 @@ Item {
     required property var words
     required property bool verseStart
     required property bool selected
+    /** Share mode: the line can be picked next without leaving a gap (LyricsModel, ADR-0180). */
+    required property bool selectable
 
     /** The LyricsModel (the view sets it). */
     property var lyrics: null
@@ -31,6 +33,8 @@ Item {
     property real activeScale: 1.05
 
     signal seekRequested(int row)
+    /** Share mode: Enter on the focused line picks it (Shift+Enter fills up to it), like a click. */
+    signal selectRequested(int row, bool extend)
 
     readonly property bool isActive: synced && lyrics !== null && lyrics.lineIndex === index
     readonly property bool isPast: synced && lyrics !== null && lyrics.lineIndex > index
@@ -38,7 +42,8 @@ Item {
     /** Width of a space at fontPx (the view measures it once for every row). */
     property real spaceWidth: fontPx * 0.25
     /** Opacity of the unfilled text: active (unfilled part), past dimmed, upcoming muted. */
-    readonly property real baseOpacity: selecting ? (selected ? 1.0 : 0.45)
+    // In share mode, lines that can't join the block (they would leave a gap) are dimmed further.
+    readonly property real baseOpacity: selecting ? (selected ? 1.0 : selectable ? 0.45 : 0.2)
                                       : !synced ? 0.92
                                       : isActive ? 0.42
                                       : isPast ? 0.32
@@ -54,11 +59,19 @@ Item {
     implicitHeight: column.y + column.height
     Accessible.role: synced ? Accessible.ListItem : Accessible.StaticText
     Accessible.name: text
-    Accessible.description: synced ? qsTr("Enter jumps here") : ""
+    Accessible.description: selecting ? (selected ? qsTr("Selected") : selectable ? qsTr("Enter selects") : qsTr("Not next to the selection"))
+                            : synced ? qsTr("Enter jumps here") : ""
     // Keyboard (9.8): the lyrics list is one Tab stop, Up/Down pick a line, Enter seeks to it.
     focus: ListView.isCurrentItem
-    Keys.onReturnPressed: if (line.synced && !line.selecting) line.seekRequested(line.index)
-    Keys.onEnterPressed: if (line.synced && !line.selecting) line.seekRequested(line.index)
+    Keys.onReturnPressed: (event) => line.activate((event.modifiers & Qt.ShiftModifier) !== 0)
+    Keys.onEnterPressed: (event) => line.activate((event.modifiers & Qt.ShiftModifier) !== 0)
+    /** Enter: picks the line in share mode, seeks to it otherwise. */
+    function activate(extend) {
+        if (selecting)
+            selectRequested(index, extend)
+        else if (synced)
+            seekRequested(index)
+    }
     FocusRing { shown: line.activeFocus; radius: Theme.radius.s }
 
     // Selection highlight (share mode).

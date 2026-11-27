@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Window
 import YtmDesktop
 
 // Now Playing (7.2): large artwork on a background tinted from the artwork's palette and the
@@ -11,8 +12,24 @@ Rectangle {
     id: root
     color: Theme.background
     clip: true
+    // Under full-screen lyrics nothing here can be seen: out of the Tab order (the layer is
+    // parented to the window, so it stays enabled).
+    enabled: !PlayerUi.lyricsImmersive
 
-    PaletteExtractor { id: palette; source: PlayerBridge.track.thumbnail || "" }
+    /** The track shown (the player's; tests may set their own). */
+    property var track: PlayerBridge.track
+    /** Full-screen lyrics switch the window itself to full screen (off in tests). */
+    property bool fullScreenControlsWindow: true
+    /** The lyrics model (tests drive it with showDocument). */
+    readonly property alias lyricsModel: lyricsModel
+    /** The full-screen lyrics layer, once built (null before first use). */
+    readonly property alias fullScreenLayer: fullScreenLoader.item
+    /** The side panel's LyricsView, or null (unloaded while full screen covers the window). */
+    readonly property alias panelLyricsView: panelLyrics.item
+    /** The open card editor, or null. */
+    readonly property alias sharePanel: shareLoader.item
+
+    PaletteExtractor { id: palette; source: root.track.thumbnail || "" }
 
     // One lyrics model for the side panel, full screen and the share editor: fetched once per
     // track, and only while lyrics are on screen (8.4).
@@ -28,10 +45,29 @@ Rectangle {
         item.lyrics = lyricsModel
         item.fullScreen = fullScreen
         item.paletteSource = palette
-        // Full screen, the lyrics float over Now Playing's own background (visualizer or cover).
+        // Full screen, the lyrics sit in the acrylic card over the layer's own background.
         if (fullScreen && "showBackdrop" in item)
-            item.showBackdrop = Qt.binding(() => root.backgroundMode === "palette")
-        item.fullScreenToggled.connect(() => PlayerUi.lyricsFullScreen = !PlayerUi.lyricsFullScreen)
+            item.showBackdrop = false
+        item.fullScreenToggled.connect(root.toggleFullScreenLyrics)
+    }
+    /** Enters or leaves full-screen lyrics (the lyrics button, F11). */
+    function toggleFullScreenLyrics() {
+        if (!PlayerUi.lyricsFullScreen)
+            PlayerUi.nowPlayingTab = 1 // the card grows out of the Lyrics tab, and shrinks back into it
+        PlayerUi.lyricsFullScreen = !PlayerUi.lyricsFullScreen
+    }
+    /** What the card editor gets: a copy of the selection, track and palette (ADR-0179). */
+    function shareSnapshot() {
+        return {
+            lines: lyricsModel.selectedLines,
+            title: root.track.title || "",
+            artist: root.track.artistsText || "",
+            artSource: root.track.thumbnail ? EngineBridge.artUrl(root.track.thumbnail, 544) : "",
+            paletteDark: palette.dark,
+            paletteVibrant: palette.vibrant,
+            paletteMuted: palette.muted,
+            paletteDominant: palette.dominant
+        }
     }
 
     /**
@@ -53,7 +89,8 @@ Rectangle {
         source: SkinManager.revision >= 0 ? SkinManager.componentUrl("VisualizerBackground") : ""
     }
     Binding { target: visualizerBackground.item; property: "paletteSource"; value: palette; when: visualizerBackground.item !== null }
-    Binding { target: visualizerBackground.item; property: "running"; value: root.visible; when: visualizerBackground.item !== null }
+    // Paused while full-screen lyrics cover the window (they draw their own background).
+    Binding { target: visualizerBackground.item; property: "running"; value: root.visible && !PlayerUi.lyricsImmersive; when: visualizerBackground.item !== null }
     Loader {
         anchors.fill: parent
         active: root.backgroundMode === "cover"
@@ -174,9 +211,11 @@ Rectangle {
                 QueueList { id: upNext }
 
                 // Lyrics (8.4): the side panel. The view is a skin component; full screen reuses the same model.
+                // While full screen covers the window it is unloaded; the slot keeps its place,
+                // and the card morphs out of and back into it.
                 Loader {
                     id: panelLyrics
-                    active: !PlayerUi.lyricsFullScreen
+                    active: !PlayerUi.lyricsImmersive
                     source: SkinManager.revision >= 0 ? SkinManager.componentUrl("LyricsView") : ""
                     onLoaded: root.wireLyricsView(item, false)
                 }
@@ -258,30 +297,63 @@ Rectangle {
         }
     }
 
-    // --- Full-screen lyrics (8.4.1) and the share editor (8.5) ---
+    // --- Full-screen lyrics (8.4.1, ADR-0177) and the share editor (8.5) ---
+    // Built on first use, then kept so the exit can morph back. Parented to the window's content
+    // item at z 9: above the title bar, the player bar and Now Playing (z 0), below Main.qml's
+    // toasts (10) and menus (20).
     Loader {
+        id: fullScreenLoader
+        property bool everOpened: false
+        parent: root.Window.contentItem !== null ? root.Window.contentItem : root
         anchors.fill: parent
-        z: 10
-        active: PlayerUi.lyricsFullScreen
-        source: SkinManager.revision >= 0 ? SkinManager.componentUrl("LyricsView") : ""
-        onLoaded: root.wireLyricsView(item, true)
+        z: 9
+        active: PlayerUi.lyricsFullScreen || everOpened
+        sourceComponent: FullScreenLyrics {
+            open: PlayerUi.lyricsFullScreen
+            originItem: panelLyrics
+            backgroundMode: root.backgroundMode
+            paletteSource: palette
+            controlWindow: root.fullScreenControlsWindow
+            lyricsViewUrl: SkinManager.revision >= 0 ? SkinManager.componentUrl("LyricsView") : ""
+            onExitRequested: PlayerUi.lyricsFullScreen = false
+        }
+        onLoaded: {
+            everOpened = true
+            // The card's LyricsView may already exist (built with the layer), and is rebuilt per entry.
+            if (item.lyricsView)
+                root.wireLyricsView(item.lyricsView, true)
+            item.lyricsLoaded.connect(() => root.wireLyricsView(item.lyricsView, true))
+        }
     }
+    Binding {
+        target: PlayerUi
+        property: "lyricsImmersive"
+        value: fullScreenLoader.item !== null && fullScreenLoader.item.covering
+    }
+    Connections {
+        target: PlayerUi
+        // Back from full screen: focus returns to Now Playing (the layer is hidden).
+        function onLyricsFullScreenChanged() { if (!PlayerUi.lyricsFullScreen && root.visible) root.forceActiveFocus() }
+    }
+    Shortcut {
+        sequence: "F11"
+        // Enters here; the layer has its own F11 to leave while it covers the window (this item is disabled then).
+        enabled: PlayerUi.nowPlayingOpen && !PlayerUi.lyricsShareOpen && !PlayerUi.lyricsImmersive
+        onActivated: root.toggleFullScreenLyrics()
+    }
+    // The card editor (ADR-0179): given a snapshot when it opens, never bound to the player.
+    // Over the full-screen layer while that is up.
     Loader {
+        id: shareLoader
+        parent: PlayerUi.lyricsFullScreen && root.Window.contentItem !== null ? root.Window.contentItem : root
         anchors.fill: parent
         z: 11
         active: PlayerUi.lyricsShareOpen
         sourceComponent: SharePanel {
-            lines: lyricsModel.selectedLines
-            title: PlayerBridge.track.title || ""
-            artist: PlayerBridge.track.artistsText || ""
-            artSource: PlayerBridge.track.thumbnail ? EngineBridge.artUrl(PlayerBridge.track.thumbnail, 544) : ""
-            paletteDark: palette.dark
-            paletteVibrant: palette.vibrant
-            paletteMuted: palette.muted
-            paletteDominant: palette.dominant
             focus: true
             onClosed: PlayerUi.lyricsShareOpen = false
         }
+        onLoaded: item.snapshot(root.shareSnapshot())
         focus: active
     }
 }
