@@ -35,6 +35,20 @@ namespace unsignedhx {
         void AppendRows(const QList<QVariantMap>& More);
         /** @brief Replaces one row in place (e.g. like status changed). */
         void SetRow(int Index, QVariantMap Row);
+        /**
+         * @brief Replaces every row with the smallest set of removes, moves and inserts, matching
+         *        rows by IdKey (ADR-0153), so views animate what actually changed (a reordered
+         *        queue row moves, a removed one leaves, the rest slide) instead of rebuilding
+         *        every delegate. Rows whose content changed get dataChanged.
+         *
+         * Falls back to one reset when ids are missing or repeated, or when the change would take
+         * more than MaxSteps moves and inserts (a shuffle: a reset is cheaper than 500 moves).
+         * @param NewRows The new rows, in order.
+         * @param IdKey The key that identifies a row across updates (e.g. "itemId").
+         * @param MaxSteps Most moves plus inserts before a reset is used instead.
+         * @return True if it was applied incrementally, false if it reset.
+         */
+        bool ApplyRows(QList<QVariantMap> NewRows, const QString& IdKey, int MaxSteps = 32);
 
     signals:
         void countChanged();

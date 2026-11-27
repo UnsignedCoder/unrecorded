@@ -174,9 +174,81 @@ private slots:
         QCOMPARE(Changed.count(), 2); // old current off, new current on
         QVERIFY(!Model.data(Model.index(0), Role(Model, "current")).toBool());
         QVERIFY(Model.data(Model.index(1), Role(Model, "current")).toBool());
-        Model.remove(10); // a real edit still rebuilds
-        QCOMPARE(Reset.count(), 1);
+        // ADR-0153: an edit is applied as the rows that changed (the view animates them), not a reset.
+        QSignalSpy Removed(&Model, &QAbstractItemModel::rowsRemoved);
+        QSignalSpy Moved(&Model, &QAbstractItemModel::rowsMoved);
+        QSignalSpy Inserted(&Model, &QAbstractItemModel::rowsInserted);
+        Model.remove(10);
+        QCOMPARE(Reset.count(), 0);
+        QCOMPARE(Removed.count(), 1);
         QCOMPARE(Model.rowCount(), 499);
+        const QString Fifth = Model.get(5).value("itemId").toString();
+        Model.move(5, 2); // a drag in the queue drawer, or Ctrl+Up
+        QCOMPARE(Reset.count(), 0);
+        QCOMPARE(Moved.count(), 1);
+        QCOMPARE(Model.get(2).value("itemId").toString(), Fifth);
+        Model.move(2, 20); // downwards too
+        QCOMPARE(Moved.count(), 2);
+        QCOMPARE(Model.get(20).value("itemId").toString(), Fifth);
+        Model.addToQueue({Convert::ToVariant(MakeTrack("zzzzzzzzzzz", "Z"))});
+        QCOMPARE(Inserted.count(), 1);
+        QCOMPARE(Model.rowCount(), 500);
+        QCOMPARE(Reset.count(), 0);
+    }
+
+    // ADR-0153: VariantListModel::ApplyRows turns a new row list into removes, moves and inserts.
+    void ApplyRowsProducesTheSmallestChange() {
+        const auto Rows = [](const QStringList& Ids) {
+            QList<QVariantMap> Out;
+            for (const QString& Id : Ids) {
+                Out.push_back({{"itemId", Id}, {"title", Id.toUpper()}});
+            }
+            return Out;
+        };
+        const auto Ids = [](const VariantListModel& M) {
+            QStringList Out;
+            for (int I = 0; I < M.rowCount(); ++I) {
+                Out << M.get(I).value("itemId").toString();
+            }
+            return Out;
+        };
+        VariantListModel M({"itemId", "title"});
+        M.SetRows(Rows({"a", "b", "c", "d", "e"}));
+        QSignalSpy Reset(&M, &QAbstractItemModel::modelReset);
+        QSignalSpy Moved(&M, &QAbstractItemModel::rowsMoved);
+        QSignalSpy Removed(&M, &QAbstractItemModel::rowsRemoved);
+        QSignalSpy Inserted(&M, &QAbstractItemModel::rowsInserted);
+        QSignalSpy Changed(&M, &QAbstractItemModel::dataChanged);
+        QVERIFY(M.ApplyRows(Rows({"a", "d", "b", "c", "e"}), "itemId"));
+        QCOMPARE(Ids(M), QStringList({"a", "d", "b", "c", "e"}));
+        QCOMPARE(Moved.count(), 1);
+        QVERIFY(M.ApplyRows(Rows({"d", "b", "c", "a", "e"}), "itemId")); // a slides down past d, b, c: one move
+        QCOMPARE(Ids(M), QStringList({"d", "b", "c", "a", "e"}));
+        QCOMPARE(Moved.count(), 2);
+        QVERIFY(M.ApplyRows(Rows({"a", "b", "e"}), "itemId")); // d and c gone (two separate runs), a back up
+        QCOMPARE(Ids(M), QStringList({"a", "b", "e"}));
+        QCOMPARE(Removed.count(), 2);
+        QCOMPARE(Moved.count(), 3);
+        QVERIFY(M.ApplyRows(Rows({"x", "a", "b", "y", "e"}), "itemId"));
+        QCOMPARE(Ids(M), QStringList({"x", "a", "b", "y", "e"}));
+        QCOMPARE(Inserted.count(), 2);
+        QList<QVariantMap> Renamed = Rows({"x", "a", "b", "y", "e"});
+        Renamed[2].insert("title", "Bee");
+        QVERIFY(M.ApplyRows(Renamed, "itemId"));
+        QCOMPARE(Changed.count(), 1);
+        QCOMPARE(M.get(2).value("title").toString(), QStringLiteral("Bee"));
+        QCOMPARE(Reset.count(), 0);
+        // Duplicate or missing ids, or a big reshuffle, reset instead.
+        QVERIFY(!M.ApplyRows(Rows({"a", "a"}), "itemId"));
+        QCOMPARE(Reset.count(), 1);
+        QStringList Many, Reversed;
+        for (int I = 0; I < 100; ++I) {
+            Many << QString::number(I);
+            Reversed.prepend(QString::number(I));
+        }
+        M.SetRows(Rows(Many));
+        QVERIFY(!M.ApplyRows(Rows(Reversed), "itemId"));
+        QCOMPARE(Ids(M), Reversed);
     }
 
     void LibraryPutsLikedMusicFirst() {

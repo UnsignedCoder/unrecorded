@@ -71,6 +71,7 @@ qt_add_qml_module(ytm_ui
             qml/design/Chip.qml
             qml/design/ContextMenu.qml
             qml/design/Dialog.qml
+            qml/design/DragReorder.qml
             qml/design/EmptyState.qml
             qml/design/ErrorState.qml
             qml/design/FocusRing.qml
@@ -91,6 +92,7 @@ qt_add_qml_module(ytm_ui
             qml/design/Skeleton.qml
             qml/design/Slider.qml
             qml/design/Spinner.qml
+            qml/design/Surface.qml
             qml/design/TabBar.qml
             qml/design/TextField.qml
             qml/design/ToastHost.qml

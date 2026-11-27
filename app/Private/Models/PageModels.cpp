@@ -371,7 +371,9 @@ void QueueListModel::refresh() {
         Row.insert("current", static_cast<int>(I) == CurrentIndex);
         NewRows.push_back(std::move(Row));
     }
-    SetRows(std::move(NewRows));
+    // Edits arrive as the rows that changed, so the queue views animate a move, a removal or an
+    // insertion (ADR-0153); a new queue or a shuffle still resets in one go.
+    ApplyRows(std::move(NewRows), QStringLiteral("itemId"));
     emit refreshed();
 }
 
