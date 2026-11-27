@@ -196,9 +196,32 @@ Qt is LGPL and dynamically linked; FFmpeg is an LGPL build. Notices go in About.
 | WebView2 | The system Evergreen runtime (ADR-0080). Setup only *warns* if none is registered; it never downloads one. A bundled Fixed Version runtime is a build option (`-WebView2RuntimeDir`) |
 | Uninstall | Removes the app files and shortcut; removes `HKCU\Software\Classes\unrecorded` and the `Run\Unrecorded` value **only if they point at this copy**; then asks "Also delete your Unrecorded data on this PC?" (default **No**; silent uninstalls keep it) and deletes `%APPDATA%\Unrecorded` and `%LOCALAPPDATA%\Unrecorded` only on Yes |
 | Art | Wizard images and icon from `tools/brand/make_brand.py` (100/150/200 % sizes) |
-| Signing | Not code-signed yet (no certificate): SmartScreen warns on first run. Users verify with `SHA256SUMS` or `gh attestation verify` (the release workflow attests build provenance) |
+| Signing | Optional Authenticode (M9-47, ADR-0144): `package.ps1 -SignMode ...` signs every PE in dist, the uninstaller and `setup.exe`, and fails on any unsigned or invalid file. Off until there is a certificate (below): unsigned builds get a SmartScreen warning on first run, and users verify with `SHA256SUMS` or `gh attestation verify` |
 
 Tested on the dev box: silent install into a scratch folder, `Get-StartApps` shows `Unrecorded` with AppID `Unsignedhx.Unrecorded`, imageformats only `qjpeg`/`qsvg`/`qwebp`, no PDBs; silent uninstall removed a planted `Run` value and protocol key pointing at that copy, the shortcut, the files and the uninstall entry. **The clean-VM test (install, sign in, play, uninstall) is pending, for the user (Exit M9).**
+
+### Code signing (M9-47, ADR-0144)
+
+```mermaid
+flowchart LR
+    U["user downloads<br/>setup.exe"] --> MOTW["Mark of the Web"]
+    MOTW --> SS{"SmartScreen"}
+    SS -->|"unsigned"| W1["'Windows protected your PC'<br/>unknown publisher"]
+    SS -->|"signed, new cert<br/>(OV or EV)"| W2["warning until the certificate<br/>or file builds reputation"]
+    SS -->|"signed, known reputation"| OK["runs, publisher shown"]
+    SIG["tools/package.ps1 -SignMode<br/>store | pfx | trusted-signing"] -.->|"dist PEs, uninstaller,<br/>setup.exe"| U
+```
+
+The pipeline is ready (`docs/BUILD.md` "Signing"); what is missing is a certificate, which needs the user's identity and money. Signing doesn't make the app safer by itself. It ties the files to a verified publisher, so a trojanised installer from a look-alike site can't carry our name, and it lets SmartScreen build reputation. Options as of 2026-11 (prices change: check before buying):
+
+| Option | Cost | Who can get it | Notes |
+|---|---|---|---|
+| **Azure Artifact Signing** (formerly Trusted Signing; `-SignMode trusted-signing`) | Basic $9.99/month (5,000 signatures), Premium $99.99/month (100,000), then $0.005 per signature ([pricing](https://azure.microsoft.com/en-us/pricing/details/trusted-signing/)) | Organisations in the US, Canada, EU, UK, Australia, NZ, Japan, South Korea, Singapore, Switzerland, Norway and Israel; **individual developers only in the US and Canada** ([quickstart](https://learn.microsoft.com/en-us/azure/artifact-signing/quickstart)) | Needs an Azure subscription. Individuals verify with a government ID (AU10TIX plus Microsoft Entra Verified ID); the legal name on the billing account must match it. Organisations need a legal entity, business id and a domain e-mail; validation takes 1 to 30 business days. Certificates live 3 days and rotate, so the timestamp is mandatory. SignTool needs `Microsoft.ArtifactSigning.Client` (`Azure.CodeSigning.Dlib.dll`), .NET 8 and SignTool 10.0.2261.755 or newer ([SignTool setup](https://learn.microsoft.com/en-us/azure/artifact-signing/how-to-signing-integrations)) |
+| **OV certificate** (`-SignMode store`) | about €69 (Certum Open Source, cloud key extra), €169 (Certum standard), $65 to $220 (SSL.com, Sectigo resellers), $400+ (DigiCert) per year ([Certum](https://shop.certum.eu/open-source-code-signing.html), [SSL.com](https://ssl.com/products/software-integrity/code-signing/ov/), [resellers](https://www.ssldragon.com/ssl-certificates/code-signing/)) | Individuals or organisations, after the CA checks identity | Since 2023-06-01 the private key must be generated and kept on a FIPS 140-2 Level 2 / CC EAL4+ token or HSM (CA/B Forum code-signing BRs; [CA/B Forum](https://cabforum.org/working-groups/code-signing/requirements/), [SSL.com](https://ssl.com/article/code-signing-key-storage-requirements-will-change-on-june-1-2023/)): a USB token or the CA's cloud signing. Since 2026-03-01 certificates last at most 460 days (ballot CSC-31; [CA/B Forum](https://cabforum.org/2025/11/17/ballot-csc-31-maximum-validity-reduction)) |
+| **EV certificate** (`-SignMode store`) | about $290 (resellers) to $500+ per year | Registered organisations only | Same hardware-key rule. Since August 2024 EV no longer gets instant SmartScreen reputation: OV and EV both build it over time ([Microsoft](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation), [DigiCert](https://knowledge.digicert.com/alerts/ev-signed-application-showing-microsoft-defender-smartscreen-warnings)). Not worth the extra cost for us |
+| **SignPath Foundation** | free | Open-source projects with an OSI-approved licence (no dual licensing), a public repository and automated CI builds ([terms](https://signpath.org/terms)) | **Unrecorded doesn't qualify as is**: the repository is private and PolyForm Noncommercial is not OSI-approved. The certificate would also name SignPath Foundation as publisher, not us ([about](https://signpath.org/about)) |
+
+Recommendation: if the user lives in the US or Canada, Artifact Signing Basic is the cheapest and simplest (no token, keys in Microsoft's HSMs, no renewal). Elsewhere, an OV certificate from a CA with cloud signing or a USB token, used through `-SignMode store` with the token's driver. Either way: never put the key or a PFX in the repo, keep the token with the user, and re-check SmartScreen with the first signed release.
 
 ### Update check (9.10.3, ADR-0081)
 

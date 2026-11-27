@@ -1,5 +1,6 @@
 ; Unrecorded installer (9.10.2, ADR-0086). Built by tools\package.ps1 with Inno Setup 7.1.1:
 ;   ISCC /DAppVersion=<x.y.z> /DSourceDir=<out\dist\Unrecorded> /DOutputDir=<out> /DRepoRoot=<repo> Unrecorded.iss
+;   signed builds add: /DSign=1 "/Sunrecorded=<powershell> -File <repo>\tools\sign-file.ps1 $f"
 ;
 ; Per user, no admin: %LOCALAPPDATA%\Programs\Unrecorded, a Start-menu shortcut carrying the
 ; app's AppUserModelID, and nothing else registered. The unrecorded:// protocol and autostart
@@ -58,7 +59,17 @@ OutputDir={#OutputDir}
 OutputBaseFilename={#AppName}-{#AppVersion}-setup
 Compression=lzma2/max
 SolidCompression=yes
-; Unsigned for now (no code-signing certificate yet; docs/PLATFORM_WINDOWS.md). Add SignTool= here when there is one.
+; Authenticode (M9-47, ADR-0144): off unless package.ps1 signs, in which case it passes
+; /DSign=1 and /Sunrecorded=<tools\sign-file.ps1 $f>. ISCC then signs the uninstaller while it
+; compiles and the finished setup.exe; a failed signature fails the build.
+#ifdef Sign
+SignTool=unrecorded
+SignedUninstaller=yes
+SignToolRetryCount=2
+SignToolRetryDelay=2000
+#else
+SignedUninstaller=no
+#endif
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"

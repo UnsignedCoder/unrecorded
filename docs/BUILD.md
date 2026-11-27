@@ -72,13 +72,61 @@ powershell -ExecutionPolicy Bypass -File tools\package.ps1            # build + 
 powershell -ExecutionPolicy Bypass -File tools\package.ps1 -SkipBuild # repackage an existing build
 #   -NoInstaller                portable zip + symbols only (no Inno Setup needed)
 #   -WebView2RuntimeDir <dir>   bundle a Microsoft-signed Fixed Version WebView2 runtime (~200 MB, ADR-0080)
+#   -Sign / -SignMode <mode>    Authenticode-sign dist, the uninstaller and setup.exe ("Signing" below; off by default)
+#   -SignDryRun                 list what would be signed or kept, then stop
 ```
 
 - Output in `out/`: `Unrecorded-<v>-setup.exe` (about 26 MB), `Unrecorded-<v>-portable.zip`, `Unrecorded-<v>-symbols.zip` (PDBs, never in the dist folder) and `SHA256SUMS`. The staged folder is `out/dist/Unrecorded/` (about 110 MB unpacked).
 - It reconfigures `build/win-release` with `YTM_RELEASE_BUILD=ON` and `YTM_BUILD_TESTS=OFF`; run `cmake --preset win-release -DYTM_RELEASE_BUILD=OFF -DYTM_BUILD_TESTS=ON` to go back to a dev release build.
 - The installer script is `tools/installer/Unrecorded.iss` (per user, see `docs/PLATFORM_WINDOWS.md`). Inno Setup 7.1.1 is installed per user under `%LOCALAPPDATA%\Programs\Inno Setup 7` (gate in `docs/DEPENDENCIES.md`); `package.ps1` checks ISCC's Authenticode signer (Pyrsys B.V.) before running it.
-- The installer is **not code-signed** yet (no certificate). Add `SignTool=` to the `.iss` once there is one.
+- The release is **unsigned by default** (no certificate yet). Optional Authenticode signing is built in; see "Signing" below.
 - Brand assets come from `python -I tools/brand/make_brand.py` (standard library only); re-run it after changing the mark and commit the output.
+
+### Signing (M9-47, ADR-0144)
+
+```mermaid
+flowchart LR
+    CFG["-Sign / -SignMode<br/>UNRECORDED_SIGN_*"] --> ST["signtool.exe<br/>newest SDK, Microsoft-signed?"]
+    D["out/dist/Unrecorded<br/>(checked)"] --> PL{"each PE file"}
+    PL -->|"NotSigned<br/>(ours, Qt, vcpkg)"| SG["signtool sign /fd SHA256<br/>/tr url /td SHA256"]
+    PL -->|"Valid (Microsoft CRT,<br/>WebView2 loader)"| KEEP["kept as is"]
+    PL -->|"broken signature"| FAIL["build fails"]
+    SG --> VF{"every PE Valid,<br/>ours timestamped, one subject,<br/>signtool verify /pa /all"}
+    KEEP --> VF
+    VF -->|ok| ZIP["portable.zip"]
+    VF -->|ok| ISCC["ISCC /DSign=1<br/>SignTool = sign-file.ps1"]
+    ISCC --> UN["uninstaller signed + checked"] --> SETUP["setup.exe signed + checked"]
+    ZIP & SETUP --> SUMS["SHA256SUMS"]
+```
+
+Off by default: without `-Sign`, `-SignMode` or `UNRECORDED_SIGN_MODE` the package is built exactly as before. Turned on, every unsigned PE in the dist folder is signed, files that already carry a valid signature (Microsoft's VC runtime, the WebView2 loader, a bundled Fixed Version runtime) are never re-signed, a file whose signature doesn't verify fails the build, and then **every** PE must be validly signed or the build fails. ISCC signs the uninstaller while compiling and then `setup.exe` (`SignTool=` and `SignedUninstaller=yes` in `Unrecorded.iss`, only with `/DSign=1`), each checked by `tools/sign-file.ps1`; `package.ps1` checks `setup.exe` again. All signatures are SHA-256 with an RFC 3161 SHA-256 timestamp, so they stay valid after the certificate expires. `signtool.exe` is the newest Windows SDK copy and must be Microsoft-signed (like the vcpkg and ISCC checks).
+
+```powershell
+# A certificate in Cert:\CurrentUser\My (a hardware token or an HSM-backed certificate shows up there):
+$env:UNRECORDED_SIGN_CERT_THUMBPRINT = '<40 hex digits>'
+powershell -ExecutionPolicy Bypass -File tools\package.ps1 -SignMode store
+# Azure Artifact Signing (formerly Trusted Signing); sign in first (az login) so the dlib finds a credential:
+$env:UNRECORDED_SIGN_DLIB = 'C:\...\bin\x64\Azure.CodeSigning.Dlib.dll'   # Microsoft.ArtifactSigning.Client
+$env:UNRECORDED_SIGN_METADATA = 'C:\...\metadata.json'                     # Endpoint, CodeSigningAccountName, CertificateProfileName
+powershell -ExecutionPolicy Bypass -File tools\package.ps1 -SignMode trusted-signing
+# What would be signed and kept, without signing:
+powershell -ExecutionPolicy Bypass -File tools\package.ps1 -SkipBuild -SignMode store -SignDryRun
+# Test the pipeline (throwaway self-signed certificate, temp folder, needs the network for the timestamp):
+powershell -ExecutionPolicy Bypass -File tools\signing-selftest.ps1
+```
+
+| Variable | Meaning |
+|---|---|
+| `UNRECORDED_SIGN_MODE` | `none` (default), `store`, `pfx`, `trusted-signing` (`-SignMode` overrides) |
+| `UNRECORDED_SIGN_CERT_THUMBPRINT` | `store`: SHA-1 thumbprint in `Cert:\CurrentUser\My` (`-SignThumbprint`) |
+| `UNRECORDED_SIGN_PFX`, `UNRECORDED_SIGN_PFX_PASSWORD` | `pfx`: tests and legacy keys only (public CAs can't issue exportable code-signing keys since 2023-06-01). The password is never printed, but signtool gets it on its command line while it runs |
+| `UNRECORDED_SIGN_DLIB`, `UNRECORDED_SIGN_METADATA` | `trusted-signing`: the dlib must be Microsoft-signed; the endpoint must be `https://<region>.codesigning.azure.net` |
+| `UNRECORDED_SIGN_TIMESTAMP_URL` | RFC 3161 server; default `http://timestamp.digicert.com`, or `http://timestamp.acs.microsoft.com` for trusted-signing (`-SignTimestampUrl`) |
+| `UNRECORDED_SIGNTOOL` | an explicit signtool.exe (still must be Microsoft-signed) |
+
+- **Third-party DLLs.** Qt (built from source) and the vcpkg DLLs ship unsigned, so they get our signature: it says "this is the file Unrecorded shipped", which is what Smart App Control, WDAC/AppLocker publisher rules and EDR tools look at. It doesn't claim authorship. Files signed by their publisher keep that signature.
+- **The self-test** (`tools/signing-selftest.ps1`) checks config errors, the dry run, failure on unsigned and on tampered files, real signing with a throwaway self-signed certificate (created in `Cert:\CurrentUser\My`, exported to a temp PFX, removed from the store at once, never trusted), SHA-256 digest and timestamp, that the Microsoft-signed file is untouched, `sign-file.ps1`, and `Unrecorded.iss` with SignTool on and off. Only the self-test may accept the untrusted throwaway root; `package.ps1` refuses to run while `UNRECORDED_SIGN_SELFTEST` is set.
+- **Getting a certificate** (options and costs): `docs/PLATFORM_WINDOWS.md` "Code signing".
 
 **Version (ADR-0083).** The one source is `project(ytm_desktop VERSION x.y.z)`. It flows into `Version.h`, the exe's VERSIONINFO, About, the update check, the installer and the release tag check. Dev builds show `x.y.z-dev+<short sha>` (the SHA is refreshed at build time by `cmake/GitRevision.cmake`); `YTM_RELEASE_BUILD=ON` shows `x.y.z`.
 

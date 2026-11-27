@@ -2,6 +2,8 @@
 #
 #   powershell -ExecutionPolicy Bypass -File tools\package.ps1 [-SkipBuild] [-NoInstaller]
 #                [-WebView2RuntimeDir <extracted Fixed Version runtime>] [-Iscc <path to ISCC.exe>]
+#                [-Sign] [-SignMode store|pfx|trusted-signing] [-SignThumbprint <sha1>]
+#                [-SignTimestampUrl <url>] [-SignDryRun]
 #
 # 1. Configures win-release with YTM_RELEASE_BUILD=ON (plain version, no -dev+sha) and builds
 #    ytm-desktop + ytm-jsbox.
@@ -11,6 +13,11 @@
 #    qmltooling, no translations, no software OpenGL).
 # 3. Checks the folder: no PDBs, no debug Qt DLLs, no banned plugins, no qmltooling, no
 #    absolute qt.conf, and every PE file is a release build.
+# 3b. Optional Authenticode signing (M9-47, ADR-0144; off by default, tools\signing.ps1 lists the
+#    UNRECORDED_SIGN_* variables): signs every unsigned PE in dist (ours, plus the unsigned Qt and
+#    vcpkg builds), keeps files that already carry a valid signature (Microsoft's CRT and WebView2
+#    loader), refuses broken signatures, then checks every PE is signed. ISCC signs the
+#    uninstaller and setup.exe through tools\sign-file.ps1, and setup.exe is checked again.
 # 4. Writes out\Unrecorded-<v>-symbols.zip (PDBs, never in dist), out\Unrecorded-<v>-portable.zip,
 #    the Inno Setup installer out\Unrecorded-<v>-setup.exe, and out\SHA256SUMS.
 #
@@ -22,12 +29,38 @@ param(
     [switch]$SkipBuild,
     [switch]$NoInstaller,
     [string]$WebView2RuntimeDir = '',
-    [string]$Iscc = ''
+    [string]$Iscc = '',
+    # Signing (all optional; default off). -Sign uses UNRECORDED_SIGN_* from the environment;
+    # -SignMode alone also turns it on. Secrets (the PFX password) only ever come from the environment.
+    [switch]$Sign,
+    [ValidateSet('', 'none', 'store', 'pfx', 'trusted-signing')][string]$SignMode = '',
+    [string]$SignThumbprint = '',
+    [string]$SignTimestampUrl = '',
+    # Prints what would be signed or kept, then stops (no archives, no installer).
+    [switch]$SignDryRun
 )
 
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path $PSScriptRoot -Parent
 Set-Location $Root
+
+# --- Signing configuration, checked before the long build (tools\signing.ps1) ---
+. (Join-Path $PSScriptRoot 'signing.ps1')
+if ($env:UNRECORDED_SIGN_SELFTEST) { throw 'UNRECORDED_SIGN_SELFTEST is for tools\signing-selftest.ps1 only: unset it' }
+$signArgs = @{}
+if ($SignMode) { $signArgs.Mode = $SignMode }
+if ($SignThumbprint) { $signArgs.Thumbprint = $SignThumbprint }
+if ($SignTimestampUrl) { $signArgs.TimestampUrl = $SignTimestampUrl }
+$Signing = Get-SigningConfig @signArgs
+if (($Sign -or $SignDryRun) -and $Signing.Mode -eq 'none') { throw '-Sign needs -SignMode or UNRECORDED_SIGN_MODE (store, pfx or trusted-signing)' }
+$bSigning = $Signing.Mode -ne 'none'
+if ($bSigning) {
+    Export-SigningConfig $Signing # for ISCC's SignTool (tools\sign-file.ps1)
+    $SignTool = Find-SignTool
+    Write-Host "Authenticode signing: $($Signing.Mode), timestamps from $($Signing.TimestampUrl), $SignTool"
+} else {
+    Write-Host 'Authenticode signing: off (unsigned build; see docs/BUILD.md "Signing")'
+}
 
 # --- Version: the one source is project(VERSION) in CMakeLists.txt (9.10.5) ---
 $cmakeText = Get-Content (Join-Path $Root 'CMakeLists.txt') -Raw
@@ -108,6 +141,15 @@ foreach ($conf in Get-ChildItem -Recurse $Dist -Filter qt.conf) {
 if ($problems) { throw "dist check failed:`n  $($problems -join "`n  ")" }
 Write-Host 'dist check passed (no PDBs, imageformats allowlist, no qmltooling, no debug Qt, no absolute qt.conf)'
 
+# --- 3b. Authenticode (optional) ---
+$SignedSubject = ''
+if ($bSigning) {
+    $plan = Invoke-DistSigning -Config $Signing -Dir $Dist -DryRun:$SignDryRun
+    if ($SignDryRun) { Write-Host 'dry run: stopping before archives and the installer'; return }
+    if (-not $plan.Sign) { throw 'nothing in dist needed signing: Unrecorded.exe should have been unsigned' }
+    $SignedSubject = (Get-AuthenticodeSignature -LiteralPath (Join-Path $Dist 'Unrecorded.exe')).SignerCertificate.Subject
+}
+
 # --- 4. Archives, installer, checksums ---
 $symbols = Join-Path $Out "Unrecorded-$Version-symbols.zip"
 $portable = Join-Path $Out "Unrecorded-$Version-portable.zip"
@@ -127,9 +169,17 @@ if (-not $NoInstaller) {
     # The compiler runs our script with the user's rights: make sure it is the signed original.
     $sig = Get-AuthenticodeSignature $Iscc
     if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'O=Pyrsys B\.V\.') { throw "ISCC.exe signature check failed: $($sig.Status) $($sig.SignerCertificate.Subject)" }
-    & $Iscc /Q "/DAppVersion=$Version" "/DSourceDir=$Dist" "/DOutputDir=$Out" "/DRepoRoot=$Root" (Join-Path $Root 'tools\installer\Unrecorded.iss')
+    $isccArgs = @('/Q', "/DAppVersion=$Version", "/DSourceDir=$Dist", "/DOutputDir=$Out", "/DRepoRoot=$Root")
+    if ($bSigning) { $isccArgs += Get-IsccSignArguments }
+    & $Iscc @isccArgs (Join-Path $Root 'tools\installer\Unrecorded.iss')
     if ($LASTEXITCODE -ne 0) { throw "ISCC failed ($LASTEXITCODE)" }
-    $artifacts += (Join-Path $Out "Unrecorded-$Version-setup.exe")
+    $setup = Join-Path $Out "Unrecorded-$Version-setup.exe"
+    if ($bSigning) {
+        $setupProblems = @(Get-SignedFileProblems -Files @($setup) -ExpectedSubject $SignedSubject)
+        if ($setupProblems) { throw "installer signature check failed:`n  $($setupProblems -join "`n  ")" }
+        Write-Host "installer signed by $SignedSubject"
+    }
+    $artifacts += $setup
 }
 
 $sums = $artifacts | ForEach-Object { '{0}  {1}' -f (Get-FileHash $_ -Algorithm SHA256).Hash.ToLowerInvariant(), (Split-Path $_ -Leaf) }
