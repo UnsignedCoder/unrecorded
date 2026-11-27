@@ -61,14 +61,17 @@ const GROUPS = {
   denylist: ['denylist'],
   stats: ['stats'],
   firstJoined: ['firstJoined'],
+  admitted: ['admitted'],
 } as const;
 const META_FIELDS = Object.values(GROUPS).flat();
+/** Meta fields added after Phase 11 shipped, with the value a record without them means. */
+const LATER_FIELDS = { admitted: [] as unknown[] } as const;
 
 /** A write that only moves lastActivityMs by less than this is skipped. */
 const ACTIVITY_SLACK_MS = 10000;
 
 /** Cheap change detectors per write group (never the whole JSON of the big parts). */
-type Sigs = Record<'scalars' | 'activity' | 'chat' | 'denylist' | 'stats' | 'firstJoined' | 'queue' | 'participants', string>;
+type Sigs = Record<'scalars' | 'activity' | 'chat' | 'denylist' | 'stats' | 'firstJoined' | 'admitted' | 'queue' | 'participants', string>;
 
 function sigsOf(r: RoomRecord): Sigs {
   const s = r.stats;
@@ -79,6 +82,7 @@ function sigsOf(r: RoomRecord): Sigs {
     denylist: `${r.denylist.length}|${r.denylist.at(-1) ?? ''}`,
     stats: `${s.peakParticipants}|${s.queueAdds}|${s.chatMessages}|${s.hostChanges}|${s.failovers}|${s.plays.length}|${s.plays.at(-1)?.atMs ?? 0}|${s.reactions.length}`,
     firstJoined: `${r.firstJoined.length}|${r.firstJoined.at(-1)?.id ?? ''}|${r.firstJoined[0]?.id ?? ''}`,
+    admitted: r.admitted.map((a) => `${a.id}:${a.joinTokenHash.slice(0, 8)}`).join(','),
     queue: r.queue.map((q) => q.item_id).join(','),
     participants: r.participants.map((p) => `${p.id}:${p.connId}:${p.tokenHash.slice(0, 12)}`).join(','),
   };
@@ -266,6 +270,11 @@ export class RedisStateStore implements StateStore {
     const r: Record<string, unknown> = { sessionId: id };
     for (const f of META_FIELDS) {
       const raw = m.get(f);
+      if (raw === undefined && f in LATER_FIELDS) {
+        // Written by a version before the field existed (rolling upgrade): its empty value.
+        r[f] = structuredClone(LATER_FIELDS[f as keyof typeof LATER_FIELDS]);
+        continue;
+      }
       if (raw === undefined) throw new Error(`room ${id} meta lacks ${f}`);
       r[f] = JSON.parse(raw);
     }

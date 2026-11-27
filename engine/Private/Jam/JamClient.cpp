@@ -543,7 +543,7 @@ void JamClient::Run(std::stop_token Token) {
         }
         if (F.Type == "join_token_rotated") {
             St.JoinToken = P["join_token"].get<std::string>();
-            Notify({.Type = JamNotice::Kind::Info, .Text = "New Jam link ready. The old one no longer works."});
+            Notify({.Type = JamNotice::Kind::Info, .Text = "New Jam link ready. The old one no longer lets new people in."});
             bDirty = true;
             return;
         }

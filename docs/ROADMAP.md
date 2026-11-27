@@ -565,7 +565,7 @@ These came out of the work and could be released on their own for other projects
 - [x] 10.3 **Identity and security:** **Server side done 2026-11-26**; M10 (server) mini pass in SECURITY.md, findings M10-01 to M10-24.
   - [x] 10.3.1 Per-install Ed25519 keypair, plus the YTM display name, avatar and channelId from the account. Sign the handshake. Server: signed challenge (single-use nonce bound to the room). Client key storage is done in 10.6 (DPAPI `jam-key.bin`, ADR-0071). The name and avatar are read from the account; the channel id isn't available from `AccountInfo` yet, so it isn't sent.
   - [x] 10.3.2 `host_token`. Key-bound, rotated on transfer and failover.
-  - [x] 10.3.3 **Join links are 128-bit random tokens, separate from session_id.** Rotatable by the host.
+  - [x] 10.3.3 **Join links are 128-bit random tokens, separate from session_id.** Rotatable by the host. Rotation keeps out new keys only: keys already admitted reconnect with the link they joined with (M10-46 fixed 2026-11-27, ADR-0175).
   - [x] 10.3.4 Room denylist (FR-14). Plus `rotate_join_token`, since a new key can reuse the link.
   - [x] 10.3.5 Token-bucket limits: reactions 10 burst / 3 per second, chat 5 burst / 1 per second (doc §13). Plus queue, pulse, ping, per-socket frame and per-IP REST buckets.
   - [x] 10.3.6 ADR: there is no "YTM Auth Service", so this is self-asserted identity plus key continuity. ADR-0063.

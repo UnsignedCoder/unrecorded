@@ -111,7 +111,7 @@ test('InMemoryStateStore returns copies and keeps the join-token index in step',
   const room: RoomRecord = {
     sessionId: 's'.repeat(22), joinToken: 'j'.repeat(22), name: 'r', createdAtMs: now, lastActivityMs: now, hostId: null, bHostClaimed: false,
     hostTokenHash: 'h', participants: [], firstJoined: [], queue: [], nowPlaying: null,
-    playback: { status: 'stopped', item_id: null, pos_ms: 0, at_server_ms: now }, chat: [], denylist: [], nextItem: 1, nextMessage: 1,
+    playback: { status: 'stopped', item_id: null, pos_ms: 0, at_server_ms: now }, chat: [], denylist: [], admitted: [], nextItem: 1, nextMessage: 1,
     seq: 0, stats: emptyStats(), hostLostAtMs: null,
   };
   await store.PutRoom(room);

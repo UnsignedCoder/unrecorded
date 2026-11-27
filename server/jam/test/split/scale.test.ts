@@ -56,6 +56,15 @@ test('11.2: the room lives in the doc layout: meta hash with TTL, queue zset, pa
       // Only hashes of tokens are stored.
       const meta = JSON.stringify(await r.Command(['HGETALL', keys.meta(id)]));
       assert.ok(!meta.includes(room.host_token) && !meta.includes(host.ParticipantToken));
+      // M10-46: the admitted keys live in the meta hash, with hashes of the links they used.
+      const admitted = JSON.parse((await r.Command(['HGET', keys.meta(id), 'admitted'])) as string) as Array<{ id: string; joinTokenHash: string }>;
+      assert.deepEqual(admitted.map((a) => a.id).sort(), [host.ParticipantId, guests[0]!.ParticipantId].sort());
+      assert.ok(admitted.every((a) => /^[0-9a-f]{64}$/.test(a.joinTokenHash)));
+      // A record written before the field existed (rolling upgrade) still reads, as "none admitted".
+      await r.Command(['HDEL', keys.meta(id), 'admitted']);
+      await r.Command(['HSET', keys.meta(id), 'ver', 'pre-m10-46']);
+      const old = await new RedisStateStore(r).GetRoom(id);
+      assert.deepEqual(old?.admitted, []);
     } finally {
       r.Close();
     }
@@ -110,7 +119,7 @@ test('11.4.3: Redis loses everything; the owner rebuilds the room from its local
 
 test('11.4.3: with no local copy anywhere, a roll call of the gateways rebuilds participants and a host', SKIP, async () => {
   await withSplit({}, async (s) => {
-    const { host, guests } = await roomWith(s, 2);
+    const { room, host, guests } = await roomWith(s, 2);
     for (const o of s.orchestrators) (o.store as unknown as { Cache: Map<string, unknown> }).Cache.clear();
     const r = await admin();
     await r.Command(['FLUSHDB']);
@@ -125,7 +134,23 @@ test('11.4.3: with no local copy anywhere, a roll call of the gateways rebuilds 
     guests[1]!.Send('resync', {});
     await eventually(() => guests[1]!.Messages.filter((m) => m.type === 'state_snapshot').length >= 2, 3000, 'resync');
     assert.equal(guests[1]!.Snapshot().participants.length, 3);
-    for (const c of [host, ...guests]) c.Kill();
+    // The rebuild rotated the link, but a member that drops still gets back in with the link it
+    // joined with (M10-46: the gateways reported its hash); a new key needs the new link.
+    // FLUSHDB also emptied the member sets: wait for the heartbeats, so a disconnect has an owner.
+    const a = await admin();
+    for (const deadline = Date.now() + 5000; ((await a.Command(['ZCARD', 'jam:orchestrators'])) as number) < 2;) {
+      if (Date.now() > deadline) throw new Error('orchestrator heartbeats did not come back');
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    a.Close();
+    for (const g of s.gateways) await (g.bus as unknown as { Orchestrators: { Refresh(): Promise<void> } }).Orchestrators.Refresh();
+    guests[1]!.Kill();
+    await host.Saw('participant_left', (p) => p.participant_id === guests[1]!.ParticipantId, 5000);
+    const back = await TestClient.Join(s, room.session_id, room.join_token, { identity: guests[1]!.Id, displayName: 'Guest 2' });
+    assert.ok(back.Messages.some((m) => m.type === 'welcome'), 'readmitted with the pre-rebuild link');
+    const stranger = await TestClient.Join(s, room.session_id, room.join_token);
+    assert.equal((await stranger.WaitClosed()).code, 4004);
+    for (const c of [host, ...guests, back, stranger]) c.Kill();
   });
 });
 

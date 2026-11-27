@@ -1274,11 +1274,12 @@
       "milestone": "M10",
       "area": "Jam server",
       "severity": "low",
-      "status": "open",
+      "status": "fixed",
       "kind": "review",
       "title": "Link rotation strands existing guests",
       "technique": "After rotate_join_token, a guest whose connection drops can't reconnect: hello is checked against the current join token (4004)",
-      "fix": "Open: UI warns on rotation. Server fix: accept known keys for the room on reconnect, or send members the new token privately"
+      "fix": "ADR-0175: the room keeps each admitted key (verified Ed25519 key) with the SHA-256 of the link it joined with, capped at 500, in the room record (in-memory and Redis) and in roll-call replies; that key may reconnect with that link for the room's life; new keys need the current link; kick also drops the key from the set. Rotation warning removed from the UI",
+      "evidence": "server/jam/test/fr/fr14-15-kick-meta.test.ts (three M10-46 tests, run single node by npm test and on 2 gateways + 2 orchestrators on Redis by npm run test:split), test/split/scale.test.ts (11.4.3 roll call readmits after a rebuild; 11.2 admitted layout and old records), test/unit/admission.test.ts"
     },
     {
       "id": "M10-47",

@@ -38,6 +38,19 @@ export interface RoomStats {
 /** Caps that keep a room record bounded however long it lives. */
 export const STATS_PLAYS_MAX = 1000;
 export const STATS_REACTION_BUCKETS_MAX = 2000;
+/** Admitted keys kept per room (M10-46, ADR-0175): ten times the default participant cap. */
+export const ADMITTED_MAX = 500;
+
+/**
+ * A key the room has admitted and the join token it presented (M10-46, ADR-0175). After the link
+ * rotates, that key may still reconnect with that token; a new key needs the current one.
+ */
+export interface AdmittedKey {
+  /** participantIdFor(session, verified Ed25519 key): the key, as the room knows it. */
+  id: string;
+  /** SHA-256 of the join token this key last joined with. */
+  joinTokenHash: string;
+}
 
 /** Fresh counters. */
 export function emptyStats(): RoomStats {
@@ -65,6 +78,8 @@ export interface RoomRecord {
   chat: ChatMessage[];
   /** Public keys kicked from this room (FR-14). */
   denylist: string[];
+  /** Keys admitted so far with their join token, least recently admitted first (ADMITTED_MAX). */
+  admitted: AdmittedKey[];
   nextItem: number;
   nextMessage: number;
   /** The room's broadcast counter (ADR-0066), owned by the orchestrator since ADR-0090. */

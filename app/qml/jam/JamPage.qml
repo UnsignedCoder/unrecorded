@@ -377,7 +377,7 @@ Item {
         Label {
             width: 360
             wrapMode: Text.Wrap
-            text: qsTr("The old link stops working. People already here stay, but if their connection drops they'll need the new link.")
+            text: qsTr("The old link stops working for anyone new. Everyone who already joined can still get back in if their connection drops.")
         }
         onAccepted: Jam.rotateLink()
     }

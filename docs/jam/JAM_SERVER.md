@@ -125,6 +125,7 @@ sequenceDiagram
 - Failover after a **5 s grace** to the earliest joiner still connected (FR-09); earliest means the first time that key joined the room, kept across reconnects. A host that leaves hands over immediately. Rooms expire after **24 h without an accepted command** (FR-10), host pulses included, so a room that is playing never expires. Snapshot **within 1 s** for late joiners (FR-11: measured in tests at a few ms on loopback).
 - The **50-message chat backfill** is a ring in the room record, sent inside every `state_snapshot`.
 - Reactions are aggregated per room over a 250 ms window into one `reaction_burst`.
+- **Link rotation keeps out new keys only** (M10-46, ADR-0175): the room remembers each admitted key with the hash of the link it used (`admitted`, 500 entries, part of the room record in both stores and in roll-call replies), so a guest who drops after a rotation reconnects with its old link. Kick drops the key from that set as well as denylisting it. Flow: JAM_PROTOCOL.md, "Which link admits whom".
 - Each FR has integration tests with real WS/REST clients, **no mocks** (doc §17). All timers are configurable, so the tests run the production logic with short timers.
 
 ## Configuration
@@ -165,7 +166,7 @@ Room keys carry the room id as a Cluster hash tag (`{id}`), so one room's keys s
 
 | Key | Type | Notes |
 |---|---|---|
-| `jam:{id}:meta` | hash | scalar fields as JSON plus `ver` (random per write); TTL (idle TTL + 1 h) refreshed on every mutation (11.2.1) |
+| `jam:{id}:meta` | hash | scalar fields as JSON plus `ver` (random per write); TTL (idle TTL + 1 h) refreshed on every mutation (11.2.1). Includes `denylist` and `admitted` (participant id + SHA-256 of the link each key joined with, M10-46; a record without it reads as empty) |
 | `jam:{id}:queue` | sorted set | queue items, score = position (11.2.2) |
 | `jam:{id}:participants` + `:pdata` + `:joined` | set + hash + hash | ids; records (with order); first-join server time per id, the failover order (11.2.3) |
 | `jam:{id}:playhead` | string | last host pulse, **PX 2000** (11.2.4) |
@@ -243,7 +244,7 @@ Written once per room, when it expires, by `jam-persist` (ADR-0094). Each table 
 | FR-11 | late-join snapshot | `fr09-12`: under 1 s, full state |
 | FR-12 | leave | `fr09-12`: guest and host |
 | FR-13 | 200 cap | `fr04-05-13` |
-| FR-14 | kick, no rejoin | `fr14-15`: denylist, rotation |
+| FR-14 | kick, no rejoin | `fr14-15`: denylist, rotation; M10-46: old link readmits only keys admitted with it, never a kicked key |
 | FR-15 | GET /meta | `fr14-15` |
 
 FR numbering follows the roadmap's grouping; the design doc with the original FR text is not in the repository.
