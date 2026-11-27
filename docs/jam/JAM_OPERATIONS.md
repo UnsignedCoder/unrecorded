@@ -26,7 +26,7 @@ flowchart LR
     LE["Let's Encrypt<br/>shortlived profile"] -. "TLS-ALPN-01 on 443" .-> EUC & USC
 ```
 
-Two independent single-node servers (the Phase 10 process: orchestrator and gateway in one, in-memory state), one per region. Rooms live on the server that created them; the app finds a friend's room on either one (ADR-0179). Nothing else from Phase 11 runs here.
+Two independent single-node servers (the Phase 10 process: orchestrator and gateway in one, in-memory state), one per region. Rooms live on the server that created them; the app finds a friend's room on either one (ADR-0186). Nothing else from Phase 11 runs here.
 
 | | Europe | United States |
 |---|---|---|
@@ -203,7 +203,7 @@ curl http://127.0.0.1:8787/meta
 
 ### Decision point (10.9)
 
-**Decided 2026-11-28:** the user chose AWS, one server in Europe and one in the US, set up from their console (above, "Production: AWS"; ADR-0177). The VPS, Fly.io and home-server options stay here for anyone running their own server (Settings, "Custom server").
+**Decided 2026-11-28:** the user chose AWS, one server in Europe and one in the US, set up from their console (above, "Production: AWS"; ADR-0184). The VPS, Fly.io and home-server options stay here for anyone running their own server (Settings, "Custom server").
 
 ## Rollout
 
@@ -336,7 +336,7 @@ flowchart LR
 
 | Stage | Artifact | Notes |
 |---|---|---|
-| Phase 10 single node | `server/jam/Dockerfile` + the guide above (done) | **Live on AWS** (2026-11-28): `deploy/aws/` (setup script, user data), two t3.micro nodes, Caddy TLS with Let's Encrypt IP certificates (ADR-0177, ADR-0178) |
+| Phase 10 single node | `server/jam/Dockerfile` + the guide above (done) | **Live on AWS** (2026-11-28): `deploy/aws/` (setup script, user data), two t3.micro nodes, Caddy TLS with Let's Encrypt IP certificates (ADR-0184, ADR-0185) |
 | Dev (Phase 11) | `deploy/compose.yaml` (done) | 2 gateways and 2 orchestrators (4 + 4 with `--profile scale`), persist, migrate, Redis primary + replica + 3 Sentinels, Postgres, HAProxy, Prometheus, Grafana; Toxiproxy with `--profile chaos`. Only 127.0.0.1 ports |
 | Production (Phase 11) | `deploy/prod/compose.prod.yaml` + `deploy/prod/haproxy.cfg` (done, not deployed) | single host: TLS on 443 at HAProxy, images by digest from a registry, secrets from `/etc/unrecorded-jam/secrets`, canary slot. Kubernetes manifests are not written: nothing suggests the user wants a cluster for a personal Jam |
 
@@ -413,7 +413,7 @@ Chaos found three bugs, all fixed before these runs: Sentinel in TILT mode becau
 
 ## Open questions / to fill in during implementation
 
-- ~~Hosting choice~~: AWS, two single-node servers (ADR-0177). Open: a domain name instead of bare IPs would allow normal 90-day certificates and moving servers without an app update; arm64 (t4g) once the image is tested on real arm64.
+- ~~Hosting choice~~: AWS, two single-node servers (ADR-0184). Open: a domain name instead of bare IPs would allow normal 90-day certificates and moving servers without an app update; arm64 (t4g) once the image is tested on real arm64.
 - ~~HAProxy vs. Envoy~~: HAProxy (ADR-0096).
 - ~~Where Prometheus and Grafana run~~: same host, loopback only (above). Alertmanager routing once a host exists.
 - ~~SLO table and alert thresholds~~: our own reading (ADR-0097), because doc §5 and §15 are not in the repository; revisit if they resurface.

@@ -89,7 +89,7 @@ const std::vector<SettingsBridge::Spec>& SettingsBridge::Specs() {
         {"library.sync_interval_minutes", K::Int, 60, 0, 1440,
          {QStringLiteral("0"), QStringLiteral("15"), QStringLiteral("30"), QStringLiteral("60"), QStringLiteral("180"), QStringLiteral("360"), QStringLiteral("1440")}},
         {"startup.page", K::String, QStringLiteral("home"), 0, 0, {QStringLiteral("home"), QStringLiteral("explore"), QStringLiteral("library")}},
-        // ADR-0179: "auto" (lowest latency), a built-in server id, or "custom" (jam.server_url). Absent ("")
+        // ADR-0186: "auto" (lowest latency), a built-in server id, or "custom" (jam.server_url). Absent ("")
         // means custom when a URL is set (installs from before the built-in servers), else auto.
         {"jam.server", K::String, QString(), 0, 0, {QStringLiteral("auto"), QStringLiteral("eu-1"), QStringLiteral("us-1"), QStringLiteral("custom")}},
         {"jam.server_url", K::String, QString()},

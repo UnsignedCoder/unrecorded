@@ -118,7 +118,7 @@ namespace unsignedhx {
         Q_INVOKABLE bool needsRestart(const QString& Key) const;
         /** @brief ValidateJamServerUrl() for QML (live field validation). */
         Q_INVOKABLE QString validateJamServerUrl(const QString& Url) const { return ValidateJamServerUrl(Url); }
-        /** @brief The built-in Jam servers: [{id, label, url}] (ADR-0179). */
+        /** @brief The built-in Jam servers: [{id, label, url}] (ADR-0186). */
         Q_INVOKABLE QVariantList jamServers() const;
         /** @brief The Jam server choice in effect: "auto", a built-in id or "custom" (JamServers::EffectiveChoice). */
         Q_INVOKABLE QString jamServerChoice() const;

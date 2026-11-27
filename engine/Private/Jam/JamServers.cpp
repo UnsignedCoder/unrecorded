@@ -10,7 +10,7 @@ namespace unsignedhx {
 
 namespace {
     // One single-node server per region (JAM_OPERATIONS.md, "Production: AWS"). The addresses are
-    // Elastic IPs; their certificates are Let's Encrypt IP certificates (ADR-0178).
+    // Elastic IPs; their certificates are Let's Encrypt IP certificates (ADR-0185).
     constexpr std::array<JamBuiltinServer, 2> BuiltinList{{
         {"eu-1", "Europe (Ireland)", "https://52.19.60.1"},
         {"us-1", "US East (Virginia)", "https://34.224.92.182"},

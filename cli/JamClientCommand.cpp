@@ -147,7 +147,7 @@ int RunJamClientCommand(const std::vector<std::string_view>& Argv) {
     };
     Options.Events.OnNotice = [](const JamNotice& N) { std::printf("notice %s\n", N.Text.c_str()); };
     JamClient Client(std::move(Options));
-    // "auto" or a built-in id: the app's own server choice (ADR-0179); anything else is a URL.
+    // "auto" or a built-in id: the app's own server choice (ADR-0186); anything else is a URL.
     const bool bChoice = Server == JamServers::Auto || JamServers::FindBuiltin(Server) != nullptr;
     const std::string Choice = bChoice ? Server : std::string(JamServers::Custom);
     if (bCreate) {

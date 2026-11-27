@@ -61,7 +61,7 @@ stateDiagram-v2
 | `SimulatedJamPlayer` | `Jam/SimulatedJamPlayer.h` | A silent player with a virtual sample clock, clock skew in ppm, load and seek latency, and region-blocked ids |
 | `JamLink` | `Jam/JamLink.h` | Server URL rules (https/wss; http/ws only for loopback), share links, and the `ws_path` check |
 
-## Choosing the server (ADR-0179)
+## Choosing the server (ADR-0186)
 
 ```mermaid
 flowchart TD

@@ -655,7 +655,7 @@ Flickable {
             }
             Row2 {
                 id: jamRow
-                // ADR-0179: "auto" measures each built-in server once and uses the faster; joins try
+                // ADR-0186: "auto" measures each built-in server once and uses the faster; joins try
                 // every built-in server, so links work across regions. "custom" = jam.server_url.
                 readonly property string choice: AppSettings.revision >= 0 ? AppSettings.jamServerChoice() : "auto"
                 title: qsTr("Jam server")

@@ -1702,7 +1702,7 @@ private slots:
     }
 
     void JamServerChoiceDefaultsToAutoAndKeepsOldCustomUrls() {
-        // ADR-0179: built-in servers with "auto" by default; installs that already set a URL keep it.
+        // ADR-0186: built-in servers with "auto" by default; installs that already set a URL keep it.
         QTemporaryDir Dir;
         const std::filesystem::path File = Dir.filePath("settings.json").toStdWString();
         {

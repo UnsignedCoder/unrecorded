@@ -10,7 +10,7 @@
 
 namespace unsignedhx {
     /**
-     * @brief A Jam server that ships with the app (JAM_OPERATIONS.md, "Production: AWS"; ADR-0179).
+     * @brief A Jam server that ships with the app (JAM_OPERATIONS.md, "Production: AWS"; ADR-0186).
      */
     struct JamBuiltinServer {
         /** Value stored in the `jam.server` setting ("eu-1"). */

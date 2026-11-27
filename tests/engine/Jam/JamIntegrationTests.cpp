@@ -382,7 +382,7 @@ TEST_F(JamIntegration, HostStaysConnectedWhileOnlySendingPulses) {
     EXPECT_FALSE(P[0]->HasNotice(JamNotice::Kind::Info)) << "the host reconnected: its socket was declared dead";
 }
 
-// ADR-0179: share links carry no server, so a join asks each candidate until one knows the token,
+// ADR-0186: share links carry no server, so a join asks each candidate until one knows the token,
 // and "auto" measures /meta on each and creates on the faster one.
 TEST_F(JamIntegration, JoinFindsTheRoomOnTheSecondServerAndAutoCreates) {
     StartServer();

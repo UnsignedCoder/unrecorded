@@ -1,5 +1,5 @@
 #!/bin/bash
-# Unrecorded Jam: single-node server on one EC2 instance (Amazon Linux 2023), ADR-0177/0178.
+# Unrecorded Jam: single-node server on one EC2 instance (Amazon Linux 2023), ADR-0184/0178.
 #
 # Run as root by the instance's user data (first boot) and again through SSM Run Command for an
 # update. Idempotent. Everything comes from the environment the caller sets (first run), or from

@@ -743,7 +743,7 @@ flowchart LR
 
 ### M10 deploy: the Jam on AWS, pass (2026-11-28, plan 10.9)
 
-**Scope:** the two production nodes (JAM_OPERATIONS.md, "Production: AWS"; ADR-0177 to ADR-0179): EC2, security groups, IAM role, S3 deploy bucket, `server/jam/deploy/aws/` (setup script, user data), Caddy and its certificates, and the client's built-in server list and Auto selection (`engine/*/Jam/JamServers`). Server code is unchanged since the M10/M11 passes.
+**Scope:** the two production nodes (JAM_OPERATIONS.md, "Production: AWS"; ADR-0184 to ADR-0186): EC2, security groups, IAM role, S3 deploy bucket, `server/jam/deploy/aws/` (setup script, user data), Caddy and its certificates, and the client's built-in server list and Auto selection (`engine/*/Jam/JamServers`). Server code is unchanged since the M10/M11 passes.
 
 ```mermaid
 flowchart LR

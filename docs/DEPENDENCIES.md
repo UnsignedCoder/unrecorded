@@ -63,7 +63,7 @@ The gate question was whether the C++ Jam client needed a WebSocket library or a
 
 ## Audit 2026-11-28: Jam production on AWS (plan 10.9)
 
-Nothing new in the repo's build or in the app. The servers add one image and the host's distribution packages (ADR-0177, ADR-0178):
+Nothing new in the repo's build or in the app. The servers add one image and the host's distribution packages (ADR-0184, ADR-0185):
 
 | Component | Pin | Role | CVE check | Provenance | Verdict |
 |---|---|---|---|---|---|
@@ -72,7 +72,7 @@ Nothing new in the repo's build or in the app. The servers add one image and the
 | docker, containerd, runc | `docker-25.0.18-1.amzn2023.0.4`, `containerd-2.3.7-1.amzn2023.0.4`, `runc-1.4.3-1.amzn2023.0.3` (from the AL2023 repo at install; updated by dnf-automatic) | container runtime | Amazon's patched builds (ALAS). runc 1.4.3 is past the November 2025 container-escape fixes (CVE-2025-31133, -52565, -52881); Docker 25.0.18 is past CVE-2024-41110 (authz plugins, not used anyway) | AL2023 repository, signed by Amazon (dnf GPG check on) | **USE**: Unix socket only |
 | dnf-automatic | `4.14.0-1.amzn2023.0.9` | daily security updates | none known | AL2023 repository | **USE** |
 | amazon-ssm-agent | `3.3.5828.0-1.amzn2023` (preinstalled) | administration without SSH | none open | preinstalled by AWS | **USE** |
-| Let's Encrypt | service, not software | IP certificates, 160 h | n/a | ISRG; issuer YE2 | **USE** (ADR-0178) |
+| Let's Encrypt | service, not software | IP certificates, 160 h | n/a | ISRG; issuer YE2 | **USE** (ADR-0185) |
 
 **Not chosen:** certbot or lego (a second component beside the proxy), sslip.io / nip.io hostnames (a third party's DNS on every connection), an AWS load balancer or CloudFront (cost, or plain HTTP to the origin). An arm64 build of our image exists but wasn't verified (it fails under QEMU on the laptop), so the nodes run the tested amd64 image.
 
