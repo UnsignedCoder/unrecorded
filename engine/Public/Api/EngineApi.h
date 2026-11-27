@@ -22,6 +22,7 @@
 #include "engine/Public/Library/SearchEngine.h"
 #include "engine/Public/Lyrics/Lyrics.h"
 #include "engine/Public/Model/Models.h"
+#include "engine/Public/Cache/PageCache.h"
 #include "engine/Public/Playback/PlaybackController.h"
 #include "engine/Public/Queue/QueueModel.h"
 #include "engine/Public/Stream/StreamResolver.h"
@@ -31,7 +32,7 @@ namespace unsignedhx {
     class ThumbnailCache;
 
     /** @brief Engine API level. Bumped on every change to this header or Events.h (ENGINE_API.md changelog). */
-    inline constexpr int EngineApiVersion = 13;
+    inline constexpr int EngineApiVersion = 14;
 
     /** @brief Completion of an async command. Runs on an engine worker thread, never the caller's. */
     template <typename T>
@@ -198,6 +199,16 @@ namespace unsignedhx {
         void Browse(const std::string& BrowseId, Completion<ShelfPage> Done);
         /** @brief A browse that needs params (mood/genre pages: `Card::BrowseParams`). v2. */
         void Browse(const std::string& BrowseId, const std::string& Params, Completion<ShelfPage> Done);
+        /**
+         * @brief The page a Browse (or GetCharts) last returned for these arguments, from the
+         *        identity's page cache (memory; read from disk at startup and on a switch). v14.
+         *
+         * For stale-while-revalidate pages: show this at once, then Browse again in the
+         * background. Every successful first-page Browse/GetCharts updates it; continuation
+         * pages are not cached. Charts: BrowseId "FEmusic_charts", Params = the country code.
+         * @return The page and when it was fetched, or nullopt if it was never fetched as this identity.
+         */
+        std::optional<CachedShelfPage> GetCachedPage(const std::string& BrowseId, const std::string& Params = {}) const;
         /** @brief Next page of a shelf page (opaque token from ShelfPage). */
         void BrowseContinuation(const std::string& ContinuationToken, Completion<ShelfPage> Done);
         void GetPlaylist(const std::string& PlaylistId, Completion<Playlist> Done);

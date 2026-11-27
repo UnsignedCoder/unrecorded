@@ -41,6 +41,47 @@ ListView {
     reuseItems: true
     model: source
 
+    // Stale-while-revalidate (ADR-0182): the page opens from its cached copy and a background
+    // refresh arrives as a diff. Shelves that appear fade and grow in, gone ones fade out and the
+    // rest slide to their new places; inside a shelf the carousel does the same with its cards.
+    // Every duration is a Theme.motion token: with animation off the change is instant. Items
+    // above the viewport change without moving what is on screen (ListView keeps the visible items).
+    add: Transition {
+        objectName: "shelfAdd"
+        NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.motion.list; easing.type: Easing.OutCubic }
+        NumberAnimation { property: "scale"; from: 0.98; to: 1; duration: Theme.motion.list; easing.type: Easing.OutCubic }
+    }
+    remove: Transition {
+        objectName: "shelfRemove"
+        NumberAnimation { property: "opacity"; to: 0; duration: Theme.motion.list }
+        NumberAnimation { property: "scale"; to: 0.98; duration: Theme.motion.list }
+    }
+    displaced: Transition {
+        objectName: "shelfDisplaced"
+        NumberAnimation { property: "y"; duration: Theme.motion.list; easing.type: Easing.OutCubic }
+        NumberAnimation { properties: "opacity,scale"; to: 1; duration: Theme.motion.list }
+    }
+    move: Transition {
+        objectName: "shelfMove"
+        NumberAnimation { property: "y"; duration: Theme.motion.list; easing.type: Easing.OutCubic }
+        NumberAnimation { properties: "opacity,scale"; to: 1; duration: Theme.motion.list }
+    }
+
+    // Back to a page: it opens where it was left (the model keeps the position for the session).
+    property bool scrollRestored: false
+    Timer {
+        id: restoreScroll
+        interval: 0
+        onTriggered: {
+            page.scrollRestored = true
+            if (page.router && page.router.direction === -1 && page.source.savedScroll > 0)
+                page.contentY = page.source.savedScroll
+        }
+    }
+    onCountChanged: if (!page.scrollRestored && page.count > 0) restoreScroll.restart()
+    Component.onCompleted: if (page.count > 0) restoreScroll.restart()
+    Component.onDestruction: page.source.saveScroll(page.contentY)
+
     // Continuations (7.4): ListView never calls fetchMore itself, so ask for the next page
     // when the end is within a screen. A page that added nothing stops the automatic fetch
     // (no request loops); scrolling again retries.
@@ -148,11 +189,15 @@ ListView {
         readonly property bool grid: !moods && page.query === "" && page.count === 1 && cards.length > 8
         width: page.width - page.leftMargin - page.rightMargin
         spacing: Theme.spacing.m
+        // A Home chip loads another page: the shelves it replaces dim until the new ones slide in.
+        opacity: page.source.replacing ? 0.5 : 1
+        Behavior on opacity { NumberAnimation { duration: Theme.motion.normal } }
 
         ShelfCarousel {
             visible: row.cards.length > 0 && !row.moods && !row.grid
             width: row.width
             shelf: ({ title: row.model.title, strapline: row.model.strapline, moreBrowseId: row.model.moreBrowseId, cards: row.cards })
+            items: visible ? (row.model.items || null) : null
             onCardOpened: (c) => page.openCard(c)
             onCardMenu: (c, x, y) => page.cardMenu(c, x, y)
             onMoreClicked: (id) => page.router.openMore(id, row.model.moreBrowseParams, row.model.title)
@@ -197,6 +242,7 @@ ListView {
             visible: row.cards.length === 0 && row.tracks.length > 0
             width: row.width
             shelf: row.model
+            items: visible ? (row.model.items || null) : null
             rowsPerColumn: 4
             columnWidth: Math.max(340, Math.min(440, (row.width - Theme.spacing.l * 2) / 3))
             onPlay: (tracks, i) => EngineBridge.playTracks(tracks, i, row.model.title)
@@ -209,7 +255,7 @@ ListView {
 
     footer: Item {
         width: page.width
-        height: page.source.loading && page.source.count > 0 ? 80 : 0
+        height: page.source.loadingMore && page.source.count > 0 ? 80 : 0 // a background refresh shows nothing
         Skeleton { anchors.centerIn: parent; width: 220; height: 20; visible: parent.height > 0 }
     }
 }

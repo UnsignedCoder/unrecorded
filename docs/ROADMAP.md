@@ -456,7 +456,7 @@ For each page, first check the matching YTM page in the browser for **informatio
 - [x] Motion tokens for every kind of movement (`page`, `panel`, `list`, `shimmer`, `spinner`, `ambient`, `splash` next to `fast`/`normal`/`slow`); no literal durations left in QML (a test enforces it).
 - [x] Settings > Motion and layout: Animations on/off and speed Fast / Normal / Relaxed; off also follows Windows "Animation effects".
 - [x] Animated: page push/pop, Now Playing and queue drawer slides, Now Playing tabs, queue add/remove/move, toasts, menus, dialogs, search suggestions, hover/press, like pop, play/pause morph, seek and volume, the player bar's track change, skeleton, spinner, lyrics backdrop.
-- [x] Queue drag: rows move out of the way live, a ghost follows the cursor, the row settles on drop; Ctrl+Up/Down animates (`VariantListModel::ApplyRows` reports moves instead of resets). Owned-playlist editing has no drag reordering (move buttons; its model resets): unchanged.
+- [x] Queue drag: rows move out of the way live, a ghost follows the cursor, the row settles on drop; Ctrl+Up/Down animates (`VariantListModel::ApplyRows` reports moves instead of resets). Owned-playlist editing has no drag reordering (move buttons; since 2026-11-28 its edits animate as diffs, ADR-0180).
 - [x] Compact icon-only sidebar by default, animated to the full width (toggle button, Ctrl+B, Settings), tooltips in compact mode, persisted (`ui.sidebar.compact`); the page slides instead of re-laying out per frame.
 - [x] Frame times recorded in `docs/PERFORMANCE.md` ("Motion").
 
@@ -547,6 +547,19 @@ For each page, first check the matching YTM page in the browser for **informatio
   - Middle-button autoscroll over any scrolling page or list (`AutoScroll`): drag to scroll while held, or click for sticky scrolling until the next click or Esc.
   - Tests: `tst_polish.qml` (9).
 - [x] **Playlists and menus** (2026-11-27): an Add to playlist button in the player bar (`ItemMenus.addToPlaylist`); adding asks first when a song is already in that playlist (checked against the synced library, no request): Add anyway, Add only the new ones, or Cancel (`ActionBridge::FindDuplicates`, test `PlaylistDuplicatesComeFromTheSyncedCopy`); menus use the dark acrylic tint like tooltips; the output-device menu keeps its labels aligned.
+- [x] **Full-screen lyrics as a card** (branch `ui/fullscreen-lyrics-card`; ADR-0177): no cover art; the side panel morphs (position, size, radius; `Theme.motion.slow`, instant with animation off) into a centred dark acrylic card over the visualizer or cover background, and back; the window goes really full screen with the title bar and player bar hidden; a compact floating player (art, title, transport, thin seek with times, volume, exit) auto-hides after 3 s at rest and never while focused; lyrics tools tidy in the card's header; Esc, F11 and Space work; Tab stays in the layer. Verified at 1280x720 and 1920x1080 (test scene) and in the running app with a temp profile.
+- [x] **Share card logo choice** (ADR-0178): Off / Text / Icon / Both, our own logo mark in the card's ink; golden images for each variant over 1:1, 4:5 and 9:16.
+- [x] **Share card snapshot** (ADR-0179): the card editor keeps the lines, track and palette it opened with; a song change no longer empties it. Closing the editor ends the whole share flow (selection cleared, lyrics follow the song again).
+- [x] **Contiguous lyric selection** (ADR-0183): the selection is one block of consecutive lines; it grows and shrinks only at its ends, Shift+click fills a gap, a verse joins only when it touches the block, and lines that can't join are dimmed.
+
+- [x] **Cached pages and animated refreshes** (2026-11-28; ADR-0180 to ADR-0182; Engine API v14): "never feel anything loading unless it was never seen".
+  - [x] Engine `PageCache`: the last first page of every shelf page per identity, `cache/pages<suffix>.json`, bounded, versioned, validated on load, atomic writes, cleared on sign-in/out, read on a worker at startup (`GetCachedPage`).
+  - [x] `ShelfPageModel` opens Home/Explore/moods/charts/browse pages from this session's copy (continuations and scroll position too) or the page cache, with no skeleton, and refreshes in the background only when older than 3 minutes (one rate-limited request); a failed refresh stays quiet.
+  - [x] `ListDiff` (LIS moves, duplicates by occurrence, bounded) and keyed applies: shelves, the cards and songs inside each shelf (per-shelf item models), playlist and album tracks (refresh swap, owner edits, library follow), the library page and artist shelves move, appear and vanish instead of resetting.
+  - [x] Add/remove/displaced/move transitions on Theme.motion.list everywhere a refresh lands; instant with animation off; rows above the viewport don't move what is on screen; `PagePlaceholder` skips skeletons for cached routes; back restores the scroll position.
+  - [x] Tests: `ListDiff.*`, `PageCache.*`, `ytm_page_tests` (cache, diff signals with `QAbstractItemModelTester`, timing), `tst_cached_pages.qml`; exercised in the app (signed out, temp profile): the second start showed Home from the page cache with no request. Measurements in `docs/PERFORMANCE.md` "Cached pages".
+  - [ ] Verified live on the signed-in profile (personal Home, a big playlist refresh, a library sync with the animation): for the main session.
+  - [ ] Later: albums and artists on disk; owned-playlist drag reordering on the same diff path.
 
 **Exit M9:** clean-VM install, sign in, play, uninstall (**pending, for the user**). Release `v1.0.0` drafted (bump `project(VERSION)` and push the tag when ready).
 

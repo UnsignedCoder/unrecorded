@@ -15,6 +15,24 @@ GridView {
     boundsBehavior: Flickable.StopAtBounds
     reuseItems: true
     keyNavigationEnabled: true
+    // A library sync or an edit arrives as a diff (ADR-0180): cards fade in and out, the rest slide.
+    add: Transition {
+        objectName: "gridAdd"
+        NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.motion.list; easing.type: Easing.OutCubic }
+        NumberAnimation { property: "scale"; from: 0.94; to: 1; duration: Theme.motion.list; easing.type: Easing.OutCubic }
+    }
+    remove: Transition {
+        NumberAnimation { property: "opacity"; to: 0; duration: Theme.motion.list }
+        NumberAnimation { property: "scale"; to: 0.94; duration: Theme.motion.list }
+    }
+    displaced: Transition {
+        NumberAnimation { properties: "x,y"; duration: Theme.motion.list; easing.type: Easing.OutCubic }
+        NumberAnimation { properties: "opacity,scale"; to: 1; duration: Theme.motion.list }
+    }
+    move: Transition {
+        NumberAnimation { properties: "x,y"; duration: Theme.motion.list; easing.type: Easing.OutCubic }
+        NumberAnimation { properties: "opacity,scale"; to: 1; duration: Theme.motion.list }
+    }
     // One Tab stop for the whole grid; the arrow keys move between cards (9.8).
     activeFocusOnTab: true
     Accessible.role: Accessible.List

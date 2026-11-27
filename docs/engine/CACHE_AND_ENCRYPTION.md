@@ -61,6 +61,21 @@ flowchart TD
 - **ThumbnailCache:** disk + memory LRU, size variants through URL params (`=w544-h544`), host allowlist. Disk files are written atomically. At construction, `.tmp` leftovers are deleted and the disk is trimmed to its cap. After that, every insert adds to a running total and trims again once the total passes the cap. A file trimmed between lookup and read is re-fetched rather than served empty.
 - **LyricsCache:** stores provider results with source attribution (see `LYRICS.md`).
 
+## Page cache (Engine API v14, ADR-0181)
+
+```mermaid
+flowchart LR
+    B["Browse / GetCharts<br/>first page, engine worker"] -->|"Put(key, page, now, epoch)"| PC["PageCache<br/>memory map, 24 pages"]
+    PC -->|"WriteFileAtomic, serialised"| F[("cache/pages&lt;suffix&gt;.json<br/>version 1, newest first, ≤ 3 MB")]
+    F -->|"Rebind: Create + every identity switch"| V{"size, depth 16, version,<br/>entry shape, bounds"}
+    V -- valid --> PC
+    V -- anything else --> MISS["empty cache (a miss)"]
+    PC -->|"GetCachedPage"| UI["ShelfPageModel<br/>render now, revalidate if > 3 min"]
+    SO["sign-in / sign-out"] -->|"Clear: memory + file"| PC
+```
+
+Not encrypted: it holds what the pages showed (titles, art URLs, ids, continuation tokens, the tracks' feedback tokens: the same class of data as `metadata.json`), no cookies or session values. Per identity like the library (`<suffix>` from ADR-0173), cleared with the session, bounded (24 pages, 768 KB a page, 3 MB a file) and validated on load as untrusted input (`PageCache::Parse`: anything unexpected drops the whole file). A reply that started before a switch is dropped by the epoch check, so one account's page never lands in another's file. Albums, artists and search results are not cached on disk.
+
 ## Offline mode
 
 ```mermaid

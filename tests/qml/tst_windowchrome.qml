@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Window
 import QtTest
 import YtmDesktop
 
@@ -48,6 +49,20 @@ TestCase {
         compare(chrome.hitTestAt(w - 2, 300, false), 4)               // Right
         compare(chrome.hitTestAt(500, h - 2, false), 6)               // Bottom
         compare(chrome.hitTestAt(2, 2, false), 7)                     // TopLeft
+    }
+
+    // Full-screen lyrics (ADR-0177): no resize borders and no caption to drag in full screen.
+    function test_fullScreenIsAllClient() {
+        const w = tc.Window.window
+        const before = w.visibility
+        w.showFullScreen()
+        tryVerify(() => w.visibility === Window.FullScreen, 3000)
+        compare(chrome.hitTestAt(2, 300, false), client)
+        compare(chrome.hitTestAt(200, 28, false), client)
+        compare(chrome.hitTestAt(tc.width - 70, 28, false), client)
+        if (before === Window.Maximized) w.showMaximized(); else w.showNormal()
+        tryVerify(() => w.visibility !== Window.FullScreen, 3000)
+        compare(chrome.hitTestAt(200, 28, false), caption)
     }
 
     function test_noResizeBordersWhenMaximised() {

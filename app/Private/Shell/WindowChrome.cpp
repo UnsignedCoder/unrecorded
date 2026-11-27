@@ -70,7 +70,8 @@ bool WindowChrome::ItemContains(QQuickItem* Item, const QPointF ScenePoint) cons
 }
 
 WindowChrome::Hit WindowChrome::HitTest(const QPointF Point, const bool bMaximised) const {
-    if (!Window) {
+    // Full screen (full-screen lyrics) has no frame to resize and no title bar to drag.
+    if (!Window || (Window->windowStates() & Qt::WindowFullScreen)) {
         return Hit::Client;
     }
     const qreal W = Window->width();

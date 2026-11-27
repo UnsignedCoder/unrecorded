@@ -136,6 +136,21 @@ Item {
             reuseItems: true
             boundsBehavior: Flickable.StopAtBounds
             bottomMargin: Theme.spacing.xxl
+            // A sync or a like arrives as a diff (ADR-0180): songs fade in and out, the rest slide.
+            add: Transition {
+                NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.motion.list; easing.type: Easing.OutCubic }
+            }
+            remove: Transition {
+                NumberAnimation { property: "opacity"; to: 0; duration: Theme.motion.list }
+            }
+            displaced: Transition {
+                NumberAnimation { property: "y"; duration: Theme.motion.list; easing.type: Easing.OutCubic }
+                NumberAnimation { property: "opacity"; to: 1; duration: Theme.motion.list }
+            }
+            move: Transition {
+                NumberAnimation { property: "y"; duration: Theme.motion.list; easing.type: Easing.OutCubic }
+                NumberAnimation { property: "opacity"; to: 1; duration: Theme.motion.list }
+            }
             header: Row {
                 spacing: Theme.spacing.m
                 bottomPadding: Theme.spacing.m

@@ -37,15 +37,23 @@ Item {
     property string artist: ""
     /** Artwork as a ready image URL (image://thumb/... in the app, file: in tests). */
     property string artSource: ""
-    /** The small "Unrecorded" mark. */
+    /**
+     * The Unrecorded mark in the footer's corner: "off", "text" (the wordmark), "icon" (the
+     * logo mark, tools/brand/make_brand.py) or "both" (icon and wordmark side by side).
+     */
+    property string mark: "text"
+    /** Older on/off switch, kept for skins and callers that only know it: false hides the mark. */
     property bool showMark: true
+    /** What the footer draws ("off" when showMark is false or mark is unknown). */
+    readonly property string shownMark: card.showMark && (card.mark === "text" || card.mark === "icon" || card.mark === "both") ? card.mark : "off"
     /** Album palette. */
     property color paletteDark: "#1d1b26"
     property color paletteVibrant: "#6a4bd8"
     property color paletteMuted: "#4a4458"
     property color paletteDominant: "#2b2840"
     /** Artwork loaded (tests and the renderer wait for it). */
-    readonly property bool artReady: artSource === "" || artImage.status === Image.Ready || artImage.status === Image.Error
+    readonly property bool artReady: (artSource === "" || artImage.status === Image.Ready || artImage.status === Image.Error)
+                                     && (!markIcon.visible || markIcon.status === Image.Ready || markIcon.status === Image.Error)
 
     // --- Card palette ---
     readonly property color inkLight: "#ffffff"
@@ -185,7 +193,7 @@ Item {
         Column {
             anchors.left: thumbFrame.right
             anchors.leftMargin: 12
-            anchors.right: mark.visible ? mark.left : parent.right
+            anchors.right: markRow.visible ? markRow.left : parent.right
             anchors.rightMargin: 8
             anchors.verticalCenter: parent.verticalCenter
             spacing: 2
@@ -210,19 +218,44 @@ Item {
                 font.pixelSize: 12
             }
         }
-        Text {
-            id: mark
+        // The mark, bottom right: the logo icon and/or the wordmark. The icon is our own brand
+        // mark (tools/brand/make_brand.py) in the card's ink, white or near-black on light cards,
+        // decoded from the SVG master at 4x its card size so the 3x export stays sharp.
+        Row {
+            id: markRow
             anchors.right: parent.right
             anchors.bottom: parent.bottom
-            visible: card.showMark
-            textFormat: Text.PlainText
-            text: "Unrecorded"
-            color: card.ink
-            opacity: 0.6
-            font.family: Theme.fontFamily
-            font.pixelSize: 10
-            font.weight: Font.DemiBold
-            font.letterSpacing: 0.6
+            visible: card.shownMark !== "off"
+            spacing: 5
+            Image {
+                id: markIcon
+                readonly property real side: card.shownMark === "icon" ? 18 : 13
+                anchors.verticalCenter: parent.verticalCenter
+                visible: card.shownMark === "icon" || card.shownMark === "both"
+                width: side
+                height: side
+                sourceSize.width: side * 4
+                sourceSize.height: side * 4
+                smooth: true
+                mipmap: true
+                opacity: 0.7
+                // Relative to this file: the `Qt` global (Qt.resolvedUrl) fails in this static module (QT_UI.md 6.4).
+                source: card.lightBackground ? "../../resources/brand/unrecorded-mono.svg" : "../../resources/brand/unrecorded-mono-white.svg"
+                Accessible.ignored: true
+            }
+            Text {
+                id: markText
+                anchors.verticalCenter: parent.verticalCenter
+                visible: card.shownMark === "text" || card.shownMark === "both"
+                textFormat: Text.PlainText
+                text: "Unrecorded" // the product name is not translated
+                color: card.ink
+                opacity: 0.6
+                font.family: Theme.fontFamily
+                font.pixelSize: 10
+                font.weight: Font.DemiBold
+                font.letterSpacing: 0.6
+            }
         }
         Text {
             anchors.right: parent.right

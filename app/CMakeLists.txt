@@ -52,6 +52,7 @@ qt_add_qml_module(ytm_ui
             Private/Models/CollectionStore.cpp     Public/Models/CollectionStore.h
             Private/Models/ArtistPageModel.cpp     Public/Models/ArtistPageModel.h
             Private/Models/RelatedModel.cpp        Public/Models/RelatedModel.h
+            Private/Models/PageCacheInfo.cpp       Public/Models/PageCacheInfo.h
             Private/Design/Theme.cpp               Public/Design/Theme.h
             Private/Design/ThemeManager.cpp        Public/Design/ThemeManager.h
             Private/Design/SkinManager.cpp         Public/Design/SkinManager.h
@@ -119,6 +120,7 @@ qt_add_qml_module(ytm_ui
             qml/pages/ChartsPage.qml
             qml/pages/ExplorePage.qml
             qml/player/ArtistLinks.qml
+            qml/player/FullScreenPlayer.qml
             qml/player/MiniPlayer.qml
             qml/player/NowPlaying.qml
             qml/player/PlayerUi.qml
@@ -146,6 +148,7 @@ qt_add_qml_module(ytm_ui
             qml/shell/Sidebar.qml
             qml/shell/TitleBar.qml
             qml/shell/WindowButton.qml
+            qml/lyrics/FullScreenLyrics.qml
             qml/lyrics/GapDots.qml
             qml/lyrics/LyricsBackdrop.qml
             qml/lyrics/LyricsLine.qml
@@ -314,6 +317,9 @@ qt_add_resources(ytm_ui "ytm_brand"
         PREFIX "/qt/qml/YtmDesktop"
         FILES
             resources/brand/unrecorded.svg
+            # The share card's logo mark (8.5, ADR-0178), in the card's ink.
+            resources/brand/unrecorded-mono.svg
+            resources/brand/unrecorded-mono-white.svg
             resources/brand/icon-256.png
             resources/brand/tray-16.png
             resources/brand/tray-20.png

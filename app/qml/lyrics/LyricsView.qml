@@ -138,9 +138,24 @@ Item {
                 view.scrollToActive(true)
         }
         function onStatusChanged() {
+            // A new song (or a reload) mid-selection ends the selection, and says so: the lines
+            // picked belonged to the previous lyrics (ADR-0179). The card editor, once open,
+            // works from its own snapshot and is not affected.
+            if (view.selecting && !PlayerUi.lyricsShareOpen)
+                EngineBridge.showToast(qsTr("The song changed, so the lyrics selection was cleared."))
             view.selecting = false
             view.manualScroll = false
             settle.restart()
+        }
+    }
+
+    // Closing the card editor (X, Esc) ends the whole share flow: the selection is cleared and
+    // the view goes back to following the song (ADR-0179). Cancel in selection mode does the same.
+    Connections {
+        target: PlayerUi
+        function onLyricsShareOpenChanged() {
+            if (!PlayerUi.lyricsShareOpen && view.selecting)
+                view.stopSharing()
         }
     }
 
@@ -174,22 +189,25 @@ Item {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: parent.top
-        anchors.margins: view.fullScreen ? Theme.spacing.xxl : Theme.spacing.m
+        anchors.margins: view.fullScreen ? Theme.spacing.xl : Theme.spacing.m
         visible: view.selecting
-        height: visible ? implicitHeight : 0
+        // Wrapped, not elided: the hint is long in the side panel. No explicit height (it was a
+        // binding loop with the text layout): the toolbar anchors to this only while selecting.
+        wrapMode: Text.Wrap
+        elide: Text.ElideNone
         role: "title"
         text: view.lyrics && view.lyrics.selectedCount > 0
               ? (view.lyrics.selectedCount === 1 ? qsTr("1 line selected") : qsTr("%1 lines selected").arg(view.lyrics.selectedCount))
-              : qsTr("Select lines to share: click, Shift+click or drag; double-click picks a verse")
+              : qsTr("Select lines to share: click a line, then the lines next to it (Shift+click fills up to a line); double-click picks a verse")
     }
     RowLayout {
         id: bar
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: view.selecting ? selectionLabel.bottom : parent.top
-        anchors.leftMargin: view.fullScreen ? Theme.spacing.xxl : Theme.spacing.m
+        anchors.leftMargin: view.fullScreen ? Theme.spacing.xl : Theme.spacing.m
         anchors.rightMargin: anchors.leftMargin
-        anchors.topMargin: view.selecting ? Theme.spacing.s : anchors.leftMargin
+        anchors.topMargin: view.selecting ? Theme.spacing.s : (view.fullScreen ? Theme.spacing.l : anchors.leftMargin)
         spacing: Theme.spacing.s
 
         // Normal mode: share, sync nudge, text size, full screen.
@@ -272,6 +290,17 @@ Item {
         }
     }
 
+    // In the full-screen card the toolbar is the card's header: a hairline sets it off.
+    Rectangle {
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: bar.bottom
+        anchors.topMargin: Theme.spacing.m
+        height: 1
+        visible: view.fullScreen
+        color: Theme.hairline
+    }
+
     // --- Lines ---
     ListView {
         id: list
@@ -281,7 +310,7 @@ Item {
         anchors.bottom: parent.bottom
         anchors.leftMargin: view.fullScreen ? Math.max(Theme.spacing.xxl, (view.width - 1100) / 2) : Theme.spacing.l
         anchors.rightMargin: anchors.leftMargin
-        anchors.topMargin: Theme.spacing.s
+        anchors.topMargin: view.fullScreen ? Theme.spacing.m + 1 : Theme.spacing.s
         clip: true
         visible: view.ready
         model: view.lyrics
@@ -317,6 +346,10 @@ Item {
             rowGap: list.spacing
             spaceWidth: view.spaceWidth
             onSeekRequested: (row) => view.seekToLine(row)
+            onSelectRequested: (row, extend) => {
+                view.lyrics.clickSelect(row, extend)
+                view.lastSelectedRow = row
+            }
         }
 
         onMovementStarted: {

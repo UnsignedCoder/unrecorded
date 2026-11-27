@@ -107,6 +107,102 @@ Track TrackFromJson(const nlohmann::json& Json) {
     return Value;
 }
 
+namespace {
+    std::string TextOf(const nlohmann::json& Object, const char* Key) {
+        const auto It = Object.find(Key);
+        return It != Object.end() && It->is_string() ? It->get<std::string>() : std::string();
+    }
+
+    bool FlagOf(const nlohmann::json& Object, const char* Key, const bool bDefault) {
+        const auto It = Object.find(Key);
+        return It != Object.end() && It->is_boolean() ? It->get<bool>() : bDefault;
+    }
+
+    std::vector<std::pair<std::string, std::string>> PairsOf(const nlohmann::json& Object, const char* Key, const char* First, const char* Second) {
+        std::vector<std::pair<std::string, std::string>> Out;
+        if (const auto It = Object.find(Key); It != Object.end() && It->is_array()) {
+            for (const auto& Entry : *It) {
+                if (Entry.is_object()) {
+                    Out.emplace_back(TextOf(Entry, First), TextOf(Entry, Second));
+                }
+            }
+        }
+        return Out;
+    }
+} // namespace
+
+Card CardFromJson(const nlohmann::json& Json) {
+    Card Value;
+    if (!Json.is_object()) {
+        return Value;
+    }
+    const std::string Kind = TextOf(Json, "kind");
+    for (const ItemKind K : {ItemKind::Song, ItemKind::Video, ItemKind::Album, ItemKind::Single, ItemKind::Playlist, ItemKind::Artist, ItemKind::Podcast,
+                             ItemKind::Episode, ItemKind::Mood}) {
+        if (Kind == ItemKindName(K)) {
+            Value.Kind = K;
+        }
+    }
+    Value.Title = TextOf(Json, "title");
+    Value.Subtitle = TextOf(Json, "subtitle");
+    Value.BrowseId = TextOf(Json, "browse_id");
+    Value.BrowseParams = TextOf(Json, "browse_params");
+    Value.VideoId = TextOf(Json, "video_id");
+    Value.PlaylistId = TextOf(Json, "playlist_id");
+    Value.ThumbnailUrl = TextOf(Json, "thumbnail_url");
+    Value.Year = TextOf(Json, "year");
+    Value.bExplicit = FlagOf(Json, "explicit", false);
+    if (const auto It = Json.find("artists"); It != Json.end() && It->is_array()) {
+        for (const auto& A : *It) {
+            if (A.is_object()) {
+                Value.Artists.push_back({TextOf(A, "id"), TextOf(A, "name")});
+            }
+        }
+    }
+    return Value;
+}
+
+Shelf ShelfFromJson(const nlohmann::json& Json) {
+    Shelf Value;
+    if (!Json.is_object()) {
+        return Value;
+    }
+    Value.Title = TextOf(Json, "title");
+    Value.Strapline = TextOf(Json, "strapline");
+    Value.MoreBrowseId = TextOf(Json, "more_browse_id");
+    Value.MoreBrowseParams = TextOf(Json, "more_browse_params");
+    Value.ContinuationToken = TextOf(Json, "continuation");
+    if (const auto It = Json.find("cards"); It != Json.end() && It->is_array()) {
+        for (const auto& C : *It) {
+            Value.Cards.push_back(CardFromJson(C));
+        }
+    }
+    if (const auto It = Json.find("tracks"); It != Json.end() && It->is_array()) {
+        for (const auto& T : *It) {
+            Value.Tracks.push_back(TrackFromJson(T));
+        }
+    }
+    return Value;
+}
+
+ShelfPage ShelfPageFromJson(const nlohmann::json& Json) {
+    ShelfPage Value;
+    if (!Json.is_object()) {
+        return Value;
+    }
+    Value.Title = TextOf(Json, "title");
+    Value.ContinuationToken = TextOf(Json, "continuation");
+    Value.Country = TextOf(Json, "country");
+    Value.Chips = PairsOf(Json, "chips", "label", "params");
+    Value.Countries = PairsOf(Json, "countries", "name", "code");
+    if (const auto It = Json.find("shelves"); It != Json.end() && It->is_array()) {
+        for (const auto& S : *It) {
+            Value.Shelves.push_back(ShelfFromJson(S));
+        }
+    }
+    return Value;
+}
+
 nlohmann::json ToJson(const Card& Value) {
     return {{"kind", ItemKindName(Value.Kind)}, {"title", Value.Title},       {"subtitle", Value.Subtitle},
             {"browse_id", Value.BrowseId},      {"browse_params", Value.BrowseParams}, {"video_id", Value.VideoId},   {"playlist_id", Value.PlaylistId},

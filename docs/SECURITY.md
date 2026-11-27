@@ -688,6 +688,20 @@ flowchart LR
 
 **Residual risk:** the key is a stable pseudonym of the user inside the profile folder (same exposure as the page id already in settings.json). If Google reordered the session before this version first ran, the legacy files go to the new first account (ADR-0173).
 
+### Page cache on disk, note (2026-11-28, UI polish, ADR-0181)
+
+**Scope:** `PageCache` (`cache/pages<suffix>.json`), `Engine::GetCachedPage` (API v14), `ShelfPageFromJson`, the app's in-memory page copies (`ShelfPageModel`, `ArtistPageModel`) and `PageCacheInfo`. No new dependency, no new endpoint, no extra requests (the cache only removes requests: a copy younger than 3 minutes asks nothing).
+
+| Concern | Measure | Test |
+|---|---|---|
+| One account seeing another's pages (a personal Home, subscribe states) | One file per identity with the library's suffix (ADR-0173), rebound on every switch with the memory copy dropped; a reply from before a switch is dropped by an epoch check; sign-in and sign-out clear and delete the bound file. The app's session copies are valid only while the engine's stamp for the page is the one they were saved with; artist copies are keyed by identity | `PageCache.IdentitiesNeverSeeEachOthersPages`, `AReplyFromBeforeASwitchIsDropped`, `ClearForgetsAndDeletesTheFile`, `TheSessionCopyKeepsContinuationsAndTheScrollPosition` |
+| The file is untrusted (other processes of the user, a restored backup, corruption) | Size checked before reading (3 MB), `ParseJson` with depth 16, `version` 1, exact entry shape, at most 24 entries, 80 shelves a page and 400 items a shelf, keys at most 512 bytes; every field read type-checked; anything else drops the whole file (a miss). Strings still go to QML as `PlainText` only (`EveryQmlTextIsPlainText`) and art URLs through the thumbnail host allowlist | `PageCache.CorruptForeignOrOversizeFilesAreAMissNotACrash` |
+| Secrets in the cache | It stores parsed `ShelfPage`s only: titles, art URLs, ids, continuation tokens and tracks' feedback tokens (the same class as `metadata.json`). No cookies, SAPISID or headers ever reach it; nothing is logged but keys and counts | review; `PageCache.RoundTripsThroughDisk` |
+| Torn or link-redirected writes | `WriteFileAtomic` (SafeFs rules, M0-10), serialised by a writer mutex, on engine workers only | (AtomicFile tests) |
+| Unbounded growth | 24 pages, 768 KB a page, 3 MB a file, oldest first | `PageCache.KeepsTheNewestPagesWithinItsBounds` |
+
+**Residual risk:** the file is not encrypted, like `metadata.json`: someone who can read the user's profile can see what their Home recommended. Continuation tokens in it are opaque and expire.
+
 ### M11: Jam scale-out (Redis, Postgres, HAProxy, observability), pass (2026-11-27)
 
 **Scope:** `server/jam` Phase 11: the split roles (`roles.ts`, `gateway-main.ts`, `orchestrator-main.ts`, `persist-main.ts`), our RESP client (`src/redis/`), the Redis Bus and store, cluster coordination, persistence (`src/persist/`, `db/`), and `deploy/` (dev compose, production overlay, HAProxy, Redis/Sentinel ACLs, Prometheus, Grafana, Toxiproxy). New dependencies and images and their gate: DEPENDENCIES.md, "Phase 11". Findings M11-01 to M11-26 in `docs/security/findings.json`; design in ADR-0090 to ADR-0097. Nothing is deployed.

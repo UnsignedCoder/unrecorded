@@ -22,6 +22,22 @@ ListView {
     rightMargin: Theme.spacing.xl
     bottomMargin: Theme.spacing.xxl
     reuseItems: true
+    // Shown from this session's copy, refreshed in the background: shelves that change move,
+    // appear and vanish (ADR-0180, ADR-0182). Theme.motion tokens only.
+    add: Transition {
+        NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.motion.list; easing.type: Easing.OutCubic }
+    }
+    remove: Transition {
+        NumberAnimation { property: "opacity"; to: 0; duration: Theme.motion.list }
+    }
+    displaced: Transition {
+        NumberAnimation { property: "y"; duration: Theme.motion.list; easing.type: Easing.OutCubic }
+        NumberAnimation { property: "opacity"; to: 1; duration: Theme.motion.list }
+    }
+    move: Transition {
+        NumberAnimation { property: "y"; duration: Theme.motion.list; easing.type: Easing.OutCubic }
+        NumberAnimation { property: "opacity"; to: 1; duration: Theme.motion.list }
+    }
     model: ArtistPageModel {
         id: artist
         channelId: page.channelId

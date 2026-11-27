@@ -257,19 +257,101 @@ private slots:
         M.clickSelect(2, true); // shift: 0..2
         QCOMPARE(M.GetSelectedCount(), 3);
         QCOMPARE(M.GetSelectedLines(), (QStringList{"aa bbbb cc", "one two", "", "third line"})); // verse break
-        M.clickSelect(1, false); // toggles off
-        QCOMPARE(M.GetSelectedLines(), (QStringList{"aa bbbb cc", "", "third line"}));
+        M.clickSelect(1, false); // the middle of the block: no split (ADR-0183)
+        QCOMPARE(M.GetSelectedCount(), 3);
+        M.clickSelect(0, false); // an end: deselected
+        QCOMPARE(M.GetSelectedLines(), (QStringList{"one two", "", "third line"}));
         M.clearSelection();
         M.beginDragSelect(4);
         M.dragSelectTo(3);
         QCOMPARE(M.GetSelectedCount(), 2);
         M.dragSelectTo(4); // dragging back shrinks to the base + range
         QCOMPARE(M.GetSelectedCount(), 1);
-        M.selectVerse(2); // verse 1: rows 2 and 3
+        M.selectVerse(2); // verse 1 (rows 2 and 3) touches row 4
         QCOMPARE(M.GetSelectedLines(), (QStringList{"third line", "fourth", "", "fifth"}));
         QVERIFY(M.data(M.index(3), LyricsModel::SelectedRole).toBool());
         M.selectAll();
         QCOMPARE(M.GetSelectedCount(), 5); // no line limit
+    }
+
+    /** The share selection is always one block of consecutive lines (ADR-0183). */
+    void SelectionStaysContiguous() {
+        FakeBackend F;
+        LyricsModel M(F.Make());
+        Lyrics::Document D;
+        D.bSynced = true;
+        for (int I = 0; I < 10; ++I) {
+            D.Lines.push_back({1000 + I * 1000, 2000 + I * 1000, "line " + std::to_string(I), {}, I / 3}); // verses 0-2, 3-5, 6-8, 9
+        }
+        M.ApplyDocument(D);
+        const auto Contiguous = [&M] {
+            int First = -1, Last = -1, Count = 0;
+            for (int R = 0; R < M.rowCount(); ++R) {
+                if (M.isSelected(R)) {
+                    First = First < 0 ? R : First;
+                    Last = R;
+                    ++Count;
+                }
+            }
+            return Count == 0 || Last - First + 1 == Count;
+        };
+        const auto Rows = [&M] {
+            QList<int> Out;
+            for (int R = 0; R < M.rowCount(); ++R) {
+                if (M.isSelected(R)) Out << R;
+            }
+            return Out;
+        };
+        // Nothing selected: any line starts the block, every line is selectable.
+        QVERIFY(M.isSelectable(7));
+        M.clickSelect(3, false);
+        QCOMPARE(Rows(), (QList<int>{3}));
+        QVERIFY(M.data(M.index(2), LyricsModel::SelectableRole).toBool());
+        QVERIFY(!M.data(M.index(5), LyricsModel::SelectableRole).toBool());
+        // A line that doesn't touch the block changes nothing.
+        M.clickSelect(5, false);
+        QCOMPARE(Rows(), (QList<int>{3}));
+        // Next to it: extends, above and below.
+        M.clickSelect(4, false);
+        M.clickSelect(2, false);
+        QCOMPARE(Rows(), (QList<int>{2, 3, 4}));
+        QVERIFY(Contiguous());
+        // The middle can't be deselected; the ends can.
+        M.clickSelect(3, false);
+        QCOMPARE(Rows(), (QList<int>{2, 3, 4}));
+        M.clickSelect(4, false);
+        QCOMPARE(Rows(), (QList<int>{2, 3}));
+        // Shift+click fills the gap.
+        M.clickSelect(7, true);
+        QCOMPARE(Rows(), (QList<int>{2, 3, 4, 5, 6, 7}));
+        QVERIFY(Contiguous());
+        // A verse that doesn't touch the block is refused; one that touches it joins.
+        M.clearSelection();
+        M.clickSelect(0, false);
+        M.selectVerse(7); // verse 2 (rows 6-8): not touching row 0
+        QCOMPARE(Rows(), (QList<int>{0}));
+        M.selectVerse(1); // verse 0 (rows 0-2)
+        QCOMPARE(Rows(), (QList<int>{0, 1, 2}));
+        M.selectVerse(4); // verse 1 (rows 3-5) touches row 2
+        QCOMPARE(Rows(), (QList<int>{0, 1, 2, 3, 4, 5}));
+        // A drag can't start away from the block.
+        M.beginDragSelect(9);
+        M.dragSelectTo(8);
+        QCOMPARE(Rows(), (QList<int>{0, 1, 2, 3, 4, 5}));
+        M.beginDragSelect(6);
+        M.dragSelectTo(8);
+        QCOMPARE(Rows(), (QList<int>{0, 1, 2, 3, 4, 5, 6, 7, 8}));
+        // Deselecting the ends one by one never splits; emptying it frees the next pick.
+        for (int R = 0; R < 9; ++R) {
+            M.clickSelect(R, false);
+            QVERIFY(Contiguous());
+        }
+        QCOMPARE(M.GetSelectedCount(), 0);
+        M.clickSelect(9, false);
+        QCOMPARE(Rows(), (QList<int>{9}));
+        M.selectAll();
+        QCOMPARE(M.GetSelectedCount(), 10);
+        QVERIFY(Contiguous());
     }
 
     void ShowDocumentIsCappedPlainData() {
@@ -423,6 +505,204 @@ private slots:
         QTRY_COMPARE(Finished.count(), 2);
         QVERIFY(!Finished.at(1).at(1).toBool());
         delete Card;
+    }
+
+    /**
+     * The card's Unrecorded mark (ADR-0178): off, text, icon and both, at every size. Each export
+     * is compared with its golden image (YTM_UPDATE_GOLDEN=1 rewrites them, docs/TESTING.md).
+     */
+    void GoldenMarkVariants() {
+        QTemporaryDir Dir;
+        QImage Art(256, 256, QImage::Format_RGB32);
+        {
+            QPainter Paint(&Art);
+            QLinearGradient G(0, 0, 256, 256);
+            G.setColorAt(0, QColor("#d0507a"));
+            G.setColorAt(1, QColor("#2a3a8a"));
+            Paint.fillRect(Art.rect(), G);
+        }
+        const QString ArtPath = Dir.filePath("art.png");
+        QVERIFY(Art.save(ArtPath));
+
+        QQuickView View;
+        View.engine()->addImportPath(QStringLiteral("qrc:/qt/qml"));
+        View.setResizeMode(QQuickView::SizeViewToRootObject);
+        View.setColor(Qt::black);
+        QQmlComponent Comp(View.engine());
+        Comp.setData(QByteArrayLiteral("import QtQuick\nimport YtmDesktop\nShareCard {}"), QUrl("qrc:/golden-mark.qml"));
+        std::unique_ptr<QQuickItem> Card(qobject_cast<QQuickItem*>(Comp.create()));
+        QVERIFY2(Card, qPrintable(Comp.errorString()));
+        Card->setParentItem(View.contentItem());
+        Card->setProperty("lines", QStringList{"We were singing", "under neon rain,", "", "every word", "a little louder"});
+        Card->setProperty("fontPx", 26);
+        Card->setProperty("title", "Golden Hour Test");
+        Card->setProperty("artist", "The Fixtures");
+        Card->setProperty("artSource", QUrl::fromLocalFile(ArtPath).toString());
+        Card->setProperty("paletteVibrant", QColor("#7a4be0"));
+        Card->setProperty("paletteDominant", QColor("#2c2a52"));
+        Card->setProperty("paletteDark", QColor("#14121f"));
+        View.resize(400, 700);
+        View.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&View));
+
+        struct Variant {
+            const char* Mark;
+            const char* Aspect;
+            const char* Template;
+            QSize Size;
+        };
+        const Variant Variants[] = {
+            {"off", "4:5", "palette", {1080, 1350}},       {"icon", "1:1", "palette", {1080, 1080}},
+            {"both", "1:1", "palette", {1080, 1080}},      {"both", "4:5", "palette", {1080, 1350}},
+            {"both", "9:16", "palette", {1080, 1920}},     {"icon", "9:16", "minimal-light", {1080, 1920}},
+        };
+        ShareCardRenderer R;
+        for (const Variant& V : Variants) {
+            Card->setProperty("mark", QString::fromLatin1(V.Mark));
+            Card->setProperty("aspect", QString::fromLatin1(V.Aspect));
+            Card->setProperty("template", QString::fromLatin1(V.Template));
+            QTRY_VERIFY(Card->property("artReady").toBool());
+            QImage Got;
+            bool bDone = false;
+            R.Render(Card.get(), [&](QImage I) {
+                Got = std::move(I);
+                bDone = true;
+            });
+            QTRY_VERIFY(bDone);
+            QCOMPARE(Got.size(), V.Size);
+            const QString Name = QStringLiteral("share-card-mark-%1-%2-%3.png")
+                                     .arg(QString::fromLatin1(V.Mark), QString::fromLatin1(V.Template), QString::fromLatin1(V.Aspect).replace(':', 'x'));
+            const QString Golden = QStringLiteral(YTM_GOLDEN_DIR "/") + Name;
+            if (qEnvironmentVariableIsSet("YTM_UPDATE_GOLDEN")) {
+                QDir().mkpath(QStringLiteral(YTM_GOLDEN_DIR));
+                QVERIFY(Got.save(Golden));
+                qInfo("golden image written: %s", qPrintable(Golden));
+            }
+            const QImage Expected(Golden);
+            QVERIFY2(!Expected.isNull(), qPrintable(QStringLiteral("golden image missing: ") + Name + QStringLiteral(" (run with YTM_UPDATE_GOLDEN=1)")));
+            QCOMPARE(Got.size(), Expected.size());
+            const auto [Max, BadShare] = Compare(Got, Expected, 24);
+            qInfo("%s: max channel delta %d, %.4f%% of pixels over 24", qPrintable(Name), Max, BadShare * 100);
+            QVERIFY2(BadShare < 0.005, qPrintable(Name + QStringLiteral(" differs from its golden image")));
+        }
+    }
+
+    /**
+     * Screenshots of full-screen lyrics as a card (ADR-0177) in a shell-like scene: the real title
+     * bar and Now Playing, a stand-in player bar (the real one needs a track). The view plays the
+     * full-screen window at 1280x720 and 1920x1080. Runs only with YTM_SCREENSHOT_DIR set.
+     */
+    void FullScreenCardScreenshots() {
+        const QString Out = qEnvironmentVariable("YTM_SCREENSHOT_DIR");
+        if (Out.isEmpty()) {
+            QSKIP("set YTM_SCREENSHOT_DIR to write screenshots");
+        }
+        QDir().mkpath(Out);
+        QQuickView View;
+        View.engine()->addImportPath(QStringLiteral("qrc:/qt/qml"));
+        View.setResizeMode(QQuickView::SizeRootObjectToView);
+        QQmlComponent Scene(View.engine());
+        Scene.setData(QByteArrayLiteral(R"(
+import QtQuick
+import YtmDesktop
+Rectangle {
+    color: Theme.background
+    Router { id: r }
+    QtObject {
+        id: chrome
+        property bool maximized: false
+        property bool maximizeHovered: false
+        property bool maximizePressed: false
+        function minimize() {}
+        function toggleMaximize() {}
+        function close() {}
+    }
+    TitleBar { id: bar; anchors.left: parent.left; anchors.right: parent.right; router: r; chrome: chrome }
+    NowPlaying {
+        objectName: "np"
+        anchors.left: parent.left; anchors.right: parent.right
+        anchors.top: bar.bottom; anchors.bottom: playerStandIn.top
+        fullScreenControlsWindow: false
+        track: ({ title: "Neon Rain", artistsText: "The Fixtures", thumbnail: "" })
+    }
+    Rectangle {
+        id: playerStandIn
+        anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
+        height: 84
+        color: Theme.surface
+        visible: !PlayerUi.lyricsImmersive
+        Label { anchors.centerIn: parent; secondary: true; text: "player bar" }
+    }
+}
+)"),
+                      QUrl("qrc:/fullscreen-screens.qml"));
+        QObject* SceneObject = Scene.create();
+        QVERIFY2(SceneObject, qPrintable(Scene.errorString()));
+        View.setContent(QUrl("qrc:/fullscreen-screens.qml"), &Scene, SceneObject);
+        QQuickItem* Root = View.rootObject();
+        QVERIFY(Root);
+        QQuickItem* NowPlaying = Root->findChild<QQuickItem*>("np");
+        QVERIFY(NowPlaying);
+        auto* Model = qvariant_cast<LyricsModel*>(NowPlaying->property("lyricsModel"));
+        QVERIFY(Model);
+        QObject* Ui = View.engine()->singletonInstance<QObject*>("YtmDesktop", "PlayerUi");
+        QVERIFY(Ui);
+        QVariantList Lines;
+        const char* Words[] = {"Under the neon rain we were singing", "Every word a little louder than before", "Hold the night, it's not over",
+                               "Count the lights on the motorway", "Every one a song we never wrote", "And the city hums along",
+                               "We were young and the radio was on", "Turn it up, turn it up, turn it up", "Under the neon rain",
+                               "We were singing", "Every word a little louder", "Hold the night"};
+        qint64 T = 4000;
+        int I = 0;
+        for (const char* W : Words) {
+            Lines << QVariantMap{{"text", QString::fromUtf8(W)}, {"startMs", T}, {"endMs", T + 4000}, {"verse", I++ / 4}};
+            T += 4000;
+        }
+        Model->showDocument({{"synced", true}, {"attribution", "Lyrics: fixture"}, {"lines", Lines}});
+        Model->SetPreviewPositionMs(4000 * 3 + 1500);
+        Ui->setProperty("nowPlayingTab", 1);
+
+        const auto Shot = [&](const QString& Name, const int WaitMs) {
+            QTest::qWait(WaitMs);
+            const QImage Image = View.grabWindow();
+            QVERIFY(Image.save(QDir(Out).filePath(Name)));
+        };
+        View.resize(1280, 720);
+        View.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&View));
+        Shot(QStringLiteral("np-lyrics-panel-1280.png"), 900);
+        Ui->setProperty("lyricsFullScreen", true);
+        Shot(QStringLiteral("fs-morph-mid-1280.png"), 110);
+        Shot(QStringLiteral("fs-card-1280.png"), 900);
+        QQuickItem* Layer = qvariant_cast<QQuickItem*>(NowPlaying->property("fullScreenLayer"));
+        QVERIFY(Layer);
+        QVERIFY(Ui->property("lyricsImmersive").toBool());
+        Layer->setProperty("idleMs", 200);
+        QMetaObject::invokeMethod(Layer, "poke");
+        Shot(QStringLiteral("fs-card-idle-1280.png"), 900);
+        QVERIFY(!Layer->property("controlsShown").toBool());
+
+        View.resize(1920, 1080);
+        Layer->setProperty("idleMs", 60000);
+        QMetaObject::invokeMethod(Layer, "poke");
+        Shot(QStringLiteral("fs-card-1920.png"), 900);
+        QQuickItem* CardView = qvariant_cast<QQuickItem*>(Layer->property("lyricsView"));
+        QVERIFY(CardView);
+        QVERIFY(QMetaObject::invokeMethod(CardView, "startSharing"));
+        Model->clickSelect(4, false);
+        Shot(QStringLiteral("fs-card-select-1920.png"), 600);
+        Ui->setProperty("lyricsShareOpen", true);
+        QTRY_VERIFY(qvariant_cast<QQuickItem*>(NowPlaying->property("sharePanel")) != nullptr);
+        QQuickItem* Panel = qvariant_cast<QQuickItem*>(NowPlaying->property("sharePanel"));
+        Panel->setProperty("mark", "both");
+        Shot(QStringLiteral("fs-share-mark-both-1920.png"), 700);
+        Ui->setProperty("lyricsShareOpen", false);
+        QVERIFY(!CardView->property("selecting").toBool()); // closing the editor ends the share flow
+
+        View.resize(1280, 720);
+        Ui->setProperty("lyricsFullScreen", false);
+        QTRY_VERIFY_WITH_TIMEOUT(!Layer->isVisible(), 3000); // the exit morph has finished
+        Shot(QStringLiteral("np-after-exit-1280.png"), 300);
     }
 
     /**

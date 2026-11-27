@@ -14,6 +14,12 @@ QtObject {
     property int nowPlayingTab: 0
     /** Lyrics fill Now Playing (8.4.1 full-screen mode). */
     property bool lyricsFullScreen: false
+    /**
+     * Full-screen lyrics fully cover the window (the morph has finished): the title bar and the
+     * player bar hide, and Now Playing's own background and side-panel lyrics pause. Set by
+     * Now Playing from its full-screen layer; false again the moment the exit morph starts.
+     */
+    property bool lyricsImmersive: false
     /** The share card editor is open over Now Playing (8.5). */
     property bool lyricsShareOpen: false
     /** The queue drawer is open. */

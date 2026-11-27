@@ -9,6 +9,7 @@
 #include <QtQml/qqmlregistration.h>
 
 #include "app/Public/Models/VariantListModel.h"
+#include "engine/Public/Cache/PageCache.h"
 #include "engine/Public/Core/EventBus.h"
 #include "engine/Public/Core/Result.h"
 #include "engine/Public/Api/EngineApi.h"
@@ -93,7 +94,22 @@ namespace unsignedhx {
      * Browse mode: set `browseId` (FEmusic_home, FEmusic_explore, ...); more shelves load
      * through `canFetchMore`/`fetchMore` (continuation token). Search mode: call
      * `search(query, chipParams)`; the top result is in `topResult`. Each row is a shelf:
-     * title, strapline, moreBrowseId, cards[], tracks[].
+     * title, strapline, moreBrowseId, cards[], tracks[], plus `items`: a child list model of the
+     * shelf's cards (or tracks) whose rows are {key, entry}, so a carousel can animate its own
+     * changes.
+     *
+     * **Stale-while-revalidate (ADR-0182).** A browse page opens from what was last seen: this
+     * session's copy (every loaded shelf, continuations included, and the scroll position) or,
+     * after a restart, the engine's per-identity page cache (first page). Nothing loads visibly.
+     * If that copy is older than `freshForMs` (3 minutes), the page is fetched again in the
+     * background through the engine's rate-limited path, and the answer is applied as a keyed
+     * diff (shelves by title + "More" target, cards by their target id, tracks by video id):
+     * shelves and cards move, appear and vanish (beginMoveRows / beginInsertRows /
+     * beginRemoveRows + dataChanged), never a reset of a page already on screen. Skeletons show
+     * only for a page that was never seen as this identity.
+     *
+     * @note Every engine call is injectable (SetLoader, SetCacheLookup, SetClock) for tests.
+     * @see docs/ui/QT_UI.md (Cached pages and animated refreshes)
      */
     class ShelfPageModel : public VariantListModel {
         Q_OBJECT
@@ -101,8 +117,19 @@ namespace unsignedhx {
         Q_PROPERTY(QString browseId READ GetBrowseId WRITE SetBrowseId NOTIFY sourceChanged)
         /** Opaque params for the browse (mood/genre pages: a card's browseParams). */
         Q_PROPERTY(QString browseParams READ GetBrowseParams WRITE SetBrowseParams NOTIFY sourceChanged)
+        /** A request is in flight (the first page, a refresh or a continuation). */
         Q_PROPERTY(bool loading READ IsLoading NOTIFY loadingChanged)
         Q_PROPERTY(QString error READ GetError NOTIFY loadingChanged)
+        /** The shown shelves came from a cache and a background refresh is running. */
+        Q_PROPERTY(bool refreshing READ IsRefreshing NOTIFY loadingChanged)
+        /** The shelves on screen are about to be replaced by another page (a Home chip): dim them. */
+        Q_PROPERTY(bool replacing READ IsReplacing NOTIFY loadingChanged)
+        /** A continuation (more shelves) is loading. */
+        Q_PROPERTY(bool loadingMore READ IsLoadingMore NOTIFY loadingChanged)
+        /** What is shown came from a cache (memory or disk), not from this page's own request. */
+        Q_PROPERTY(bool fromCache READ IsFromCache NOTIFY loadingChanged)
+        /** Where the page was scrolled when it was last left (0 = top); see saveScroll(). */
+        Q_PROPERTY(qreal savedScroll READ GetSavedScroll NOTIFY pageChanged)
         Q_PROPERTY(QString title READ GetTitle NOTIFY pageChanged)
         /** [{label, params}] filter chips (moods on home, Songs/Albums/... in search). */
         Q_PROPERTY(QVariantList chips READ GetChips NOTIFY pageChanged)
@@ -118,8 +145,18 @@ namespace unsignedhx {
         /** Loads a page: (browseId or query, chip params, continuation token) → page. */
         using LoaderFn = std::function<void(const QString& Key, const QString& Chip, const QString& Continuation, bool bSearch,
                                             std::function<void(Result<Loaded>)> Done)>;
+        /** The engine's cached first page for (browseId, params), or nullopt. Synchronous. */
+        using CacheLookupFn = std::function<std::optional<CachedShelfPage>(const QString& BrowseId, const QString& Params)>;
+        /** Wall clock in ms since the epoch (tests move it). */
+        using ClockFn = std::function<qint64()>;
+
+        /** A cached copy younger than this is shown without asking the network again (CLAUDE.md rule 6). */
+        static constexpr qint64 DefaultFreshForMs = 3 * 60 * 1000;
+        /** Pages this session keeps in memory (least recently opened go first). */
+        static constexpr int MaxMemoryPages = 16;
 
         explicit ShelfPageModel(QObject* Parent = nullptr);
+        ~ShelfPageModel() override;
 
         QString GetBrowseId() const { return BrowseId; }
         void SetBrowseId(const QString& Value);
@@ -127,33 +164,75 @@ namespace unsignedhx {
         void SetBrowseParams(const QString& Value);
         bool IsLoading() const { return bLoading; }
         QString GetError() const { return Error; }
+        bool IsRefreshing() const { return bLoading && bRefresh && !bReplacing; }
+        bool IsReplacing() const { return bLoading && bReplacing; }
+        bool IsFromCache() const { return bFromCache; }
+        bool IsLoadingMore() const { return bLoading && bLoadingMore; }
+        qreal GetSavedScroll() const { return SavedScroll; }
         QString GetTitle() const { return Title; }
         QVariantList GetChips() const { return Chips; }
         QVariantMap GetTopResult() const { return TopResult; }
 
         /** @brief Runs a YouTube Music search (chipParams from `chips` filters it). */
         Q_INVOKABLE void search(const QString& Query, const QString& ChipParams = {});
+        /** @brief Fetches the page again now (Retry, F5), keeping what is shown until the answer arrives. */
         Q_INVOKABLE void reload();
+        /** @brief Remembers where the page is scrolled, for the next time it opens (browse pages only). */
+        Q_INVOKABLE void saveScroll(qreal ContentY);
+        /** @brief The child model of shelf Row (its cards, or its tracks): rows {key, entry}. */
+        Q_INVOKABLE QObject* itemsAt(int Row) const;
 
         bool canFetchMore(const QModelIndex& Parent) const override;
         void fetchMore(const QModelIndex& Parent) override;
 
         void SetLoader(LoaderFn InLoader) { Loader = std::move(InLoader); }
+        void SetCacheLookup(CacheLookupFn InLookup) { CacheLookup = std::move(InLookup); }
+        void SetClock(ClockFn InClock) { Clock = std::move(InClock); }
+        void SetFreshForMs(qint64 Ms) { FreshForMs = Ms; }
+
+        /** @brief The diff key of a shelf row (title + "More" target). Public for tests. */
+        static QString ShelfKey(const QVariantMap& Shelf);
+        /** @brief The diff key of a card or track map (its target id). Public for tests. */
+        static QString ItemKey(const QVariantMap& Item);
+        /** @brief True if (browseId, params) would open without loading (memory or the engine's page cache). */
+        static bool HasCached(const QString& BrowseId, const QString& Params);
+        /** @brief Forgets this session's in-memory pages (tests; an identity change does it by itself). */
+        static void ClearMemory();
 
     signals:
         void sourceChanged();
         void loadingChanged();
         void pageChanged();
 
+    protected:
+        /** @brief A first page was shown (from a cache or the network): subclasses read extra fields (charts countries). */
+        virtual void OnPageShown(const ShelfPage& Page) { (void)Page; }
+
     private:
+        /** Opens the browse page: cache first, then a background refresh if stale. */
+        void Open();
         void Load(const QString& Continuation);
         LoaderFn DefaultLoader();
+        /** Converts shelves to rows (with their item models) and applies them as a diff, or a reset when nothing is shown. */
+        void ApplyShelves(QList<QVariantMap> Shelves, bool bAnimate);
+        /** Appends continuation shelves (skipping ones already shown). */
+        void AppendShelves(QList<QVariantMap> Shelves);
+        /** The item model for a shelf row, reusing Reuse if given. */
+        VariantListModel* ItemsFor(const QVariantMap& Shelf, VariantListModel* Reuse);
+        /** Saves what is shown into the session memory; with a stamp, also when it was fetched and the engine cache's SavedAtMs. */
+        void Remember(qint64 FetchedAtMs = -1, qint64 EngineSavedAtMs = -1);
+        QString CacheKey() const;
 
         QString BrowseId;
         QString Query;
         QString ChipParams;
         bool bSearch = false;
         bool bLoading = false;
+        /** The request in flight refreshes rows that are already shown. */
+        bool bRefresh = false;
+        /** The request in flight will replace shown rows of another page (Home chip). */
+        bool bReplacing = false;
+        bool bFromCache = false;
         QString Error;
         QString Title;
         QVariantList Chips;
@@ -161,8 +240,16 @@ namespace unsignedhx {
         QString ChipsQuery;
         QVariantMap TopResult;
         QString ContinuationToken;
+        /** Rows past the first page (continuations), so a refresh keeps them. */
+        int FirstPageRows = 0;
+        qreal SavedScroll = 0;
+        qint64 FreshForMs = DefaultFreshForMs;
         int Generation = 0;
+        /** The request in flight is a continuation. */
+        bool bLoadingMore = false;
         LoaderFn Loader;
+        CacheLookupFn CacheLookup;
+        ClockFn Clock;
     };
 
     /**
@@ -279,7 +366,7 @@ namespace unsignedhx {
     private:
         void Refresh();
         /** Rebuilds the rows from Snapshot, Section, Filter and Sort. */
-        void Rebuild();
+        void Rebuild(bool bAnimate = false);
         Engine* EngineRef = nullptr;
         QString Section = QStringLiteral("playlists");
         QString Filter;

@@ -52,6 +52,28 @@ ListView {
     rightMargin: Theme.spacing.xl
     bottomMargin: Theme.spacing.xxl
     reuseItems: true
+    // The list opens from what is known (memory, the synced library) and a refresh, an owner
+    // edit or a library sync arrives as a diff (ADR-0180): songs that appear fade and grow in,
+    // gone ones fade out and the rest slide to make room. Theme.motion tokens only (0 = off).
+    add: Transition {
+        objectName: "trackAdd"
+        NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.motion.list; easing.type: Easing.OutCubic }
+        NumberAnimation { property: "scale"; from: 0.98; to: 1; duration: Theme.motion.list; easing.type: Easing.OutCubic }
+    }
+    remove: Transition {
+        objectName: "trackRemove"
+        NumberAnimation { property: "opacity"; to: 0; duration: Theme.motion.list }
+    }
+    displaced: Transition {
+        objectName: "trackDisplaced"
+        NumberAnimation { property: "y"; duration: Theme.motion.list; easing.type: Easing.OutCubic }
+        NumberAnimation { properties: "opacity,scale"; to: 1; duration: Theme.motion.list }
+    }
+    move: Transition {
+        objectName: "trackMove"
+        NumberAnimation { property: "y"; duration: Theme.motion.list; easing.type: Easing.OutCubic }
+        NumberAnimation { properties: "opacity,scale"; to: 1; duration: Theme.motion.list }
+    }
     model: CollectionPageModel {
         id: tracks
         kind: page.kind === "playlist" && page.sourceId === "LM" ? "liked" : page.kind
