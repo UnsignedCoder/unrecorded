@@ -10,6 +10,7 @@
  * | jam:{id}:participants       | set        | participant ids                                |
  * | jam:{id}:pdata              | hash       | participant id → record JSON (with its order)  |
  * | jam:{id}:joined             | hash       | participant id → first-join server time        |
+ * | jam:{id}:rx                 | hash       | "minute|emoji" → count (the reaction rollup)   |
  * | jam:{id}:playhead           | string     | last host pulse, PX 2000                       |
  * | jam:{id}:closed             | string     | tombstone for an hour after close              |
  * | jam:join:{token}            | string     | join token → room id                           |
@@ -17,8 +18,11 @@
  * | jam:epoch                   | string     | random per Redis dataset (data-loss detection) |
  *
  * Every room key's TTL is refreshed on every write (idle TTL + 1 h, a safety net behind the FR-10
- * sweeper, which closes rooms properly). Writes are one MULTI/EXEC that only touches the parts
- * that changed since the copy read under the room lock.
+ * sweeper, which closes rooms properly). A write is one MULTI/EXEC touching only the parts whose
+ * signature changed since the confirmed state; a write that would only move lastActivityMs by
+ * less than 10 s is skipped (host pulses and reactions don't rewrite the room every second).
+ * The local copy returned by GetRoom is the cached object itself (no clone): it is only mutated
+ * by the holder of the room lock, and Invalidate() drops it if that holder fails half way.
  *
  * Resilience (ADR-0093): writes fail fast and fall into a coalescing write-ahead buffer replayed
  * in order on reconnect; reads fall back to the local copy when it is at most 3 s old (or holds
@@ -26,6 +30,7 @@
  * data, and the rooms this process still holds are reported for reconstruction.
  */
 import type { PlayheadRecord, RoomRecord, StateStore } from './StateStore.ts';
+import { STATS_REACTION_BUCKETS_MAX } from './StateStore.ts';
 import { RedisConnection, RedisDownError, RedisTimeoutError } from '../redis/RedisClient.ts';
 import type { RespArg, RespValue } from '../redis/Resp.ts';
 import { WriteAheadBuffer } from '../redis/WriteAheadBuffer.ts';
@@ -40,6 +45,7 @@ export const keys = {
   participants: (id: string): string => `jam:{${id}}:participants`,
   pdata: (id: string): string => `jam:{${id}}:pdata`,
   joined: (id: string): string => `jam:{${id}}:joined`,
+  reactions: (id: string): string => `jam:{${id}}:rx`,
   playhead: (id: string): string => `jam:{${id}}:playhead`,
   closed: (id: string): string => `jam:{${id}}:closed`,
   join: (token: string): string => `jam:join:${token}`,
@@ -47,11 +53,36 @@ export const keys = {
   epoch: 'jam:epoch',
 };
 
-/** Scalar fields stored in the meta hash, one JSON value each. */
-const META_FIELDS = [
-  'joinToken', 'name', 'createdAtMs', 'lastActivityMs', 'hostId', 'bHostClaimed', 'hostTokenHash', 'nowPlaying', 'playback',
-  'chat', 'denylist', 'nextItem', 'nextMessage', 'seq', 'stats', 'hostLostAtMs',
-] as const;
+/** Meta-hash fields by write group: a group is rewritten when its signature changes. */
+const GROUPS = {
+  scalars: ['joinToken', 'name', 'createdAtMs', 'hostId', 'bHostClaimed', 'hostTokenHash', 'nowPlaying', 'playback', 'nextItem', 'nextMessage', 'seq', 'hostLostAtMs'],
+  activity: ['lastActivityMs'],
+  chat: ['chat'],
+  denylist: ['denylist'],
+  stats: ['stats'],
+  firstJoined: ['firstJoined'],
+} as const;
+const META_FIELDS = Object.values(GROUPS).flat();
+
+/** A write that only moves lastActivityMs by less than this is skipped. */
+const ACTIVITY_SLACK_MS = 10000;
+
+/** Cheap change detectors per write group (never the whole JSON of the big parts). */
+type Sigs = Record<'scalars' | 'activity' | 'chat' | 'denylist' | 'stats' | 'firstJoined' | 'queue' | 'participants', string>;
+
+function sigsOf(r: RoomRecord): Sigs {
+  const s = r.stats;
+  return {
+    scalars: JSON.stringify([r.joinToken, r.name, r.createdAtMs, r.hostId, r.bHostClaimed, r.hostTokenHash, r.nowPlaying?.item_id ?? null, r.playback, r.nextItem, r.nextMessage, r.seq, r.hostLostAtMs]),
+    activity: String(r.lastActivityMs),
+    chat: `${r.chat.length}|${r.chat.at(-1)?.message_id ?? ''}`,
+    denylist: `${r.denylist.length}|${r.denylist.at(-1) ?? ''}`,
+    stats: `${s.peakParticipants}|${s.queueAdds}|${s.chatMessages}|${s.hostChanges}|${s.failovers}|${s.plays.length}|${s.plays.at(-1)?.atMs ?? 0}|${s.reactions.length}`,
+    firstJoined: `${r.firstJoined.length}|${r.firstJoined.at(-1)?.id ?? ''}|${r.firstJoined[0]?.id ?? ''}`,
+    queue: r.queue.map((q) => q.item_id).join(','),
+    participants: r.participants.map((p) => `${p.id}:${p.connId}:${p.tokenHash.slice(0, 12)}`).join(','),
+  };
+}
 
 /** Tunables. */
 export interface RedisStoreOptions {
@@ -67,9 +98,14 @@ export interface RedisStoreOptions {
 
 /** What this process last knew about a room. */
 interface CacheEntry {
+  /** The newest copy (possibly mutated by the current lock holder, not yet written). */
   room: RoomRecord;
-  /** The meta `ver` that matches `room`, or null if `room` was never confirmed in Redis. */
+  /** Signatures of the state confirmed in Redis, or null if none is confirmed. */
+  sigs: Sigs | null;
+  /** The meta `ver` that matches `sigs`, or null. */
   ver: string | null;
+  /** lastActivityMs as last written to Redis. */
+  writtenActivityMs: number;
   /** performance.now() of the last successful read or write. */
   syncedAt: number;
 }
@@ -129,6 +165,7 @@ export class RedisStateStore implements StateStore {
       }
       const bLost = this.Epoch !== null && epoch !== this.Epoch;
       this.Epoch = epoch;
+      if (bLost) for (const c of this.Cache.values()) c.sigs = c.ver = null;
       await this.Buffer.Replay();
       if (bLost) {
         const ids = [...this.Cache.keys()];
@@ -154,9 +191,21 @@ export class RedisStateStore implements StateStore {
     return this.Buffer.Replay();
   }
 
-  private Remember(room: RoomRecord, ver: string | null): void {
+  /** Forgets the local copy (its holder failed half way through a change). */
+  Invalidate(sessionId: string): void {
+    if (!this.Buffer.Has(sessionId)) this.Cache.delete(sessionId);
+  }
+
+  private Remember(room: RoomRecord, ver: string | null, sigs: Sigs | null): void {
+    const prev = this.Cache.get(room.sessionId);
     this.Cache.delete(room.sessionId);
-    this.Cache.set(room.sessionId, { room: structuredClone(room), ver, syncedAt: performance.now() });
+    this.Cache.set(room.sessionId, {
+      room,
+      ver,
+      sigs,
+      writtenActivityMs: sigs ? room.lastActivityMs : prev?.writtenActivityMs ?? 0,
+      syncedAt: performance.now(),
+    });
     while (this.Cache.size > this.Options.cacheMax) {
       const oldest = this.Cache.keys().next().value;
       if (oldest === undefined || this.Buffer.Has(oldest)) break;
@@ -179,26 +228,27 @@ export class RedisStateStore implements StateStore {
   async GetRoom(sessionId: string): Promise<RoomRecord | null> {
     const cached = this.Cache.get(sessionId);
     // Read-your-writes: our own unreplayed write is newer than anything in Redis.
-    if (cached && this.Buffer.Has(sessionId)) return structuredClone(cached.room);
+    if (cached && this.Buffer.Has(sessionId)) return cached.room;
     try {
       const ver = str(await this.Timed(() => this.Conn.Command(['HGET', keys.meta(sessionId), 'ver'])));
       if (ver === null) {
         // Gone from Redis. Keep the copy for a rebuild, but never diff a later write against it.
-        if (cached) cached.ver = null;
+        if (cached) cached.sigs = cached.ver = null;
         return null;
       }
       if (cached && cached.ver === ver) {
         cached.syncedAt = performance.now();
-        return structuredClone(cached.room);
+        return cached.room;
       }
-      const room = await this.ReadAll(sessionId);
-      if (room) this.Remember(room.room, room.ver);
-      return room ? structuredClone(room.room) : null;
+      const read = await this.ReadAll(sessionId);
+      if (!read) return null;
+      this.Remember(read.room, read.ver, sigsOf(read.room));
+      return read.room;
     } catch (e) {
       if (!isOutage(e)) throw e;
       if (cached && performance.now() - cached.syncedAt <= this.Options.staleMs) {
         this.Metrics?.StaleReads.inc();
-        return structuredClone(cached.room);
+        return cached.room;
       }
       throw e;
     }
@@ -222,7 +272,6 @@ export class RedisStateStore implements StateStore {
     r['queue'] = Array.isArray(queue) ? queue.filter((q): q is string => typeof q === 'string').map((q) => JSON.parse(q)) : [];
     const ps = [...pairs(pdata).values()].map((v) => JSON.parse(v) as { ord: number; rec: unknown }).sort((a, b) => a.ord - b.ord);
     r['participants'] = ps.map((p) => p.rec);
-    r['firstJoined'] = JSON.parse(m.get('firstJoined') ?? '[]');
     return { room: r as unknown as RoomRecord, ver };
   }
 
@@ -232,10 +281,20 @@ export class RedisStateStore implements StateStore {
       this.Buffered(room);
       return;
     }
+    const next = sigsOf(room);
+    const base = prev && prev.ver ? prev.sigs : null;
+    if (base && prev) {
+      const changed = (Object.keys(next) as Array<keyof Sigs>).filter((k) => next[k] !== base[k]);
+      if (changed.length === 0 || (changed.length === 1 && changed[0] === 'activity' && Math.abs(room.lastActivityMs - prev.writtenActivityMs) < ACTIVITY_SLACK_MS)) {
+        // Nothing worth a write: the copy is still the state in Redis (activity within 10 s).
+        prev.room = room;
+        return;
+      }
+    }
     const ver = randomId();
     try {
-      await this.Timed(() => this.Conn.Transaction(this.WriteCommands(room, prev?.ver ? prev.room : null, ver)));
-      this.Remember(room, ver);
+      await this.Timed(() => this.Conn.Transaction(this.WriteCommands(room, base, next, ver)));
+      this.Remember(room, ver, next);
     } catch (e) {
       if (!isOutage(e)) throw e;
       this.Buffered(room);
@@ -243,7 +302,9 @@ export class RedisStateStore implements StateStore {
   }
 
   private Buffered(room: RoomRecord): void {
-    this.Remember(room, null);
+    const prev = this.Cache.get(room.sessionId);
+    this.Remember(room, null, null);
+    if (prev) this.Cache.get(room.sessionId)!.writtenActivityMs = prev.writtenActivityMs;
     this.Buffer.Push(room.sessionId, { op: 'put', room: structuredClone(room) });
     if (this.Conn.Ready) void this.Buffer.Replay();
   }
@@ -251,32 +312,31 @@ export class RedisStateStore implements StateStore {
   /** A full write (replay, or no confirmed base to diff against). */
   private async WriteAll(room: RoomRecord): Promise<void> {
     const ver = randomId();
-    await this.Timed(() => this.Conn.Transaction(this.WriteCommands(room, null, ver)));
+    const sigs = sigsOf(room);
+    await this.Timed(() => this.Conn.Transaction(this.WriteCommands(room, null, sigs, ver)));
     const c = this.Cache.get(room.sessionId);
     // Only confirm the cache if nothing newer was buffered meanwhile.
     if (c && !this.Buffer.Has(room.sessionId)) {
       c.ver = ver;
+      c.sigs = sigs;
+      c.writtenActivityMs = room.lastActivityMs;
       c.syncedAt = performance.now();
     }
   }
 
-  /** MULTI body for a write; prev is the confirmed Redis state to diff against, or null. */
-  private WriteCommands(room: RoomRecord, prev: RoomRecord | null, ver: string): RespArg[][] {
+  /** MULTI body for a write; base is the confirmed state's signatures (null = write everything). */
+  private WriteCommands(room: RoomRecord, base: Sigs | null, next: Sigs, ver: string): RespArg[][] {
     const id = room.sessionId;
     const ttl = this.Options.ttlMs;
     const cmds: RespArg[][] = [];
-    const meta: RespArg[] = ['HSET', keys.meta(id), 'ver', ver];
     const rec = room as unknown as Record<string, unknown>;
-    const old = prev as unknown as Record<string, unknown> | null;
-    for (const f of META_FIELDS) {
-      const v = JSON.stringify(rec[f] ?? null);
-      if (!old || JSON.stringify(old[f] ?? null) !== v) meta.push(f, v);
+    const meta: RespArg[] = ['HSET', keys.meta(id), 'ver', ver, 'lastActivityMs', String(room.lastActivityMs)];
+    for (const [group, fields] of Object.entries(GROUPS) as Array<[keyof typeof GROUPS, readonly string[]]>) {
+      if (group === 'activity' || (base && base[group] === next[group])) continue;
+      for (const f of fields) meta.push(f, JSON.stringify(rec[f] ?? null));
     }
-    const fj = JSON.stringify(room.firstJoined);
-    if (!prev || JSON.stringify(prev.firstJoined) !== fj) meta.push('firstJoined', fj);
     cmds.push(meta);
-
-    if (!prev || JSON.stringify(prev.queue) !== JSON.stringify(room.queue)) {
+    if (!base || base.queue !== next.queue) {
       cmds.push(['DEL', keys.queue(id)]);
       if (room.queue.length > 0) {
         const z: RespArg[] = ['ZADD', keys.queue(id)];
@@ -284,7 +344,7 @@ export class RedisStateStore implements StateStore {
         cmds.push(z);
       }
     }
-    if (!prev || JSON.stringify(prev.participants) !== JSON.stringify(room.participants)) {
+    if (!base || base.participants !== next.participants) {
       cmds.push(['DEL', keys.participants(id), keys.pdata(id)]);
       if (room.participants.length > 0) {
         cmds.push(['SADD', keys.participants(id), ...room.participants.map((p) => p.id)]);
@@ -293,7 +353,7 @@ export class RedisStateStore implements StateStore {
         cmds.push(h);
       }
     }
-    if (!prev || JSON.stringify(prev.firstJoined) !== fj) {
+    if (!base || base.firstJoined !== next.firstJoined) {
       cmds.push(['DEL', keys.joined(id)]);
       if (room.firstJoined.length > 0) {
         const h: RespArg[] = ['HSET', keys.joined(id)];
@@ -301,7 +361,8 @@ export class RedisStateStore implements StateStore {
         cmds.push(h);
       }
     }
-    if (prev && prev.joinToken !== room.joinToken) cmds.push(['DEL', keys.join(prev.joinToken)]);
+    const prevToken = base ? (JSON.parse(base.scalars) as unknown[])[0] : null;
+    if (typeof prevToken === 'string' && prevToken !== room.joinToken) cmds.push(['DEL', keys.join(prevToken)]);
     cmds.push(['SET', keys.join(room.joinToken), id, 'PX', ttl]);
     for (const k of [keys.meta(id), keys.queue(id), keys.participants(id), keys.pdata(id), keys.joined(id)]) cmds.push(['PEXPIRE', k, ttl]);
     cmds.push(['ZADD', keys.rooms, room.lastActivityMs, id]);
@@ -328,12 +389,31 @@ export class RedisStateStore implements StateStore {
     if (!room) return;
     const id = room.sessionId;
     const cmds: RespArg[][] = [
-      ['DEL', keys.meta(id), keys.queue(id), keys.participants(id), keys.pdata(id), keys.joined(id), keys.playhead(id)],
+      ['DEL', keys.meta(id), keys.queue(id), keys.participants(id), keys.pdata(id), keys.joined(id), keys.reactions(id), keys.playhead(id)],
       ['ZREM', keys.rooms, id],
       ['SET', keys.closed(id), '1', 'EX', 3600],
     ];
     if (room.joinToken) cmds.push(['DEL', keys.join(room.joinToken)]);
     await this.Timed(() => this.Conn.Transaction(cmds));
+  }
+
+  /** The reaction rollup lives in its own hash (HINCRBY), not in the room record. */
+  async AddReaction(sessionId: string, minuteMs: number, emoji: string): Promise<void> {
+    await this.Conn.Pipeline([
+      ['HINCRBY', keys.reactions(sessionId), `${minuteMs}|${emoji}`, 1],
+      ['PEXPIRE', keys.reactions(sessionId), this.Options.ttlMs],
+    ]);
+  }
+
+  async ReadReactions(sessionId: string): Promise<Array<{ minuteMs: number; emoji: string; count: number }>> {
+    const out: Array<{ minuteMs: number; emoji: string; count: number }> = [];
+    for (const [k, v] of pairs(await this.Conn.Command(['HGETALL', keys.reactions(sessionId)]))) {
+      const i = k.indexOf('|');
+      const minuteMs = Number(k.slice(0, i));
+      const count = Number(v);
+      if (i > 0 && Number.isSafeInteger(minuteMs) && Number.isSafeInteger(count) && count > 0) out.push({ minuteMs, emoji: k.slice(i + 1), count });
+    }
+    return out.sort((a, b) => a.minuteMs - b.minuteMs).slice(-STATS_REACTION_BUCKETS_MAX);
   }
 
   async FindRoomByJoinToken(joinToken: string): Promise<string | null> {

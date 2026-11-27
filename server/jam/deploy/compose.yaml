@@ -135,6 +135,9 @@ services:
     command: ["node", "src/gateway-main.ts"]
     networks: [backend, edge, observability]
   gateway-2: { <<: *gateway, hostname: gateway-2 }
+  # More gateways for the full-size load test: docker compose --profile scale up -d
+  gateway-3: { <<: *gateway, hostname: gateway-3, profiles: [scale] }
+  gateway-4: { <<: *gateway, hostname: gateway-4, profiles: [scale] }
 
   persist:
     <<: *node

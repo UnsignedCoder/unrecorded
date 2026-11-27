@@ -96,6 +96,12 @@ export interface StateStore {
   WasClosed?(sessionId: string): Promise<boolean>;
   /** The newest copy this process holds of a room, even if the store no longer has it. */
   LocalCopy?(sessionId: string): RoomRecord | null;
+  /** Drops the local copy after a failed change (stores that hand out their cached object). */
+  Invalidate?(sessionId: string): void;
+  /** Counts a reaction in the rollup outside the room record (Redis: HINCRBY). */
+  AddReaction?(sessionId: string, minuteMs: number, emoji: string): Promise<void>;
+  /** The rollup AddReaction built, for the end-of-room summary. */
+  ReadReactions?(sessionId: string): Promise<Array<{ minuteMs: number; emoji: string; count: number }>>;
   /** Called with room ids the store found it lost (data-loss detection), to rebuild them. */
   OnDataLoss?(handler: (sessionIds: string[]) => void): void;
   GetRoom(sessionId: string): Promise<RoomRecord | null>;

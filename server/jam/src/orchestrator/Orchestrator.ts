@@ -407,10 +407,13 @@ export class Orchestrator {
       let out: Outcome<T> | void;
       try {
         out = await fn(room);
+        await this.Store.PutRoom(room);
+      } catch (e) {
+        this.Store.Invalidate?.(sessionId);
+        throw e;
       } finally {
         this.Outboxes.delete(room);
       }
-      await this.Store.PutRoom(room);
       for (const m of box) this.Publish(m);
       return (out ?? ok(undefined as T)) as Outcome<T>;
     });
@@ -826,8 +829,12 @@ export class Orchestrator {
     e.count++;
     if (e.from.size < 10) e.from.add(actor.participantId);
     w.counts.set(emoji, e);
-    // The Postgres rollup: one counter per minute and emoji.
+    // The Postgres rollup: one counter per minute and emoji (in Redis, a hash outside the record).
     const minuteMs = Math.floor(serverNow() / 60000) * 60000;
+    if (this.Store.AddReaction) {
+      this.Store.AddReaction(room.sessionId, minuteMs, emoji).catch(() => undefined);
+      return ok(null);
+    }
     const rs = room.stats.reactions;
     let bucket: { minuteMs: number; emoji: string; count: number } | undefined;
     for (let i = rs.length - 1; i >= 0 && rs[i]!.minuteMs === minuteMs; i--) if (rs[i]!.emoji === emoji) bucket = rs[i];
@@ -1037,6 +1044,7 @@ export class Orchestrator {
       await this.Locks.Run(id, async () => {
         const room = await this.Store.GetRoom(id);
         if (!room || room.lastActivityMs > cutoff) return;
+        if (this.Store.ReadReactions) room.stats.reactions = await this.Store.ReadReactions(id).catch(() => room.stats.reactions);
         await this.Store.DeleteRoom(id);
         this.Timers.Cancel(GRACE, id);
         const w = this.Reactions.get(id);

@@ -39,7 +39,7 @@ fi
 
 cat > "$CONF/users.acl" <<EOF
 user default off
-user jam on >$APP_PW ~jam:* &jam:* -@all +ping +auth +hello +select +client|setname +role +get +set +del +exists +type +pexpire +pttl +hget +hset +hgetall +hlen +sadd +srem +smembers +scard +zadd +zrange +zrangebyscore +zrem +zcard +multi +exec +discard +eval +publish +subscribe +unsubscribe +xadd +xgroup|create +xreadgroup +xack +xautoclaim +xpending
+user jam on >$APP_PW ~jam:* &jam:* -@all +ping +auth +hello +select +client|setname +role +get +set +del +exists +type +pexpire +pttl +hget +hset +hgetall +hlen +hincrby +sadd +srem +smembers +scard +zadd +zrange +zrangebyscore +zrem +zcard +multi +exec +discard +eval +publish +subscribe +unsubscribe +xadd +xgroup|create +xreadgroup +xack +xautoclaim +xpending
 user replica on >$REPL_PW -@all +psync +replconf +ping
 user sentinel-mon on >$SENT_PW allchannels -@all +multi +slaveof +ping +exec +subscribe +config|rewrite +role +publish +info +client|setname +client|kill +script|kill
 EOF
