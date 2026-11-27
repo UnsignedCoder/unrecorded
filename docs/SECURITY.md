@@ -267,3 +267,49 @@ flowchart LR
 **Logging:** JSON lines with ids, counts and codes only; never tokens, keys, signatures, names or chat text; strings truncated and stripped of control characters.
 
 **Residual risk:** identity is self-asserted (names can be impersonated; the UI must say so). A determined attacker with many IPs can still spend the per-IP budgets; the operator's proxy or provider is the next layer. Everything a participant shares (name, chat, queue) is visible to everyone in the room and to whoever runs the server. Not yet done: `/security-review` plus a code review over the merged M10 (with the client half), and a re-check of every pin at the milestone merge.
+
+### M11: Jam scale-out (Redis, Postgres, HAProxy, observability), pass (2026-11-27)
+
+**Scope:** `server/jam` Phase 11: the split roles (`roles.ts`, `gateway-main.ts`, `orchestrator-main.ts`, `persist-main.ts`), our RESP client (`src/redis/`), the Redis Bus and store, cluster coordination, persistence (`src/persist/`, `db/`), and `deploy/` (dev compose, production overlay, HAProxy, Redis/Sentinel ACLs, Prometheus, Grafana, Toxiproxy). New dependencies and images and their gate: DEPENDENCIES.md, "Phase 11". Findings M11-01 to M11-26 in `docs/security/findings.json`; design in ADR-0090 to ADR-0097. Nothing is deployed.
+
+```mermaid
+flowchart LR
+    NET(("internet")) -- "443 TLS only" --> HA["HAProxy 3.2 LTS<br/>XFF replaced, per-source caps,<br/>no stats listener, no QUIC"]
+    subgraph EDGE["edge network (internal)"]
+        HA --> GW["gateways"] & OR["orchestrators"]
+    end
+    subgraph BACK["backend network (internal, no egress)"]
+        GW & OR --> R[("Redis primary/replica<br/>ACL users, default off,<br/>no CONFIG/MODULE/SLAVEOF")]
+        S["3 Sentinels<br/>own ACL users"] --> R
+        PW["persist worker"] --> R
+        PW -- "jam_writer: INSERT only" --> PG[("Postgres 18.7<br/>scram, per-role secrets")]
+    end
+    subgraph OBS["observability (internal)"]
+        PR["Prometheus"] -. "scrape :9100" .-> GW & OR & PW
+        GF["Grafana"] --> PR
+    end
+    PR & GF -. "127.0.0.1 / SSH only" .- ADMIN(("operator"))
+```
+
+**How comparable deployments have been attacked, and where we stand:**
+
+| Attack seen in the wild | Our exposure | Finding |
+|---|---|---|
+| Internet-facing Redis without auth: `CONFIG SET dir` + `dbfilename` to drop SSH keys or cron jobs, rogue-master `SLAVEOF` + `MODULE LOAD` (P2PInfect, HeadCrab, Redigo) | Redis is never published and lives on a network with no egress; the default user is off; each client has an allowlist ACL with none of CONFIG, MODULE, SLAVEOF/REPLICAOF, DEBUG, KEYS, FLUSH\*, RESTORE; module and debug commands are disabled at startup | M11-01 |
+| Lua sandbox escapes: RediShell (CVE-2025-49844, CVSS 10), CVE-2022-0543 | Redis 8.10.3 includes both fixes; only the app user may `EVAL`, and it sends a single fixed script | M11-02 |
+| SSRF into Redis through gopher:// or CRLF-smuggled HTTP | The server fetches no client-supplied URL; Redis needs ACL auth and is unreachable from outside | M11-03 |
+| CVE-2026-25243 (RESTORE, exploited), CVE-2026-81934 (TLS use-after-free) | Fixed in the pinned release; RESTORE is not allowed; Redis TLS is off | M11-05, M11-06 |
+| Exposed Postgres brute-forced, then `COPY ... FROM PROGRAM` (Kinsing, PG-Miner) | Not published; scram-sha-256; 32-byte per-role secrets; app roles are not superusers and lack `pg_execute_server_program` | M11-07 |
+| SECURITY DEFINER `search_path` hijack (CVE-2018-1058) | The one definer function pins `search_path`, quotes identifiers with `format('%I')` and is executable by the writer only; CREATE is revoked from PUBLIC | M11-08 |
+| The 52-CVE Postgres release of 2026-11-12 | Pinned 18.7 | M11-09 |
+| SQL injection | Tagged templates only, `unsafe()` confined to the migration runner by a test, stream entries validated (an injection payload is acknowledged and dropped in a test) | M11-10 |
+| Load-balancer request smuggling and QUIC DoS (CVE-2023-25725, CVE-2021-40346, CVE-2026-33555, CVE-2026-26080/26081) | HAProxy 3.2.27 LTS, QUIC never configured, ALPN `http/1.1` | M11-11 |
+| Exposed HAProxy stats or runtime API | No stats listener; admin socket is a Unix socket inside the container | M11-12 |
+| `X-Forwarded-For` spoofing to dodge rate limits | HAProxy deletes and replaces it; apps trust it only behind HAProxy | M11-13 |
+| Exposed Grafana/Prometheus (CVE-2021-43798, anonymous dashboards, admin API) | Loopback or SSH only, admin password from a secret, anonymous off, no admin API, metric labels carry no identifiers | M11-14 |
+
+**Review findings:** the per-IP socket cap multiplied with the number of gateways and is now enforced at HAProxy (M11-04); Toxiproxy's open API exists only in the chaos profile on loopback (M11-15); our RESP parser is bounded against a hostile endpoint (M11-17); every credential is a secret file and dev secrets are gitignored (M11-18); Redis holds token hashes only and Postgres holds counts and public video ids only, both asserted in tests (M11-19); app containers are read-only, capability-free and have no route out (M11-20); the drift endpoint is capped, authenticated and rate limited (M11-22); the dormant `tdigest` package's 2026 republish was diffed (M11-24).
+
+**Accepted or planned:** Redis is inside the trust boundary (M11-16); roll-call reconstruction trusts gateways, which only vouch for verified hellos (M11-21); flags keep their last value while Redis is down (M11-23); Postgres TLS is off only on one host (M11-25); Redis traffic is unencrypted until the client gets TLS (M11-26).
+
+**Not yet done:** `/security-review` and an independent code review of the Phase 11 diff, and the CVE re-check of every pin, at the M11 merge.

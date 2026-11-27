@@ -128,3 +128,16 @@ flowchart LR
 | New 66-line document to first frame | model 81 ms, first frame 154 ms | same; once per track |
 
 **Before/after found while measuring.** The first delegate had a `FontMetrics`, a `Behavior` on each word's opacity and a wrapper item per word: an 11-line document took 92 ms in the model reset and 181 ms to the first frame. One `FontMetrics` per view, one opacity `Behavior` per row (words bind to it) and a single lazily filled clipped `Text` for the wipe brought a 66-line document to 81 / 154 ms. Debug QML is several times slower than release; the release number is to be recorded at the Phase 9 profiling pass (9.7.5). The background is one ALU-only fragment shader stepped by a `NumberAnimation` (no JS per frame); turning it off changed nothing measurable.
+
+## Jam server under load (Phase 11, 2026-11-27)
+
+Scale-out instead of threads: each role is one Node process, and capacity comes from more processes behind HAProxy (ADR-0091, ADR-0096). Full tables: JAM_OPERATIONS.md, "SLOs".
+
+| Change (each measured with the load harness) | Before | After |
+|---|---|---|
+| Room writes diffed by cheap signatures, no clone on cache hits, activity-only writes skipped | 2 orchestrators each at a full core at ~3,000 clients | 3,000 clients pass every SLO |
+| HAProxy `nbthread` 16 → 8 | 2 to 3.7 cores busy at 3,000 sockets, every SLO failed | 3,000: pulse p99 9 ms |
+| Lock-free path for host pulses and reactions | 4 orchestrators at ~140 % CPU at 10,000 clients, every client resynced | ~25 % each, 0 seq gaps |
+| Redis timeout verdict after the poll phase, 10 s heartbeats, no RDB / no fsync on rewrite | cascades from 2 s Redis stalls and false timeouts | 0 disconnects at 10,000 |
+
+Largest size meeting every SLO on this 16-vCPU laptop VM: **8,000 clients** (pulse p99 16 ms, ack p99 22 ms). At 10,000 the box is CPU-bound (harness 6.3 cores, HAProxy 4.4, each gateway one core); gateways saturate first at about 2,500 sockets each.

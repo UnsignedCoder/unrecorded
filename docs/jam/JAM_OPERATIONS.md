@@ -2,7 +2,7 @@
 
 > **When to read this:** deploying the Jam server, changing feature flags, metrics, dashboards or alerts, or running load and chaos tests.
 
-**Status:** Phase 10 single-node image and deploy guide ready (10.9, 2026-11-26). **Not deployed: waiting for the user to choose where it runs** (see "Decision point" below). Everything else here is Phase 11.
+**Status:** Phase 10 single-node image and deploy guide ready (10.9, 2026-11-26). Phase 11 (2026-11-27): dev compose stack, production overlay, routing and draining, metrics, dashboard, alerts, flags, canary procedure, load and chaos results below. **Nothing is deployed: waiting for the user to choose where it runs** (see "Decision point").
 
 ## Single-node deploy (Phase 10, 10.9)
 
@@ -102,60 +102,168 @@ flowchart LR
     S --> ALL["100%"]
 ```
 
-Flags are checked at CreateRoom and at the handshake. Deploys drain connections; the load balancer routes by consistent hash on `session_id` (HAProxy `balance uri` / hash-type consistent, or Envoy ring-hash).
+Flags are checked at CreateRoom and at the handshake (11.7.1, ADR-0095); running rooms are never cut off. Flip them at runtime without a deploy:
 
-## Observability
+```powershell
+docker exec jam-redis-primary-1 sh -c 'redis-cli --no-auth-warning --user jam --pass "$(cat /run/secrets/redis_app_password)" HSET jam:flags jam_region_enabled:eu-1 0'
+# back on: HSET ... 1, or DEL jam:flags to fall back to JAM_ENABLED / JAM_REGION_ENABLED
+```
+
+### Routing and draining (11.5)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant D as Deploy
+    participant G as Old gateway
+    participant H as HAProxy
+    participant N as Other gateways
+    participant C as Clients on G
+    D->>G: SIGTERM
+    G->>G: /healthz answers 503, new upgrades get 503
+    H->>G: health check fails twice (about 2 s)
+    H->>H: G leaves the consistent-hash ring (only its rooms move)
+    loop over JAM_DRAIN_WINDOW_MS (20 s)
+        G-->>C: close 1001 "server draining", spread evenly
+        C->>H: reconnect with backoff, same key
+        H->>N: routed by hash of /v1/rooms/{id}
+        N-->>C: welcome + state_snapshot (host keeps the seat: inside the grace period)
+    end
+    G->>G: disconnect messages for the rest, exit
+```
+
+`balance uri depth 3` hashes `/v1/rooms/{id}`, so a room's sockets share a gateway; when they don't (during a drain or after a crash) the room still works, because every gateway with a socket in the room subscribes to `jam:room:{id}` and seq comes from the orchestrator (ADR-0090). Orchestrators are stateless; restart them one at a time (a restart moves ~1/n of the rooms to the others, in-flight commands get `internal` and are retried by clients).
+
+### Canary (11.7.3)
 
 ```mermaid
 flowchart LR
-    GW["gateways"] --> PC["prom-client<br/>every doc §15 metric"]
-    OR["orchestrators"] --> PC
-    CL["clients report drift<br/>+ applied timestamps"] --> PC
-    PC --> PR[("Prometheus")]
-    PR --> GF["Grafana<br/>five golden signals<br/>+ playhead drift"]
-    PR --> AL["alert rules<br/>pages + warnings, per doc"]
+    P["push image by digest<br/>JAM_CANARY_IMAGE"] --> U["docker compose --profile canary up -d gateway-canary"]
+    U --> W5["weight 5 of 205<br/>(~2.5% of rooms; 11 = 5%)"]
+    W5 --> HOLD["hold 30 min:<br/>no page, warnings flat,<br/>canary p99s within 10% of the rest"]
+    HOLD -- ok --> S25["upgrade gw1 (drain), then gw2:<br/>25% steps of the fleet"]
+    HOLD -- alert --> RB["weight 0, drain canary,<br/>investigate"]
+    S25 --> DONE["canary weight 0, retire slot"]
 ```
+
+The canary is a gateway in the same hash ring. Weights are fractions of the ring (gw1 and gw2 at 100 each): weight 11 puts about 5% of rooms on the canary.
+
+```powershell
+docker exec jam-haproxy-1 sh -c 'echo "set server gateways/gw-canary addr gateway-canary port 8787" | socat stdio /var/run/haproxy/admin.sock'
+docker exec jam-haproxy-1 sh -c 'echo "set server gateways/gw-canary state ready" | socat stdio /var/run/haproxy/admin.sock'
+docker exec jam-haproxy-1 sh -c 'echo "set server gateways/gw-canary weight 11" | socat stdio /var/run/haproxy/admin.sock'
+```
+
+(The HAProxy image has no socat: use `docker run --rm -v jam_haproxy_sock:...` with a pinned socat image, or edit the weight in `haproxy.cfg` and `docker kill -s HUP jam-haproxy-1`, which reloads without cutting tunnels.) Watch the Grafana board filtered to `instance=~"gateway-canary.*"` for 30 minutes. Then upgrade the regular gateways one at a time with `docker compose up -d gateway-1` (SIGTERM drains), which is the 25% step at four gateways and the 50% step at two. Orchestrators and the persist worker are stateless: roll them one at a time after the gateways. Migrations run first (`migrate` service) and must be backwards compatible with the previous image.
+
+## Observability (11.6)
+
+```mermaid
+flowchart LR
+    GW["gateways :9100"] --> PR[("Prometheus 3.16<br/>scrape 5 s, 7 d")]
+    OR["orchestrators :9100"] --> PR
+    PW["persist :9100"] --> PR
+    CL["clients: POST /drift"] --> OR
+    PR --> GF["Grafana 13.2<br/>'Unrecorded Jam' board"]
+    PR --> AL["19 rules:<br/>8 pages, 11 warnings"]
+```
+
+**Metrics** (`src/metrics/Metrics.ts`; every role exports the full set, label values are closed sets):
+
+| Signal | Metrics |
+|---|---|
+| Traffic | `jam_ws_connections`, `jam_ws_connects_total{result}`, `jam_frames_in_total{type}`, `jam_frames_out_total{kind}`, `jam_commands_total{type,result}`, `jam_rest_requests_total{route,status}`, `jam_rooms_active`, `jam_rooms_created_total`, `jam_rooms_closed_total{reason}` |
+| Latency | `jam_snapshot_seconds` (FR-11), `jam_fanout_seconds{kind}`, `jam_command_seconds{type}`, `jam_handshake_seconds`, `jam_failover_seconds`, `jam_redis_command_seconds{conn}`, `jam_lock_wait_seconds` |
+| Errors | `jam_ws_closes_total{code}`, `jam_rate_limited_total{what}`, `jam_flag_refusals_total{where}`, `jam_redis_errors_total{conn,kind}`, `jam_bus_undelivered_total{topic}`, `jam_slow_readers_total` |
+| Saturation | `jam_process_*` (event loop lag, heap, CPU), `jam_wab_depth{buffer}`, `jam_wab_dropped_total`, `jam_wab_replayed_total` |
+| Availability | `up`, `jam_redis_up{conn}`, `jam_stale_reads_total`, `jam_lock_degraded_total`, `jam_reconstructions_total{source}`, `jam_gateways_reaped_total`, `jam_drain_closes_total`, `jam_host_changes_total{reason}` |
+| Drift (11.6.4) | `jam_playhead_drift_ms`, `jam_transition_skew_ms`, `jam_drift_reports_total{result}` |
+| Persistence | `jam_summaries_emitted_total`, `jam_summaries_written_total{result}`, `jam_persist_lag_seconds` |
+
+**Dashboard:** `deploy/grafana/dashboards/jam.json` (generated by `deploy/grafana/build-dashboard.ts`), provisioned read-only: one row per golden signal (traffic, latency, errors, saturation, availability) plus playhead drift, 24 panels with SLO threshold lines. **Live** in the dev stack at http://127.0.0.1:3000 (admin password in `deploy/secrets/grafana_admin_password.txt`), checked 2026-11-27 with every target up and the rules loaded.
+
+**Where they run for a personal deployment:** on the same host, internal networks, published on 127.0.0.1 only; reach them with `ssh -L 3000:127.0.0.1:3000 host`. Alertmanager is not part of the stack yet: rules evaluate and show in Prometheus/Grafana; wire Alertmanager (or Grafana alerting) to a phone once a host is chosen.
 
 ## Deploy targets
 
 | Stage | Artifact | Notes |
 |---|---|---|
 | Phase 10 single node | `server/jam/Dockerfile` + the guide above (done) | **Decision point, open:** the user picks VPS, Fly.io or a home server before anything is deployed |
-| Dev (Phase 11) | Docker Compose | gateway, orchestrator, Redis, Postgres |
-| Production (Phase 11) | production manifests | |
+| Dev (Phase 11) | `deploy/compose.yaml` (done) | 2 gateways and 2 orchestrators (4 + 4 with `--profile scale`), persist, migrate, Redis primary + replica + 3 Sentinels, Postgres, HAProxy, Prometheus, Grafana; Toxiproxy with `--profile chaos`. Only 127.0.0.1 ports |
+| Production (Phase 11) | `deploy/prod/compose.prod.yaml` + `deploy/prod/haproxy.cfg` (done, not deployed) | single host: TLS on 443 at HAProxy, images by digest from a registry, secrets from `/etc/unrecorded-jam/secrets`, canary slot. Kubernetes manifests are not written: nothing suggests the user wants a cluster for a personal Jam |
 
-## Load and chaos tests
+## SLOs (ADR-0097; doc §5 is not in the repository)
 
-- **Load:** TS WebSocket harness, **10,000 clients across 200 rooms**, staggered joins, realistic queue, reaction and chat rates, asserting the doc §5 SLO table.
-- **Chaos** (Toxiproxy + scripts): network blackhole during a transition, Redis primary kill, host force-quit, gateway kill under load.
+Measured 2026-11-27 on the dev stack (`--profile scale`: 4 gateways, 4 orchestrators, HAProxy, Redis + Sentinel) with the harness in a container on the same 16-vCPU Docker Desktop VM. 50 clients per room; per guest a reaction every ~20 s, a chat every ~2 min, a queue add every ~10 min, a drift report every 30 s (10 % of guests); per host a pulse every second, a skip every ~90 s, the queue topped up; ramp 0.6 joins per room per second; 3 to 5 minutes steady. Results: `server/jam/loadtest/results/`.
 
-## SLOs (doc §5)
+| SLO | Target | 6,000 clients (120 rooms) | 8,000 (160 rooms) | 10,000 (200 rooms) |
+|---|---|---|---|---|
+| S1 snapshot p99 (FR-11) | < 1,000 ms | 8 ms | 11 ms | **31 ms** |
+| S2 host pulse to guests p95 | < 150 ms | 5 ms | 7 ms | 699 ms ✗ |
+| S3 host pulse to guests p99 | < 300 ms | 9 ms | 16 ms | 3,698 ms ✗ |
+| S4 chat fan-out p95 | < 250 ms | 7 ms | 9 ms | 860 ms ✗ |
+| S5 command ack p99 | < 250 ms | 13 ms | 22 ms | 3,735 ms ✗ |
+| S6 transitions before their start | ≥ 99.9 % | 100 % | 100 % | 99.47 % ✗ |
+| S7 joins | ≥ 99.9 % | 100 % | 100 % | **100 %** |
+| S8 unexpected disconnects | < 0.1 % | 0 | 0 | **0** |
+| S9 clients with a seq gap | < 0.1 % | 0 | 0 | **0** |
+| S10 internal errors | < 0.1 % | 0 | 0 | **0.03 %** |
+| frames received / s, commands / s | | 15,656 / 451 | 19,932 / 585 | 25,303 / 732 |
 
-| SLO | Target | Last measured |
-|---|---|---|
-| | | |
+**Verdict:** every SLO holds at **8,000 clients**. At the full **10,000** the system stays correct (everyone joins, nobody is dropped, no seq gaps, no lost state) but the latency SLOs miss because the laptop runs out of CPU: during the 10k steady state the harness used ~6.3 cores, HAProxy ~4.4 and each of the four gateways a full core, on a 16-vCPU VM that also hosts Redis, the orchestrators, Prometheus and Grafana. The orchestrators sat at ~25 % each, Redis at ~45 %. **To run the full size honestly,** put the harness on a second machine (`JAM_LT_URL=http://<stack-host>:8788`, publish the edge on the LAN) or give the stack its own host; with the harness off the box, the server side used about 8 cores at 10k, so a 12 to 16-core host should hold the SLOs with headroom. Add gateways before anything else: they are the first role to saturate (one core each at ~2,500 sockets with this traffic mix).
+
+**What the load test found and fixed** (each re-measured): orchestrators re-serialising and cloning the whole room for every command (now signature-based change detection, no clone on cache hits, skipped writes when only activity moves, reactions in a HINCRBY hash); HAProxy at 16 threads contending (8 now); a Redis command timeout misfiring under event-loop lag and dropping healthy connections (verdict deferred past the poll phase; 1.5 s in the stacks); membership heartbeats lapsing under load and reaping a live gateway (10 s TTL); a Redis AOF rewrite plus RDB snapshot stalling Redis 2 s on the Docker Desktop volume, with `/healthz` then pulling every gateway at once (no RDB, no fsync during rewrites, 10 s Redis grace for health); host pulses and reactions taking the full locked path (lock-free fast path: orchestrator CPU from a full core to ~25 % at 10k). Progression at 10k: run 1 every SLO failed (8,050 joined), run 4 (4 + 4 roles, before the fast path) joined everyone but every client resynced, final run as above.
+
+## Chaos (11.9)
+
+Run 2026-11-27 against the same stack, from the host (`node chaos/run.ts`). Results: `server/jam/chaos/results/*.json`.
+
+| Scenario | What happens | Measured | Result |
+|---|---|---|---|
+| 11.9.1 Network blackhole during a transition | a guest's link (through Toxiproxy) stalls for 2 s in both directions exactly when the host skips | the steady guest gets the next track 815 ms before its scheduled start; the stalled guest gets it the moment the link heals (1,183 ms after the start, so the client hard-seeks), keeps its socket, converges to the same track; no host change | **PASS** |
+| 11.9.2 Redis primary kill | `docker kill` of whichever Redis Sentinel calls primary, with a chat every 500 ms | Sentinel promoted the replica in 3.8 s (6.3 s on the first run); commands answered again after 7.4 s; **0 of 13 acknowledged messages lost**; 10 commands got `internal` (retry) and 4 no answer during the outage; no disconnects, no host change | **PASS** |
+| 11.9.3 Host force-quit | the host's TCP connection is cut without a leave | others see the host leave in 2 ms; failover after 5,007 ms (grace 5 s); the earliest guest becomes host with "You're the DJ now" and its host-only command is acknowledged | **PASS** |
+| 11.9.4 Gateway kill under load | `docker kill` of the busiest of four gateways 25 s into a 2,000-client run, restarted 20 s later | 600 clients dropped, **600 of 600 back in**, reconnect p50 333 ms, p99 512 ms, all 2,000 connected at the end, 0 internal errors, snapshot p99 37 ms | **PASS** |
+
+Chaos found three bugs, all fixed before these runs: Sentinel in TILT mode because a killed container's name stopped resolving (Redis and Sentinels now use static addresses); HAProxy retrying a dead gateway with a 3 s connect timeout until the health checks caught up (reconnect p99 over 10 s; now 1 s connect timeout, `redispatch` and `observe layer4`, p99 512 ms); the 2 s stall needing a latency toxic, not `bandwidth 0` (which Toxiproxy treats as unlimited).
 
 ## Tasks (from the plan)
 
 - [x] 10.9 Dockerfile + deploy guide
 - [ ] 10.9 Host chosen by the user, then the first deploy (**waiting for the user**)
-- [ ] 11.5 Consistent-hash routing, connection draining
-- [ ] 11.6 Metrics, dashboards, alerts, client drift reports
-- [ ] 11.7 Flags, Compose, manifests, canary rollout
-- [ ] 11.8 Load test
-- [ ] 11.9 Chaos scenarios
+- [x] 11.5 Consistent-hash routing (HAProxy, ADR-0096), connection draining
+- [x] 11.6 Metrics, dashboards, alerts, client drift reports
+- [x] 11.7 Flags, Compose, production overlay, canary procedure (documented; not exercised on a real deploy)
+- [ ] 11.8 Load test: harness done, run at 6k / 8k / 10k; **every SLO met up to 8,000 clients, latency SLOs missed at 10,000 on this laptop (CPU-bound, see above)**; full size needs a second machine for the harness
+- [x] 11.9 Chaos scenarios: all four pass
 
-**Exit M11:** every doc §5 SLO is met in the load test, all four chaos scenarios pass, and dashboards are live.
+**Exit M11:** every SLO is met in the load test, all four chaos scenarios pass, and dashboards are live.
 
 ## Runbook
 
 | Alert | Likely cause | Action |
 |---|---|---|
-| | | |
+| <a id="jamgatewaysdown"></a>JamGatewaysDown (page) | all gateways crashed, or Redis unreachable at startup | `docker compose ps`; logs of a gateway; if Redis, see JamRedisDown |
+| <a id="jamorchestratorsdown"></a>JamOrchestratorsDown (page) | same, orchestrators | as above; gateways hold commands up to 2 s waiting for one |
+| <a id="jamredisdown"></a>JamRedisDown (page) | Sentinel failover stuck, primary and replica down | `SENTINEL get-master-addr-by-name jam` on a sentinel; start the Redis containers; buffers replay on reconnect (watch `jam_wab_depth` fall) |
+| <a id="jamsnapshotslow"></a>JamSnapshotSlow (page) | orchestrator saturated, join storm after a gateway loss | CPU per role; add an orchestrator; check reconnect storms (`jam_ws_closes_total{code="4000"}`) |
+| <a id="jamfanoutslow"></a>JamFanoutSlow (page) | gateway or HAProxy CPU-bound, slow Redis | CPU per container; add gateways; HAProxy `nbthread` |
+| <a id="jamcommanderrors"></a>JamCommandErrors (page) | store writes failing, lease busy | orchestrator logs `orchestrator.failed`; Redis latency |
+| <a id="jamdrifthigh"></a>JamDriftHigh (page) | fan-out latency, or a client release with a sync bug | compare with JamFanoutP95; if fan-out is fine, look at the client version mix |
+| <a id="jambufferdropping"></a>JamBufferDropping (page) | Redis down longer than the buffer ages (15 s Bus, 60 s state) | restore Redis; clients resync on their own |
+| <a id="jamfanoutp95"></a>JamFanoutP95, <a id="jamcommandslow"></a>JamCommandSlow | capacity creeping up | plan another gateway / orchestrator |
+| <a id="jamfailoverslow"></a>JamFailoverSlow | timer polling starved, orchestrators busy | orchestrator event loop lag |
+| <a id="jambufferbacklog"></a>JamBufferBacklog, <a id="jamdegradedreads"></a>JamDegradedReads | Redis flapping | Redis and Sentinel logs, network |
+| <a id="jamreconstructions"></a>JamReconstructions | Redis lost data (restart without AOF, lagging replica promoted) | check `jam:epoch`; rooms were rebuilt, some without queues (ADR-0093) |
+| <a id="jamgatewaynearcapacity"></a>JamGatewayNearCapacity | growth | add a gateway (`--profile scale` or a new service + HAProxy server line) |
+| <a id="jameventlooplag"></a>JamEventLoopLag | a saturated process | CPU limits, scale out |
+| <a id="jamcommandsundelivered"></a>JamCommandsUndelivered | orchestrator churn | membership: `ZRANGE jam:orchestrators 0 -1 WITHSCORES` |
+| <a id="jampersistlag"></a>JamPersistLag | Postgres down, worker crash-looping | `docker compose logs persist`; entries wait in the stream and are claimed after a minute |
+| <a id="jamgatewaysreaped"></a>JamGatewaysReaped | a gateway died without draining (OOM, kill) | container exit code, memory limit |
 
 ## Open questions / to fill in during implementation
 
 - Hosting choice (asked at 10.9; options and trade-offs above).
-- HAProxy vs. Envoy.
-- Where Prometheus and Grafana run for a personal deployment.
-- Copy the SLO table and alert thresholds from doc §5 and §15.
+- ~~HAProxy vs. Envoy~~: HAProxy (ADR-0096).
+- ~~Where Prometheus and Grafana run~~: same host, loopback only (above). Alertmanager routing once a host exists.
+- ~~SLO table and alert thresholds~~: our own reading (ADR-0097), because doc §5 and §15 are not in the repository; revisit if they resurface.

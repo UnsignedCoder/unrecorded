@@ -136,6 +136,59 @@ docker build -f server/jam/Dockerfile --target test .              # same suite 
 - Layout: `test/unit/` (validator, schemas and examples, generator check, token buckets, text cleaning, lock, Bus order, store copies, crypto, source hygiene), `test/fr/` (one file per FR group, named after the FRs), `test/security.test.ts` (one test per M10 finding).
 - Before committing changes to the server, run the whole suite **10 times in a row** (it touches timers and sockets): `for ($i=1; $i -le 10; $i++) { npm test | Select-String "^ℹ (pass|fail)" }`. Results of 2026-11-26: 76 tests, 10/10 runs green after the bad-port fix.
 
+## Jam scale-out tests (Phase 11)
+
+```mermaid
+flowchart LR
+    subgraph SPLIT["npm run test:split (Docker)"]
+        R1[("throwaway Redis<br/>pinned image, random password")]
+        P1[("throwaway Postgres<br/>db/init roles")]
+        PX["in-test proxy<br/>(plays HAProxy)"] --> G1["gateway"] & G2["gateway"]
+        PX --> O1["orchestrator"]
+        G1 & G2 & O1 & O2["orchestrator"] --> R1
+    end
+    subgraph STACK["dev compose stack"]
+        LT["loadtest/harness.ts<br/>(container on jam_public)"] --> HA["HAProxy"] --> GWS["2 or 4 gateways"] & ORS["2 orchestrators"]
+        CH["chaos/run.ts<br/>(host)"] --> TX["Toxiproxy"] --> HA
+        CH -. "docker kill / start" .-> GWS
+    end
+```
+
+**Split suite** (11.1 to 11.5, 11.7.1): the FR and security suites run again against two gateways and two orchestrators on a real Redis, with WebSocket upgrades alternating between gateways so every room spans both, plus `test/split/` (key layout, write-ahead buffer and stale reads, reconstruction from a local copy and from a roll call, the gateway reaper, flags, draining, Postgres migrations, roles and the worker). Three edge-socket tests are skipped there because the in-test proxy distorts them (the edge code is the same in every role).
+
+```powershell
+cd server\jam
+npm run test:split           # starts Redis and Postgres containers, runs, removes them (~2 min)
+$env:JAM_TEST_REDIS='127.0.0.1:6390'; $env:JAM_TEST_REDIS_PASSWORD='...'; npm run test:split   # reuse a running Redis
+```
+
+`npm test` alone skips the Redis and Postgres tests (11 skipped). Results 2026-11-27: `npm test` 89 pass / 11 skipped; `npm run test:split` 61 pass / 7 skipped.
+
+**Load test** (11.8): needs the dev stack with the load-test limits (one harness address opens thousands of sockets and creates hundreds of rooms):
+
+```powershell
+cd server\jam
+node deploy/make-secrets.ts
+$env:JAM_MAX_CONNECTIONS_PER_IP='20000'; $env:JAM_MAX_CONNECTIONS='8000'; $env:JAM_REST_BUCKET='100000,100000'
+$env:JAM_CREATE_ROOM_BUCKET='1000,100'; $env:JAM_LB_MAX_CONN_PER_IP='20000'; $env:JAM_LB_MAX_REQ_PER_10S='10000000'; $env:JAM_LOG_LEVEL='warn'
+docker compose -f deploy/compose.yaml --profile scale up -d --build      # 4 gateways + 4 orchestrators for the full size
+docker run --rm --network jam_public --ulimit nofile=200000:200000 `
+  -e JAM_LT_URL=http://haproxy:8080 -e JAM_LT_ROOMS=200 -e JAM_LT_CLIENTS=10000 -e JAM_LT_RAMP_S=120 -e JAM_LT_STEADY_S=300 `
+  -e JAM_LT_OUT=/out/load.json -v "${PWD}:/app/server/jam:ro" -v "${PWD}/loadtest/results:/out" -w /app/server/jam `
+  node:26.13.1-alpine3.23@sha256:39d8c143e60e99ae98f014bebea1e72fc96d3c9bdf9504bc3a27af5c05bfa39f node loadtest/harness.ts
+```
+
+The harness runs in a container on the stack's public network (Windows port forwarding is not part of the system under test), prints the SLO table and exits non-zero on a miss. Results and the numbers per size: JAM_OPERATIONS.md, "SLOs". Restore the normal limits afterwards (`docker compose ... up -d` without the variables).
+
+**Chaos** (11.9), from the host, with the stack up and the chaos profile:
+
+```powershell
+docker compose -f deploy/compose.yaml --profile chaos up -d toxiproxy
+node chaos/run.ts                         # all four, or name them: blackhole redis-kill host-quit gateway-kill
+```
+
+Each scenario prints its checks and writes `chaos/results/<name>.json`. `gateway-kill` runs the load harness (2,000 clients by default, `JAM_CHAOS_CLIENTS`) and kills the busiest gateway (by `jam_ws_connections` in Prometheus) mid-run, then starts it again; `redis-kill` kills whichever Redis Sentinel calls primary and starts it again afterwards.
+
 ## Concurrency tests
 
 Any test touching threads (TaskPool, EventBus, RangeFetcher, Player, ring buffers) must pass **100 consecutive repeats** before commit:

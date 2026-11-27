@@ -51,6 +51,49 @@ flowchart LR
 | **vitest** 5.1.2 | 13 direct dependencies (chai, tinyexec, picomatch, magic-string, es-module-lexer, …) plus vite's tree with native binaries (esbuild/rollup platform packages, some with install scripts). `node:test` gives us `test`, `assert`, `--test` discovery and TypeScript through type stripping with zero packages (ADR-0064). |
 | JSON-Schema-to-TS generators (json-schema-to-typescript and similar) | Each brings a dependency tree (lodash, prettier, …). Our generator is `protocol/jam/tools/gen-types.ts`, ~200 lines, and refuses unknown keywords (ADR-0065). |
 
+## Audit 2026-11-27: Phase 11 (Jam scale-out) npm packages and images
+
+**Install rules unchanged:** `.npmrc` keeps `ignore-scripts=true` and `save-exact=true`; `npm install --ignore-scripts --save-exact`; the lockfile has no `hasInstallScript`; `npm audit`: 0 vulnerabilities; `npm audit signatures`: 10 registry signatures verified, 2 attestations. **Runtime note:** this laptop still runs Node 25.9.0, which is end of life (ADR-0067); the images and the load/chaos harness run Node 26.13.1 LTS by digest. Moving the laptop to 26 LTS needs its own gate pass and was not done here.
+
+```mermaid
+flowchart LR
+    subgraph RT["runtime, new in Phase 11"]
+        PC["prom-client 15.1.3"] --> OT["@opentelemetry/api 1.10.0"]
+        PC --> TD["tdigest 0.1.3"] --> BT["bintrees 1.0.2"]
+        PJ["postgres 3.4.9<br/>0 dependencies"]
+    end
+    OWN["our own code instead of a package:<br/>RESP2 Redis client, SQL migration runner"]
+```
+
+| Package | Pin | Role | CVE check (npm audit, OSV.dev, GHSA) | Provenance | Verdict |
+|---|---|---|---|---|---|
+| **prom-client** | **15.1.3** | Prometheus metrics (11.6.1) | OSV: none. `npm audit`: 0. | siimon/prom-client, maintainers siimon, simenb, zbjornson (long-standing); registry signature verified; no install scripts (`prepare` runs only for git installs). Uses `require` internally (CJS), outside our source-hygiene scope. | **USE** with a per-instance `Registry`, closed label sets. |
+| **@opentelemetry/api** | **1.10.0** (transitive) | exemplar hook in prom-client | OSV: none. | open-telemetry/opentelemetry-js; **npm provenance attestation verified**. 0 dependencies. Not used by us. | **USE** (transitive). |
+| **tdigest** | **0.1.3** (transitive) | quantiles for prom-client Summary (we use Histograms only) | OSV: none. | welch/tdigest. **Flag:** republished 2026-08-26 after years at 0.1.2, the pattern of a hijacked dormant package. Diffed both tarballs: `tdigest.js` identical; 0.1.3 only drops `dist/` and `.travis.yml` and edits the README; no scripts. | **USE** (transitive, diffed; M11-24). |
+| **bintrees** | **1.0.2** (transitive) | tree for tdigest | OSV: none. | vadimg/js_bintrees, unchanged since 2018; no scripts. | **USE** (transitive). |
+| **postgres** (postgres.js) | **3.4.9** (2026-04-05) | Postgres client for the worker and migrations (11.3) | OSV: none (3.4.9 and 4.1.1). `npm audit`: 0. | porsager/postgres, sole maintainer porsager (author since 2019); registry signature verified; **0 dependencies**; scripts are build/test only. Tagged templates bind values. **4.x** (4.0.0 of 2026-10-29, 4.1.1 of 2026-11-11) is one month old: stays out until it has aged and been reviewed. | **USE** (ADR-0094). |
+
+**Not chosen:**
+
+| Candidate | Gate result | Why not |
+|---|---|---|
+| **@redis/client 6.3.1** (node-redis) | OSV: none; 0 dependencies; Redis Inc. maintainers | Passed, but 11.4 needs exact fail-fast semantics (no offline queue, timeout-drops-socket, Sentinel + ROLE check, one ordered connection); the 6.x line had 15 releases in six months, 6.4.0 three days before the audit. Own RESP2 client instead (ADR-0092). |
+| **ioredis 6.1.0** | OSV: none | 5 dependencies (debug, denque, redis-errors, standard-as-callback, @ioredis/commands) for the same features. |
+| **pg 8.23.1** | OSV: none | 6 direct dependencies (pg-pool, pg-protocol, pg-types and its postgres-* tree, pgpass, pg-connection-string) and an optional native peer; postgres.js does the same with none. |
+| **node-pg-migrate 9.0.0** (roadmap) | not installed | Requires pg as a peer plus glob, jiti and yargs (dozens of transitive packages) for forward-only SQL files: our ~70-line runner (checksums, advisory lock, transaction) replaces it (ADR-0094). |
+
+**Docker images (all pinned by index digest in `deploy/compose.yaml`; pulled 2026-11-27):**
+
+| Image | Tag and digest | CVE / vendor check | Provenance | Verdict |
+|---|---|---|---|---|
+| Redis | `redis:8.10.3-alpine` `sha256:7958cfbb…911935c3` | Redis advisories 2026: CVE-2026-23479/25243 (RESTORE, reported exploited)/25588/25589/23631 fixed in 8.2.6 / 8.4.3 / 8.6.3; CVE-2026-81934 (TLS use-after-free, high) fixed per CCCS AV26-859 in 8.10.1 / 8.2.9; RediShell CVE-2025-49844 fixed 8.2.2. 8.10.3 is past all of them. 8.12.0 (2026-11-24) not chosen: two days old. | Docker Official Image (library/redis), built from docker-library/redis. | **USE**, ACL allowlists, no TLS, no modules (M11-01, -02, -05, -06). |
+| PostgreSQL | `postgres:18.7-alpine` `sha256:0115267a…5f360ee247e71` | 18.7 (2026-11-12) is the release that fixed 52 CVEs (CVE-2026-6460 and others); no later advisory. | Docker Official Image (library/postgres). | **USE** (M11-09). |
+| HAProxy | `haproxy:3.2.27-alpine` `sha256:7816a980…49ebcfeb` | 3.2 is LTS. 2026 advisories: QUIC CVE-2026-26080/26081 (fixed 3.2.12; QUIC not used), HPACK CVE-2026-55204, HTTP/3 CVE-2026-33555; 3.2.27 (2026-11-19) is the newest 3.2. | Docker Official Image (library/haproxy). | **USE**, no QUIC, nbthread 4 (M11-11). Envoy not chosen (ADR-0096). |
+| Prometheus | `prom/prometheus:v3.16.0` `sha256:e0498764…fddd0f06` | No open advisory for 3.16; admin API off by default. | Official Prometheus image (prometheus/prometheus, Docker Hub `prom`). | **USE**, loopback only. |
+| Grafana | `grafana/grafana:13.2.7` `sha256:9fd7619d…fcfd92b0d` | Grafana advisories: CVE-2026-88858 fixed 13.2.5, CVE-2026-17183 (Enterprise); 13.2.7 (2026-11-24) is a same-day patch across all lines (security release pattern), so newest wins over "two weeks old" here. | Official Grafana Labs image (`grafana/grafana`, the OSS image; `grafana-oss` is the old name). | **USE**, anonymous off, no plugin preinstall (M11-14). |
+| Toxiproxy | `ghcr.io/shopify/toxiproxy:2.13.0` `sha256:5d3dae09…cd107aa` | No advisories (Go, no CVE history). Chaos only. | Shopify's GitHub Container Registry, release v2.13.0 (2026-10-14). | **USE** in the chaos profile only, API on loopback (M11-15). |
+| Node | `node:26.13.1-alpine3.23` `sha256:39d8c143…bfa39f` | as Phase 10 (ADR-0067). | Docker Official Image. | **USE** for the app, the load test and the chaos harness. |
+
 ## Phase 8 UI (2026-11-26): nothing new installed
 
 - **Qt ShaderTools 6.12.1** (`qsb`, `qt_add_shaders`): part of the already pinned and audited Qt 6.12.1 build, used at **build time only** to compile `app/shaders/meshgradient.frag` to `.qsb`. Nothing new ships.

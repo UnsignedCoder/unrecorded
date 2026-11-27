@@ -586,37 +586,37 @@ For each page, first check the matching YTM page in the browser for **informatio
 
 ## Phase 11: The Jam, scale-out (full doc architecture) → M11 "Doc SLOs under load"
 
-- [ ] 11.1 **Split** into `jam-orchestrator` (stateless) and `jam-gateway` (sockets) as separate deployables, swapping in the Redis Bus implementation (same interfaces as Phase 10).
-- [ ] 11.2 **Redis** (doc §12.1):
-  - [ ] 11.2.1 `jam:{id}:meta` hash with a TTL refreshed on every mutation.
-  - [ ] 11.2.2 `:queue` sorted set.
-  - [ ] 11.2.3 `:participants` set plus a join-ts hash.
-  - [ ] 11.2.4 Playhead key with a 2s TTL.
-  - [ ] 11.2.5 Pub/Sub channels per room.
-  - [ ] 11.2.6 Write-then-broadcast for queue changes and host transfer.
-- [ ] 11.3 **Postgres:** doc §8 schema (monthly partitions, rollup reactions), a persistence worker writing end-of-room summaries, and migrations (node-pg-migrate).
-- [ ] 11.4 **Resilience** (doc §14):
-  - [ ] 11.4.1 Fail-fast writes plus a local write-ahead buffer replayed in order.
-  - [ ] 11.4.2 Stale-but-served snapshots (≤3s).
-  - [ ] 11.4.3 Minimal state reconstruction when a shard is lost.
-- [ ] 11.5 **Routing:** consistent hashing on session_id at the load balancer (HAProxy `balance uri`/hash-type consistent, or Envoy ring-hash); connection draining on deploy.
-- [ ] 11.6 **Observability:**
-  - [ ] 11.6.1 prom-client with every metric in doc §15.
-  - [ ] 11.6.2 Grafana dashboards (five golden signals plus playhead drift).
-  - [ ] 11.6.3 Alert rules (pages and warnings as in the doc).
-  - [ ] 11.6.4 Clients report drift and applied-timestamps.
-- [ ] 11.7 **Flags and deployment:**
-  - [ ] 11.7.1 `jam_enabled` and `jam_region_enabled` checked at CreateRoom and at the handshake.
-  - [ ] 11.7.2 Docker Compose for dev; production manifests.
-  - [ ] 11.7.3 Canary 5% → 30-minute hold → 25% steps.
-- [ ] 11.8 **Load test:** a TS WebSocket harness with 10,000 clients across 200 rooms, staggered joins, realistic queue, reaction and chat rates, and assertions on the doc §5 SLO table.
-- [ ] 11.9 **Chaos** (Toxiproxy + scripts):
-  - [ ] 11.9.1 Network blackhole during a transition.
-  - [ ] 11.9.2 Redis primary kill.
-  - [ ] 11.9.3 Host force-quit.
-  - [ ] 11.9.4 Gateway kill under load.
+- [x] 11.1 **Split** into `jam-orchestrator` (stateless) and `jam-gateway` (sockets) as separate deployables, swapping in the Redis Bus implementation (same interfaces as Phase 10). **Done 2026-11-27** on branch `phase/11-jam-scale`: plus `jam-persist`; one image, four entry points; the single process still works and its 76 tests stay green; the FR and security suites also pass on 2 gateways + 2 orchestrators (`npm run test:split`). The orchestrator now stamps seq (ADR-0090); ownership by rendezvous hashing, room lease, shared timers, gateway reaper (ADR-0091); own RESP2 client (ADR-0092).
+- [x] 11.2 **Redis** (doc §12.1): JAM_SERVER.md, "Redis layout"; keys hash-tagged per room.
+  - [x] 11.2.1 `jam:{id}:meta` hash with a TTL refreshed on every mutation.
+  - [x] 11.2.2 `:queue` sorted set.
+  - [x] 11.2.3 `:participants` set plus a join-ts hash (`:joined`; records in `:pdata`).
+  - [x] 11.2.4 Playhead key with a 2s TTL.
+  - [x] 11.2.5 Pub/Sub channels per room.
+  - [x] 11.2.6 Write-then-broadcast for queue changes and host transfer (every mutation, through an outbox).
+- [x] 11.3 **Postgres:** schema of our own because doc §8 isn't in the repo (room summaries, track plays, per-minute reaction rollup, monthly partitions), a persistence worker on a Redis stream, and **our own SQL migration runner instead of node-pg-migrate** (failed the gate on dependency count; ADR-0094). Least-privilege roles.
+- [x] 11.4 **Resilience** (doc §14, ADR-0093):
+  - [x] 11.4.1 Fail-fast writes plus a local write-ahead buffer replayed in order.
+  - [x] 11.4.2 Stale-but-served snapshots (≤3s).
+  - [x] 11.4.3 Minimal state reconstruction when a shard is lost (local copy, else a gateway roll call; `jam:epoch` detects a wiped dataset).
+- [x] 11.5 **Routing:** HAProxy 3.2 LTS `balance uri depth 3` + `hash-type consistent` (ADR-0096); draining through `/healthz` 503 and 1001 closes over 20 s.
+- [x] 11.6 **Observability:**
+  - [x] 11.6.1 prom-client metrics (our own catalogue, JAM_OPERATIONS.md, because doc §15 isn't in the repo).
+  - [x] 11.6.2 Grafana dashboard (five golden signals plus playhead drift), provisioned and live in the dev stack.
+  - [x] 11.6.3 Alert rules: 8 pages, 11 warnings, promtool clean, runbook rows. Alertmanager routing waits for a host.
+  - [x] 11.6.4 Clients report drift and applied-timestamps: new optional `POST /v1/rooms/{id}/drift` (additive REST contract; no existing message changed).
+- [x] 11.7 **Flags and deployment:**
+  - [x] 11.7.1 `jam_enabled` and `jam_region_enabled` checked at CreateRoom and at the handshake (env defaults, `jam:flags` overrides; ADR-0095).
+  - [x] 11.7.2 Docker Compose for dev; production overlay for one host (TLS at HAProxy). Not deployed: hosting is still the user's decision.
+  - [x] 11.7.3 Canary 5% → 30-minute hold → 25% steps: documented with a weighted canary slot in the hash ring; not exercised on a real deploy.
+- [ ] 11.8 **Load test:** a TS WebSocket harness with 10,000 clients across 200 rooms, staggered joins, realistic queue, reaction and chat rates, and assertions on the doc §5 SLO table. **Partial (2026-11-27):** harness done (`server/jam/loadtest`, SLO table of our own because doc §5 isn't in the repo, ADR-0097). On this laptop **every SLO is met at 6,000 and 8,000 clients**; at **10,000** everyone joins with 0 disconnects, 0 seq gaps and snapshot p99 31 ms, but pulse p95 is 699 ms and ack p99 3.7 s because the one 16-vCPU VM runs the harness (6.3 cores) and the whole stack. The full size needs the harness on a second machine (JAM_OPERATIONS.md, SLOs).
+- [x] 11.9 **Chaos** (Toxiproxy + scripts): `server/jam/chaos/run.ts`, all four pass (2026-11-27; results in JAM_OPERATIONS.md):
+  - [x] 11.9.1 Network blackhole during a transition.
+  - [x] 11.9.2 Redis primary kill (Sentinel promotion 3.8 s, 0 acknowledged messages lost).
+  - [x] 11.9.3 Host force-quit (failover at grace + 7 ms).
+  - [x] 11.9.4 Gateway kill under load (600 of 600 dropped clients back, reconnect p99 512 ms).
 
-**Exit M11:** every SLO in doc §5 is met in the load test, all four chaos scenarios pass, and the dashboards are live.
+**Exit M11:** every SLO in doc §5 is met in the load test, all four chaos scenarios pass, and the dashboards are live. **Status 2026-11-27:** chaos and dashboards done; SLOs met up to 8,000 clients on the laptop, the 10,000 run waits for a second machine; M11 security pass (`/security-review`, code review, CVE re-check) still to run at the merge; nothing deployed (hosting is the user's decision).
 
 ---
 
