@@ -607,3 +607,82 @@ flowchart TB
 - `pragma ComponentBehavior: Bound` in the lyrics files and NowPlaying (delegates reach outer ids without qmllint `unqualified` warnings). No `Qt.` global functions in the new QML (they fail in this static module): `Binding` elements, a zero-interval `Timer`, hex colours.
 - **Found on the way:** a Loader sized to its item (`width: item.width`) resized the card back and broke the tall layout (the Loader now has no size); the shared `SegmentedControl`'s highlight is placed only while its row is laid out, so the overflow choice (shown late) uses Chips.
 - **Verified:** screenshots of the real view and editor on a fixture document (`local/p8-lyrics/`), frame timing in `docs/PERFORMANCE.md`, the app started clean with the new module. Not exercised live: real lyrics from the engine (the adapter gives plain lyrics; the synced path is tested with fixtures), the share sheet opening (needs an interactive session).
+
+## Design language and motion (UI polish, 2026-11-27, ADR-0150 to ADR-0153)
+
+```mermaid
+flowchart LR
+    subgraph IN["inputs"]
+        TH["theme JSON<br/>motion.* · material.* ·<br/>acrylic · hairline · shadow"]
+        US["Settings > Motion and layout<br/>ui.motion.speed · ui.motion.enabled"]
+        WIN["Windows 'Animation effects'<br/>(A11y, WM_SETTINGCHANGE)"]
+    end
+    TH --> T["Theme (C++)"]
+    US -->|"SetUserMotion(scale, on)"| T
+    WIN -->|"SetSystemOverrides"| T
+    T -->|"motion.x = theme value × speed,<br/>0 when off"| Q["every QML Behavior,<br/>Transition and Animator"]
+    T -->|"Surface: acrylicRaised + hairline<br/>+ shadow (elevated only)"| S["menus · dialogs ·<br/>tooltips · toasts · ghost"]
+    Q --> P["page push/pop · panels · lists ·<br/>sidebar width · drag · hover/press ·<br/>like pop · play/pause morph · seek"]
+```
+
+**The language.** Clarity first: a clear type hierarchy (bold, slightly tighter display and headline titles; quiet captions), generous spacing from the `spacing` tokens, and depth from layered surfaces rather than borders: floating surfaces use the translucent raised material with a 1 px hairline and a soft shadow, edges between regions are hairlines. Controls respond to touch at once (a dip on press, a fade on hover). What we take from Apple is the clarity and the restraint; what we don't take is the extra steps and the slow animations: nothing moved behind an extra click, and every animation is short and can be interrupted. Our own design: no Apple assets or fonts (the system UI font, ADR-0019), no YouTube logos.
+
+**Motion tokens** (`Theme.motion.*`, ms at Normal speed; themes may override each within its range):
+
+| Token | Default | Range | Used for |
+|---|---|---|---|
+| `fast` | 120 | 0–1000 | hover and press feedback, colour changes, label fades, menu fade, glyph swap out |
+| `normal` | 200 | 0–2000 | toggles, segmented control, tab underline, menu scale-in, dialogs, toasts, the player bar's track change, glyph swap in, tab fade |
+| `slow` | 320 | 0–4000 | large one-off changes (Now Playing art settling on pause), lyrics auto-scroll (×2) |
+| `page` | 220 | 0–1000 | page push/pop: fade + 24 px slide from the side the page came from |
+| `panel` | 260 | 0–1000 | Now Playing slide, queue drawer slide, sidebar width |
+| `list` | 180 | 0–1000 | list add/remove/displaced/move transitions, drag make-room, drop settle |
+| `shimmer` | 1300 | 0–6000 | one skeleton sweep |
+| `spinner` | 900 | 0–4000 | one spinner turn |
+| `ambient` | 48000 | 0–120000 | one lyrics-backdrop drift loop |
+| `splash` | 1200 | 0–3000 | the startup animation (half on a warm start) |
+
+**Speed and off.** Settings > Motion and layout has an **Animations** switch and **Animation speed** (Fast ×0.6, Normal ×1, Relaxed ×1.5). `Theme.motion` returns the scaled values, or 0 for every token when the switch is off or Windows "Animation effects" is off (the switch's label says so). `Theme.animationsEnabled` and `Theme.motionScale` are readable too. A component with a loop checks `Theme.motion.x > 0`; the startup animation isn't created at 0. Rule: **no duration literal in QML** (`AppBridgeTests::EveryQmlAnimationDurationIsAThemeToken` fails the build's tests otherwise). Easing: `OutCubic` by default, `OutQuint` for the two big panels, `OutBack` only for small pops.
+
+**What animates:**
+
+| Where | What |
+|---|---|
+| Pages | the new page fades in sliding 24 px from the right (forward) or left (back); `Router.direction` |
+| Sidebar | width (compact ↔ full), label fade, "Playlists" heading collapse, playlists added by a sync fade in |
+| Now Playing / queue drawer | slide (`panel`, OutQuint); Now Playing tabs: sliding underline, page fade; art settles back a little while paused |
+| Lists | queue: add (fade + 0.96 → 1), remove (fade), displaced/move (slide), keyboard Ctrl+Up/Down |
+| Queue drag | rows slide out of the way live, a translucent ghost follows the pointer, the row settles on drop (below) |
+| Player bar | track change: the new art fades in over the old one and the title block eases in; seek fill glides to a new position |
+| Buttons | press dip (IconButton 0.9, Button 0.97), hover fades, glyph cross-fade on icon change (play ↔ pause, thumb → filled thumb), one pop when a toggle turns on (like, shuffle, repeat) |
+| Seek and volume | the handle grows in on hover (and a little more while dragged), the track thickens, the fill follows the value with a short glide |
+| Menus, dialogs, suggestions | fade + scale from 96 % (menus), rise from 95 % (dialogs), suggestions drop 6 px in |
+| Toasts | rise in (fade + scale), fade out, the others slide to close the gap |
+| Skeleton, spinner, lyrics | shimmer/spinner/ambient tokens; the lyrics view's own animations read `fast`/`normal`/`slow` |
+
+**Compact sidebar (ADR-0152).** Icon-only (72 px) is the default; the sidebar glyph at the top or **Ctrl+B** switches to the full 240 px and back, saved in `ui.sidebar.compact` (also a switch in Settings). The page is laid out once for the new width and slides under the sidebar while it animates (Main.qml: `anchors.leftMargin` = the sidebar's `targetWidth`, `Translate.x` = the animated width minus it), so a toggle costs one relayout, not one per frame. Icons keep a fixed 17 px inset so they don't move while the width animates; labels keep their full width and are clipped by the narrowing edge while they fade. In compact mode, hovering an entry shows its label as a tooltip to the right (300 ms; at once for keyboard focus), and playlists show their artwork or an initial tile. Accessible names are the labels in both modes; Tab, Up/Down and Enter behave the same.
+
+**Queue drag (ADR-0153).**
+
+```mermaid
+sequenceDiagram
+    participant U as Pointer
+    participant D as DragReorder
+    participant R as Rows (Translate y)
+    participant G as Ghost
+    participant M as QueueListModel
+    U->>D: press on a handle: begin(index, y)
+    U->>D: move > 4 px: update(y)
+    D-->>G: visible, y = pointer − grab offset
+    D-->>R: offsetFor(i) = ±pitch for rows between from and to (Behavior: motion.list)
+    U->>D: release: finish()
+    D->>M: move(from, to) (one engine queue move)
+    M-->>R: rowsMoved (no reset); offsets back to 0 in the same frame, unanimated
+    R-->>R: dropped row settles from the ghost's y into its slot
+```
+
+The model isn't touched while dragging, so a drag never floods the engine. Edge auto-scroll still works. `VariantListModel::ApplyRows` turns any queue change into removes, moves and inserts keyed by `itemId` (a reset only for a new queue or a shuffle of more than 32 steps), so keyboard moves, removals and "add to queue" animate too. Owned-playlist editing uses move-up/down buttons and its model resets through `CollectionStore`; it isn't animated yet.
+
+**Surfaces (ADR-0151).** `Surface` = `acrylicRaised` + `hairline` edge + (when `elevated`) a MultiEffect shadow from `shadow` and `material.elevation`. Menus, dialogs and toasts are elevated; tooltips and the drag ghost aren't. `acrylic` and `material.blur`/`saturation` are for the layer over moving backdrops (the visualizer work uses them); blur is drawn once for the backdrop, never per surface.
+
+**Tests:** `tst_motion.qml` (speed scales every token, off zeroes them, loops stop, the Settings controls write the keys), `tst_sidebar.qml` (compact default, toggle button and Ctrl+B, animated width, persistence, animation-off jump, Tab/arrows/Enter and names in both modes, hover and keyboard tooltips), `tst_queue_drag.qml` (rows make room without touching the model, one move on drop, no move for a click or a drop in place, ghost lifetime, the queue's transitions read `motion.list` and are 0 when off), `tst_frames.qml` (frame-time scenarios, numbers in `docs/PERFORMANCE.md`), `AppBridgeTests` (`ThemeMotionScalesWithTheSpeedSettingAndTurnsOff`, `ThemeSurfaceTokensAreAllowlistedAndValidated`, `SettingsMotionAndSidebarKeysApplyLive`, `ApplyRowsProducesTheSmallestChange`, `QueueModelTrackChangesTouchOnlyTwoRows`, `EveryQmlAnimationDurationIsAThemeToken`).

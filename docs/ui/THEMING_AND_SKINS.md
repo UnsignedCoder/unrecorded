@@ -59,13 +59,41 @@ sequenceDiagram
 
 ## Token allowlist
 
-| Group | Tokens |
+| Group | Tokens (validation) |
 |---|---|
-| Colours | |
-| Typography | |
-| Spacing | |
-| Radii | |
-| Motion | |
+| Colours | `background`, `surface`, `surfaceRaised`, `overlay`, `textPrimary`, `textSecondary`, `textDisabled`, `accent`, `accentText`, `divider`, `hover`, `pressed`, `focus`, `danger`, `success`; **layered surfaces (ADR-0151):** `acrylic`, `acrylicRaised`, `hairline`, `shadow` (all `#RGB`, `#RRGGBB` or `#AARRGGBB`) |
+| Typography | `fontFamily` (plain name), `font.caption` 9–24, `font.body` 10–28, `font.title` 12–40, `font.headline` 16–64, `font.display` 20–96 |
+| Spacing | `spacing.xs` 0–16, `s` 0–24, `m` 0–32, `l` 0–48, `xl` 0–64, `xxl` 0–96 |
+| Radii | `radius.s` 0–32, `m` 0–48, `l` 0–64, `pill` 0–999 |
+| Motion (ms, ADR-0150) | `motion.fast` 0–1000, `normal` 0–2000, `slow` 0–4000, `page` 0–1000, `panel` 0–1000, `list` 0–1000, `shimmer` 0–6000, `spinner` 0–4000, `ambient` 0–120000, `splash` 0–3000 |
+| Material (ADR-0151) | `material.blur` 0–64 (px, backdrops only), `material.saturation` 0–1, `material.elevation` 0–32 (shadow px) |
+
+### Motion and surface tokens (2026-11-27, ADR-0150, ADR-0151)
+
+```mermaid
+flowchart LR
+    J["theme JSON: motion.*"] --> V{"in range?"}
+    V -- no --> K["keep previous value, report"]
+    V -- yes --> T["Theme.Motion (export keeps these)"]
+    T --> X["× user speed (0.6 / 1 / 1.5)"]
+    X --> Z{"animation off<br/>(user or Windows)?"}
+    Z -- yes --> O["Theme.motion.* = 0"]
+    Z -- no --> M["Theme.motion.* (whole ms)"]
+```
+
+- **Motion** tokens are the theme's base durations; what QML reads (`Theme.motion.x`) is that value times the user's speed setting, or 0 when the user's Animations switch or Windows "Animation effects" is off. Exports (`ToJson`) keep the theme's own numbers. `Theme.motionScale` and `Theme.animationsEnabled` are read-only for QML and skins; the setting itself is `AppSettings` `ui.motion.speed` / `ui.motion.enabled`.
+- **Layered surfaces:** `acrylic` is the translucent layer over a moving backdrop (visualizer, art); `acrylicRaised` the floating material (menus, toasts, tooltips, dialogs, the drag ghost); `hairline` the 1 px edge that replaces borders; `shadow` the drop shadow of elevated surfaces. Under a Windows contrast theme they become the window colour, the button face, the window text colour and transparent.
+- **Built-in defaults** (every built-in theme defines all of them; `Theme::Reset` holds Default Dark's):
+
+| Theme | `acrylic` | `acrylicRaised` | `hairline` | `shadow` |
+|---|---|---|---|---|
+| Default Dark | `#c70e0e10` | `#eb212126` | `#1affffff` | `#73000000` |
+| AMOLED | `#d1000000` | `#f0161616` | `#1fffffff` | `#99000000` |
+| Nord | `#c72e3440` | `#eb434c5e` | `#1feceff4` | `#59000000` |
+| Catppuccin Mocha | `#c71e1e2e` | `#eb313244` | `#1fcdd6f4` | `#66000000` |
+
+  Motion defaults are the same in all four (fast 120, normal 200, slow 320, page 220, panel 260, list 180, shimmer 1300, spinner 900, ambient 48000, splash 1200) and `material` is blur 48, saturation 0.35, elevation 8.
+- **Skins** get the new `Surface` component (`import YtmDesktop`: raised material, hairline, `elevated` shadow) and `DragReorder` (drag-to-reorder state for a vertical list). A skin `Sidebar` keeps working: the shell reads its `implicitWidth`, so a skin may animate its own width or not; the compact setting is `AppSettings.value("ui.sidebar.compact")`.
 
 ## Skin API
 
