@@ -21,6 +21,9 @@ T.Button {
     Keys.onReturnPressed: (event) => { control.click(); event.accepted = true }
     Keys.onEnterPressed: (event) => { control.click(); event.accepted = true }
     Accessible.name: text
+    // Press feedback (ADR-0150): a quick dip, back on release. Scale only (no relayout).
+    scale: down ? 0.97 : 1.0
+    Behavior on scale { NumberAnimation { duration: Theme.motion.fast; easing.type: Easing.OutCubic } }
 
     readonly property color foreground: !enabled ? Theme.textDisabled : variant === "filled" ? Theme.accentText
                                                                        : variant === "text" ? Theme.accent : Theme.textPrimary

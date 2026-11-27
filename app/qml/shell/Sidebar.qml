@@ -21,7 +21,9 @@ Rectangle {
         AppSettings.setValue("ui.sidebar.compact", !compact)
     }
 
-    implicitWidth: compact ? compactWidth : fullWidth
+    /** The width it is going to (not animated): the shell lays the page out for it once and slides it (ADR-0152). */
+    readonly property real targetWidth: compact ? compactWidth : fullWidth
+    implicitWidth: targetWidth
     Behavior on implicitWidth { NumberAnimation { duration: Theme.motion.panel; easing.type: Easing.OutCubic } }
     color: Theme.background
     clip: true

@@ -21,6 +21,26 @@ Rectangle {
         deviceMenu.popup(deviceButton, 0, -deviceMenu.implicitHeight - Theme.spacing.s)
     }
 
+    // The edge between the page and the bar (ADR-0151): a hairline, not a border.
+    Rectangle { width: parent.width; height: 1; color: Theme.hairline }
+
+    // Track change (ADR-0150): the new art fades in over the old one and the text eases in.
+    property string shownVideoId: ""
+    readonly property string currentVideoId: PlayerBridge.videoId
+    onCurrentVideoIdChanged: {
+        if (shownVideoId !== "" && currentVideoId !== "" && currentVideoId !== shownVideoId && Theme.motion.normal > 0) {
+            previousArt.url = currentArt.url
+            trackChange.restart()
+        }
+        shownVideoId = currentVideoId
+    }
+    ParallelAnimation {
+        id: trackChange
+        NumberAnimation { target: currentArt; property: "opacity"; from: 0; to: 1; duration: Theme.motion.normal; easing.type: Easing.OutCubic }
+        NumberAnimation { target: trackText; property: "opacity"; from: 0; to: 1; duration: Theme.motion.normal; easing.type: Easing.OutCubic }
+        NumberAnimation { target: trackText; property: "x"; from: 8; to: 0; duration: Theme.motion.normal; easing.type: Easing.OutCubic }
+    }
+
     SeekBar {
         id: seek
         anchors.left: parent.left
@@ -45,6 +65,15 @@ Rectangle {
             height: 52
             anchors.verticalCenter: parent.verticalCenter
             Artwork {
+                id: previousArt
+                anchors.fill: parent
+                visible: trackChange.running
+                sizePx: 120
+                radius: Theme.radius.s
+                onVisibleChanged: if (!visible) url = ""
+            }
+            Artwork {
+                id: currentArt
                 anchors.fill: parent
                 url: PlayerBridge.track.thumbnail || ""
                 sizePx: 120
@@ -62,9 +91,14 @@ Rectangle {
             Keys.onSpacePressed: PlayerUi.toggleNowPlaying()
             FocusRing { shown: parent.activeFocus; radius: Theme.radius.s + 2 }
         }
-        Column {
+        Item {
             anchors.verticalCenter: parent.verticalCenter
             width: parent.width - 52 - likeButtons.width - 2 * parent.spacing
+            height: trackText.implicitHeight
+            clip: trackChange.running
+        Column {
+            id: trackText
+            width: parent.width
             spacing: 2
             Label {
                 width: parent.width
@@ -84,6 +118,7 @@ Rectangle {
                 visible: PlayerBridge.source === "fallback" || PlayerBridge.source === "cache"
                 text: PlayerBridge.source === "fallback" ? qsTr("Via YouTube's player") : qsTr("Downloaded")
             }
+        }
         }
         Row {
             id: likeButtons

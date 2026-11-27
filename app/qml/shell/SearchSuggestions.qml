@@ -94,7 +94,10 @@ T.Popup {
         color: Theme.surfaceRaised
         border.color: Theme.divider
     }
-    enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.motion.fast } }
+    enter: Transition {
+        NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.motion.fast; easing.type: Easing.OutCubic }
+        NumberAnimation { property: "y"; from: popup.y - 6; to: popup.y; duration: Theme.motion.normal; easing.type: Easing.OutCubic }
+    }
     exit: Transition { NumberAnimation { property: "opacity"; from: 1; to: 0; duration: Theme.motion.fast } }
 
     contentItem: ListView {

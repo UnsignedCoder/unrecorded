@@ -68,6 +68,8 @@ Window {
     }
 
     // Skinnable slots (6.7): the built-in component, or the active skin's replacement.
+    /** The loaded sidebar (built-in or a skin's), untyped: a skin's may not have 	argetWidth. */
+    readonly property var sidebarItem: sidebar.item
     Loader {
         id: sidebar
         anchors.left: parent.left
@@ -84,7 +86,12 @@ Window {
     // Routed content. Pages are re-created on navigation (their models reload; history is cheap).
     Loader {
         id: content
-        anchors.left: sidebar.right
+        // Laid out once for the sidebar's target width, then slid by the difference while the
+        // sidebar animates: a transform per frame instead of a page relayout per frame (ADR-0152).
+        anchors.left: parent.left
+        anchors.leftMargin: root.sidebarItem && ("targetWidth" in root.sidebarItem) ? root.sidebarItem.targetWidth : sidebar.width
+        transform: Translate { x: sidebar.width - content.anchors.leftMargin }
+        z: -1 // under the sidebar while it slides
         anchors.right: parent.right
         anchors.top: appTitleBar.bottom
         anchors.bottom: banners.top
@@ -93,6 +100,14 @@ Window {
         // Pages are built over several frames (ADR-0039): creating one in a single go blocked
         // the GUI thread for 400-650 ms per click (debug). PagePlaceholder answers the click meanwhile.
         asynchronous: true
+        // Page transition (ADR-0150): the new page fades in while sliding 24 px from the side it
+        // came from (right for forward, left for back). Opacity and x only: no layers.
+        onLoaded: pageIn.restart()
+        ParallelAnimation {
+            id: pageIn
+            NumberAnimation { target: content.item; property: "opacity"; from: 0; to: 1; duration: Theme.motion.page; easing.type: Easing.OutCubic }
+            NumberAnimation { target: content.item; property: "x"; from: 24 * appRouter.direction; to: 0; duration: Theme.motion.page; easing.type: Easing.OutCubic }
+        }
         sourceComponent: {
             switch (appRouter.current.page) {
             case "home": return homePage
@@ -229,7 +244,7 @@ Window {
         y: PlayerUi.nowPlayingOpen ? appTitleBar.height : root.height
         visible: PlayerUi.nowPlayingOpen || slide.running
         color: Theme.background
-        Behavior on y { NumberAnimation { id: slide; duration: Theme.motion.normal; easing.type: Easing.OutCubic } }
+        Behavior on y { NumberAnimation { id: slide; duration: Theme.motion.panel; easing.type: Easing.OutQuint } }
         Loader {
             property bool everOpened: false
             anchors.fill: parent
@@ -248,7 +263,7 @@ Window {
         x: PlayerUi.queueOpen ? root.width - width : root.width
         visible: PlayerUi.queueOpen || queueSlide.running
         color: Theme.surfaceRaised
-        Behavior on x { NumberAnimation { id: queueSlide; duration: Theme.motion.normal; easing.type: Easing.OutCubic } }
+        Behavior on x { NumberAnimation { id: queueSlide; duration: Theme.motion.panel; easing.type: Easing.OutQuint } }
         Loader {
             property bool everOpened: false
             anchors.fill: parent

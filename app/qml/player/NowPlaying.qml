@@ -86,6 +86,9 @@ Rectangle {
                 url: PlayerBridge.track.thumbnail || ""
                 sizePx: 544
                 radius: Theme.radius.l
+                // Paused, the art settles back a little; playing, it comes forward (ADR-0150).
+                scale: PlayerBridge.playing || !PlayerBridge.hasTrack ? 1 : 0.94
+                Behavior on scale { NumberAnimation { duration: Theme.motion.slow; easing.type: Easing.OutBack } }
             }
             Label {
                 Layout.fillWidth: true
@@ -130,9 +133,13 @@ Rectangle {
                 text: PlayerUi.contextLabel(PlayerBridge.queueContext)
             }
             StackLayout {
+                id: tabPages
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 currentIndex: tabs.currentIndex
+                // The shown tab fades in (opacity only: the pages stay laid out).
+                onCurrentIndexChanged: tabIn.restart()
+                NumberAnimation { id: tabIn; target: tabPages; property: "opacity"; from: 0; to: 1; duration: Theme.motion.normal; easing.type: Easing.OutCubic }
 
                 QueueList { id: upNext }
 
