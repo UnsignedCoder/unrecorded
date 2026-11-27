@@ -623,7 +623,7 @@ flowchart LR
 | Buttons, chips, switches, nav entries, cards, rows | Enter or Space activates (Qt Quick maps only Space on Windows; our components add Enter/Return). Menu key or Shift+F10 opens a row's or card's menu. |
 | Lists and grids | One Tab stop each (roving focus): shelves (Left/Right, Home/End), card grids (all arrows), the library and search song lists, the playlist/album track list and the sidebar playlists (Up/Down). Rows in plain Repeaters (song shelves, history, Now Playing's related) stay Tab stops and also step with Up/Down. |
 | Queue | Up/Down step, Enter plays, Ctrl+Up / Ctrl+Down move the row, Delete removes it. |
-| Lyrics | The list is one Tab stop; Up/Down pick a line, Enter seeks there. |
+| Lyrics | The list is one Tab stop; Up/Down pick a line, Enter seeks there (in share mode Enter selects, Shift+Enter fills up to the line). F11 toggles full-screen lyrics while Now Playing is open; in full screen Tab stays inside the card and the compact player. |
 | Settings | Every control is named after its row's title (the note becomes its description). Shortcut fields record only after Enter, Space or a click, so Tab never gets trapped (WCAG 2.1.2); Esc cancels recording. |
 
 **Focus rings.** `FocusRing { shown: control.activeFocus }` draws in `Theme.focus` only while `A11y.keyboardNavigation` is true: Tab or an arrow key turns it on, any mouse or touch press turns it off (the `:focus-visible` rule). Rows and cards also reveal their "more" button for keyboard focus. Keyboard focus that lands off-screen scrolls into view in every enclosing list or page (`A11y.ensureVisible`).
@@ -641,16 +641,23 @@ flowchart TB
     subgraph NP["NowPlaying"]
         LM["LyricsModel<br/>videoId · playing · active"]
         TAB["Lyrics tab: Loader → LyricsView (side panel)"]
-        FS["overlay: Loader → LyricsView (full screen)"]
-        SP["overlay: SharePanel → ShareCard"]
+        SP["SharePanel → ShareCard<br/>(over the layer while full screen)"]
     end
+    subgraph WIN["window content item (z 9)"]
+        FS["FullScreenLyrics: background · morphing card → LyricsView · FullScreenPlayer"]
+    end
+    NP -- "parented on first use" --> WIN
     LM --> TAB & FS
-    LM -- "selectedLines" --> SP
+    LM -- "snapshot on open: lines, track, palette" --> SP
     SP --> SCR["ShareCardRenderer<br/>fit · 3× grab · save · copy · share"]
     LM --> BE["LyricsBackend (MakeEngineLyricsBackend)"]
     BE --> ENG["Engine"]
-    PU["PlayerUi: lyricsFullScreen · lyricsShareOpen"] --> FS & SP
+    PU["PlayerUi: lyricsFullScreen · lyricsImmersive · lyricsShareOpen"] --> FS & SP
+    PU -- "lyricsImmersive" --> BARS["TitleBar · PlayerBar hidden,<br/>Now Playing disabled"]
 ```
+
+- **Full-screen lyrics (UI polish, ADR-0177):** the side panel morphs into a centred acrylic card over the full-screen background, the window goes really full screen, the title bar and player bar hide, and `FullScreenPlayer` (a slim floating bar that fades out while the pointer rests) replaces the player bar. Details and the state diagram in `docs/engine/LYRICS.md` "Full-screen lyrics card". The layer is parented to the window's content item from Now Playing, so `Main.qml` is untouched; TitleBar and PlayerBar read `PlayerUi.lyricsImmersive` themselves; `WindowChrome` answers HTCLIENT in full screen.
+- **Share editor (ADR-0178, ADR-0179):** the mark is a choice (Off / Text / Icon / Both); the editor works from a snapshot taken when it opens; closing it ends the share flow. The selection is one contiguous block (ADR-0180).
 
 - One `LyricsModel` per Now Playing serves the side panel, full screen and the share editor; it fetches only while lyrics are on screen. `LyricsView` and `ShareCard` load through `SkinManager.componentUrl` (skin components).
 - Esc closes, innermost first: the share editor, full screen, then Now Playing (`Main.qml`'s shortcut).

@@ -94,9 +94,21 @@ TestCase {
         const p = row2.mapToItem(view, 20, row2.height / 2)
         mouseClick(view, p.x + list.x, p.y, Qt.LeftButton, Qt.ShiftModifier)
         compare(model_.selectedCount, 3)
-        model_.selectVerse(5)
-        compare(model_.selectedCount, 7) // + rows 4..7
-        compare(model_.selectedLines.indexOf(""), 3) // verse break between row 3 and 4
+        // Contiguous (ADR-0180): a line away from the block does nothing, and is dimmed.
+        tryVerify(() => list.itemAtIndex(6) !== null)
+        const row6 = list.itemAtIndex(6)
+        const p6 = row6.mapToItem(view, 20, row6.height / 2)
+        mouseClick(view, p6.x + list.x, p6.y)
+        compare(model_.selectedCount, 3)
+        verify(row6.baseOpacity < list.itemAtIndex(3).baseOpacity)
+        // Enter on the line just below extends the block (keyboard follows the same rules).
+        list.currentIndex = 3
+        list.itemAtIndex(3).forceActiveFocus()
+        keyClick(Qt.Key_Return)
+        compare(model_.selectedCount, 4)
+        model_.selectVerse(5) // verse 1 (rows 4..7) touches the block
+        compare(model_.selectedCount, 8)
+        compare(model_.selectedLines.indexOf(""), 4) // verse break between row 3 and 4
         view.stopSharing()
         compare(model_.selectedCount, 0)
     }

@@ -11,6 +11,11 @@ import YtmDesktop
 // Auto-fit (8.5.4): ShareCardRenderer.fitLyrics picks the largest font between maxPx and the
 // readability floor minPx for the card's text box. Past the floor the user picks a tall card
 // (it grows to fit) or pages (one card per page, Save writes them all).
+//
+// Snapshot (ADR-0179): the host hands the panel its inputs once, when the styling step opens
+// (`snapshot(...)` or plain assignments, never bindings). The preview and every export read only
+// these properties, so a track change, a lyrics reload or any player event afterwards leaves the
+// card exactly as it was.
 Rectangle {
     id: panel
     /** Selected lines ("" = verse break): LyricsModel.selectedLines. */
@@ -32,7 +37,10 @@ Rectangle {
     /** What to do when the text doesn't fit at minPx: "tall" or "pages". */
     property string overflow: "pages"
     property color solidColor: swatches[0]
-    property bool showMark: true
+    /** The Unrecorded mark on the card: "off", "text", "icon" or "both" (ShareCard.mark). */
+    property string mark: "text"
+    /** The mark choices, in the order the control shows them. */
+    readonly property var marks: ["off", "text", "icon", "both"]
     property int page: 0
     readonly property var swatches: ["#3a2b6b", "#0f4c5c", "#7a1f3d", "#1f5f3a", "#8a4b0f", "#23262e", String(paletteVibrant), String(paletteDominant)]
     readonly property var templates: [
@@ -52,6 +60,22 @@ Rectangle {
     readonly property alias renderer: renderer
 
     signal closed()
+
+    /**
+     * Takes the card's inputs as plain values (copies, so nothing stays bound to the player).
+     * @param s {lines, title, artist, artSource, paletteDark, paletteVibrant, paletteMuted, paletteDominant}
+     */
+    function snapshot(s) {
+        lines = (s.lines || []).slice(0)
+        title = s.title || ""
+        artist = s.artist || ""
+        artSource = s.artSource || ""
+        if (s.paletteDark !== undefined) paletteDark = s.paletteDark
+        if (s.paletteVibrant !== undefined) paletteVibrant = s.paletteVibrant
+        if (s.paletteMuted !== undefined) paletteMuted = s.paletteMuted
+        if (s.paletteDominant !== undefined) paletteDominant = s.paletteDominant
+        solidColor = swatches[0]
+    }
 
     color: Theme.background
     Accessible.role: Accessible.Dialog
@@ -86,7 +110,9 @@ Rectangle {
     Binding { target: cardLoader.item; property: "title"; value: panel.title; when: cardLoader.item !== null }
     Binding { target: cardLoader.item; property: "artist"; value: panel.artist; when: cardLoader.item !== null }
     Binding { target: cardLoader.item; property: "artSource"; value: panel.artSource; when: cardLoader.item !== null }
-    Binding { target: cardLoader.item; property: "showMark"; value: panel.showMark; when: cardLoader.item !== null }
+    Binding { target: cardLoader.item; property: "showMark"; value: panel.mark !== "off"; when: cardLoader.item !== null }
+    // A skin's card may only know showMark: hand it `mark` only when it has one.
+    Binding { target: cardLoader.item; property: "mark"; value: panel.mark; when: cardLoader.item !== null && ("mark" in cardLoader.item) }
     Binding { target: cardLoader.item; property: "paletteDark"; value: panel.paletteDark; when: cardLoader.item !== null }
     Binding { target: cardLoader.item; property: "paletteVibrant"; value: panel.paletteVibrant; when: cardLoader.item !== null }
     Binding { target: cardLoader.item; property: "paletteMuted"; value: panel.paletteMuted; when: cardLoader.item !== null }
@@ -286,11 +312,12 @@ Rectangle {
                     }
                 }
 
-                Toggle {
-                    width: parent.width
-                    text: qsTr("Show the Unrecorded mark")
-                    checked: panel.showMark
-                    onToggled: panel.showMark = checked
+                Label { role: "title"; text: qsTr("Unrecorded mark") }
+                SegmentedControl {
+                    model: [qsTr("Off"), qsTr("Text"), qsTr("Icon"), qsTr("Both")]
+                    accessibleName: qsTr("Unrecorded mark")
+                    currentIndex: Math.max(0, panel.marks.indexOf(panel.mark))
+                    onActivated: (i) => panel.mark = panel.marks[i]
                 }
 
                 Label {

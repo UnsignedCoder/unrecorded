@@ -11,6 +11,10 @@ Rectangle {
     property alias maximizeButton: maxButton
     readonly property var interactive: [backButton, forwardButton, search, globalSearch, account, minButton, closeButton]
     signal searchSubmitted(string query)
+    // Full-screen lyrics cover the whole window (PlayerUi.lyricsImmersive): hidden, so it neither
+    // takes Tab focus nor answers WindowChrome's caption hit test under the overlay. The height
+    // stays, so nothing anchored to it re-lays out.
+    visible: !PlayerUi.lyricsImmersive
 
     /**
      * The open page's own search (playlist / album, ADR-0038), or null. A scope page has

@@ -11,7 +11,8 @@ Rectangle {
     id: bar
     implicitHeight: 84
     color: Theme.surface
-    visible: PlayerBridge.hasTrack
+    // Hidden under full-screen lyrics, which bring their own compact player (FullScreenLyrics).
+    visible: PlayerBridge.hasTrack && !PlayerUi.lyricsImmersive
 
     /** The output device menu. */
     property alias deviceMenu: deviceMenu

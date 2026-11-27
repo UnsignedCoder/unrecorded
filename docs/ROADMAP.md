@@ -539,6 +539,10 @@ For each page, first check the matching YTM page in the browser for **informatio
 ### UI polish (2026-11-27)
 
 - [x] **Visualizer background** (branch `ui/visualizer`; ADR-0160, ADR-0161, ADR-0162): a lock-free, pre-volume audio tap and our own FFT in the engine (Engine API v12: `SetAudioSpectrumEnabled`, `GetAudioSpectrum`), four palette-tinted shader styles (aurora, mirrored bars, radial, waves) behind a dark acrylic tint, Settings for on/off, style, intensity and the full-screen background (visualizer or blurred cover art), skinnable, still gradient with motion off, nothing running while minimised or covered. Measurements in `docs/PERFORMANCE.md` "Visualizer".
+- [x] **Full-screen lyrics as a card** (branch `ui/fullscreen-lyrics-card`; ADR-0177): no cover art; the side panel morphs (position, size, radius; `Theme.motion.slow`, instant with animation off) into a centred dark acrylic card over the visualizer or cover background, and back; the window goes really full screen with the title bar and player bar hidden; a compact floating player (art, title, transport, thin seek with times, volume, exit) auto-hides after 3 s at rest and never while focused; lyrics tools tidy in the card's header; Esc, F11 and Space work; Tab stays in the layer. Verified at 1280x720 and 1920x1080 (test scene) and in the running app with a temp profile.
+- [x] **Share card logo choice** (ADR-0178): Off / Text / Icon / Both, our own logo mark in the card's ink; golden images for each variant over 1:1, 4:5 and 9:16.
+- [x] **Share card snapshot** (ADR-0179): the card editor keeps the lines, track and palette it opened with; a song change no longer empties it. Closing the editor ends the whole share flow (selection cleared, lyrics follow the song again).
+- [x] **Contiguous lyric selection** (ADR-0180): the selection is one block of consecutive lines; it grows and shrinks only at its ends, Shift+click fills a gap, a verse joins only when it touches the block, and lines that can't join are dimmed.
 
 **Exit M9:** clean-VM install, sign in, play, uninstall (**pending, for the user**). Release `v1.0.0` drafted (bump `project(VERSION)` and push the tag when ready).
 
