@@ -1,0 +1,189 @@
+{
+  "at": "2026-11-27T17:20:45.926Z",
+  "config": {
+    "url": "http://haproxy:8080",
+    "rooms": 40,
+    "clients_per_room": 50,
+    "sockets": 2000,
+    "ramp_s": 20,
+    "steady_s": 80,
+    "workers": 8,
+    "rates": {
+      "reactionEveryMs": 20000,
+      "chatEveryMs": 120000,
+      "queueAddEveryMs": 600000,
+      "skipEveryMs": 90000,
+      "driftReportEveryMs": 30000,
+      "driftReporterShare": 0.1
+    }
+  },
+  "totals": {
+    "joined": 2000,
+    "join_failures": 0,
+    "unexpected_closes": 600,
+    "dropped_clients": 600,
+    "recovered_clients": 600,
+    "connected_at_end": 2000,
+    "reconnects": 600,
+    "clients_with_gap": 0,
+    "gaps": 0,
+    "transitions": 2172,
+    "transitions_on_time": 2172,
+    "commands_sent": 17696,
+    "acks": 2398,
+    "errors": {
+      "rate_limited": 7
+    },
+    "frames_in": 594543,
+    "frames_in_per_s": 5945,
+    "commands_per_s": 177,
+    "samples": {
+      "snapshot_ms": 2600,
+      "pulse_ms": 173725,
+      "chat_ms": 72026,
+      "ack_ms": 2398,
+      "reconnect_ms": 600,
+      "transition_margin_ms": 2172,
+      "drift_ms": 173725
+    },
+    "drift_reports": 538,
+    "drift_report_failures": 0
+  },
+  "stats": {
+    "snapshot_ms.p50": 3,
+    "snapshot_ms.p95": 21,
+    "snapshot_ms.p99": 37,
+    "snapshot_ms.p999": 52,
+    "pulse_ms.p50": 2,
+    "pulse_ms.p95": 4,
+    "pulse_ms.p99": 6,
+    "pulse_ms.p999": 25,
+    "chat_ms.p50": 3,
+    "chat_ms.p95": 4,
+    "chat_ms.p99": 5,
+    "chat_ms.p999": 8,
+    "ack_ms.p50": 3,
+    "ack_ms.p95": 5,
+    "ack_ms.p99": 6,
+    "ack_ms.p999": 11,
+    "reconnect_ms.p50": 333,
+    "reconnect_ms.p95": 500,
+    "reconnect_ms.p99": 512,
+    "reconnect_ms.p999": 521,
+    "transition_margin_ms.p50": 808,
+    "transition_margin_ms.p95": 811,
+    "transition_margin_ms.p99": 812,
+    "transition_margin_ms.p999": 813,
+    "drift_ms.p50": 0,
+    "drift_ms.p95": 0,
+    "drift_ms.p99": 0,
+    "drift_ms.p999": 0,
+    "join_success_ratio": 1,
+    "unexpected_close_ratio": 0.3,
+    "seq_gap_ratio": 0,
+    "transition_on_time_ratio": 1,
+    "internal_error_ratio": 0
+  },
+  "slos": [
+    {
+      "id": "S1",
+      "what": "Late-join snapshot (hello to state_snapshot), p99",
+      "stat": "snapshot_ms.p99",
+      "op": "<",
+      "limit": 1000,
+      "unit": "ms",
+      "value": 37,
+      "pass": true
+    },
+    {
+      "id": "S2",
+      "what": "Host pulse to guests, end to end, p95",
+      "stat": "pulse_ms.p95",
+      "op": "<",
+      "limit": 150,
+      "unit": "ms",
+      "value": 4,
+      "pass": true
+    },
+    {
+      "id": "S3",
+      "what": "Host pulse to guests, end to end, p99",
+      "stat": "pulse_ms.p99",
+      "op": "<",
+      "limit": 300,
+      "unit": "ms",
+      "value": 6,
+      "pass": true
+    },
+    {
+      "id": "S4",
+      "what": "Chat fan-out, end to end, p95",
+      "stat": "chat_ms.p95",
+      "op": "<",
+      "limit": 250,
+      "unit": "ms",
+      "value": 4,
+      "pass": true
+    },
+    {
+      "id": "S5",
+      "what": "Command ack (chat, queue_add), p99",
+      "stat": "ack_ms.p99",
+      "op": "<",
+      "limit": 250,
+      "unit": "ms",
+      "value": 6,
+      "pass": true
+    },
+    {
+      "id": "S6",
+      "what": "Track transitions delivered before their scheduled start",
+      "stat": "transition_on_time_ratio",
+      "op": ">=",
+      "limit": 0.999,
+      "unit": "ratio",
+      "value": 1,
+      "pass": true
+    },
+    {
+      "id": "S7",
+      "what": "Clients joined successfully",
+      "stat": "join_success_ratio",
+      "op": ">=",
+      "limit": 0.999,
+      "unit": "ratio",
+      "value": 1,
+      "pass": true
+    },
+    {
+      "id": "S8",
+      "what": "Unexpected disconnects per client",
+      "stat": "unexpected_close_ratio",
+      "op": "<",
+      "limit": 0.001,
+      "unit": "ratio",
+      "value": 0.3,
+      "pass": false
+    },
+    {
+      "id": "S9",
+      "what": "Clients that saw a seq gap (forced resync)",
+      "stat": "seq_gap_ratio",
+      "op": "<",
+      "limit": 0.001,
+      "unit": "ratio",
+      "value": 0,
+      "pass": true
+    },
+    {
+      "id": "S10",
+      "what": "Commands answered with internal errors",
+      "stat": "internal_error_ratio",
+      "op": "<",
+      "limit": 0.001,
+      "unit": "ratio",
+      "value": 0,
+      "pass": true
+    }
+  ]
+}

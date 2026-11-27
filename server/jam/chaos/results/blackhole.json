@@ -1,0 +1,46 @@
+{
+  "scenario": "blackhole",
+  "at": "2026-11-27T17:20:59.501Z",
+  "pass": true,
+  "checks": [
+    {
+      "what": "the unaffected guest got the transition before its scheduled start",
+      "pass": true,
+      "value": "815 ms early"
+    },
+    {
+      "what": "the stall was real (the guest got it late)",
+      "pass": true,
+      "value": "1183 ms after the scheduled start (the client hard-seeks)"
+    },
+    {
+      "what": "the stalled guest got it within 2.5 s of the network coming back",
+      "pass": true,
+      "value": "-2 ms after heal"
+    },
+    {
+      "what": "the stalled guest kept its socket (no disconnect for a 2 s stall)",
+      "pass": true,
+      "value": "0 closes"
+    },
+    {
+      "what": "nobody lost the host",
+      "pass": true,
+      "value": "0 host changes"
+    },
+    {
+      "what": "the stalled guest converged to the same track",
+      "pass": true,
+      "value": "q2"
+    }
+  ],
+  "data": {
+    "skip_to_start_lead_ms": 819,
+    "steady_margin_ms": 815,
+    "stalled_late_by_ms": 1183,
+    "stalled_received_after_heal_ms": -2,
+    "stalled_closes": 0,
+    "stalled_gaps": 0,
+    "host_changes": 0
+  }
+}

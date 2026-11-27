@@ -102,7 +102,7 @@ const report = {
   at: new Date().toISOString(),
   config: { url, rooms: roomsN, clients_per_room: perRoom, sockets: clients, ramp_s: rampMs / 1000, steady_s: steadyMs / 1000, workers: workersN, rates },
   totals: {
-    joined: sum('joined'), join_failures: sum('joinFailures'), unexpected_closes: sum('unexpectedCloses'), reconnects: sum('reconnects'),
+    joined: sum('joined'), join_failures: sum('joinFailures'), unexpected_closes: sum('unexpectedCloses'), dropped_clients: sum('droppedClients'), recovered_clients: sum('recoveredClients'), connected_at_end: sum('connectedAtEnd'), reconnects: sum('reconnects'),
     clients_with_gap: sum('clientsWithGap'), gaps: sum('gaps'), transitions: sum('transitions'), transitions_on_time: sum('transitionsOnTime'),
     commands_sent: sum('commandsSent'), acks: sum('acks'), errors, frames_in: sum('framesIn'), frames_in_per_s: Math.round(sum('framesIn') / durationS),
     commands_per_s: Math.round(sum('commandsSent') / durationS), samples: Object.fromEntries(Object.keys(hist).map((k) => [k, count(k)])),

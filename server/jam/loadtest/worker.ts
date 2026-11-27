@@ -40,6 +40,12 @@ export interface WorkerStats {
   joined: number;
   joinFailures: number;
   unexpectedCloses: number;
+  /** Clients that lost their socket at least once (an episode starts at the first close). */
+  droppedClients: number;
+  /** Episodes that ended with a fresh state_snapshot. */
+  recoveredClients: number;
+  /** Clients with an open, joined socket when the run stopped. */
+  connectedAtEnd: number;
   reconnects: number;
   clientsWithGap: number;
   gaps: number;
@@ -58,7 +64,7 @@ export interface WorkerStats {
 const input = workerData as WorkerInput;
 const hists = { snapshot_ms: new MsHist(), pulse_ms: new MsHist(), chat_ms: new MsHist(), ack_ms: new MsHist(), reconnect_ms: new MsHist(), transition_margin_ms: new MsHist(), drift_ms: new MsHist() };
 const stats: Omit<WorkerStats, 'hist'> = {
-  clients: 0, joined: 0, joinFailures: 0, unexpectedCloses: 0, reconnects: 0, clientsWithGap: 0, gaps: 0, transitions: 0, transitionsOnTime: 0,
+  clients: 0, joined: 0, joinFailures: 0, unexpectedCloses: 0, droppedClients: 0, recoveredClients: 0, connectedAtEnd: 0, reconnects: 0, clientsWithGap: 0, gaps: 0, transitions: 0, transitionsOnTime: 0,
   commandsSent: 0, acks: 0, errors: {}, internalErrors: 0, framesIn: 0, driftReports: 0, driftReportFailures: 0,
 };
 let bStopping = false;
@@ -148,6 +154,7 @@ class Client {
           this.StartBehaviour();
         } else if (this.ClosedAt > 0) {
           hists.reconnect_ms.Add(performance.now() - this.ClosedAt);
+          stats.recoveredClients++;
           this.ClosedAt = 0;
           this.Attempts = 0;
         }
@@ -307,7 +314,10 @@ class Client {
     if (bStopping) return;
     if (!this.bJoinedOnce && this.Attempts === 0) stats.joinFailures++;
     stats.unexpectedCloses++;
-    if (this.ClosedAt === 0) this.ClosedAt = performance.now();
+    if (this.ClosedAt === 0 && this.bJoinedOnce) {
+      this.ClosedAt = performance.now();
+      stats.droppedClients++;
+    }
     this.LastSeq = -1;
     // Reconnect with backoff, same key: the server treats it as the same participant (FR-09).
     const delay = Math.min(5000, 250 * 2 ** this.Attempts++) * (0.5 + Math.random());
@@ -319,6 +329,7 @@ class Client {
   }
 
   Stop(): void {
+    if (this.Ws?.readyState === WebSocket.OPEN && this.LastSeq >= 0) stats.connectedAtEnd++;
     for (const t of this.Timers) clearTimeout(t);
     this.Ws?.close(1000);
   }

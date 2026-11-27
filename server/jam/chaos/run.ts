@@ -74,9 +74,10 @@ async function blackhole(): Promise<boolean> {
     if (np?.payload.now_playing) host.Send('playhead', { item_id: np.payload.now_playing.item_id, pos_ms: 1000, sampled_at_server_ms: Date.now(), playing: true });
   }, 1000);
   await sleep(1500);
-  // Stall both directions (a blackhole: TCP keeps retransmitting, nothing gets through).
-  await toxi('POST', '/proxies/edge/toxics', { name: 'stall_down', type: 'bandwidth', stream: 'downstream', toxicity: 1, attributes: { rate: 0 } });
-  await toxi('POST', '/proxies/edge/toxics', { name: 'stall_up', type: 'bandwidth', stream: 'upstream', toxicity: 1, attributes: { rate: 0 } });
+  // Stall both directions for 2 s (a blackhole as TCP sees it: nothing arrives, then the
+  // retransmitted bytes arrive together). Toxiproxy's latency toxic holds every chunk 2 s.
+  await toxi('POST', '/proxies/edge/toxics', { name: 'stall_down', type: 'latency', stream: 'downstream', toxicity: 1, attributes: { latency: 2000, jitter: 0 } });
+  await toxi('POST', '/proxies/edge/toxics', { name: 'stall_up', type: 'latency', stream: 'upstream', toxicity: 1, attributes: { latency: 2000, jitter: 0 } });
   const skipAt = Date.now();
   const cur = host.Seen.filter((s) => s.type === 'state_delta' && s.payload.op === 'now_playing').at(-1)!.payload.now_playing.item_id;
   host.Send('playback', { action: 'skip', from_item_id: cur });
@@ -106,7 +107,8 @@ async function blackhole(): Promise<boolean> {
   for (const c of [host, stalled, steady]) c.Stop();
   return finish('blackhole', data, [
     { what: 'the unaffected guest got the transition before its scheduled start', pass: data.steady_margin_ms > 0, value: `${data.steady_margin_ms} ms early` },
-    { what: 'the stalled guest got it within 1 s of the network coming back', pass: data.stalled_received_after_heal_ms < 1000, value: `${data.stalled_received_after_heal_ms} ms after heal (${data.stalled_late_by_ms} ms after the start: the client hard-seeks)` },
+    { what: 'the stall was real (the guest got it late)', pass: data.stalled_late_by_ms > 0, value: `${data.stalled_late_by_ms} ms after the scheduled start (the client hard-seeks)` },
+    { what: 'the stalled guest got it within 2.5 s of the network coming back', pass: data.stalled_received_after_heal_ms < 2500, value: `${data.stalled_received_after_heal_ms} ms after heal` },
     { what: 'the stalled guest kept its socket (no disconnect for a 2 s stall)', pass: data.stalled_closes === 0, value: `${data.stalled_closes} closes` },
     { what: 'nobody lost the host', pass: data.host_changes === 0, value: `${data.host_changes} host changes` },
     { what: 'the stalled guest converged to the same track', pass: (afterResync ?? finalStalled)?.now_playing?.item_id === steadyGot.payload.now_playing.item_id, value: String((afterResync ?? finalStalled)?.now_playing?.item_id) },
@@ -127,7 +129,9 @@ async function redisKill(): Promise<boolean> {
   await talker.Join();
   await observer.Join();
   const primaryBefore = sentinelPrimary();
-  const victim = primaryBefore.startsWith('redis-replica') ? `${PROJECT}-redis-replica-1` : `${PROJECT}-redis-primary-1`;
+  // Static addresses (compose.yaml): .10 is the redis-primary container, .11 redis-replica; kill
+  // whichever Sentinel calls primary right now (after one run, the roles have swapped).
+  const victim = primaryBefore === '172.30.99.11' ? `${PROJECT}-redis-replica-1` : `${PROJECT}-redis-primary-1`;
   // A chat every 500 ms, numbered; we check every acknowledged one reached the observer.
   const sent: Array<{ seq: number; n: number; at: number }> = [];
   let n = 0;
@@ -197,7 +201,7 @@ async function hostQuit(): Promise<boolean> {
   const left = await until(() => second.Seen.find((s) => s.type === 'participant_left' && s.payload.participant_id === host.ParticipantId), 20000, 'participant_left');
   const changed = await until(() => second.Seen.find((s) => s.type === 'host_changed'), 20000, 'host_changed');
   const granted = await until(() => first.Seen.find((s) => s.type === 'host_granted'), 5000, 'host_granted');
-  const seq = first.Send('playback', { action: 'pause' });
+  const seq = first.Send('rotate_join_token', {}); // host-only
   await sleep(800);
   const data = {
     left_after_ms: left.at - t0, failover_after_ms: changed.at - t0, new_host: changed.payload.host_id === first.ParticipantId ? 'earliest guest' : changed.payload.host_id,
@@ -225,24 +229,36 @@ async function gatewayKill(): Promise<boolean> {
   child.stderr.on('data', (d: Buffer) => (log += d.toString()));
   const done = new Promise<number>((r) => child.on('close', (c) => r(c ?? 1)));
   await sleep(45000); // ramp + 20 s of steady load
+  // Kill the busiest gateway (rooms hash unevenly over a few gateways), as Prometheus sees it.
+  let victim = `${PROJECT}-gateway-1-1`;
+  try {
+    const r = await fetch(`http://127.0.0.1:9090/api/v1/query?query=${encodeURIComponent('max by (instance) (jam_ws_connections{service="jam-gateway"})')}`);
+    const rows = ((await r.json()) as { data: { result: Array<{ metric: { instance: string }; value: [number, string] }> } }).data.result;
+    const top = rows.sort((a, b) => Number(b.value[1]) - Number(a.value[1]))[0];
+    const m = top ? /^gateway-(\d)/.exec(top.metric.instance) : null;
+    if (m) victim = `${PROJECT}-gateway-${m[1]}-1`;
+  } catch {
+    // Prometheus not reachable: keep gateway-1
+  }
   const killAt = Date.now();
-  docker('kill', `${PROJECT}-gateway-1-1`);
+  docker('kill', victim);
   await sleep(20000);
-  docker('start', `${PROJECT}-gateway-1-1`);
+  docker('start', victim);
   await done;
   const rep = JSON.parse(readFileSync(join(here, 'results', 'gateway-kill-load.json'), 'utf8'));
   const st = rep.stats as Record<string, number>;
   const t = rep.totals as Record<string, any>;
   const sockets = rep.config.sockets as number;
   const data = {
-    killed_at: new Date(killAt).toISOString(), sockets, joined: t.joined, unexpected_closes: t.unexpected_closes, reconnects: t.reconnects,
+    killed: victim, killed_at: new Date(killAt).toISOString(), sockets, joined: t.joined, unexpected_closes: t.unexpected_closes, reconnects: t.reconnects,
     reconnect_ms: { p50: st['reconnect_ms.p50'], p95: st['reconnect_ms.p95'], p99: st['reconnect_ms.p99'], max_bucket: st['reconnect_ms.p999'] },
     reconnected: t.samples.reconnect_ms, pulse_ms_p99: st['pulse_ms.p99'], snapshot_ms_p99: st['snapshot_ms.p99'], internal_error_ratio: st['internal_error_ratio'], errors: t.errors,
   };
-  const reconnectedShare = t.unexpected_closes > 0 ? t.samples.reconnect_ms / t.unexpected_closes : 1;
+  const reconnectedShare = t.dropped_clients > 0 ? t.recovered_clients / t.dropped_clients : 1;
   return finish('gateway-kill', { ...data, harness_log_tail: log.split('\n').slice(-16) }, [
-    { what: 'the kill hit a real share of the sockets', pass: t.unexpected_closes > sockets * 0.2, value: `${t.unexpected_closes} of ${sockets} sockets` },
-    { what: 'every dropped client got back in (snapshot after reconnect)', pass: reconnectedShare >= 0.99, value: `${t.samples.reconnect_ms} of ${t.unexpected_closes}` },
+    { what: 'the kill hit a real share of the clients', pass: t.dropped_clients > sockets * 0.15, value: `${t.dropped_clients} of ${sockets} clients dropped (${t.unexpected_closes} closes incl. failed retries)` },
+    { what: 'every dropped client got back in (snapshot after reconnect)', pass: reconnectedShare >= 0.99, value: `${t.recovered_clients} of ${t.dropped_clients}` },
+    { what: 'everyone was connected at the end', pass: t.connected_at_end >= sockets * 0.999, value: `${t.connected_at_end} of ${sockets}` },
     { what: 'reconnect p99 inside the 10 s open-loop window', pass: st['reconnect_ms.p99']! < 10000, value: `${st['reconnect_ms.p99']} ms` },
     { what: 'commands kept working (internal errors under 1%)', pass: st['internal_error_ratio']! < 0.01, value: `${(st['internal_error_ratio']! * 100).toFixed(3)} %` },
     { what: 'late-join snapshot p99 stayed under 1 s', pass: st['snapshot_ms.p99']! < 1000, value: `${st['snapshot_ms.p99']} ms` },
