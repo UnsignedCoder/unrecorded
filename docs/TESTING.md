@@ -134,6 +134,23 @@ Never assert after a fixed `sleep`. Poll for the condition with a timeout (`Even
 
 _To be written in Phase 7: browse → play → queue edits → like → add to playlist → search in a playlist → settings → offline check._
 
+## Clean-VM install test (Exit M9)
+
+```mermaid
+sequenceDiagram
+    participant H as Host: tools\sandbox\m9-clean-vm.ps1
+    participant S as Windows Sandbox (fresh Windows)
+    participant U as User
+    H->>S: m9.wsb maps out\ (read-only) and local\m9-sandbox (results)
+    S->>S: inside-sandbox.ps1: SHA256 check, silent per-user install, shortcut, launch, first-frame log
+    U->>S: sign in, play a track
+    U->>S: double-click "M9 - uninstall check"
+    S->>H: install.txt, uninstall.txt, setup.log, ytm-first-run.log
+```
+
+1. Once, elevated: `Enable-WindowsOptionalFeature -Online -FeatureName Containers-DisposableClientVM -All`, then restart.
+2. `tools\package.ps1` (builds `out\Unrecorded-<v>-setup.exe` and `SHA256SUMS`).
+3. `tools\sandbox\m9-clean-vm.ps1`. The sandbox installs and launches the app by itself; sign in and play there, then run the desktop shortcut for the uninstall check. Results are in `local\m9-sandbox\` (gitignored). Clipboard redirection is off so nothing from the sandbox session reaches the host.
 ## Dev board
 
 `tools/devboard/index.html` is a local dashboard of tests, security findings, roadmap progress, commits and dependency audits. Double-click it to open it in a browser; it reads `tools/devboard/data.js` from disk and makes no network requests.
