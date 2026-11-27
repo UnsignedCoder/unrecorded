@@ -1,0 +1,17 @@
+[
+  { "type": "hello", "seq": 1, "ts": 1795725546855, "payload": { "protocol": 1, "join_token": "2flzG2b_lvlpJcFGnwALMA", "public_key": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo", "signature": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "display_name": "Ada", "avatar_url": "https://yt3.ggpht.com/abc=s88", "channel_id": "UCabcdefghijklmnopqrstuv" } },
+  { "type": "ping", "seq": 2, "ts": 1795725546900, "payload": { "ping_id": 7, "client_ts": 1234.5 } },
+  { "type": "resync", "seq": 3, "ts": 1795725546900, "payload": {} },
+  { "type": "queue_add", "seq": 4, "ts": 1795725546900, "payload": { "track": { "video_id": "dQw4w9WgXcQ", "title": "Song", "artist": "Artist", "duration_ms": 213000, "thumbnail_url": "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg" } } },
+  { "type": "queue_remove", "seq": 5, "ts": 1795725546900, "payload": { "item_id": "q12" } },
+  { "type": "queue_move", "seq": 6, "ts": 1795725546900, "payload": { "item_id": "q12", "to_index": 0 } },
+  { "type": "playback", "seq": 7, "ts": 1795725546900, "payload": { "action": "skip", "from_item_id": "q3" } },
+  { "type": "playback", "seq": 8, "ts": 1795725546900, "payload": { "action": "seek", "pos_ms": 60000 } },
+  { "type": "playhead", "seq": 9, "ts": 1795725546900, "payload": { "item_id": "q3", "pos_ms": 61000, "sampled_at_server_ms": 1795725546901, "playing": true } },
+  { "type": "reaction", "seq": 10, "ts": 1795725546900, "payload": { "emoji": "🔥" } },
+  { "type": "chat", "seq": 11, "ts": 1795725546900, "payload": { "text": "hello" } },
+  { "type": "transfer_host", "seq": 12, "ts": 1795725546900, "payload": { "to_participant_id": "abcdefghijklmnopqrstuv" } },
+  { "type": "kick", "seq": 13, "ts": 1795725546900, "payload": { "participant_id": "abcdefghijklmnopqrstuv" } },
+  { "type": "rotate_join_token", "seq": 14, "ts": 1795725546900, "payload": {} },
+  { "type": "leave", "seq": 15, "ts": 1795725546900, "payload": {} }
+]

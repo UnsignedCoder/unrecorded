@@ -20,6 +20,12 @@ namespace unsignedhx {
         std::wstring Title = L"Sign in to YouTube Music";
         /** Closes the window when stop is requested (sign-out while it is open). The result is then Cancelled. */
         std::stop_token StopToken;
+        /**
+         * Start on Google's add-account page instead of the passive sign-in, so an already
+         * signed-in profile can add another Google account (1.7.3). The session is saved once
+         * YouTube Music loads afterwards; all of the profile's accounts share it (X-Goog-AuthUser).
+         */
+        bool bAddAccount = false;
     };
 
     /**

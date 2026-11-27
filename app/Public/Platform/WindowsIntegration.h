@@ -36,7 +36,7 @@ namespace unsignedhx {
      *   (`windows.track_toasts`).
      * - **Taskbar** (TaskbarButton): thumbnail toolbar and progress on the button.
      * - **Links** (LinkRouter, SingleInstance): pasted links, `--url` from a second launch or the
-     *   `unrecorded://` protocol (`windows.link_protocol`), Jam links ("arrives in Phase 10").
+     *   `unrecorded://` protocol (`windows.link_protocol`), Jam links (open the Jam page, prefilled).
      * - **Extras**: autostart (`windows.autostart`), keep the PC awake only while audio plays
      *   (`windows.prevent_sleep`), Discord Rich Presence (`discord.enabled` + `discord.client_id`).
      *

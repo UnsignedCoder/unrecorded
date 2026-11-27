@@ -190,6 +190,24 @@ namespace unsignedhx {
          */
         void SetReportAiPlays(bool bReport) { bReportAiPlays.store(bReport); }
 
+        // --- Jam (v8, plan 10.6) ---
+        /**
+         * @brief Loads the queue's current item at StartPosition, optionally without starting
+         *        output (a Jam scheduled start: SetPaused(false) starts it). An unplayable item is
+         *        NOT skipped: the error shows in the snapshot and playback stays idle.
+         */
+        void LoadCurrent(std::chrono::milliseconds StartPosition, bool bStartPaused);
+        /** @brief Explicit, idempotent pause/resume (TogglePause toggles). */
+        void SetPaused(bool bPaused);
+        /** @brief Playback rate for drift correction (native backend only, clamped to 0.9..1.1; the Jam uses ±2%). Kept across loads. */
+        void SetPlaybackRate(double Rate);
+        /** @brief The rate last set (1.0 by default). */
+        double GetPlaybackRate() const { return PlaybackRate.load(); }
+        /** @brief False: a track that ends doesn't advance the queue (the Jam room decides what plays next). */
+        void SetAutoAdvance(bool bEnabled) { bAutoAdvance.store(bEnabled); }
+        /** @brief True if the active backend can change rate (native); false on the fallback (Jam hard-seek-only, 10.6.7). */
+        bool SupportsRateControl() const { return bActiveRateControl.load(); }
+
         /**
          * @brief Lets go of the fallback backend so its owner can destroy it (sign-out).
          *
@@ -235,7 +253,14 @@ namespace unsignedhx {
          * Any thread: starts a new load request for Item (already the queue's current item).
          * Publishes it as Loading at once, then queues the load; a newer request supersedes it.
          */
-        void BeginLoad(std::optional<QueueItem> Item, int SkipsLeft);
+        /** How one load starts (the Jam's scheduled starts). */
+        struct LoadOptions {
+            /** Seek here right after loading. */
+            std::chrono::milliseconds StartAt{0};
+            /** Don't start output. */
+            bool bStartPaused = false;
+        };
+        void BeginLoad(std::optional<QueueItem> Item, int SkipsLeft, LoadOptions Options = {});
         /**
          * Any thread: new load generation; the snapshot shows Item as Loading (or idle without
          * one) and the change callback runs on the calling thread.
@@ -246,7 +271,7 @@ namespace unsignedhx {
          * Worker: loads Item (with fallbacks) and plays it; skips unplayable items. Gives up
          * quietly once Generation is no longer the newest request.
          */
-        void LoadAndPlay(std::optional<QueueItem> Item, int SkipsLeft, std::uint64_t Generation);
+        void LoadAndPlay(std::optional<QueueItem> Item, int SkipsLeft, std::uint64_t Generation, LoadOptions Options = {});
         /** Worker: called when the active backend reports Ended. */
         void OnTrackEnded();
         /** Worker: refresh the snapshot and notify. */
@@ -301,6 +326,12 @@ namespace unsignedhx {
         std::atomic<bool> bReportAiPlays{false};
         /** Last published position in ms, for GetLivePosition when the native clock isn't live. */
         std::atomic<long long> LivePositionMs{0};
+        /** Rate applied to the native backend (SetPlaybackRate). */
+        std::atomic<double> PlaybackRate{1.0};
+        /** Advance the queue when a track ends (off during a Jam). */
+        std::atomic<bool> bAutoAdvance{true};
+        /** The active backend supports rate control (set by the worker on load). */
+        std::atomic<bool> bActiveRateControl{true};
         /** Newest load request; bumped under Mutex (PublishPending, Stop), read anywhere. */
         std::atomic<std::uint64_t> LoadGeneration{0};
         /** Generation the worker last started loading (worker thread only). */

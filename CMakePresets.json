@@ -38,7 +38,13 @@
       "name": "win-debug",
       "configurePreset": "win-debug",
       "output": { "outputOnFailure": true },
-      "filter": { "exclude": { "label": "live" } }
+      "filter": { "exclude": { "label": "live|jam" } }
+    },
+    {
+      "name": "win-debug-jam",
+      "configurePreset": "win-debug",
+      "output": { "outputOnFailure": true },
+      "filter": { "include": { "label": "jam" } }
     },
     {
       "name": "win-debug-live",

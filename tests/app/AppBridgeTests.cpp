@@ -26,6 +26,7 @@
 #include "app/Public/Bridge/ActionBridge.h"
 #include "app/Public/Bridge/Artwork.h"
 #include "app/Public/Bridge/EngineBridge.h"
+#include "app/Public/Bridge/JamBridge.h"
 #include "app/Public/Bridge/SettingsBridge.h"
 #include "app/Public/Bridge/BridgeSupport.h"
 #include "app/Public/Bridge/PlayerBridge.h"
@@ -1405,6 +1406,11 @@ private slots:
         QVERIFY(SettingsBridge::ValidateJamServerUrl("").isEmpty());
         QVERIFY(SettingsBridge::ValidateJamServerUrl("wss://jam.example.org").isEmpty());
         QVERIFY(SettingsBridge::ValidateJamServerUrl("https://jam.example.org:8443/v1").isEmpty());
+        // Plain ws/http only for a server on this PC (10.6, tests and development).
+        QVERIFY(SettingsBridge::ValidateJamServerUrl("ws://127.0.0.1:8787").isEmpty());
+        QVERIFY(SettingsBridge::ValidateJamServerUrl("http://localhost:8787").isEmpty());
+        QVERIFY(!SettingsBridge::ValidateJamServerUrl("ws://192.168.1.5:8787").isEmpty());
+        QVERIFY(!SettingsBridge::ValidateJamServerUrl("wss://jam.example.org/?room=1").isEmpty());
         for (const char* Bad : {"http://jam.example.org", "ws://jam.example.org", "file:///C:/x", "javascript:alert(1)", "wss://", "wss://user:pw@jam.example.org",
                                 "wss://jam.example.org/#x", "wss://jam example.org", "jam.example.org", R"(\\server\share)"}) {
             QVERIFY2(!SettingsBridge::ValidateJamServerUrl(Bad).isEmpty(), Bad);
@@ -1622,6 +1628,94 @@ private slots:
         delete Target; // before the event loop runs
         QTest::qWait(50);
         QVERIFY(!bRan);
+    }
+
+    // --- The Jam (10.7) ---
+
+    /** Join input: links and bare tokens pass, anything else gets a reason. */
+    void JamJoinInputValidation() {
+        QVERIFY(JamBridge::validateJoinInput(QStringLiteral("unrecorded://jam/2flzG2b_lvlpJcFGnwALMA")).isEmpty());
+        QVERIFY(JamBridge::validateJoinInput(QStringLiteral("  2flzG2b_lvlpJcFGnwALMA ")).isEmpty());
+        QVERIFY(!JamBridge::validateJoinInput(QStringLiteral("https://evil.example/2flzG2b_lvlpJcFGnwALMA")).isEmpty());
+        QVERIFY(!JamBridge::validateJoinInput(QStringLiteral("unrecorded://jam/<script>")).isEmpty());
+    }
+
+    /** A snapshot maps to QML values: host first, "added by" names, sync flags, chat backfill. */
+    void JamBridgeMapsTheRoom() {
+        JamBridge Bridge(nullptr);
+        QSignalSpy Changed(&Bridge, &JamBridge::changed);
+        QSignalSpy ChatChanged(&Bridge, &JamBridge::chatChanged);
+        JamClientSnapshot S;
+        S.Connection = JamConnectionState::Reconnecting;
+        S.bHasRoom = true;
+        S.SelfId = "selfselfselfselfselfse";
+        S.bResyncing = true;
+        S.ShareLink = "unrecorded://jam/2flzG2b_lvlpJcFGnwALMA";
+        S.Room.SessionId = "AAAAAAAAAAAAAAAAAAAAAA";
+        S.Room.Name = "Friday";
+        S.Room.HostId = "hosthosthosthosthostho";
+        S.Room.Participants = {{.ParticipantId = "selfselfselfselfselfse", .DisplayName = "Me", .AvatarUrl = {}, .ChannelId = {}, .JoinedAtMs = 2},
+                               {.ParticipantId = "hosthosthosthosthostho", .DisplayName = "<b>Host</b>", .AvatarUrl = {}, .ChannelId = {}, .JoinedAtMs = 1}};
+        JamQueueItem Item;
+        Item.ItemId = "q2";
+        Item.Track.VideoId = "dQw4w9WgXcQ";
+        Item.Track.Title = "Song";
+        Item.AddedBy = "hosthosthosthosthostho";
+        S.Room.Queue = {Item};
+        JamQueueItem Gone = Item;
+        Gone.ItemId = "q3";
+        Gone.AddedBy = "leftleftleftleftleftle";
+        S.Room.Queue.push_back(Gone);
+        S.Room.RecentChat = {{.MessageId = "m1", .ParticipantId = "hosthosthosthosthostho", .DisplayName = "<b>Host</b>", .Text = "<img src=x>", .SentAtMs = 3}};
+        S.Sync.State = JamSyncState::Unavailable;
+        S.Sync.bUnavailableHere = true;
+        S.Sync.bHardSeekOnly = true;
+        Bridge.ApplySnapshot(S);
+
+        QCOMPARE(Changed.count(), 1);
+        QCOMPARE(ChatChanged.count(), 1);
+        QVERIFY(Bridge.IsActive());
+        QVERIFY(Bridge.IsResyncing());
+        QVERIFY(Bridge.IsUnavailableHere());
+        QVERIFY(Bridge.IsHardSeekOnly());
+        QVERIFY(!Bridge.IsHost());
+        QCOMPARE(Bridge.GetConnection(), QStringLiteral("reconnecting"));
+        QCOMPARE(Bridge.GetSyncState(), QStringLiteral("unavailable"));
+        const QVariantList People = Bridge.GetParticipants();
+        QCOMPARE(People.size(), 2);
+        QCOMPARE(People[0].toMap().value("name").toString(), QStringLiteral("<b>Host</b>")); // host first, text kept verbatim (QML renders it as plain text)
+        QVERIFY(People[0].toMap().value("isHost").toBool());
+        QVERIFY(People[1].toMap().value("isSelf").toBool());
+        const QVariantList Queue = Bridge.GetQueue();
+        QCOMPARE(Queue[0].toMap().value("addedBy").toString(), QStringLiteral("<b>Host</b>"));
+        QCOMPARE(Queue[1].toMap().value("addedBy").toString(), QStringLiteral("Someone who left"));
+        QCOMPARE(Bridge.GetChat().size(), 1);
+        QCOMPARE(Bridge.GetChat()[0].toMap().value("text").toString(), QStringLiteral("<img src=x>"));
+        QCOMPARE(Bridge.GetReactionSet().size(), 12);
+
+        S.Connection = JamConnectionState::Ended;
+        S.EndReason = "You left the Jam.";
+        Bridge.ApplySnapshot(S);
+        QVERIFY(!Bridge.IsActive());
+        QVERIFY(!Bridge.IsResyncing()); // the pill only shows in a live Jam
+    }
+
+    /** Every Jam QML file renders participant text as plain text (no rich text from other people). */
+    void JamQmlUsesPlainTextOnly() {
+        const QDir Dir(QStringLiteral(YTM_APP_QML_DIR "/jam"));
+        const QStringList Files = Dir.entryList({QStringLiteral("*.qml")});
+        QVERIFY(Files.size() >= 4);
+        for (const QString& Name : Files) {
+            QFile F(Dir.filePath(Name));
+            QVERIFY(F.open(QIODevice::ReadOnly));
+            const QString Text = QString::fromUtf8(F.readAll());
+            QVERIFY2(!Text.contains(QStringLiteral("RichText")) && !Text.contains(QStringLiteral("StyledText")) && !Text.contains(QStringLiteral("MarkdownText")),
+                     qPrintable(Name));
+            QVERIFY2(!Text.contains(QStringLiteral("onLinkActivated")), qPrintable(Name));
+            // Raw Text items must say PlainText (Label already does).
+            const qsizetype RawTexts = Text.count(QRegularExpression(QStringLiteral("\\bText \\{")));
+            QVERIFY2(RawTexts <= Text.count(QStringLiteral("Text.PlainText")), qPrintable(Name));
+        }
     }
 };
 

@@ -58,16 +58,16 @@ PlaybackController::~PlaybackController() {
 
 // --- Commands ---
 
-void PlaybackController::BeginLoad(std::optional<QueueItem> Item, const int SkipsLeft) {
+void PlaybackController::BeginLoad(std::optional<QueueItem> Item, const int SkipsLeft, const LoadOptions Options) {
     // The queue moves and the snapshot shows the new item (Loading) right now, on the caller's
     // thread; only the newest request is loaded (ADR-0039). Without this, five quick "next"
     // presses resolved five streams in a row and the player bar lagged seconds behind.
     const std::uint64_t Generation = PublishPending(Item);
-    Post([this, Generation, Item = std::move(Item), SkipsLeft]() mutable {
+    Post([this, Generation, Item = std::move(Item), SkipsLeft, Options]() mutable {
         if (Generation != LoadGeneration.load()) {
             return; // superseded by a newer play/next/previous before we got to it
         }
-        LoadAndPlay(std::move(Item), SkipsLeft, Generation);
+        LoadAndPlay(std::move(Item), SkipsLeft, Generation, Options);
     });
 }
 
@@ -130,6 +130,34 @@ void PlaybackController::Previous() {
         return;
     }
     BeginLoad(Queue.Previous(), 0);
+}
+
+void PlaybackController::LoadCurrent(const std::chrono::milliseconds StartPosition, const bool bStartPaused) {
+    BeginLoad(Queue.GetCurrent(), 0, LoadOptions{.StartAt = StartPosition, .bStartPaused = bStartPaused});
+}
+
+void PlaybackController::SetPaused(const bool bPaused) {
+    Post([this, bPaused] {
+        if (!Active) {
+            return;
+        }
+        const PlayerState Now = Active->GetState();
+        if (bPaused && Now != PlayerState::Paused) {
+            Active->Pause();
+        } else if (!bPaused && Now != PlayerState::Playing) {
+            Active->Play();
+        }
+        Publish();
+    });
+}
+
+void PlaybackController::SetPlaybackRate(const double Rate) {
+    PlaybackRate.store(std::clamp(Rate, 0.9, 1.1));
+    Post([this] {
+        if (Active) {
+            Active->SetPlaybackRate(PlaybackRate.load());
+        }
+    });
 }
 
 void PlaybackController::TogglePause() {
@@ -325,7 +353,7 @@ void PlaybackController::EndReporting() {
     bReporting = false;
 }
 
-void PlaybackController::LoadAndPlay(std::optional<QueueItem> Item, int SkipsLeft, const std::uint64_t Generation) {
+void PlaybackController::LoadAndPlay(std::optional<QueueItem> Item, int SkipsLeft, const std::uint64_t Generation, const LoadOptions Options) {
     CurrentGeneration = Generation;
     CloseInstance(PendingCloseReason);
     PendingCloseReason = InstanceEndReason::Skipped;
@@ -437,7 +465,16 @@ void PlaybackController::LoadAndPlay(std::optional<QueueItem> Item, int SkipsLef
     }
 
     Active->SetVolume(Volume);
-    Active->Play();
+    Active->SetPlaybackRate(PlaybackRate.load());
+    bActiveRateControl.store(Active->SupportsRateControl());
+    if (Options.StartAt.count() > 0) {
+        Active->Seek(Options.StartAt);
+    }
+    if (Options.bStartPaused) {
+        Active->Pause();
+    } else {
+        Active->Play();
+    }
     // 4. Report native plays (YouTube's own player reports for itself on the fallback). A cached
     //    play resolved nothing, so it asks /player for the stats URLs alone; the music is
     //    already playing while that one request runs.
@@ -494,6 +531,10 @@ void PlaybackController::OnTrackEnded() {
         return; // the user already asked for something else; that request is queued
     }
     PendingCloseReason = InstanceEndReason::Completed;
+    if (!bAutoAdvance.load()) {
+        Publish(); // the Jam decides what plays next; the snapshot shows Ended
+        return;
+    }
     std::optional<QueueItem> Item = Queue.Next();
     const std::uint64_t Generation = PublishPending(Item);
     LoadAndPlay(std::move(Item), static_cast<int>(Queue.GetItems().size()), Generation);

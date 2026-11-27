@@ -1,0 +1,11 @@
+# Build context is the repository root; only server/jam and protocol/jam are copied.
+# Everything else is excluded so nothing private (local/, cookies, .claude/, build/) can reach a layer.
+**
+!server/jam/package.json
+!server/jam/package-lock.json
+!server/jam/.npmrc
+!server/jam/tsconfig.json
+!server/jam/src/**
+!server/jam/test/**
+!protocol/jam/**
+**/node_modules

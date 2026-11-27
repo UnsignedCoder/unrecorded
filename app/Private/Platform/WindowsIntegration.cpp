@@ -591,7 +591,8 @@ void WindowsIntegration::Route(const LinkTarget& Target) {
     YTM_LOG(LogPlatform, Info, "Opening a {} link", Target.KindName().toStdString());
     switch (Target.Type) {
         case LinkTarget::Kind::Jam:
-            emit toast(tr("Jam arrives in Phase 10"));
+            // Opens the Jam page with the link filled in; joining is the user's click (10.7.1).
+            emit openRoute(QStringLiteral("jam"), QVariantMap{{QStringLiteral("joinToken"), Target.JamToken}});
             return;
         case LinkTarget::Kind::Play: {
             Engine* E = AppContext::GetEngine();

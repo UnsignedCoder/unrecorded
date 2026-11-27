@@ -1,0 +1,12 @@
+[
+  { "type": "challenge", "seq": 0, "ts": 1795725546855, "payload": { "nonce": "32qtdL5idpX87vt6NxpvXvm_nNYLd5rHyY1y_tyKdkw", "protocol": 1, "server_time_ms": 1795725546855 } },
+  { "type": "state_delta", "seq": 4, "ts": 1795725546900, "payload": { "op": "queue_add", "index": 0, "item": { "item_id": "q1", "added_by": "abcdefghijklmnopqrstuv", "added_at_ms": 1795725546900, "track": { "video_id": "dQw4w9WgXcQ", "title": "Song", "artist": "Artist", "duration_ms": 213000 } } } },
+  { "type": "state_delta", "seq": 5, "ts": 1795725546900, "payload": { "op": "now_playing", "now_playing": null, "playback": { "status": "stopped", "item_id": null, "pos_ms": 0, "at_server_ms": 1795725546900 } } },
+  { "type": "state_delta", "seq": 6, "ts": 1795725546900, "payload": { "op": "playback", "playback": { "status": "playing", "item_id": "q1", "pos_ms": 0, "at_server_ms": 1795725547650 } } },
+  { "type": "playhead", "seq": 7, "ts": 1795725546900, "payload": { "item_id": "q1", "pos_ms": 1000, "sampled_at_server_ms": 1795725548650, "server_received_ms": 1795725548660, "playing": true } },
+  { "type": "reaction_burst", "seq": 8, "ts": 1795725546900, "payload": { "window_ms": 250, "reactions": [{ "emoji": "🔥", "count": 3, "from": ["abcdefghijklmnopqrstuv"] }] } },
+  { "type": "host_changed", "seq": 9, "ts": 1795725546900, "payload": { "host_id": "abcdefghijklmnopqrstuv", "previous_host_id": "bbcdefghijklmnopqrstuv", "reason": "failover" } },
+  { "type": "participant_left", "seq": 10, "ts": 1795725546900, "payload": { "participant_id": "abcdefghijklmnopqrstuv", "reason": "kicked" } },
+  { "type": "pong", "seq": 10, "ts": 1795725546900, "payload": { "ping_id": 7, "client_ts": 1234.5, "server_time_ms": 1795725546900, "server_wall_ms": 1795725546901, "server_mono_ms": 52311.25 } },
+  { "type": "error", "seq": 10, "ts": 1795725546900, "payload": { "code": "rate_limited", "message": "too many reactions", "re_seq": 12, "retry_after_ms": 334 } }
+]
