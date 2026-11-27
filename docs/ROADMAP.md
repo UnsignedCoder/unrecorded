@@ -339,6 +339,8 @@ ytm-desktop/
   - [x] 5.2.2 Writes `metadata.json` (doc §3.6) and validates it against the schema.
   - [x] 5.2.3 Incremental: re-fetch a playlist only when its count or last-modified changes.
   - [x] 5.2.4 Startup, periodic (configurable) and manual (F5) triggers.
+    - [x] Automatic triggers (`feat/auto-sync`, ADR-0170): sign-in, account switch, first start with a session but no library, startup with a stale cache, window regains focus after 5+ minutes away; the periodic timer moved into the engine (`LibrarySyncScheduler`, counted from the last sync) so it runs after sign-in without the Settings page. One worker, coalesced, nothing signed out.
+    - [x] The library follows every mutation (ADR-0171): playlist add/remove/move/rename, create/delete, like/unlike, album save/remove (`RatePlaylist`, Engine API v8), subscribe/unsubscribe edit the local copy at once (restored on failure), then re-fetch only that playlist or section, debounced (3 s, 15 s max); the playlist page takes over a changed library copy. Liked songs and unchanged playlists cost one request (ADR-0172). Sync indicator in the sidebar and library header.
   - [x] 5.2.5 Progress events.
 - [x] 5.3 **LibraryCacheManager:** exactly per doc §4.3: warm start in milliseconds, `ReloadAsync`, checksum diff, `library-updated` event, pending-update swap.
 - [x] 5.4 **SearchEngine:**

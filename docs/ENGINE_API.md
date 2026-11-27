@@ -2,7 +2,7 @@
 
 > **When to read this:** adding or changing a command or event that a UI uses, or syncing the `ui/web` branch after an API change.
 
-**Status:** **v1 frozen 2026-11-26, now v7** (`EngineApiVersion = 7`, tag `engine-api-v1`). Headers: `engine/Public/Api/EngineApi.h` and `engine/Public/Api/Events.h`, plus the model, queue and playback types they use. Implementation: `engine/Private/Api/Engine.cpp`.
+**Status:** **v1 frozen 2026-11-26, now v8** (`EngineApiVersion = 8`, tag `engine-api-v1`). Headers: `engine/Public/Api/EngineApi.h` and `engine/Public/Api/Events.h`, plus the model, queue and playback types they use. Implementation: `engine/Private/Api/Engine.cpp`.
 
 ## Contract shape
 
@@ -116,6 +116,22 @@ sequenceDiagram
 
 > **Version numbers on parallel branches:** `phase/13-assistant` (this section) and `phase/13-mcp` both add to the API at the same time. Each bumps the number on its own branch; the numbers are reconciled when they merge.
 
+### v8 (`feat/auto-sync`: automatic library sync and mutation consistency)
+
+Additions only, plus one behaviour change (`SyncLibrary` is coalesced). Based on v7; mainline is v7, to reconcile on merge. See `docs/engine/LIBRARY_AND_SEARCH.md` "Sync triggers", ADR-0170 to ADR-0172.
+
+| Addition | What for |
+|---|---|
+| `SyncTrigger` (`engine/Public/Library/LibrarySyncScheduler.h`), `ToString`, `IsUserFacing` | Why a sync runs: Manual, SignIn, AccountSwitch, FirstStart, Startup, Periodic, FocusRegained |
+| `Events::LibrarySyncProgress::Trigger` | UIs show automatic syncs quietly and toast failures only for user-facing ones |
+| `EngineOptions::LibrarySyncIntervalMinutes`, `Engine::SetLibrarySyncInterval(minutes)` | The periodic sync (`library.sync_interval_minutes`, default 60, 0 = manual) now lives in the engine |
+| `Engine::SetAppActive(bool)` | The window went to the background or came back; back after 5+ minutes away syncs (debounced, gapped) |
+| `Engine::IsLibrarySyncing()` | Initial state for a sync indicator created mid-sync |
+| `Engine::RatePlaylist(id, rating, done, albumBrowseId)` | Save or remove an album (its `OLAK5uy_` audio playlist) or a playlist; the library follows |
+| `LibraryCacheManager::Update`, `LibraryEdits`, `SyncService::RefreshTarget`, `LibraryTarget`, `ILibrarySource::GetPlaylistHead` | Engine internals behind the mutation consistency (not needed by UIs) |
+
+Behaviour: `SyncLibrary(done)` joins a running sync or the waiting one instead of starting a second; signed out it ends at once with `NotSignedIn` (and a finished event). Every mutation (`EditPlaylist`, `CreatePlaylist`, `DeletePlaylist`, `RateTrack`, `RatePlaylist`, `SetSubscribed`) now publishes `LibraryUpdated` with the local edit before its completion runs, and again if the debounced refresh finds the server disagrees.
+
 ### v7 (Phase 1 accounts branch: AuthUser and brand account switching)
 
 Additions only. `engine/Public/Auth/AccountIdentity.h`, `AccountListEntry` in `engine/Public/InnerTube/AccountManager.h`; see `docs/engine/AUTH.md` "Accounts and brand accounts", ADR-0130 and ADR-0131.
@@ -173,6 +189,7 @@ Additions only (no signature changes), for the settings page and error UX (plan 
 
 | Version | Date | Change |
 |---|---|---|
+| v8 (auto-sync branch) | 2026-11-27 | Automatic library sync and mutation consistency: `SyncTrigger`, `LibrarySyncProgress::Trigger`, `SetAppActive`, `SetLibrarySyncInterval`, `IsLibrarySyncing`, `RatePlaylist`, `EngineOptions::LibrarySyncIntervalMinutes`; `SyncLibrary` coalesces. Based on v7; to reconcile on merge |
 | v7 (accounts branch) | 2026-11-27 | Account switching: `GetIdentity`, `ListAccounts`, `SwitchIdentity`, `Events::IdentityChanged`, `EngineOptions::AuthUser/PageId`. Based on v6; to reconcile with the MCP branch's bump on merge |
 | v6 (assistant branch) | 2026-11-26 | One-time YouTube Music history import (`ImportYouTubeHistory`, `GetHistoryImportStatus`, `GetImportedHistory`, `DeleteImportedHistory`). Parallel with the MCP branch's bump: to reconcile on merge |
 | v5 | 2026-11-26 | Update check (`CheckForUpdate`), version stamping, data-folder migration |

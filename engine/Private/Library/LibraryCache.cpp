@@ -1,5 +1,6 @@
 #include "engine/Public/Library/LibraryCache.h"
 
+#include <algorithm>
 #include <chrono>
 #include <fstream>
 #include <unordered_map>
@@ -73,6 +74,7 @@ namespace {
 
         Result<std::vector<Card>> GetLibraryPlaylists(const std::stop_token& Token) override { return Cards(Pages::BrowseIds::LibraryPlaylists, Token); }
         Result<Playlist> GetPlaylist(const std::string& Id, const std::stop_token& Token) override { return Api.GetPlaylist(Id, 10'000, Token); }
+        Result<Playlist> GetPlaylistHead(const std::string& Id, const std::stop_token& Token) override { return Api.GetPlaylistFirstPage(Id, Token); }
         Result<std::vector<Card>> GetLibraryAlbums(const std::stop_token& Token) override { return Cards(Pages::BrowseIds::LibraryAlbums, Token); }
         Result<std::vector<Card>> GetLibraryArtists(const std::stop_token& Token) override { return Cards(Pages::BrowseIds::LibraryArtists, Token); }
         Result<std::vector<Card>> GetLibrarySubscriptions(const std::stop_token& Token) override { return Cards(Pages::BrowseIds::LibrarySubscriptions, Token); }
@@ -229,6 +231,20 @@ Result<void> LibraryCacheManager::LoadFromDisk() {
 }
 
 Result<bool> LibraryCacheManager::Publish(LibrarySnapshot Snapshot, const std::optional<std::uint64_t> ExpectedEpoch) {
+    std::scoped_lock Write(WriteMutex);
+    return PublishLocked(std::move(Snapshot), ExpectedEpoch);
+}
+
+Result<bool> LibraryCacheManager::Update(const std::function<bool(LibrarySnapshot&)>& Edit, const std::optional<std::uint64_t> ExpectedEpoch) {
+    std::scoped_lock Write(WriteMutex);
+    LibrarySnapshot Copy = *GetLibrary();
+    if (!Edit(Copy)) {
+        return false;
+    }
+    return PublishLocked(std::move(Copy), ExpectedEpoch);
+}
+
+Result<bool> LibraryCacheManager::PublishLocked(LibrarySnapshot Snapshot, const std::optional<std::uint64_t> ExpectedEpoch) {
     const nlohmann::json Json = Snapshot.ToJson();
     // Validate what we're about to write: never persist something we couldn't read back.
     if (Result<LibrarySnapshot> Check = LibrarySnapshot::FromJson(Json); !Check) {
@@ -268,6 +284,128 @@ Result<bool> LibraryCacheManager::Publish(LibrarySnapshot Snapshot, const std::o
 
 SyncService::SyncService(ILibrarySource& InSource, LibraryCacheManager& InCache) : Source(InSource), Cache(InCache) {}
 
+int SyncService::ListedTrackCount(const std::string& Subtitle) {
+    int N = 0;
+    for (const char Ch : Subtitle) {
+        if (Ch >= '0' && Ch <= '9') {
+            N = N * 10 + (Ch - '0');
+        } else if (N > 0 && Ch != ',') {
+            break;
+        }
+    }
+    return N;
+}
+
+namespace {
+    /** YTM counts a few unavailable tracks it doesn't list: a copy this close to its count is whole. */
+    bool IsWhole(const Playlist& P) {
+        const auto Missing = static_cast<long long>(P.TrackCount) - static_cast<long long>(P.Tracks.size());
+        return Missing <= std::max(2LL, static_cast<long long>(P.TrackCount) / 50);
+    }
+
+    /** Playlist ids as the library stores them (no "VL"). */
+    std::string BareId(const std::string& Id) {
+        return Id.starts_with("VL") ? Id.substr(2) : Id;
+    }
+
+    /** Puts P into the snapshot: replaces the copy with its id, or adds it (liked songs first, a new playlist right after them). */
+    void Upsert(LibrarySnapshot& S, Playlist P) {
+        for (Playlist& Existing : S.Playlists) {
+            if (Existing.Id == P.Id) {
+                Existing = std::move(P);
+                return;
+            }
+        }
+        const bool bLiked = P.Id == "LM";
+        const auto At = bLiked || S.Playlists.empty() || S.Playlists.front().Id != "LM" ? S.Playlists.begin() : S.Playlists.begin() + 1;
+        S.Playlists.insert(At, std::move(P));
+    }
+
+    /** Same entry (video and playlist-entry id). */
+    bool SameEntry(const Track& A, const Track& B) {
+        return A.VideoId == B.VideoId && A.SetVideoId == B.SetVideoId;
+    }
+} // namespace
+
+std::optional<std::vector<Track>> SyncService::SpliceHead(const Playlist& Head, const Playlist* Old) {
+    if (!Old || Head.TrackCount <= 0 || Head.Tracks.empty() || !IsWhole(*Old)) {
+        return std::nullopt;
+    }
+    const std::string& Last = Head.Tracks.back().VideoId;
+    const auto It = std::ranges::find_if(Old->Tracks, [&Last](const Track& T) { return T.VideoId == Last; });
+    if (It == Old->Tracks.end()) {
+        return std::nullopt; // the whole first batch is new: more changed than we can see
+    }
+    std::vector<Track> Spliced = Head.Tracks;
+    Spliced.insert(Spliced.end(), std::next(It), Old->Tracks.end());
+    // The old copy's gap (counted but unlisted tracks) must stay the same, or something deeper changed.
+    const long long OldGap = static_cast<long long>(Old->TrackCount) - static_cast<long long>(Old->Tracks.size());
+    if (static_cast<long long>(Spliced.size()) + OldGap != static_cast<long long>(Head.TrackCount)) {
+        return std::nullopt;
+    }
+    return Spliced;
+}
+
+Result<Playlist> SyncService::FetchLiked(const Playlist* Old, const std::stop_token& Token, int& Requests) {
+    ++Requests;
+    Result<Playlist> Head = Source.GetPlaylistHead("LM", Token);
+    if (!Head) {
+        return std::unexpected(Head.error());
+    }
+    Head->Id = "LM";
+    if (Head->ContinuationToken.empty()) {
+        if (Head->TrackCount <= 0) {
+            Head->TrackCount = static_cast<int>(Head->Tracks.size());
+        }
+        return Head; // the first batch is everything
+    }
+    if (std::optional<std::vector<Track>> Spliced = SpliceHead(*Head, Old)) {
+        Head->Tracks = std::move(*Spliced);
+        Head->ContinuationToken.clear();
+        return Head;
+    }
+    ++Requests;
+    Result<Playlist> Full = Source.GetPlaylist("LM", Token);
+    if (Full) {
+        Full->Id = "LM";
+    }
+    return Full;
+}
+
+Result<Playlist> SyncService::FetchPlaylist(const std::string& Id, const Playlist* Old, const std::stop_token& Token, int& Requests) {
+    ++Requests;
+    Result<Playlist> Head = Source.GetPlaylistHead(Id, Token);
+    if (!Head) {
+        return std::unexpected(Head.error());
+    }
+    Head->Id = Id;
+    if (Head->ContinuationToken.empty()) {
+        if (Head->TrackCount <= 0) {
+            Head->TrackCount = static_cast<int>(Head->Tracks.size());
+        }
+        return Head;
+    }
+    // Unchanged: same count, same first entries, and (for an owned playlist) every old entry
+    // has its playlist-entry id. A track added locally has none until the server lists it.
+    const bool bSameHead = Old && Head->TrackCount > 0 && Old->TrackCount == Head->TrackCount && IsWhole(*Old) && Old->Tracks.size() >= Head->Tracks.size() &&
+                           std::equal(Head->Tracks.begin(), Head->Tracks.end(), Old->Tracks.begin(), SameEntry);
+    const bool bEntryIds = Old && (!Head->bOwned || std::ranges::none_of(Old->Tracks, [](const Track& T) { return T.SetVideoId.empty(); }));
+    if (bSameHead && bEntryIds) {
+        Head->Tracks = Old->Tracks;
+        Head->ContinuationToken.clear();
+        return Head;
+    }
+    ++Requests;
+    Result<Playlist> Full = Source.GetPlaylist(Id, Token);
+    if (Full) {
+        Full->Id = Id;
+        if (Full->TrackCount <= 0) {
+            Full->TrackCount = static_cast<int>(Full->Tracks.size());
+        }
+    }
+    return Full;
+}
+
 Result<int> SyncService::RunOnce(const std::stop_token& Token, const ProgressCallback& OnProgress) {
     const auto Report = [&](std::string Stage, const int Done, const int Total) {
         if (OnProgress) {
@@ -279,13 +417,13 @@ Result<int> SyncService::RunOnce(const std::stop_token& Token, const ProgressCal
     LibrarySnapshot Next;
     Next.FetchedAtUnix = NowUnix();
     int Fetched = 0;
+    int Requests = 0;
 
     Report("liked songs", 0, 1);
-    Result<Playlist> Liked = Source.GetPlaylist("LM", Token);
+    Result<Playlist> Liked = FetchLiked(Previous->FindPlaylist("LM"), Token, Requests);
     if (!Liked) {
         return std::unexpected(Liked.error());
     }
-    Liked->Id = "LM";
     Next.Playlists.push_back(std::move(*Liked));
     ++Fetched;
 
@@ -299,25 +437,17 @@ Result<int> SyncService::RunOnce(const std::stop_token& Token, const ProgressCal
             return MakeError(ErrorCode::Cancelled, "sync cancelled");
         }
         Report("playlists", Done++, static_cast<int>(Lists->size()));
-        std::string Id = C.BrowseId.starts_with("VL") ? C.BrowseId.substr(2) : C.BrowseId;
+        std::string Id = BareId(C.BrowseId);
         if (Id.empty() || Id == "LM" || Id == "SE") {
             continue; // liked songs already done; "SE" = episodes for later (podcasts, out of scope)
         }
         // Incremental: reuse the previous copy when title and count are unchanged.
         const Playlist* Old = Previous->FindPlaylist(Id);
-        const int ListedCount = [&] {
-            int N = 0;
-            for (const char Ch : C.Subtitle) {
-                if (Ch >= '0' && Ch <= '9') { N = N * 10 + (Ch - '0'); } else if (N > 0 && Ch != ',') { break; }
-            }
-            return N;
-        }();
+        const int ListedCount = ListedTrackCount(C.Subtitle);
         // The old copy must also be whole: copies synced before 2026-11-26 stopped at 100 tracks
         // (the continuation token had moved) while carrying the listed count. A few missing
         // tracks (unavailable ones YTM counts but doesn't list) are tolerated.
-        const auto Missing = Old ? static_cast<long long>(ListedCount) - static_cast<long long>(Old->Tracks.size()) : 0;
-        const bool bOldWhole = Missing <= std::max(2LL, static_cast<long long>(ListedCount) / 50);
-        if (Old && Old->Title == C.Title && ListedCount > 0 && Old->TrackCount == ListedCount && bOldWhole) {
+        if (Old && Old->Title == C.Title && ListedCount > 0 && Old->TrackCount == ListedCount && IsWhole(*Old)) {
             Next.Playlists.push_back(*Old);
             continue;
         }
@@ -348,6 +478,104 @@ Result<int> SyncService::RunOnce(const std::stop_token& Token, const ProgressCal
     Report("done", 1, 1);
     YTM_LOG(LogLibrary, Info, "Library sync complete: {} playlists fetched", Fetched);
     return Fetched;
+}
+
+Result<RefreshOutcome> SyncService::RefreshTarget(const LibraryTarget& Target, const std::stop_token& Token) {
+    const std::uint64_t StartEpoch = Cache.GetEpoch(); // a switch mid-refresh fails the publish
+    const std::shared_ptr<const LibrarySnapshot> Before = Cache.GetLibrary();
+    RefreshOutcome Out;
+    Result<bool> Published = false;
+    switch (Target.Section) {
+        case LibrarySection::Liked: {
+            Result<Playlist> Liked = FetchLiked(Before->FindPlaylist("LM"), Token, Out.Requests);
+            if (!Liked) {
+                return std::unexpected(Liked.error());
+            }
+            Published = Cache.Update([&Liked](LibrarySnapshot& S) {
+                Upsert(S, std::move(*Liked));
+                return true;
+            }, StartEpoch);
+            break;
+        }
+        case LibrarySection::Playlist: {
+            const std::string Id = BareId(Target.PlaylistId);
+            if (Id.empty()) {
+                return MakeError(ErrorCode::InvalidArgument, "no playlist to refresh");
+            }
+            Result<Playlist> Fresh = FetchPlaylist(Id, Before->FindPlaylist(Id), Token, Out.Requests);
+            if (!Fresh && Fresh.error().Code == ErrorCode::NotFound) {
+                // Deleted (here or elsewhere): the local copy goes too.
+                Published = Cache.Update([&Id](LibrarySnapshot& S) { return std::erase_if(S.Playlists, [&Id](const Playlist& P) { return P.Id == Id; }) > 0; },
+                                         StartEpoch);
+                break;
+            }
+            if (!Fresh) {
+                return std::unexpected(Fresh.error());
+            }
+            Published = Cache.Update([&Fresh](LibrarySnapshot& S) {
+                Upsert(S, std::move(*Fresh));
+                return true;
+            }, StartEpoch);
+            break;
+        }
+        case LibrarySection::PlaylistList: {
+            ++Out.Requests;
+            Result<std::vector<Card>> Cards = Source.GetLibraryPlaylists(Token);
+            if (!Cards) {
+                return std::unexpected(Cards.error());
+            }
+            std::vector<LibraryTarget> FollowUps;
+            Published = Cache.Update([&Cards, &FollowUps](LibrarySnapshot& S) {
+                std::vector<Playlist> Next;
+                if (const Playlist* Liked = S.FindPlaylist("LM")) {
+                    Next.push_back(*Liked);
+                }
+                for (const Card& C : *Cards) {
+                    const std::string Id = BareId(C.BrowseId);
+                    if (Id.empty() || Id == "LM" || Id == "SE" || std::ranges::any_of(Next, [&Id](const Playlist& P) { return P.Id == Id; })) {
+                        continue;
+                    }
+                    const int Listed = ListedTrackCount(C.Subtitle);
+                    if (const Playlist* Old = S.FindPlaylist(Id)) {
+                        Playlist Kept = *Old;
+                        if (!C.Title.empty()) {
+                            Kept.Title = C.Title;
+                        }
+                        if (Listed > 0 && Listed != Kept.TrackCount) {
+                            FollowUps.push_back({LibrarySection::Playlist, Id}); // its tracks changed too
+                        }
+                        Next.push_back(std::move(Kept));
+                        continue;
+                    }
+                    Next.push_back(Playlist{.Id = Id, .Title = C.Title, .TrackCount = Listed, .ThumbnailUrl = C.ThumbnailUrl});
+                    FollowUps.push_back({LibrarySection::Playlist, Id}); // new here: fetch its tracks
+                }
+                S.Playlists = std::move(Next);
+                return true;
+            }, StartEpoch);
+            Out.FollowUps = std::move(FollowUps);
+            break;
+        }
+        case LibrarySection::Albums:
+        case LibrarySection::Subscriptions: {
+            const bool bAlbums = Target.Section == LibrarySection::Albums;
+            ++Out.Requests;
+            Result<std::vector<Card>> Cards = bAlbums ? Source.GetLibraryAlbums(Token) : Source.GetLibrarySubscriptions(Token);
+            if (!Cards) {
+                return std::unexpected(Cards.error());
+            }
+            Published = Cache.Update([&Cards, bAlbums](LibrarySnapshot& S) {
+                (bAlbums ? S.Albums : S.Subscriptions) = std::move(*Cards);
+                return true;
+            }, StartEpoch);
+            break;
+        }
+    }
+    if (!Published) {
+        return std::unexpected(Published.error());
+    }
+    Out.bChanged = *Published;
+    return Out;
 }
 
 } // namespace unsignedhx

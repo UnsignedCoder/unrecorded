@@ -6,6 +6,7 @@
 #include "engine/Public/Cache/OfflineDownloader.h"
 #include "engine/Public/InnerTube/AccountManager.h"
 #include "engine/Public/Library/LibraryCache.h"
+#include "engine/Public/Library/LibrarySyncScheduler.h"
 #include "engine/Public/Playback/BackendPolicy.h"
 #include "engine/Public/Playback/PlaybackController.h"
 
@@ -70,7 +71,7 @@ namespace unsignedhx::Events {
         std::shared_ptr<const LibrarySnapshot> Library;
     };
 
-    /** Library sync progress. */
+    /** Library sync progress (full syncs only; targeted refreshes after an edit publish LibraryUpdated alone). */
     struct LibrarySyncProgress {
         /** What is being synced ("playlists", "albums", ...). */
         std::string Stage;
@@ -81,6 +82,8 @@ namespace unsignedhx::Events {
         bool bFinished = false;
         /** Error text if the sync failed. */
         std::string Error;
+        /** v8: why this sync runs (sign-in, account switch, first start, periodic, focus, manual, ...). */
+        SyncTrigger Trigger = SyncTrigger::Manual;
     };
 
     /** Offline download progress (Engine::DownloadTracks). v3. */

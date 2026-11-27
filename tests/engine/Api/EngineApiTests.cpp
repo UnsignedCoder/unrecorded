@@ -50,9 +50,41 @@ TEST(EngineApi, StartsSignedOutAndPublishesTheStartupEvents) {
     EXPECT_EQ(E.GetBackendDecision().Choice, BackendChoice::Native); // fallback disabled in this test
     EXPECT_NE(E.GetLibrary(), nullptr);
     EXPECT_TRUE(E.SearchLibrary("anything").empty());
-    EXPECT_EQ(EngineApiVersion, 7);
+    EXPECT_EQ(EngineApiVersion, 8);
     EXPECT_TRUE(E.GetIdentity().IsDefault());
     EXPECT_EQ(E.GetPlaybackPosition(), std::chrono::milliseconds{0}) << "nothing playing";
+}
+
+// v8 (ADR-0170): signed out, no trigger syncs; a manual sync ends at once with NotSignedIn and
+// a finished event (so a UI showing "syncing" stops), without a single request.
+TEST(EngineApi, SignedOutTheAutomaticTriggersStayQuietAndManualSyncExplains) {
+    auto Created = Engine::Create(Headless());
+    ASSERT_TRUE(Created) << Created.error().ToString();
+    Engine& E = **Created;
+    std::atomic<int> Started{0}, Finished{0};
+    std::atomic<SyncTrigger> LastTrigger{SyncTrigger::Periodic};
+    auto Sub = E.Events().Subscribe<Events::LibrarySyncProgress>([&](const Events::LibrarySyncProgress& P) {
+        (P.bFinished ? Finished : Started)++;
+        LastTrigger = P.Trigger;
+    });
+    ASSERT_TRUE(WaitUntil([&] { return E.GetBackendDecision().Reason != "starting"; }, 10s)); // startup ran (no cache, no session)
+    E.SetAppActive(false);
+    E.SetAppActive(true);
+    E.SetLibrarySyncInterval(15);
+    std::this_thread::sleep_for(200ms);
+    EXPECT_EQ(Started.load() + Finished.load(), 0) << "no first-start, focus or periodic sync signed out";
+    EXPECT_FALSE(E.IsLibrarySyncing());
+
+    std::promise<Result<int>> Outcome;
+    E.SyncLibrary([&](Result<int> R) { Outcome.set_value(std::move(R)); });
+    auto Future = Outcome.get_future();
+    ASSERT_EQ(Future.wait_for(10s), std::future_status::ready);
+    const Result<int> R = Future.get();
+    ASSERT_FALSE(R);
+    EXPECT_EQ(R.error().Code, ErrorCode::NotSignedIn);
+    EXPECT_TRUE(WaitUntil([&] { return Finished.load() == 1; }, 5s));
+    EXPECT_EQ(Started.load(), 0);
+    EXPECT_EQ(LastTrigger.load(), SyncTrigger::Manual);
 }
 
 TEST(EngineApi, SyncedLyricsComeFromTheCacheWithTheStoredNudge) {
