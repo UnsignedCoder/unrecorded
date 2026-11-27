@@ -53,6 +53,7 @@ add_library(ytm_engine STATIC
         # --- Audio ---
         Private/Audio/ByteSource.cpp
         Private/Audio/Mp4EditList.cpp
+        Private/Audio/Mp4Validator.cpp
         Private/Audio/MiniaudioImpl.cpp
         Private/Audio/Player.cpp
         Private/Audio/RangeFetcher.cpp

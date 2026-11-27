@@ -155,7 +155,10 @@ std::optional<Mp4EditList> Mp4EditList::Find(IByteSource& Source) {
 }
 
 EditListMaskSource::EditListMaskSource(std::shared_ptr<IByteSource> InInner, const std::uint64_t InEdtsTypeOffset)
-    : Inner(std::move(InInner)), EdtsTypeOffset(InEdtsTypeOffset) {}
+    : Inner(std::move(InInner)), TypeOffsets{InEdtsTypeOffset} {}
+
+EditListMaskSource::EditListMaskSource(std::shared_ptr<IByteSource> InInner, std::vector<std::uint64_t> InTypeOffsets)
+    : Inner(std::move(InInner)), TypeOffsets(std::move(InTypeOffsets)) {}
 
 Result<std::size_t> EditListMaskSource::ReadAt(const std::uint64_t Offset, const std::span<std::byte> Out) {
     Result<std::size_t> Got = Inner->ReadAt(Offset, Out);
@@ -163,10 +166,12 @@ Result<std::size_t> EditListMaskSource::ReadAt(const std::uint64_t Offset, const
         return Got;
     }
     static constexpr char Free[4] = {'f', 'r', 'e', 'e'};
-    for (std::uint64_t Index = 0; Index < 4; ++Index) {
-        const std::uint64_t At = EdtsTypeOffset + Index;
-        if (At >= Offset && At < Offset + *Got) {
-            Out[static_cast<std::size_t>(At - Offset)] = static_cast<std::byte>(Free[Index]);
+    for (const std::uint64_t TypeOffset : TypeOffsets) {
+        for (std::uint64_t Index = 0; Index < 4; ++Index) {
+            const std::uint64_t At = TypeOffset + Index;
+            if (At >= Offset && At < Offset + *Got) {
+                Out[static_cast<std::size_t>(At - Offset)] = static_cast<std::byte>(Free[Index]);
+            }
         }
     }
     return Got;

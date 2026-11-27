@@ -87,7 +87,7 @@ flowchart LR
 | Piece | File | Notes |
 |---|---|---|
 | Byte sources | `Audio/ByteSource.h`, `Audio/RangeFetcher.h` | RangeFetcher: `&range=` chunks ≤10 MB, read-ahead thread, 403/410 → UrlRefresher + 1 retry, chunk observer (cache write-through), buffered ranges for the seek bar |
-| Decoder | `Platform/Win/MfDecoder.cpp` | IStream adapter → `MFCreateMFByteStreamOnStream`, content type `audio/mp4` (no sniffing). **Seek = 200 ms pre-roll + trim**: sample-exact and bit-identical to a from-start decode |
+| Decoder | `Platform/Win/MfDecoder.cpp` | Bytes pass the **MP4 validation gate** first (`Audio/Mp4Validator.h`, see below). IStream adapter → `MFCreateMFByteStreamOnStream`, content type `audio/mp4`, in-box MPEG-4 source and AAC decoder only. **Seek = 200 ms pre-roll + trim**: sample-exact and bit-identical to a from-start decode |
 | Player | `Audio/Player.h` | States Idle/Loading/Buffering/Playing/Paused/Ended/Error. Cubic volume curve. Media-time clock. Gapless `QueueNext`, crossfade 0–12 s, `SetPlaybackRate` (Jam), `SetTrackLoudnessDb` |
 | Ring | `Audio/SpscRing.h` | Lock-free SPSC. Flush performed by the consumer (single mover of the read index) |
 | Resampler | `Audio/VariableRateResampler.h` | Cubic Hermite, no allocation in the callback, transparent at 1.0 |
@@ -98,6 +98,37 @@ flowchart LR
 2. A RangeFetcher publication race allowed duplicate chunk fetches. It only showed up under repeated runs, which is why the 100-repeat rule for concurrency tests exists.
 
 Try it: `ytm-cli devices`, `ytm-cli play-file song.m4a 0.5`.
+
+## Validation gate in front of Media Foundation (M6-23, ADR-0142)
+
+```mermaid
+flowchart LR
+    SRC["IByteSource<br/>RangeFetcher | EncryptedCache | File<br/>(attacker-influenced bytes)"] --> GATE
+    subgraph GATE["Mp4ValidatingSource (our code, bounds-checked)"]
+        direction TB
+        TOP["Top-level walk<br/>ftyp first, known boxes only,<br/>sizes ≤ parent and file, no size 0,<br/>64-bit sizes only on mdat/free/skip"] --> MOOV
+        MOOV["moov (≤ 4 MiB, ≤ 4096 boxes, depth ≤ 10)<br/>exactly one 'soun' trak<br/>mp4a + esds: OTI 0x40, AOT 2 or 5,<br/>1–2 channels, 8–96 kHz<br/>table counts fit their boxes"] --> SIDX
+        SIDX["sidx: flat, segments inside the file"] --> LAZY
+        LAZY["each fragment on first read:<br/>moof ≤ 1 MiB, our track_ID,<br/>trun fits, samples ≤ 16 KiB,<br/>data inside the following mdat"]
+    end
+    GATE -->|"rejected: DecodeError<br/>(sticky; player falls back)"| FB["fallback / skip"]
+    GATE --> MASK["Mask: edts, udta, meta, iods, uuid<br/>shown as 'free'"]
+    MASK --> MF["In-box MPEG-4 source<br/>(mfmp4srcsnk.dll via DllGetClassObject)"]
+    MF --> CHECK{"1 stream,<br/>native subtype AAC?"}
+    CHECK -- no --> FB
+    CHECK -- yes --> DEC["In-box AAC decoder MFT<br/>(MSAudDecMFT.dll, local registration,<br/>module verified)<br/>no DXVA, no converters"]
+    DEC -->|float PCM| OUT["MfDecoder → Player"]
+```
+
+The bytes the decoder parses come from googlevideo or the cache, so they are hostile input to a system parser that runs in our process (the one holding the session). Rather than move decoding out of process (evaluated and rejected in ADR-0142), the engine narrows what Media Foundation ever sees:
+
+- **Structure.** `Mp4ValidatingSource::Open` walks the top level and parses the whole `moov` strictly: children must tile their parent exactly, there is a box budget, a depth cap and size caps, and every sample table's entry count must fit its box (`stts`/`stsc`/`stsz`/`stco`/`co64`/`ctts`/`stss`). Non-fragmented files also have every chunk checked to lie inside an `mdat`, with `stsc` × `stsz` accounting for every sample. Unknown boxes are refused, except metadata, which is size-bounded, never parsed and then hidden.
+- **Codec whitelist.** Only `mp4a` (version 0) whose `esds` says objectTypeIndication 0x40 (MPEG-4 audio) and audioObjectType 2 (AAC-LC, itags 140/141) or 5 over an LC core (HE-AAC v1, itag 139, the "low" quality), mono or stereo. `Opus`, `ac-3`, `enca`, MP3-in-mp4a (0x6B), AAC Main/LTP/SSR, HE-AAC v2 (29) and more than two channels are all refused.
+- **Fragments, lazily.** A `sidx` splits the rest of the file into segments. The first read that reaches a segment validates its `moof` (one `traf` for our track, `trun` sample counts and sizes, data offsets inside the following `mdat`) before passing any byte through. Track start and seeks cost no extra network: the gate reads only bytes Media Foundation is about to read anyway (`Mp4Validator.OpenReadsOnlyTheHeaderAndFragmentsAreCheckedWhenReached`). Without a `sidx`, all fragments are checked at open.
+- **Media Foundation surface.** The MPEG-4 source and the AAC decoder come straight from their System32 DLLs (`LoadLibraryExW(LOAD_LIBRARY_SEARCH_SYSTEM32)` + `DllGetClassObject`), not through the source resolver, the COM registry or MFT enumeration. Third-party codec packs, per-user CLSID overrides and content sniffing are all out of the path. The source reader runs with `MF_SOURCE_READER_DISABLE_DXVA` and `MF_READWRITE_DISABLE_CONVERTERS`, and without hardware transforms. Before decoding, the engine checks that the source exposes exactly one stream, that its native type is raw AAC with at most two channels, and that the decoder the reader built lives in `MSAudDecMFT.dll`.
+- **Failure.** Every rule returns `ErrorCode::DecodeError` ("MP4 rejected: <rule>") and logs one `LogAudio` warning with the rule only, never a URL. A rejection during playback is sticky: every later read fails, Media Foundation stops cleanly, and the backend policy retries the track on the fallback player.
+
+Tests: `tests/engine/Audio/Mp4ValidatorTests.cpp` builds every malformed file in-test (oversized and parent-overflowing boxes, size 0/1 abuse, depth and box-count bombs, sample tables and `trun`s larger than their boxes, two tracks, a video track, Opus/AC-3/MP3/AAC Main/HE-AAC v2, 0/6 channels, `mfra`, hierarchical `sidx`, truncations). It also repackages real Media Foundation-encoded AAC frames into a YouTube-shaped stream (`sidx` + fragments + edit list) that must decode and seek through the whole hardened path.
 
 ## Playback reporting (4.9, 2026-11-26)
 

@@ -30,6 +30,7 @@ add_executable(ytm_engine_tests
         engine/InnerTube/LiveMutationTests.cpp
         engine/Audio/DecoderTests.cpp
         engine/Audio/Mp4EditListTests.cpp
+        engine/Audio/Mp4ValidatorTests.cpp
         engine/Audio/PlayerTests.cpp
         engine/Audio/RangeFetcherTests.cpp
         engine/Audio/ResamplerTests.cpp
