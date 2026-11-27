@@ -85,7 +85,7 @@ namespace unsignedhx {
         Q_INVOKABLE static QString validateJoinInput(const QString& Text);
 
         // --- Commands ---
-        /** @brief Starts a Jam on the configured server (jam.server_url). */
+        /** @brief Starts a Jam on the configured server (jam.server; ServerPlan). */
         Q_INVOKABLE void start(const QString& RoomName);
         /** @brief Joins by link or token on the configured server. */
         Q_INVOKABLE void join(const QString& LinkOrToken);
@@ -144,8 +144,11 @@ namespace unsignedhx {
         void toast(const QString& message);
 
     private:
-        /** The configured server URL (jam.server_url), or empty. */
-        std::string ServerUrl() const;
+        /**
+         * The servers to use (`jam.server`: auto, a built-in id or custom; `jam.server_url` for custom).
+         * @param bJoin Join looks the token up on every built-in server; Create uses one.
+         */
+        JamServerPlan ServerPlan(bool bJoin) const;
         /** Claimed display name of a participant id ("Someone" if unknown). */
         QString NameOf(const std::string& ParticipantId) const;
 

@@ -34,7 +34,8 @@ namespace unsignedhx {
      * Saving re-reads the file first (Load, Set, Save), because ThemeManager and SkinManager
      * write the same file: nobody's keys get clobbered. All of them run on the GUI thread.
      *
-     * @note The Jam server URL (`jam.server_url`, no default) is what JamBridge connects to: https:// or wss://, ws:// only for localhost.
+     * @note The Jam server is `jam.server` ("auto" = the faster built-in server, "eu-1", "us-1" or "custom");
+     *       with "custom", JamBridge connects to `jam.server_url` (https:// or wss://, ws:// only for localhost).
      * @see docs/ui/QT_UI.md (Settings), ADR-0033
      */
     class SettingsBridge : public QObject {
@@ -117,6 +118,10 @@ namespace unsignedhx {
         Q_INVOKABLE bool needsRestart(const QString& Key) const;
         /** @brief ValidateJamServerUrl() for QML (live field validation). */
         Q_INVOKABLE QString validateJamServerUrl(const QString& Url) const { return ValidateJamServerUrl(Url); }
+        /** @brief The built-in Jam servers: [{id, label, url}] (ADR-0179). */
+        Q_INVOKABLE QVariantList jamServers() const;
+        /** @brief The Jam server choice in effect: "auto", a built-in id or "custom" (JamServers::EffectiveChoice). */
+        Q_INVOKABLE QString jamServerChoice() const;
 
         /** @brief [{name, level}] for every log category, level as "trace" ... "critical". */
         Q_INVOKABLE QVariantList logCategories() const;

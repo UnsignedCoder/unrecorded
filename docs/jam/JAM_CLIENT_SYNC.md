@@ -61,6 +61,26 @@ stateDiagram-v2
 | `SimulatedJamPlayer` | `Jam/SimulatedJamPlayer.h` | A silent player with a virtual sample clock, clock skew in ppm, load and seek latency, and region-blocked ids |
 | `JamLink` | `Jam/JamLink.h` | Server URL rules (https/wss; http/ws only for loopback), share links, and the `ws_path` check |
 
+## Choosing the server (ADR-0179)
+
+```mermaid
+flowchart TD
+    S["jam.server"] -->|auto, default| A["probe GET /meta x2 on eu-1 and us-1<br/>(once per run, 3 s timeout each)"]
+    S -->|eu-1 / us-1| B["that server first"]
+    S -->|custom| C["jam.server_url only"]
+    A --> O["order: answering servers by RTT,<br/>silent ones last"]
+    O --> CR{"Create"}
+    B --> CR
+    CR -->|"first that answers 201"| ROOM["room on that server"]
+    O --> JN{"Join token"}
+    B -->|"then the other built-in"| JN
+    JN -->|"404: next server"| JN
+    JN -->|"200"| ROOM2["joined there"]
+    C --> CR & JN
+```
+
+The two production servers ship in the app (`engine/*/Jam/JamServers`; JAM_OPERATIONS.md, "Production: AWS"). `JamBridge` turns the settings into a `JamServerPlan` and hands it to `JamClient::Create` / `Join`, which order it on the Jam thread (`OrderServers`) and walk it. Share links carry no server, which is why a join asks every built-in server; with a custom server, the token goes to that server only. `JamClientSnapshot::ServerUrl` names the server actually used, and `ytm-cli jam-client --server auto|eu-1|us-1|<url>` drives the same plans. Settings, Jam server: Auto (lowest latency), Europe (Ireland), US East (Virginia), or Custom server (the URL field appears). Installs that already had a URL keep it (no `jam.server` yet means custom).
+
 ## DriftController
 
 ```mermaid
@@ -216,7 +236,7 @@ sequenceDiagram
 The tool and its synthetic-signal tests live in `tools/drift-meter` (`ctest` runs the `DriftMeter*` tests). A positive lag means A plays later than B.
 
 **Procedure for a real measurement.** It needs two signed-in sessions; the user's own account in both is fine for a short test.
-1. Start the server locally (above) and set **Settings → Jam server** to `ws://127.0.0.1:8787` in both instances.
+1. Start the server locally (above) and set **Settings → Jam server** to **Custom server** with `ws://127.0.0.1:8787` in both instances (or leave it on Auto to use the production servers).
 2. Start instance A normally.
 3. Start instance B with its own data folder, so the single-instance rule lets it run: `$env:YTM_DESKTOP_HOME='C:\temp\ytm-b'; .\ytm-desktop.exe`. Sign in to B; it is a second profile, and A's session isn't copied.
 4. In A: Jam → Start, add two or three songs, and copy the link.

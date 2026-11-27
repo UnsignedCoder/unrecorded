@@ -1701,6 +1701,34 @@ private slots:
         QCOMPARE(SettingsBridge(File, nullptr).value("search.playlistFallbackToGlobal").toBool(), true);
     }
 
+    void JamServerChoiceDefaultsToAutoAndKeepsOldCustomUrls() {
+        // ADR-0179: built-in servers with "auto" by default; installs that already set a URL keep it.
+        QTemporaryDir Dir;
+        const std::filesystem::path File = Dir.filePath("settings.json").toStdWString();
+        {
+            SettingsBridge Fresh(File, nullptr);
+            QCOMPARE(Fresh.jamServerChoice(), QStringLiteral("auto"));
+            const QVariantList Servers = Fresh.jamServers();
+            QCOMPARE(Servers.size(), 2);
+            QCOMPARE(Servers[0].toMap().value("id").toString(), QStringLiteral("eu-1"));
+            QVERIFY(Servers[1].toMap().value("url").toString().startsWith("https://"));
+            QVERIFY(Fresh.setValue("jam.server_url", "wss://jam.example.org").isEmpty());
+            QCOMPARE(Fresh.jamServerChoice(), QStringLiteral("custom")); // a URL from before, no jam.server yet
+            QVERIFY(!Fresh.setValue("jam.server", "mars-1").isEmpty());
+            QVERIFY(!Fresh.setValue("jam.server", 1).isEmpty());
+            QVERIFY(Fresh.setValue("jam.server", "us-1").isEmpty());
+            QCOMPARE(Fresh.jamServerChoice(), QStringLiteral("us-1"));
+        }
+        Settings Saved;
+        QVERIFY(Saved.Load(File));
+        QCOMPARE(Saved.Get<std::string>("jam.server", ""), std::string("us-1"));
+        QCOMPARE(Saved.Get<std::string>("jam.server_url", ""), std::string("wss://jam.example.org"));
+        SettingsBridge Reloaded(File, nullptr);
+        QCOMPARE(Reloaded.jamServerChoice(), QStringLiteral("us-1"));
+        QVERIFY(Reloaded.setValue("jam.server", "auto").isEmpty());
+        QCOMPARE(Reloaded.jamServerChoice(), QStringLiteral("auto"));
+    }
+
     void HandEditedOutOfRangeSettingsReadAsDefaults() {
         QTemporaryDir Dir;
         const QString Path = Dir.filePath("settings.json");

@@ -13,6 +13,7 @@
 
 #include "engine/Public/Jam/JamClient.h"
 #include "engine/Public/Jam/JamIdentity.h"
+#include "engine/Public/Jam/JamServers.h"
 #include "engine/Public/Jam/JamTransport.h"
 #include "engine/Public/Jam/SimulatedJamPlayer.h"
 
@@ -116,7 +117,7 @@ int RunJamClientCommand(const std::vector<std::string_view>& Argv) {
         }
     }
     if (Server.empty() || (bCreate == !JoinLink.empty())) {
-        std::fprintf(stderr, "usage: ytm-cli jam-client --server <url> (--create [name] | --join <link>) [options]\n");
+        std::fprintf(stderr, "usage: ytm-cli jam-client --server <url|auto|eu-1|us-1> (--create [name] | --join <link>) [options]\n");
         return 2;
     }
 
@@ -146,10 +147,13 @@ int RunJamClientCommand(const std::vector<std::string_view>& Argv) {
     };
     Options.Events.OnNotice = [](const JamNotice& N) { std::printf("notice %s\n", N.Text.c_str()); };
     JamClient Client(std::move(Options));
+    // "auto" or a built-in id: the app's own server choice (ADR-0179); anything else is a URL.
+    const bool bChoice = Server == JamServers::Auto || JamServers::FindBuiltin(Server) != nullptr;
+    const std::string Choice = bChoice ? Server : std::string(JamServers::Custom);
     if (bCreate) {
-        Client.Create(Server, RoomName);
+        Client.Create(JamServers::PlanCreate(Choice, Server), RoomName);
     } else {
-        Client.Join(Server, JoinLink);
+        Client.Join(JamServers::PlanJoin(Choice, Server), JoinLink);
     }
     std::signal(SIGINT, [](int) { bInterrupted = 1; });
     std::fflush(stdout);
@@ -163,7 +167,7 @@ int RunJamClientCommand(const std::vector<std::string_view>& Argv) {
         const JamClientSnapshot S = Client.GetSnapshot();
         if (S.Connection == JamConnectionState::Connected && S.bHasRoom) {
             if (!bPrintedLink && !S.ShareLink.empty()) {
-                std::printf("link %s\n", S.ShareLink.c_str());
+                std::printf("link %s\nserver %s\n", S.ShareLink.c_str(), S.ServerUrl.c_str());
                 bPrintedLink = true;
             }
             if (!bAdded) {

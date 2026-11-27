@@ -14,6 +14,7 @@
 
 #include "engine/Public/Jam/DriftController.h"
 #include "engine/Public/Jam/JamFollower.h"
+#include "engine/Public/Jam/JamServers.h"
 #include "engine/Public/Jam/JamTypes.h"
 
 namespace unsignedhx {
@@ -174,8 +175,18 @@ namespace unsignedhx {
         // --- Session ---
         /** @brief Creates a room on ServerUrl and joins it as host. */
         void Create(const std::string& ServerUrl, const std::string& RoomName);
+        /**
+         * @brief Creates a room on the first server of Plan that takes it (the fastest first when
+         *        Plan.bByLatency; the round trips are measured once per JamClient).
+         */
+        void Create(JamServerPlan Plan, const std::string& RoomName);
         /** @brief Joins by share link or bare join token on ServerUrl. */
         void Join(const std::string& ServerUrl, const std::string& LinkOrToken);
+        /**
+         * @brief Joins on the first server of Plan that knows the join token (404 moves on to the
+         *        next one), the fastest first when Plan.bByLatency.
+         */
+        void Join(JamServerPlan Plan, const std::string& LinkOrToken);
         /** @brief Leaves (the Jam ends for us; others stay). */
         void Leave();
         /** @brief Profile for the next hello. */
@@ -229,8 +240,15 @@ namespace unsignedhx {
         /** Jam thread: validates and sends one command. */
         void SendNow(std::string_view Type, const nlohmann::json& Payload);
         void Run(std::stop_token Token);
+        /** Jam thread: Plan's URLs in the order to try them (measures and caches the round trips for "Auto"). */
+        std::vector<std::string> OrderServers(const JamServerPlan& Plan);
 
         JamClientOptions Options;
+
+        /** Jam thread: the candidate list LatencyOrder was measured for ("" = not measured yet). */
+        std::string LatencyKey;
+        /** Jam thread: those candidates, fastest first. */
+        std::vector<std::string> LatencyOrder;
 
         /** Guards Queue and Inbox. */
         mutable std::mutex QueueMutex;

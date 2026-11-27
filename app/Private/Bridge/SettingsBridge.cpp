@@ -17,6 +17,7 @@
 #include "engine/Public/Core/LogCategories.h"
 #include "engine/Public/Core/Paths.h"
 #include "engine/Public/Jam/JamLink.h"
+#include "engine/Public/Jam/JamServers.h"
 #include "engine/Public/Core/Settings.h"
 #include "engine/Public/Core/Version.h"
 #include "engine/Public/Diagnostics/DiagnosticBundle.h"
@@ -88,6 +89,9 @@ const std::vector<SettingsBridge::Spec>& SettingsBridge::Specs() {
         {"library.sync_interval_minutes", K::Int, 60, 0, 1440,
          {QStringLiteral("0"), QStringLiteral("15"), QStringLiteral("30"), QStringLiteral("60"), QStringLiteral("180"), QStringLiteral("360"), QStringLiteral("1440")}},
         {"startup.page", K::String, QStringLiteral("home"), 0, 0, {QStringLiteral("home"), QStringLiteral("explore"), QStringLiteral("library")}},
+        // ADR-0179: "auto" (lowest latency), a built-in server id, or "custom" (jam.server_url). Absent ("")
+        // means custom when a URL is set (installs from before the built-in servers), else auto.
+        {"jam.server", K::String, QString(), 0, 0, {QStringLiteral("auto"), QStringLiteral("eu-1"), QStringLiteral("us-1"), QStringLiteral("custom")}},
         {"jam.server_url", K::String, QString()},
         // ADR-0038: a playlist page's search with no match goes on to a YouTube Music search by itself.
         {"search.playlistFallbackToGlobal", K::Bool, false},
@@ -391,6 +395,18 @@ void SettingsBridge::ApplyLive(const QString& Key, const QVariant& Value) {
         EngineRef->SetAudioCacheLimit(static_cast<std::uint64_t>(Value.toInt()) * 1024 * 1024);
         QTimer::singleShot(500, this, &SettingsBridge::refreshCache); // eviction runs on a worker
     }
+}
+
+QVariantList SettingsBridge::jamServers() const {
+    QVariantList Out;
+    for (const JamBuiltinServer& One : JamServers::Builtins()) {
+        Out.push_back(QVariantMap{{QStringLiteral("id"), Q(std::string(One.Id))}, {QStringLiteral("label"), Q(std::string(One.Label))}, {QStringLiteral("url"), Q(std::string(One.Url))}});
+    }
+    return Out;
+}
+
+QString SettingsBridge::jamServerChoice() const {
+    return Q(JamServers::EffectiveChoice(S(Values.value(QStringLiteral("jam.server")).toString()), S(Values.value(QStringLiteral("jam.server_url")).toString())));
 }
 
 QVariantList SettingsBridge::logCategories() const {

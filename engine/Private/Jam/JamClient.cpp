@@ -13,6 +13,7 @@
 #include "engine/Public/Jam/JamLink.h"
 #include "engine/Public/Jam/JamProtocol.h"
 #include "engine/Public/Jam/JamRoom.h"
+#include "engine/Public/Jam/JamServers.h"
 #include "engine/Public/Jam/JamTransport.h"
 #include "engine/Public/Jam/SeqTracker.h"
 
@@ -694,10 +695,40 @@ void JamClient::Run(std::stop_token Token) {
 
 // --- Public commands (queued) ---
 
-void JamClient::Create(const std::string& ServerUrl, const std::string& RoomName) {
-    Post([this, ServerUrl, RoomName] {
+std::vector<std::string> JamClient::OrderServers(const JamServerPlan& Plan) {
+    if (!Plan.bByLatency || Plan.Urls.size() < 2) {
+        return Plan.Urls;
+    }
+    std::string Key;
+    for (const std::string& Url : Plan.Urls) {
+        Key += Url;
+        Key += '\n';
+    }
+    if (Key == LatencyKey) {
+        return LatencyOrder;
+    }
+    // Once per JamClient (so once per app run): one /meta round-trip pair per server, in turn.
+    std::vector<JamServerProbe> Probes;
+    bool bAnyAnswered = false;
+    for (const std::string& Url : Plan.Urls) {
+        Probes.push_back({.Url = Url, .RttMs = JamServers::MeasureRtt(*Options.Transport, Url, std::chrono::seconds(3))});
+        bAnyAnswered = bAnyAnswered || Probes.back().RttMs.has_value();
+        YTM_LOG(LogJam, Info, "Jam server {}: {}", Url, Probes.back().RttMs ? std::format("{:.0f} ms", *Probes.back().RttMs) : std::string("no answer"));
+    }
+    std::vector<std::string> Order = JamServers::OrderByLatency(Probes);
+    if (bAnyAnswered) {
+        // Nothing answered (offline): measure again next time instead of keeping a meaningless order.
+        LatencyKey = Key;
+        LatencyOrder = Order;
+    }
+    return Order;
+}
+
+void JamClient::Create(const std::string& ServerUrl, const std::string& RoomName) { Create(JamServerPlan{.Urls = {ServerUrl}}, RoomName); }
+
+void JamClient::Create(JamServerPlan Plan, const std::string& RoomName) {
+    Post([this, Plan = std::move(Plan), RoomName] {
         State& St = *S;
-        Result<JamServerAddress> Address = JamLink::ParseServerUrl(ServerUrl);
         const auto Fail = [&](const std::string& Why) {
             St.Stage = Phase::Ended;
             St.EndReason = Why;
@@ -708,8 +739,8 @@ void JamClient::Create(const std::string& ServerUrl, const std::string& RoomName
             Snapshot.Connection = JamConnectionState::Ended;
             Snapshot.EndReason = Why;
         };
-        if (!Address) {
-            Fail(Address.error().Message);
+        if (Plan.Urls.empty()) {
+            Fail("No Jam server is set. Add one in Settings.");
             return;
         }
         if (St.Stage == Phase::Live || St.Stage == Phase::Backoff || St.Stage == Phase::Handshake || St.Stage == Phase::AwaitWelcome) {
@@ -722,41 +753,53 @@ void JamClient::Create(const std::string& ServerUrl, const std::string& RoomName
         if (!RoomName.empty()) {
             Body["room_name"] = RoomName.substr(0, 80);
         }
-        Result<JamHttpResponse> Response = Options.Transport->Request("POST", Address->HttpUrl("/v1/rooms"), Body.dump(), std::chrono::seconds(10));
-        if (!Response) {
-            Fail("Couldn't reach the Jam server. Check the server URL in Settings.");
+        std::string LastError = "Couldn't reach the Jam server. Check the server URL in Settings.";
+        for (const std::string& ServerUrl : OrderServers(Plan)) {
+            Result<JamServerAddress> Address = JamLink::ParseServerUrl(ServerUrl);
+            if (!Address) {
+                LastError = Address.error().Message;
+                continue;
+            }
+            Result<JamHttpResponse> Response = Options.Transport->Request("POST", Address->HttpUrl("/v1/rooms"), Body.dump(), std::chrono::seconds(10));
+            if (!Response) {
+                LastError = "Couldn't reach the Jam server. Check the server URL in Settings.";
+                continue;
+            }
+            if (Response->Status == 429) {
+                Fail("The Jam server is busy: wait a minute before starting another Jam.");
+                return;
+            }
+            Result<nlohmann::json> Json = ParseJson(Response->Body, JsonLimits{.MaxDepth = 8, .MaxBytes = IJamTransport::MaxBodyBytes});
+            if (Response->Status != 201 || !Json || !JamProtocol::Validate("rest", "CreateRoomResponse", *Json)) {
+                LastError = "The Jam server didn't create a room. Is this an Unrecorded Jam server?";
+                continue;
+            }
+            const std::string WsPath = (*Json)["ws_path"].get<std::string>();
+            if (!JamLink::IsSafeWsPath(WsPath)) {
+                LastError = "The Jam server sent an unexpected address.";
+                continue;
+            }
+            St = State(Options.Drift);
+            St.Profile = Options.Profile;
+            St.Address = *Address;
+            St.ServerUrl = ServerUrl;
+            St.SessionId = (*Json)["session_id"].get<std::string>();
+            St.JoinToken = (*Json)["join_token"].get<std::string>();
+            St.HostTokenToClaim = (*Json)["host_token"].get<std::string>();
+            St.WsPath = WsPath;
+            St.Stage = Phase::Backoff;
+            St.ReconnectAtMs = 0.0; // connect on this loop pass
+            St.DisconnectedAtMs = SteadyMs();
             return;
         }
-        if (Response->Status == 429) {
-            Fail("The Jam server is busy: wait a minute before starting another Jam.");
-            return;
-        }
-        Result<nlohmann::json> Json = ParseJson(Response->Body, JsonLimits{.MaxDepth = 8, .MaxBytes = IJamTransport::MaxBodyBytes});
-        if (Response->Status != 201 || !Json || !JamProtocol::Validate("rest", "CreateRoomResponse", *Json)) {
-            Fail("The Jam server didn't create a room. Is this an Unrecorded Jam server?");
-            return;
-        }
-        const std::string WsPath = (*Json)["ws_path"].get<std::string>();
-        if (!JamLink::IsSafeWsPath(WsPath)) {
-            Fail("The Jam server sent an unexpected address.");
-            return;
-        }
-        St = State(Options.Drift);
-        St.Profile = Options.Profile;
-        St.Address = *Address;
-        St.ServerUrl = ServerUrl;
-        St.SessionId = (*Json)["session_id"].get<std::string>();
-        St.JoinToken = (*Json)["join_token"].get<std::string>();
-        St.HostTokenToClaim = (*Json)["host_token"].get<std::string>();
-        St.WsPath = WsPath;
-        St.Stage = Phase::Backoff;
-        St.ReconnectAtMs = 0.0; // connect on this loop pass
-        St.DisconnectedAtMs = SteadyMs();
+        Fail(LastError);
     });
 }
 
-void JamClient::Join(const std::string& ServerUrl, const std::string& LinkOrToken) {
-    Post([this, ServerUrl, LinkOrToken] {
+void JamClient::Join(const std::string& ServerUrl, const std::string& LinkOrToken) { Join(JamServerPlan{.Urls = {ServerUrl}}, LinkOrToken); }
+
+void JamClient::Join(JamServerPlan Plan, const std::string& LinkOrToken) {
+    Post([this, Plan = std::move(Plan), LinkOrToken] {
         State& St = *S;
         const auto Fail = [&](const std::string& Why) {
             St.Stage = Phase::Ended;
@@ -768,9 +811,8 @@ void JamClient::Join(const std::string& ServerUrl, const std::string& LinkOrToke
             Snapshot.Connection = JamConnectionState::Ended;
             Snapshot.EndReason = Why;
         };
-        Result<JamServerAddress> Address = JamLink::ParseServerUrl(ServerUrl);
-        if (!Address) {
-            Fail(Address.error().Message);
+        if (Plan.Urls.empty()) {
+            Fail("No Jam server is set. Add one in Settings.");
             return;
         }
         Result<std::string> Token = JamLink::ParseJoinInput(LinkOrToken);
@@ -784,35 +826,52 @@ void JamClient::Join(const std::string& ServerUrl, const std::string& LinkOrToke
             }
             return;
         }
-        Result<JamHttpResponse> Response = Options.Transport->Request("GET", Address->HttpUrl("/v1/join/" + *Token), {}, std::chrono::seconds(10));
-        if (!Response) {
+        // Share links carry no server (ADR-0048): ask each candidate until one knows the token.
+        bool bUnreachable = false;
+        std::string LastError;
+        for (const std::string& ServerUrl : OrderServers(Plan)) {
+            Result<JamServerAddress> Address = JamLink::ParseServerUrl(ServerUrl);
+            if (!Address) {
+                LastError = Address.error().Message;
+                continue;
+            }
+            Result<JamHttpResponse> Response = Options.Transport->Request("GET", Address->HttpUrl("/v1/join/" + *Token), {}, std::chrono::seconds(10));
+            if (!Response) {
+                bUnreachable = true;
+                continue;
+            }
+            if (Response->Status == 404) {
+                continue;
+            }
+            Result<nlohmann::json> Json = ParseJson(Response->Body, JsonLimits{.MaxDepth = 8, .MaxBytes = IJamTransport::MaxBodyBytes});
+            if (Response->Status != 200 || !Json || !JamProtocol::Validate("rest", "ResolveJoinResponse", *Json)) {
+                LastError = "The Jam server didn't accept the link.";
+                continue;
+            }
+            const std::string WsPath = (*Json)["ws_path"].get<std::string>();
+            if (!JamLink::IsSafeWsPath(WsPath)) {
+                LastError = "The Jam server sent an unexpected address.";
+                continue;
+            }
+            St = State(Options.Drift);
+            St.Profile = Options.Profile;
+            St.Address = *Address;
+            St.ServerUrl = ServerUrl;
+            St.SessionId = (*Json)["session_id"].get<std::string>();
+            St.JoinToken = *Token;
+            St.WsPath = WsPath;
+            St.Stage = Phase::Backoff;
+            St.ReconnectAtMs = 0.0;
+            St.DisconnectedAtMs = SteadyMs();
+            return;
+        }
+        if (!LastError.empty()) {
+            Fail(LastError);
+        } else if (bUnreachable) {
             Fail("Couldn't reach the Jam server. Check the server URL in Settings.");
-            return;
-        }
-        if (Response->Status == 404) {
+        } else {
             Fail("This Jam has ended, or the link is no longer valid.");
-            return;
         }
-        Result<nlohmann::json> Json = ParseJson(Response->Body, JsonLimits{.MaxDepth = 8, .MaxBytes = IJamTransport::MaxBodyBytes});
-        if (Response->Status != 200 || !Json || !JamProtocol::Validate("rest", "ResolveJoinResponse", *Json)) {
-            Fail("The Jam server didn't accept the link.");
-            return;
-        }
-        const std::string WsPath = (*Json)["ws_path"].get<std::string>();
-        if (!JamLink::IsSafeWsPath(WsPath)) {
-            Fail("The Jam server sent an unexpected address.");
-            return;
-        }
-        St = State(Options.Drift);
-        St.Profile = Options.Profile;
-        St.Address = *Address;
-        St.ServerUrl = ServerUrl;
-        St.SessionId = (*Json)["session_id"].get<std::string>();
-        St.JoinToken = *Token;
-        St.WsPath = WsPath;
-        St.Stage = Phase::Backoff;
-        St.ReconnectAtMs = 0.0;
-        St.DisconnectedAtMs = SteadyMs();
     });
 }
 

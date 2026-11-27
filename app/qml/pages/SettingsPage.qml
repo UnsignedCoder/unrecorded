@@ -654,23 +654,41 @@ Flickable {
                 Button { variant: "tonal"; text: qsTr("Open Appearance"); onClicked: if (page.router) page.router.go("themes", {}) }
             }
             Row2 {
+                id: jamRow
+                // ADR-0179: "auto" measures each built-in server once and uses the faster; joins try
+                // every built-in server, so links work across regions. "custom" = jam.server_url.
+                readonly property string choice: AppSettings.revision >= 0 ? AppSettings.jamServerChoice() : "auto"
                 title: qsTr("Jam server")
-                note: jamField.error ? AppSettings.validateJamServerUrl(jamField.text.trim()) : qsTr("Listen together. There is no default server: enter the one you and your friends use (https:// or wss://; ws:// only for localhost).")
-                Row {
+                note: jamRow.choice !== "custom" ? qsTr("Listen together. Auto uses whichever of our servers answers fastest; links from friends on the other one still work.")
+                      : jamField.error ? AppSettings.validateJamServerUrl(jamField.text.trim())
+                      : qsTr("Your own Unrecorded Jam server (https:// or wss://; ws:// only for localhost). Everyone in a Jam must use the same one.")
+                Column {
                     spacing: Theme.spacing.s
-                    TextField {
-                        id: jamField
-                        width: 300
-                        placeholderText: qsTr("wss://jam.example.org")
-                        text: page.setting("jam.server_url") || ""
-                        error: AppSettings.validateJamServerUrl(text.trim()) !== ""
-                        onAccepted: if (!error) page.save("jam.server_url", text.trim())
+                    Select {
+                        objectName: "jamServerSelect"
+                        model: [{ value: "auto", label: qsTr("Auto (lowest latency)") }]
+                               .concat(AppSettings.jamServers().map(s => ({ value: s.id, label: s.label })))
+                               .concat([{ value: "custom", label: qsTr("Custom server") }])
+                        selectedValue: jamRow.choice
+                        onPicked: (v) => page.save("jam.server", v)
                     }
-                    Button {
-                        variant: "tonal"
-                        text: qsTr("Save")
-                        enabled: !jamField.error && jamField.text.trim() !== (page.setting("jam.server_url") || "")
-                        onClicked: if (page.save("jam.server_url", jamField.text.trim())) EngineBridge.showToast(qsTr("Jam server saved"))
+                    Row {
+                        visible: jamRow.choice === "custom"
+                        spacing: Theme.spacing.s
+                        TextField {
+                            id: jamField
+                            width: 300
+                            placeholderText: qsTr("wss://jam.example.org")
+                            text: page.setting("jam.server_url") || ""
+                            error: AppSettings.validateJamServerUrl(text.trim()) !== ""
+                            onAccepted: if (!error) page.save("jam.server_url", text.trim())
+                        }
+                        Button {
+                            variant: "tonal"
+                            text: qsTr("Save")
+                            enabled: !jamField.error && jamField.text.trim() !== (page.setting("jam.server_url") || "")
+                            onClicked: if (page.save("jam.server_url", jamField.text.trim())) EngineBridge.showToast(qsTr("Jam server saved"))
+                        }
                     }
                 }
             }

@@ -12,7 +12,8 @@ Item {
     /** A join token from a deep link (unrecorded://jam/...): prefills the join field, never auto-joins. */
     property string joinToken: ""
 
-    readonly property bool hasServer: (AppSettings.value("jam.server_url") || "") !== ""
+    // Built-in servers by default (ADR-0179); only "custom" needs a URL.
+    readonly property bool hasServer: AppSettings.revision >= 0 && (AppSettings.jamServerChoice() !== "custom" || (AppSettings.value("jam.server_url") || "") !== "")
     readonly property bool inRoom: Jam.active
 
     function formatTime(ms) {

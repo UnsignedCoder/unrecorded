@@ -10,6 +10,7 @@
 #include "engine/Public/Core/Paths.h"
 #include "engine/Public/Core/Settings.h"
 #include "engine/Public/Jam/JamLink.h"
+#include "engine/Public/Jam/JamServers.h"
 
 using namespace unsignedhx;
 
@@ -91,10 +92,12 @@ void JamBridge::ApplySnapshot(const JamClientSnapshot& Snapshot) {
     emit changed();
 }
 
-std::string JamBridge::ServerUrl() const {
+JamServerPlan JamBridge::ServerPlan(const bool bJoin) const {
     Settings Store;
     (void)Store.Load(Paths::GetSettingsFile());
-    return Store.Get<std::string>("jam.server_url", "");
+    const std::string Custom = Store.Get<std::string>("jam.server_url", "");
+    const std::string Choice = JamServers::EffectiveChoice(Store.Get<std::string>("jam.server", ""), Custom);
+    return bJoin ? JamServers::PlanJoin(Choice, Custom) : JamServers::PlanCreate(Choice, Custom);
 }
 
 QString JamBridge::NameOf(const std::string& ParticipantId) const {
@@ -110,20 +113,20 @@ void JamBridge::start(const QString& RoomName) {
     if (!EngineRef) {
         return;
     }
-    const std::string Url = ServerUrl();
-    if (Url.empty()) {
+    JamServerPlan Plan = ServerPlan(false);
+    if (Plan.Urls.empty()) {
         emit toast(tr("Set a Jam server in Settings first"));
         return;
     }
-    EngineRef->Jam().Create(Url, S(RoomName.left(80)));
+    EngineRef->Jam().Create(std::move(Plan), S(RoomName.left(80)));
 }
 
 void JamBridge::join(const QString& LinkOrToken) {
     if (!EngineRef) {
         return;
     }
-    const std::string Url = ServerUrl();
-    if (Url.empty()) {
+    JamServerPlan Plan = ServerPlan(true);
+    if (Plan.Urls.empty()) {
         emit toast(tr("Set a Jam server in Settings first"));
         return;
     }
@@ -131,7 +134,7 @@ void JamBridge::join(const QString& LinkOrToken) {
         emit toast(Why);
         return;
     }
-    EngineRef->Jam().Join(Url, S(LinkOrToken.trimmed()));
+    EngineRef->Jam().Join(std::move(Plan), S(LinkOrToken.trimmed()));
 }
 
 void JamBridge::leave() {

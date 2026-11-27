@@ -381,3 +381,32 @@ TEST_F(JamIntegration, HostStaysConnectedWhileOnlySendingPulses) {
     EXPECT_TRUE(P[0]->Connected());
     EXPECT_FALSE(P[0]->HasNotice(JamNotice::Kind::Info)) << "the host reconnected: its socket was declared dead";
 }
+
+// ADR-0179: share links carry no server, so a join asks each candidate until one knows the token,
+// and "auto" measures /meta on each and creates on the faster one.
+TEST_F(JamIntegration, JoinFindsTheRoomOnTheSecondServerAndAutoCreates) {
+    StartServer();
+    Testing::JamServerProcess Other;
+    if (std::string Why; !Other.Start({}, Why)) {
+        GTEST_SKIP() << "second Jam server not available: " << Why;
+    }
+    Participant Host("Host");
+    Host.Client->Create(Other.Url(), "On the second server");
+    ASSERT_TRUE(WaitFor([&] { return Host.Connected() && !Host.Snap().ShareLink.empty(); }));
+
+    Participant Guest("Guest");
+    Guest.Client->Join(JamServerPlan{.Urls = {Server.Url(), Other.Url()}}, Host.Snap().ShareLink);
+    ASSERT_TRUE(WaitFor([&] { return Guest.Connected(); })) << Guest.Snap().EndReason;
+    EXPECT_EQ(Guest.Snap().ServerUrl, Other.Url());
+    EXPECT_EQ(Guest.Snap().Room.SessionId, Host.Snap().Room.SessionId);
+
+    Participant Lost("Lost");
+    Lost.Client->Join(JamServerPlan{.Urls = {Server.Url()}}, Host.Snap().ShareLink);
+    ASSERT_TRUE(WaitFor([&] { return Lost.Snap().Connection == JamConnectionState::Ended; }));
+    EXPECT_NE(Lost.Snap().EndReason.find("ended"), std::string::npos) << Lost.Snap().EndReason;
+
+    Participant Auto("Auto");
+    Auto.Client->Create(JamServerPlan{.Urls = {Server.Url(), Other.Url()}, .bByLatency = true}, "Auto");
+    ASSERT_TRUE(WaitFor([&] { return Auto.Connected(); })) << Auto.Snap().EndReason;
+    EXPECT_TRUE(Auto.Snap().ServerUrl == Server.Url() || Auto.Snap().ServerUrl == Other.Url());
+}

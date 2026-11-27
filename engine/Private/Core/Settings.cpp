@@ -40,6 +40,7 @@ namespace {
         {"cache.max_mb", [](const nlohmann::json& N) { return N.is_number_integer(); }},
         {"library.sync_interval_minutes", [](const nlohmann::json& N) { return N.is_number_integer(); }},
         {"startup.page", [](const nlohmann::json& N) { return N.is_string(); }},
+        {"jam.server", [](const nlohmann::json& N) { return N.is_string(); }},
         {"jam.server_url", [](const nlohmann::json& N) { return N.is_string(); }},
         {"logs.levels", [](const nlohmann::json& N) {
              return N.is_object() && std::ranges::all_of(N, [](const nlohmann::json& E) { return E.is_string(); });
