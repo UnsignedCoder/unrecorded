@@ -23,32 +23,7 @@ namespace {
         return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
     }
 
-    Card CardFromJson(const nlohmann::json& J) {
-        Card C;
-        C.Title = J.value("title", "");
-        C.Subtitle = J.value("subtitle", "");
-        C.BrowseId = J.value("browse_id", "");
-        C.BrowseParams = J.value("browse_params", "");
-        C.VideoId = J.value("video_id", "");
-        C.PlaylistId = J.value("playlist_id", "");
-        C.ThumbnailUrl = J.value("thumbnail_url", "");
-        C.Year = J.value("year", "");
-        C.bExplicit = J.value("explicit", false);
-        static const std::unordered_map<std::string, ItemKind> Kinds = {
-            {"song", ItemKind::Song}, {"video", ItemKind::Video}, {"album", ItemKind::Album}, {"single", ItemKind::Single},
-            {"playlist", ItemKind::Playlist}, {"artist", ItemKind::Artist}, {"podcast", ItemKind::Podcast}, {"episode", ItemKind::Episode},
-            {"mood", ItemKind::Mood}};
-        if (const auto It = Kinds.find(J.value("kind", "")); It != Kinds.end()) {
-            C.Kind = It->second;
-        }
-        if (J.contains("artists") && J["artists"].is_array()) {
-            for (const auto& A : J["artists"]) {
-                C.Artists.push_back({A.value("id", ""), A.value("name", "")});
-            }
-        }
-        return C;
-    }
-
+    // CardFromJson (Models.h) reads every field type-checked.
     std::vector<Card> CardsFrom(const nlohmann::json& J, const char* Key) {
         std::vector<Card> Out;
         if (J.contains(Key) && J[Key].is_array()) {

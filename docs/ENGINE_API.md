@@ -2,7 +2,7 @@
 
 > **When to read this:** adding or changing a command or event that a UI uses, or syncing the `ui/web` branch after an API change.
 
-**Status:** **v1 frozen 2026-11-26, now v13** (`EngineApiVersion = 13`, tag `engine-api-v1`). Headers: `engine/Public/Api/EngineApi.h` and `engine/Public/Api/Events.h`, plus the model, queue and playback types they use. Implementation: `engine/Private/Api/Engine.cpp`.
+**Status:** **v1 frozen 2026-11-26, now v14** (`EngineApiVersion = 14`, tag `engine-api-v1`). Headers: `engine/Public/Api/EngineApi.h` and `engine/Public/Api/Events.h`, plus the model, queue and playback types they use. Implementation: `engine/Private/Api/Engine.cpp`.
 
 ## Contract shape
 
@@ -74,7 +74,7 @@ sequenceDiagram
 |---|---|
 | Lifecycle | `Create(EngineOptions)` (fast; account, library warm start and backend choice run in the background), `Events()` |
 | Account | `IsSignedIn()`, `GetAccount()`, `SignIn(Completion<AccountInfo>)` (opens the login window on its own thread), `SignOut(Completion<void>)`, `GetBackendDecision()` |
-| Browse | `Browse(browseId)`, `BrowseContinuation(token)`, `GetPlaylist(id)`, `GetAlbum(id)`, `GetArtist(channelId)`, each with `Completion<Page>` |
+| Browse | `Browse(browseId)`, `BrowseContinuation(token)`, `GetCachedPage(browseId, params)` (v14, synchronous), `GetPlaylist(id)`, `GetAlbum(id)`, `GetArtist(channelId)`, each with `Completion<Page>` |
 | Search | `Search(query, chipParams)`, `GetSearchSuggestions(partial)`, `SearchLibrary(query, playlistId?)` (synchronous, local, under 5 ms) |
 | Library | `GetLibrary()` (immutable snapshot), `SyncLibrary(Completion<int>)` |
 | Playback | `PlayTracks(tracks, start, context)`, `PlayRadio(videoId)`, then `Playback()`: `PlayCurrent`, `PlayIndex`, `Next`, `Previous`, `TogglePause`, `Seek`, `Stop`, `SetVolume`, `GetSnapshot`, `IsPlayable` |
@@ -119,6 +119,17 @@ sequenceDiagram
 ## Changelog
 
 > **Version numbers on parallel branches:** `phase/13-assistant` adds v10 on top of mainline v9; the numbers are reconciled when branches merge.
+
+### v14 (UI polish 2026-11-28: cached shelf pages)
+
+One addition, plus one behaviour change. `engine/Public/Cache/PageCache.h` (`CachedShelfPage`, `PageCache`), `engine/Public/Core/ListDiff.h` (used by the Qt models; not part of the command surface); see `docs/ui/QT_UI.md` "Cached pages and animated refreshes", ADR-0180 to ADR-0182.
+
+| Addition | What for |
+|---|---|
+| `Engine::GetCachedPage(browseId, params = {}) → std::optional<CachedShelfPage>` | Synchronous, memory only: the first page the last successful `Browse` (or `GetCharts`: browseId `FEmusic_charts`, params the country code) returned as this identity, with `SavedAtMs`. UIs render it at once and `Browse` again in the background when it is stale |
+| `Models.h`: `CardFromJson`, `ShelfFromJson`, `ShelfPageFromJson` | Type-checked inverses of `ToJson` (the page cache reads its file with them) |
+
+Behaviour: every successful first-page `Browse` and `GetCharts` also stores its page in the identity's `cache/pages<suffix>.json` (bounded, atomic, epoch-checked); the file is read on a worker started by `Create` (a `GetCachedPage` that comes first waits for it, at most 2 s) and on every identity switch, and cleared on sign-in and sign-out. Continuations and search are not cached. For `ui/web`: a JSON-RPC `getCachedPage` maps one to one.
 
 ### v13 (1.7.4: default account and stable account keys)
 

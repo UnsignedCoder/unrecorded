@@ -166,6 +166,12 @@ namespace unsignedhx {
     nlohmann::json ToJson(const Artist& Value);
     nlohmann::json ToJson(const ShelfPage& Value);
     Track TrackFromJson(const nlohmann::json& Json);
+    /** @brief Inverse of ToJson(Card); every field type-checked (a wrong type reads as empty). */
+    Card CardFromJson(const nlohmann::json& Json);
+    /** @brief Inverse of ToJson(Shelf); type-checked like TrackFromJson. */
+    Shelf ShelfFromJson(const nlohmann::json& Json);
+    /** @brief Inverse of ToJson(ShelfPage); type-checked like TrackFromJson (the page cache reads disk data with it). */
+    ShelfPage ShelfPageFromJson(const nlohmann::json& Json);
 
     /** @brief Stable lower-case name ("song", "album", ...). */
     const char* ItemKindName(ItemKind Kind);
