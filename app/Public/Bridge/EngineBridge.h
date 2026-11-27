@@ -1,4 +1,7 @@
 #pragma once
+#include <filesystem>
+#include <vector>
+
 #include <QObject>
 #include <QString>
 #include <QVariantList>
@@ -6,6 +9,7 @@
 
 #include "engine/Public/Core/EventBus.h"
 #include "engine/Public/Core/Result.h"
+#include "engine/Public/InnerTube/AccountManager.h"
 
 class QQmlEngine;
 class QJSEngine;
@@ -46,6 +50,15 @@ namespace unsignedhx {
         Q_PROPERTY(QString accountPhoto READ GetAccountPhoto NOTIFY accountChanged)
         /** YouTube Music Premium (gates the native engine). */
         Q_PROPERTY(bool premium READ IsPremium NOTIFY accountChanged)
+        /**
+         * The account switcher's rows (1.7.3): [{name, handle, byline, photo, selected, brand,
+         * hasChannel, disabled, authUser}]. No page ids or emails: QML switches by row index.
+         */
+        Q_PROPERTY(QVariantList accounts READ GetAccounts NOTIFY accountsChanged)
+        /** The accounts list is being fetched. */
+        Q_PROPERTY(bool accountsLoading READ IsAccountsLoading NOTIFY accountsChanged)
+        /** A switch is running (pages show their placeholders until identityChanged). */
+        Q_PROPERTY(bool switchingAccount READ IsSwitchingAccount NOTIFY accountsChanged)
         /** "native" or "fallback". */
         Q_PROPERTY(QString backend READ GetBackend NOTIFY backendChanged)
         /** Why that backend (shown in Settings). */
@@ -64,8 +77,11 @@ namespace unsignedhx {
         Q_PROPERTY(QString webViewMinimumVersion READ GetWebViewMinimumVersion CONSTANT)
 
     public:
-        /** @param InEngine The engine, or null (no-engine mode). */
-        explicit EngineBridge(Engine* InEngine, QObject* Parent = nullptr);
+        /**
+         * @param InEngine The engine, or null (no-engine mode).
+         * @param InSettingsFile settings.json, where the active identity is remembered (empty = don't persist: tests).
+         */
+        explicit EngineBridge(Engine* InEngine, QObject* Parent = nullptr, std::filesystem::path InSettingsFile = {});
         ~EngineBridge() override;
 
         /** QML singleton factory: the engine comes from AppContext. */
@@ -79,6 +95,9 @@ namespace unsignedhx {
         QString GetAccountHandle() const { return AccountHandle; }
         QString GetAccountPhoto() const { return AccountPhoto; }
         bool IsPremium() const { return bPremium; }
+        QVariantList GetAccounts() const;
+        bool IsAccountsLoading() const { return bAccountsLoading; }
+        bool IsSwitchingAccount() const { return bSwitchingAccount; }
         QString GetBackend() const { return Backend; }
         QString GetBackendReason() const { return BackendReason; }
         bool GetShowFallbackBanner() const { return bShowFallbackBanner; }
@@ -92,6 +111,20 @@ namespace unsignedhx {
         Q_INVOKABLE void signIn();
         /** @brief Deletes the stored session. */
         Q_INVOKABLE void signOut();
+        /** @brief Fetches the account switcher's list (one rate-limited request; ignored while one is running). */
+        Q_INVOKABLE void refreshAccounts();
+        /**
+         * @brief Switches to the identity in row Row of `accounts`. The engine re-checks the list,
+         *        swaps library/queue/history and re-reads the account; `identityChanged` follows.
+         */
+        Q_INVOKABLE void switchAccount(int Row);
+        /** @brief Replaces the rows (tests and the engine callback). Public for tests. */
+        void SetAccountRows(std::vector<AccountListEntry> Rows);
+        /**
+         * @brief Remembers Identity in settings.json (`account.auth_user`, `account.page_id`): re-read,
+         *        set, save, like SettingsBridge. Public for tests.
+         */
+        static bool PersistIdentity(const std::filesystem::path& SettingsFile, const AccountIdentity& Identity);
         /** @brief Starts a library sync (F5). */
         Q_INVOKABLE void syncLibrary();
         /**
@@ -122,6 +155,10 @@ namespace unsignedhx {
         void onlineChanged();
         void syncChanged();
         void libraryChanged();
+        /** The account switcher's rows or loading state changed. */
+        void accountsChanged();
+        /** The engine now acts as another identity: pages reload (`degraded` = fell back on its own). */
+        void identityChanged(bool degraded);
         void signInFinished(bool ok, const QString& message);
         /** Sign-in (or the fallback player) refused an outdated WebView2 runtime; `requiredVersion` is the minimum. */
         void webViewOutdated(const QString& requiredVersion, const QString& detail);
@@ -130,6 +167,12 @@ namespace unsignedhx {
 
     private:
         Engine* EngineRef = nullptr;
+        /** settings.json for PersistIdentity (empty = don't persist). */
+        std::filesystem::path SettingsFile;
+        /** The last accounts list (identities stay on this side of the bridge). */
+        std::vector<AccountListEntry> AccountRows;
+        bool bAccountsLoading = false;
+        bool bSwitchingAccount = false;
         bool bSignedIn = false;
         QString AccountName;
         QString AccountHandle;

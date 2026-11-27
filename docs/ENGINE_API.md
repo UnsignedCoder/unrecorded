@@ -2,7 +2,7 @@
 
 > **When to read this:** adding or changing a command or event that a UI uses, or syncing the `ui/web` branch after an API change.
 
-**Status:** **v1 frozen 2026-11-26, now v5** (`EngineApiVersion = 5`, tag `engine-api-v1`). Headers: `engine/Public/Api/EngineApi.h` and `engine/Public/Api/Events.h`, plus the model, queue and playback types they use. Implementation: `engine/Private/Api/Engine.cpp`.
+**Status:** **v1 frozen 2026-11-26, now v7** (`EngineApiVersion = 7`, tag `engine-api-v1`). Headers: `engine/Public/Api/EngineApi.h` and `engine/Public/Api/Events.h`, plus the model, queue and playback types they use. Implementation: `engine/Private/Api/Engine.cpp`.
 
 ## Contract shape
 
@@ -116,6 +116,19 @@ sequenceDiagram
 
 > **Version numbers on parallel branches:** `phase/13-assistant` (this section) and `phase/13-mcp` both add to the API at the same time. Each bumps the number on its own branch; the numbers are reconciled when they merge.
 
+### v7 (Phase 1 accounts branch: AuthUser and brand account switching)
+
+Additions only. `engine/Public/Auth/AccountIdentity.h`, `AccountListEntry` in `engine/Public/InnerTube/AccountManager.h`; see `docs/engine/AUTH.md` "Accounts and brand accounts", ADR-0130 and ADR-0131.
+
+| Addition | What for |
+|---|---|
+| `AccountIdentity` (`AuthUser`, `PageId`, `Make`, `IsDefault`, `IsBrand`, `StorageSuffix`) | Which identity requests act as. Only `Make()` builds a valid one (AuthUser 0..9, page id of 10 to 32 digits) |
+| `Engine::GetIdentity()` | The active identity |
+| `Engine::ListAccounts(done)` | The session's Google and brand accounts (`AccountListEntry`: identity, name, handle, byline, avatar, selected, has channel, disabled). One request, two if the web endpoint fails; NotSignedIn without a session |
+| `Engine::SwitchIdentity(identity, done)` | Re-checks the list, then swaps the queue, library and listening history to the identity's own files and re-reads the account. NotFound if it is no longer listed |
+| `Events::IdentityChanged` (`Identity`, `bDegraded`, `Reason`) | After a switch, a sign-in/sign-out reset, or a fallback because the stored identity is gone (toast `Reason`). UIs rebuild their pages and persist the choice |
+| `EngineOptions::AuthUser`, `EngineOptions::PageId` | The identity to start as (`account.auth_user`, `account.page_id` in settings.json) |
+
 ### v6 (Phase 13 assistant branch: history import)
 
 Additions only. `engine/Public/History/HistoryBackfill.h`; see `docs/ai/AI_AND_MCP.md` §1 "Backfill" and ADR-0120.
@@ -160,6 +173,7 @@ Additions only (no signature changes), for the settings page and error UX (plan 
 
 | Version | Date | Change |
 |---|---|---|
+| v7 (accounts branch) | 2026-11-27 | Account switching: `GetIdentity`, `ListAccounts`, `SwitchIdentity`, `Events::IdentityChanged`, `EngineOptions::AuthUser/PageId`. Based on v6; to reconcile with the MCP branch's bump on merge |
 | v6 (assistant branch) | 2026-11-26 | One-time YouTube Music history import (`ImportYouTubeHistory`, `GetHistoryImportStatus`, `GetImportedHistory`, `DeleteImportedHistory`). Parallel with the MCP branch's bump: to reconcile on merge |
 | v5 | 2026-11-26 | Update check (`CheckForUpdate`), version stamping, data-folder migration |
 | v4 | 2026-11-26 | Synced lyrics: `GetSyncedLyrics`, `SetLyricsOffset`, `SetLrclibEnabled`, `GetPlaybackPosition`, `EngineOptions::bLyricsLrclib`; `SetSubscribed` takes the optional subscribe-button `Params` (source compatible) |

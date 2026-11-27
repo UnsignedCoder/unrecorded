@@ -841,6 +841,39 @@
       "title": "Junction planted at the legacy data folder before the rename",
       "technique": "Link-following file operations moving or deleting data through a planted junction",
       "fix": "MigrateLegacyFolder refuses reparse points, renames once (never copies or merges), keeps the old folder on failure; DPAPI files verified after the move"
+    },
+    {
+      "id": "M1-40",
+      "milestone": "M1",
+      "area": "Auth",
+      "severity": "medium",
+      "status": "fixed",
+      "kind": "review",
+      "title": "Account ids from untrusted responses steering headers, request context or file names",
+      "technique": "A crafted accounts list (or a hand-edited settings.json) supplying an AuthUser or page id with separators, CR/LF or path segments that end up in X-Goog-AuthUser/X-Goog-PageId, onBehalfOfUser or a per-account file path",
+      "fix": "AccountIdentity::Make is the only constructor: AuthUser 0..9, page id 10..32 ASCII digits, re-validated at every boundary (parser, settings, SwitchIdentity); per-identity file names use a SHA-256 suffix, never the id; names stripped of control characters and capped, avatars https only; QML switches by row index and never sees an id"
+    },
+    {
+      "id": "M1-41",
+      "milestone": "M1",
+      "area": "Auth",
+      "severity": "medium",
+      "status": "fixed",
+      "kind": "review",
+      "title": "Stale brand account breaking every request, or a retry landing a write on the wrong account",
+      "technique": "A stored onBehalfOfUser the user lost access to; naive handling either fails all calls or silently retries them as the main account (a like or playlist edit then lands on another identity)",
+      "fix": "The stored identity is re-checked against the accounts list at startup and after a 401/403 (rate-limited to one check per 10 min); a missing brand falls back to its Google account, a missing Google account to the default, as a whole switch with a toast; no request is ever retried as another identity"
+    },
+    {
+      "id": "M1-42",
+      "milestone": "M1",
+      "area": "Auth",
+      "severity": "low",
+      "status": "fixed",
+      "kind": "review",
+      "title": "Account switch mixing one identity's data into another's",
+      "technique": "A library sync, playback report or open play started as identity A completing after the switch to B and being written to B's library, history or stats",
+      "fix": "The switch stops playback (closing the open play in A's history), flushes playback reports and saves A's queue before changing identity; LibraryCacheManager rejects a publish whose epoch predates the rebind; history, library and queue are separate files per identity"
     }
   ]
 }

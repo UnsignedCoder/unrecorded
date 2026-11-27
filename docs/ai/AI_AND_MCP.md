@@ -76,6 +76,7 @@ stateDiagram-v2
   - Canonicalise ATV and OMV counterparts (song vs. music video ids) using the `next` counterpart mapping.
   - Multi-artist tracks give **full credit to each artist**; "Various Artists" is excluded from top artists.
   - Titles are stored latest-wins, plus `first_seen`.
+- **Account attribution (1.7.3, ADR-0130):** each account identity (Google account index, or brand account) has its **own** `listening.db` (`listening-<key>.db`; the default identity keeps `listening.db`). Plays are recorded into the database of the identity that was active when the play started; a switch ends the open play first. Stats, Liner Notes and the one-time import never mix identities, and "delete all" deletes the active identity's history only.
 - **Privacy:**
   - **Incognito plays and paused-recording periods are never written** (B2). A test proves no tool can return them.
 - **Backfill (M11), done (5.9.6, `HistoryBackfill`, ADR-0120):**

@@ -120,6 +120,7 @@ qt_add_qml_module(ytm_ui
             qml/pages/SearchPage.qml
             qml/pages/ThemesPage.qml
             qml/pages/TrackListPage.qml
+            qml/shell/AccountMenu.qml
             qml/shell/Banner.qml
             qml/shell/NavItem.qml
             qml/shell/PagePlaceholder.qml

@@ -17,6 +17,7 @@ add_executable(ytm_engine_tests
         engine/Core/ProcessHardeningTests.cpp
         engine/Core/CrashReporterTests.cpp
         engine/Diagnostics/DiagnosticsTests.cpp
+        engine/Auth/AccountIdentityTests.cpp
         engine/Auth/AuthTests.cpp
         engine/Auth/SecretProtectorTests.cpp
         engine/Auth/WebView2RuntimeTests.cpp
@@ -27,6 +28,7 @@ add_executable(ytm_engine_tests
         engine/InnerTube/PagesV3Tests.cpp
         engine/InnerTube/RecordedFixtureTests.cpp
         engine/InnerTube/LiveParserTests.cpp
+        engine/InnerTube/LiveAccountTests.cpp
         engine/InnerTube/LiveMutationTests.cpp
         engine/Audio/DecoderTests.cpp
         engine/Audio/Mp4EditListTests.cpp
