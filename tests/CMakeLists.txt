@@ -87,3 +87,8 @@ target_compile_definitions(ytm_jam_integration_tests PRIVATE YTM_JAM_SERVER_DIR=
 gtest_discover_tests(ytm_jam_integration_tests
         DISCOVERY_TIMEOUT 30
         PROPERTIES LABELS jam TIMEOUT 120 ENVIRONMENT "YTM_DESKTOP_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-home")
+
+# drift-meter analysis (tools/drift-meter): pure DSP, no engine or account, so its own small executable.
+add_executable(ytm_drift_meter_tests tools/DriftMeterTests.cpp)
+target_link_libraries(ytm_drift_meter_tests PRIVATE ytm_drift_analysis GTest::gtest GTest::gtest_main)
+gtest_discover_tests(ytm_drift_meter_tests)
