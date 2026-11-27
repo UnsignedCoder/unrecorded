@@ -1,7 +1,7 @@
 import QtQuick
 
 // Back/forward navigation (plan 6.5.2). Entries are {page: "home" | "explore" | "library" |
-// "search" ({query, scope: "ytm" | "library"}) | "history" | "browse" | "playlist" | "album" |
+// "search" ({query, scope: "ytm" | "library"}) | "history" | "linerNotes" | "assistant" | "browse" | "playlist" | "album" |
 // "artist" | "themes" | "settings", props: {...}}; the shell maps page
 // names to components. Mouse buttons 4/5 and Alt+Left/Right call back()/forward().
 QtObject {
@@ -20,6 +20,15 @@ QtObject {
         backStack = backStack.concat([current]).slice(-50) // bounded history
         forwardStack = []
         current = next
+    }
+    /**
+     * Starts over at Page (account switch, 1.7.3): back/forward are dropped because their pages
+     * belong to the previous identity. The shell reloads the page even if it is the same one.
+     */
+    function reset(page, props) {
+        backStack = []
+        forwardStack = []
+        current = { page: page || "home", props: props || {} }
     }
     function back() {
         if (!canGoBack) return

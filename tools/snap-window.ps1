@@ -1,6 +1,6 @@
 # Launches an app (or uses a running PID), waits, and saves a PNG of its main window via
 # PrintWindow. Used for UI verification in every phase. Usage:
-#   tools\snap-window.ps1 -Exe build\win-debug\app\ytm-desktop.exe -Out shot.png [-WaitSeconds 4] [-KeepOpen]
+#   tools\snap-window.ps1 -Exe build\win-debug\app\Unrecorded.exe -Out shot.png [-WaitSeconds 4] [-KeepOpen]
 param(
     [string]$Exe,
     [int]$ProcessId = 0,

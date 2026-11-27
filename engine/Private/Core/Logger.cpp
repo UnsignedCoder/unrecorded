@@ -45,10 +45,7 @@ Logger& Logger::GetLogger() {
 
 Logger::~Logger() {
     std::scoped_lock Lock(Mutex);
-    if (LogFile.is_open()) {
-        LogFile.flush();
-        LogFile.close();
-    }
+    CloseLiveFile();
 }
 
 void Logger::RegisterCategory(LogCategory& Category) {
@@ -68,35 +65,69 @@ bool Logger::EnableFileOutput(const std::filesystem::path& InLogDirectory, const
     MaxBytesPerFile = std::max<std::uintmax_t>(InMaxBytesPerFile, 64 * 1024);
     MaxFiles = std::max(InMaxFiles, 1);
 
-    if (LogFile.is_open()) {
-        LogFile.close();
-    }
+    CloseLiveFile();
 
     // Keep the previous session's log (it may hold a crash) instead of appending to it.
     if (std::filesystem::exists(LogDirectory / "ytm.log", Ec) && std::filesystem::file_size(LogDirectory / "ytm.log", Ec) > 0) {
         RotateFiles();
     }
 
-    LogFile.open(LogDirectory / "ytm.log", std::ios::out | std::ios::trunc | std::ios::binary);
+    return OpenLiveFile();
+}
+
+bool Logger::OpenLiveFile() {
+    // Share read so the user (and the diagnostics bundle) can open the live log; share write so the
+    // re-open below can take over the file object.
+    Result<UniqueFileHandle> File = SafeFs::CreateNewFile(LogDirectory / "ytm.log", FILE_APPEND_DATA | SYNCHRONIZE, FILE_SHARE_READ | FILE_SHARE_WRITE);
+    LogFile = UniqueFileHandle();
+    if (File) {
+        // Re-open the verified file object without DELETE access: readers that don't share delete
+        // (the CRT's fopen, the diagnostics bundle) must still be able to open the live log.
+        if (const HANDLE Reopened = ReOpenFile(static_cast<HANDLE>(File->Get()), FILE_APPEND_DATA | SYNCHRONIZE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, 0);
+            Reopened != INVALID_HANDLE_VALUE) {
+            LogFile = UniqueFileHandle(Reopened);
+        }
+    }
     CurrentFileBytes = 0;
-    return LogFile.is_open();
+    return static_cast<bool>(LogFile);
+}
+
+void Logger::FlushBuffer() {
+    if (!LogFile || LogBuffer.empty()) {
+        LogBuffer.clear();
+        return;
+    }
+    std::string_view Pending = LogBuffer;
+    while (!Pending.empty()) {
+        DWORD Written = 0;
+        const DWORD Chunk = static_cast<DWORD>(std::min<std::size_t>(Pending.size(), 1u << 20));
+        if (!WriteFile(static_cast<HANDLE>(LogFile.Get()), Pending.data(), Chunk, &Written, nullptr) || Written == 0) {
+            break; // disk full or similar: drop the buffer rather than grow without bound
+        }
+        Pending.remove_prefix(Written);
+    }
+    LogBuffer.clear();
+}
+
+void Logger::CloseLiveFile() {
+    FlushBuffer();
+    LogFile.Reset();
 }
 
 void Logger::RotateFiles() {
     std::error_code Ec;
-    if (LogFile.is_open()) {
-        LogFile.close();
-    }
+    CloseLiveFile();
 
-    // Shift ytm.(N-1).log -> ytm.N.log ... ytm.1.log -> ytm.2.log, dropping the oldest.
-    std::filesystem::remove(LogDirectory / std::format("ytm.{}.log", MaxFiles), Ec);
+    // Shift ytm.(N-1).log -> ytm.N.log ... ytm.1.log -> ytm.2.log, dropping the oldest. Every
+    // step is a SafeFs rename by handle: a planted link is refused or unlinked, never followed.
+    std::filesystem::remove(LogDirectory / std::format("ytm.{}.log", MaxFiles), Ec); // removes a link itself, not its target
     for (int Index = MaxFiles - 1; Index >= 1; --Index) {
         const auto From = LogDirectory / std::format("ytm.{}.log", Index);
-        if (std::filesystem::exists(From, Ec)) {
-            std::filesystem::rename(From, LogDirectory / std::format("ytm.{}.log", Index + 1), Ec);
+        if (std::filesystem::exists(std::filesystem::symlink_status(From, Ec))) {
+            (void)SafeFs::Rename(From, LogDirectory / std::format("ytm.{}.log", Index + 1), true);
         }
     }
-    std::filesystem::rename(LogDirectory / "ytm.log", LogDirectory / "ytm.1.log", Ec);
+    (void)SafeFs::Rename(LogDirectory / "ytm.log", LogDirectory / "ytm.1.log", true);
 }
 
 void Logger::SetConsoleOutput(const bool bEnabled) {
@@ -449,26 +480,23 @@ void Logger::WriteLine(const LogCategory& Category, const LogLevel Level, const 
 #endif
     }
 
-    if (LogFile.is_open()) {
-        LogFile << Line;
+    if (LogFile) {
+        LogBuffer += Line;
         CurrentFileBytes += Line.size();
-        if (Level >= LogLevel::Warning) {
+        if (Level >= LogLevel::Warning || LogBuffer.size() >= 64 * 1024) {
             // Warnings and errors are what we read after a crash, so don't leave them in the buffer.
-            LogFile.flush();
+            FlushBuffer();
         }
         if (CurrentFileBytes >= MaxBytesPerFile) {
             RotateFiles();
-            LogFile.open(LogDirectory / "ytm.log", std::ios::out | std::ios::trunc | std::ios::binary);
-            CurrentFileBytes = 0;
+            OpenLiveFile();
         }
     }
 }
 
 void Logger::Flush() {
     std::scoped_lock Lock(Mutex);
-    if (LogFile.is_open()) {
-        LogFile.flush();
-    }
+    FlushBuffer();
 }
 
 } // namespace unsignedhx

@@ -154,7 +154,18 @@ Rectangle {
             anchors.verticalCenter: parent.verticalCenter
             variant: EngineBridge.signedIn ? "text" : "tonal"
             text: EngineBridge.signedIn ? (EngineBridge.accountName !== "" ? EngineBridge.accountName : qsTr("Account")) : qsTr("Sign in")
-            onClicked: if (!EngineBridge.signedIn) EngineBridge.signIn()
+            Accessible.name: EngineBridge.signedIn ? qsTr("Account menu, signed in as %1").arg(text) : qsTr("Sign in")
+            onClicked: {
+                if (!EngineBridge.signedIn)
+                    EngineBridge.signIn()
+                else
+                    accountMenu.popup(account, account.width - accountMenu.implicitWidth, account.height)
+            }
+            // 1.7.3: switch between the session's Google accounts and brand accounts.
+            AccountMenu {
+                id: accountMenu
+                onSettingsRequested: bar.router.go("settings", {})
+            }
         }
         Item { width: Theme.spacing.s; height: 1 }
 

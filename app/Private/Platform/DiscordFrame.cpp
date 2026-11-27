@@ -55,6 +55,16 @@ QString DiscordFrame::FitText(const QString& Text) {
     return Out.size() < 2 ? QString() : Out;
 }
 
+bool DiscordFrame::IsTrustedServer(const DiscordServerIdentity& Server) {
+    if (!Server.bSameSession) {
+        return false;
+    }
+    if (Server.Signature != DiscordSignature::Valid && Server.Signature != DiscordSignature::RevocationUnknown) {
+        return false;
+    }
+    return QStringView(Server.SignerOrganization) == TrustedSigner;
+}
+
 QByteArray DiscordFrame::SetActivityJson(const std::uint32_t ProcessId, const std::optional<DiscordActivity>& Activity, const QString& Nonce) {
     QJsonObject Args{{QStringLiteral("pid"), static_cast<qint64>(ProcessId)}};
     if (Activity) {

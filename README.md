@@ -2,7 +2,7 @@
 
 # Unrecorded
 
-A lightweight, native desktop client for YouTube Music on Windows. (The repository and binary keep their working name, `ytm-desktop`.)
+A lightweight, native desktop client for YouTube Music on Windows. (The app is `Unrecorded.exe`; the source tree keeps its working name, `ytm-desktop`.)
 
 - **Purpose-built engine:** a C++23 engine built only for YouTube Music. It talks to YouTube Music's own API with your Premium session, resolves and decodes the audio itself, and plays it through WASAPI. There is no Electron and no browser in the playback path.
 - **Qt Quick UI** that you can re-theme (`theme.json` tokens) or completely re-skin (QML skin folders, hot-reloaded).
@@ -43,4 +43,4 @@ The TypeScript/CSS web UI lives on the `ui/web` branch.
 
 ## License
 
-Copyright (c) 2026 Odetunde Mubarak and Okpeta Daniel. [PolyForm Noncommercial 1.0.0](LICENSE). You may use, fork, modify and share it for any **noncommercial** purpose (personal use, study, hobby projects, research, nonprofits). **Commercial use is not permitted.** Third-party components keep their own licenses (see `docs/DEPENDENCIES.md`).
+Copyright (c) 2026 Unsigned Hub. [PolyForm Noncommercial 1.0.0](LICENSE). You may use, fork, modify and share it for any **noncommercial** purpose (personal use, study, hobby projects, research, nonprofits). **Commercial use is not permitted.** Third-party components keep their own licenses (see `docs/DEPENDENCIES.md`).

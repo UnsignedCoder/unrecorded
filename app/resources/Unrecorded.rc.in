@@ -19,12 +19,12 @@ BEGIN
     BEGIN
         BLOCK "040904B0"
         BEGIN
-            VALUE "CompanyName", "Odetunde Mubarak and Okpeta Daniel"
+            VALUE "CompanyName", "Unsigned Hub"
             VALUE "FileDescription", "Unrecorded"
             VALUE "FileVersion", "@PROJECT_VERSION@"
-            VALUE "InternalName", "ytm-desktop"
-            VALUE "LegalCopyright", "Copyright (c) 2026 Odetunde Mubarak and Okpeta Daniel. PolyForm Noncommercial 1.0.0."
-            VALUE "OriginalFilename", "ytm-desktop.exe"
+            VALUE "InternalName", "Unrecorded"
+            VALUE "LegalCopyright", "Copyright (c) 2026 Unsigned Hub. PolyForm Noncommercial 1.0.0."
+            VALUE "OriginalFilename", "Unrecorded.exe"
             VALUE "ProductName", "Unrecorded"
             VALUE "ProductVersion", "@YTM_RC_PRODUCT_VERSION@"
         END

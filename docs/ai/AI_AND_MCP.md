@@ -2,7 +2,7 @@
 
 > **When to read this:** working on listening history, stats/Liner Notes, the MCP server, the in-app assistant, or anything that lets an AI read data or act in the app. **The rules in this doc are mandatory. The audit closed specific loopholes, and each rule says which.**
 
-**Status:** Planned. The recorder lands in **Phase 5 (5.9)** so history accrues early; everything else is **Phase 13**.
+**Status:** the recorder shipped in Phase 5 (5.9, history import 5.9.6). Phase 13: MCP core, tools and ConsentGate on `phase/13-mcp`; the built-in assistant (13.7) and Liner Notes (13.8) on `phase/13-assistant` (see §3, §4).
 **History:** v1 draft (2026-11-25) → strict principal-engineer audit (5 blockers, 16 major, 10 minor) → **v2 (this doc)**, with every finding addressed. Audit IDs (B1…, M1…, m1…) are cited inline.
 
 ## What the user asked for
@@ -76,6 +76,7 @@ stateDiagram-v2
   - Canonicalise ATV and OMV counterparts (song vs. music video ids) using the `next` counterpart mapping.
   - Multi-artist tracks give **full credit to each artist**; "Various Artists" is excluded from top artists.
   - Titles are stored latest-wins, plus `first_seen`.
+- **Account attribution (1.7.3, ADR-0130):** each account identity (Google account index, or brand account) has its **own** `listening.db` (`listening-<key>.db`; the default identity keeps `listening.db`). Plays are recorded into the database of the identity that was active when the play started; a switch ends the open play first. Stats, Liner Notes and the one-time import never mix identities, and "delete all" deletes the active identity's history only.
 - **Privacy:**
   - **Incognito plays and paused-recording periods are never written** (B2). A test proves no tool can return them.
 - **Backfill (M11), done (5.9.6, `HistoryBackfill`, ADR-0120):**
@@ -263,6 +264,63 @@ flowchart TD
 
 ## 3. Built-in assistant (Phase 13.7) (B4, M13, M14)
 
+**Status: done on `phase/13-assistant`** (engine `engine/*/Assistant`, app `AssistantBridge` + `AssistantPage.qml`; ADR-0121 to ADR-0125; security pass "M13 (assistant)" in SECURITY.md). Animated flow: [`docs/diagrams/assistant-turn.svg`](../diagrams/assistant-turn.svg).
+
+```mermaid
+sequenceDiagram
+    participant U as User (AssistantPage)
+    participant S as AssistantService (own pool)
+    participant P as Provider (HTTPS or 127.0.0.1)
+    participant T as ToolRegistry (shared)
+    participant G as ConsentGate (shared)
+    U->>S: Send(text)
+    S->>S: gates: enabled, consent v1, endpoint rule, key, spend caps
+    S->>P: POST (key in a header, no redirects, 10 s connect / 60 s idle)
+    P-->>S: SSE stream (own capped parser)
+    S-->>U: SafeMarkdown text deltas
+    alt tool_use (at most 8 per turn)
+        S->>T: Call(name, args, caller = assistant:<provider>)
+        T->>G: RequestWrite (writes only)
+        G-->>U: consent dialog (app-computed diff, Deny default)
+        T-->>S: result (sanitised)
+        S->>P: tool_result = {"notice", "untrusted_data": ...}
+    end
+    P-->>S: final text
+    S-->>U: answer (StyledText we built; links need a confirmation)
+```
+
+**As built (what each rule below became):**
+
+| Rule | Where | Test |
+|---|---|---|
+| Off by default, per-provider consent, re-asked when the endpoint changes or the disclosure text changes (`DisclosureVersion`) | `AssistantService` | `AssistantService.OffByDefaultAndEveryGateIsChecked` |
+| Local-only mode | `CheckAssistantEndpoint(url, bLocalOnly)` | `AssistantEndpoint.*`, `AssistantSession.LocalOnly*` |
+| HTTPS, or http to a literal 127.0.0.0/8 or [::1] only (names like `localhost` refused, no proxy); redirects never followed, a 3xx is an error | `HttpClient::IsLoopbackHttpUrl`, `HttpRequest::bAllowLoopbackHttp`, `AssistantSession::Request` | `HttpClient.LoopbackHttp*`, `AssistantSession.RetriesHonourRetryAfterAndRedirectsAreRefused` |
+| Own SSE parser: linear, 256 KB line / 1 MB event / 16 MB stream caps, sticky errors | `SseParser` | `SseParser.*` (spec cases, deterministic fuzz), libFuzzer `tests/fuzz/SseParserFuzz.cpp` |
+| Keys: SecretProtector (TPM over DPAPI, ADR-0140) per provider, write-only from QML, wiped after each request, redacted (`sk-`, `sk-ant-`, `Bearer`, `x-api-key`, `api_key`) in full | `ApiKeyStore`, `Logger::Redact` | `AssistantKeys.*` |
+| ≤ 8 tool calls per turn (then no tools are offered), ≤ 10 requests and 200k tokens per turn, 4096 output tokens per request | `AssistantLimits` | `AssistantSession.ToolCallsAreCappedPerTurn` |
+| Session ($1) and monthly ($10) hard stops, checked before every request; unknown prices charged high | `SpendLedger` | `AssistantSpend.HardStopsAndPrices`, `AssistantSession.SpendCap*` |
+| 429/529/503 retried twice, honouring `retry-after` (capped 60 s), never once the body started | `AssistantSession::Request` | `AssistantSession.RetriesHonourRetryAfter*` |
+| Third-party text reaches the model only as quoted data; invisible carriers (Tag, bidi, zero-width) stripped | `UntrustedText::QuoteForModel` | `AssistantConsent.InjectionCatalogueReachesTheModelOnlyAsQuotedData` |
+| Same ConsentGate as external clients | `RegistryAssistantTools` over the shared `ToolRegistry` | `AssistantConsent.DeniedWriteLeavesTheQueueAlone`, `AllowedWriteApplies*` |
+| Safe rendering: our own escaped StyledText (`<b> <i> <tt> <br> <a href="link:N">`), no `<img>` ever, links only to music.youtube.com / www.youtube.com / youtube.com, opened after a dialog with the full URL | `SafeMarkdown`, `AssistantBridge::linkTarget/openLink`, `AssistantPage.qml` | `AssistantMarkdown.*`, `AssistantUiTests::bridgeNeverExposesKeysAndRendersSafely` |
+| Transcripts not stored | `AssistantSession` keeps the conversation in memory | n/a |
+
+**Models:** Anthropic defaults to `claude-opus-5-5` (current Opus per the claude-api reference, 2026-11), `anthropic-version: 2026-10-21`, adaptive thinking (thinking blocks replayed unchanged), `output_config.effort: "medium"`, and the server-side refusal fallback (`fallbacks: "default"`, beta `server-side-fallback-2026-07-01`) on models that accept it. No sampling parameters (a 400 on 2026-10-21). OpenAI-compatible providers have no default model: the user types one.
+
+### Adding an API key (for the user)
+
+The assistant never creates accounts or keys. To use a hosted model:
+1. Get a key from the provider's console: Anthropic at console.anthropic.com (Settings > API keys), OpenAI at platform.openai.com, OpenRouter at openrouter.ai. Set a spend limit there too.
+2. In Unrecorded open **Assistant** in the sidebar, turn on **Use the assistant**, pick the provider.
+3. Paste the key into **API key** and press **Save key**. It is encrypted on this computer (TPM over DPAPI) and the field is cleared; the app never shows it again (only "stored"). **Delete key** removes it.
+4. Press **Review and allow what is sent**, read the disclosure and allow it. Changing the address later asks again.
+5. Optionally set the session and monthly limits (defaults $1 and $10).
+
+For a local model: install Ollama or LM Studio, start its server, pick **Ollama (this computer)** or **LM Studio (this computer)**, type the model name you pulled (for example `llama3.2`), and allow. **Only models on this computer** keeps every request on 127.0.0.1.
+
+### Original plan (kept for the audit trail)
+
 - **Off by default.** A per-provider **data consent screen** before first use. It lists exactly what's sent (history summaries, now playing, library counts) and links the provider's retention policy (API retention and ZDR aren't defaults).
 - **"Local only" mode:** loopback endpoints only (Ollama, LM Studio).
 - **Adapters:**
@@ -289,6 +347,27 @@ flowchart TD
 - The assistant goes through **the same ConsentGate** as external clients.
 
 ## 4. Liner Notes (Phase 13.8)
+
+**Status: done on `phase/13-assistant`** (`engine/*/LinerNotes`, `LinerNotesModel`, `LinerNotesPage.qml`, `LinerNotesCard.qml`; ADR-0126).
+
+```mermaid
+flowchart LR
+    DB[("listening.db<br/>plays + rollups<br/>(not imported_history)")] --> ST["StatsService<br/>GetSummary(year)"]
+    ST --> LN["LinerNotes::Build<br/>plain-text cards,<br/>names cleaned"]
+    LN --> UI["LinerNotesPage<br/>animated cards"]
+    UI --> R["ShareCardRenderer<br/>PNG 1080x1920,<br/>copy, share sheet"]
+    ST -. "optional, with consent" .-> N["NarrativeData<br/>(no ids) as quoted data"]
+    N --> AS["AssistantService::Narrate<br/>(no tools)"]
+    AS --> C["CleanNarrative<br/>plain, no links, 900 B"]
+    C --> UI
+```
+
+- Cards: intro, minutes, top artist (+ the next four), top songs, longest streak, biggest day, listening personality, discoveries, an optional narrative, outro. All plain text, rendered with `Text.PlainText`; names go through `UntrustedText::Clean` and a 120-byte cap.
+- The narrative is one tool-less request with an app-written instruction and the stats as quoted data; the reply becomes plain text without links (`CleanNarrative`) and is shown as one more card. It never changes the numbers.
+- Imported YouTube Music history is never counted (StatsService reads plays only); AI-queued plays can be excluded through StatsService's option.
+- Motion: the card content slides and fades in, list items stagger, a groove ring turns behind the text; all of it is off when Windows asks for reduced motion (`A11y.reducedMotion`). Exports grab the final state.
+
+**Original plan:**
 
 - **Stats:** computed locally and deterministically by StatsService:
   - top artists and tracks

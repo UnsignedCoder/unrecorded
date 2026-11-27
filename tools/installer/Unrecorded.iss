@@ -1,5 +1,6 @@
 ; Unrecorded installer (9.10.2, ADR-0086). Built by tools\package.ps1 with Inno Setup 7.1.1:
 ;   ISCC /DAppVersion=<x.y.z> /DSourceDir=<out\dist\Unrecorded> /DOutputDir=<out> /DRepoRoot=<repo> Unrecorded.iss
+;   signed builds add: /DSign=1 "/Sunrecorded=<powershell> -File <repo>\tools\sign-file.ps1 $f"
 ;
 ; Per user, no admin: %LOCALAPPDATA%\Programs\Unrecorded, a Start-menu shortcut carrying the
 ; app's AppUserModelID, and nothing else registered. The unrecorded:// protocol and autostart
@@ -19,7 +20,7 @@
   #define RepoRoot "..\.."
 #endif
 #define AppName "Unrecorded"
-#define AppExe "ytm-desktop.exe"
+#define AppExe "Unrecorded.exe"
 ; Must match kAppUserModelId in app/Private/Main.cpp.
 #define AppUserModelId "Unsignedhx.Unrecorded"
 #define Brand RepoRoot + "\app\resources\brand"
@@ -30,11 +31,8 @@ AppId={{6F0C3B7E-2A4D-4B8E-9C61-5D2E8A7F1B43}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
-AppPublisher=Odetunde Mubarak and Okpeta Daniel
-AppPublisherURL=https://github.com/blackingg/ytm-desktop
-AppSupportURL=https://github.com/blackingg/ytm-desktop/issues
-AppUpdatesURL=https://github.com/blackingg/ytm-desktop/releases
-AppCopyright=Copyright (c) 2026 Odetunde Mubarak and Okpeta Daniel
+AppPublisher=Unsigned Hub
+AppCopyright=Copyright (c) 2026 Unsigned Hub
 VersionInfoVersion={#AppVersion}
 VersionInfoProductName={#AppName}
 VersionInfoDescription={#AppName} installer
@@ -61,7 +59,17 @@ OutputDir={#OutputDir}
 OutputBaseFilename={#AppName}-{#AppVersion}-setup
 Compression=lzma2/max
 SolidCompression=yes
-; Unsigned for now (no code-signing certificate yet; docs/PLATFORM_WINDOWS.md). Add SignTool= here when there is one.
+; Authenticode (M9-47, ADR-0144): off unless package.ps1 signs, in which case it passes
+; /DSign=1 and /Sunrecorded=<tools\sign-file.ps1 $f>. ISCC then signs the uninstaller while it
+; compiles and the finished setup.exe; a failed signature fails the build.
+#ifdef Sign
+SignTool=unrecorded
+SignedUninstaller=yes
+SignToolRetryCount=2
+SignToolRetryDelay=2000
+#else
+SignedUninstaller=no
+#endif
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -69,6 +77,10 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 [Files]
 ; Everything the package step staged (already checked: no PDBs, plugin allowlist, no qt.conf).
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+[InstallDelete]
+; Builds before 2026-11-27 named the exe ytm-desktop.exe; an upgrade removes it.
+Type: files; Name: "{app}\ytm-desktop.exe"
 
 [Icons]
 ; One Start-menu entry, no folder, no desktop icon. The AppUserModelID ties the taskbar button,

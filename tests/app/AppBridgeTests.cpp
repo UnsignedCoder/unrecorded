@@ -1523,6 +1523,58 @@ private slots:
         QVERIFY(!Finished.last().first().toBool());
     }
 
+    // 1.7.3: the account switcher shows names only (no page ids reach QML), switching by row; the
+    // choice round-trips through settings.json into EngineOptions, and hostile values are dropped.
+    void AccountSwitcherRowsAndPersistedIdentity() {
+        EngineBridge Bridge(nullptr);
+        QSignalSpy Changed(&Bridge, &EngineBridge::accountsChanged);
+        AccountListEntry Main;
+        Main.Name = "Main";
+        Main.bSelected = true;
+        AccountListEntry Brand;
+        Brand.Identity = *AccountIdentity::Make(1, "100000000000000000001");
+        Brand.Name = "Brand";
+        Brand.Handle = "@brand";
+        Bridge.SetAccountRows({Main, Brand});
+        QCOMPARE(Changed.count(), 1);
+        const QVariantList Rows = Bridge.GetAccounts();
+        QCOMPARE(Rows.size(), 2);
+        const QVariantMap Second = Rows[1].toMap();
+        QCOMPARE(Second.value("name").toString(), QStringLiteral("Brand"));
+        QVERIFY(Second.value("brand").toBool());
+        QCOMPARE(Second.value("authUser").toInt(), 1);
+        for (const QVariant& Value : Second) {
+            QVERIFY(!Value.toString().contains(QStringLiteral("100000000000000000001"))); // the page id stays in C++
+        }
+        Bridge.switchAccount(5);  // out of range: ignored
+        Bridge.switchAccount(-1); // ditto, and no engine: nothing to call
+        QCOMPARE(Bridge.IsSwitchingAccount(), false);
+
+        QTemporaryDir Dir;
+        const std::filesystem::path File = std::filesystem::path(Dir.path().toStdWString()) / "settings.json";
+        {
+            Settings Other;
+            (void)Other.Load(File);
+            Other.Set("ui.theme", std::string("dark")); // somebody else's key survives
+            QVERIFY(Other.Save().has_value());
+        }
+        QVERIFY(EngineBridge::PersistIdentity(File, Brand.Identity));
+        Settings Saved;
+        QVERIFY(Saved.Load(File).has_value());
+        QCOMPARE(Saved.Get<std::string>("ui.theme", ""), std::string("dark"));
+        EngineOptions Options;
+        SettingsBridge::ApplyToEngineOptions(Saved, Options);
+        QCOMPARE(Options.AuthUser, 1);
+        QCOMPARE(Options.PageId, std::string("100000000000000000001"));
+
+        Saved.Set("account.auth_user", 99);
+        Saved.Set("account.page_id", std::string("..\\..\\evil"));
+        EngineOptions Hostile;
+        SettingsBridge::ApplyToEngineOptions(Saved, Hostile);
+        QVERIFY(Hostile.AuthUser >= 0 && Hostile.AuthUser <= AccountIdentity::MaxAuthUser);
+        QVERIFY(Hostile.PageId.empty());
+    }
+
     // User report 2026-11-26 "everything is laggy": freezes are now logged with the GUI stack.
     void UiStallWatchdogCatchesAFrozenGuiThread() {
         UiStallWatchdog Watchdog(std::chrono::milliseconds{150});

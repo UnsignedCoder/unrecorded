@@ -246,6 +246,96 @@ Flickable {
                     Button { visible: EngineBridge.signedIn; variant: "tonal"; text: qsTr("Sign out"); onClicked: signOutConfirm.open() }
                 }
             }
+
+            // 1.7.3: the session's Google accounts and brand accounts. Each identity keeps its own
+            // library, queue and history; the audio cache is shared.
+            Column {
+                id: accountSwitcher
+                visible: EngineBridge.signedIn
+                width: parent.width
+                spacing: Theme.spacing.xs
+                Component.onCompleted: if (EngineBridge.signedIn) EngineBridge.refreshAccounts()
+                Item {
+                    width: parent.width
+                    height: switcherTitle.implicitHeight
+                    Label { id: switcherTitle; role: "title"; text: qsTr("Switch account") }
+                    Button {
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        variant: "text"
+                        text: EngineBridge.accountsLoading ? qsTr("Loading…") : qsTr("Refresh")
+                        enabled: !EngineBridge.accountsLoading
+                        onClicked: EngineBridge.refreshAccounts()
+                    }
+                }
+                Label {
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                    role: "caption"
+                    secondary: true
+                    text: qsTr("Accounts signed in to the same Google session, and their brand accounts. Each keeps its own library, queue and listening history.")
+                }
+                Repeater {
+                    model: EngineBridge.accounts
+                    delegate: Item {
+                        required property var modelData
+                        required property int index
+                        width: accountSwitcher.width
+                        height: 52
+                        Artwork {
+                            id: rowAvatar
+                            x: modelData.brand ? Theme.spacing.xl : 0
+                            width: 36
+                            height: 36
+                            anchors.verticalCenter: parent.verticalCenter
+                            round: true
+                            url: modelData.photo
+                            sizePx: 72
+                        }
+                        Column {
+                            anchors.left: rowAvatar.right
+                            anchors.leftMargin: Theme.spacing.m
+                            anchors.right: rowAction.left
+                            anchors.rightMargin: Theme.spacing.m
+                            anchors.verticalCenter: parent.verticalCenter
+                            Label { width: parent.width; text: modelData.name }
+                            Label {
+                                width: parent.width
+                                role: "caption"
+                                secondary: true
+                                text: [modelData.brand ? qsTr("Brand account") : qsTr("Google account %1").arg(modelData.authUser + 1), modelData.handle, modelData.byline]
+                                      .filter((s) => s !== "").join(" · ")
+                            }
+                        }
+                        Item {
+                            id: rowAction
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: Math.max(currentMark.implicitWidth, switchButton.implicitWidth)
+                            height: switchButton.implicitHeight
+                            Row {
+                                id: currentMark
+                                visible: modelData.selected
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: Theme.spacing.xs
+                                Icon { name: "check"; size: 18; color: Theme.accent; anchors.verticalCenter: parent.verticalCenter }
+                                Label { text: qsTr("Current"); secondary: true; anchors.verticalCenter: parent.verticalCenter }
+                            }
+                            Button {
+                                id: switchButton
+                                visible: !modelData.selected
+                                anchors.right: parent.right
+                                variant: "tonal"
+                                text: qsTr("Switch")
+                                enabled: !modelData.disabled && !EngineBridge.switchingAccount
+                                Accessible.name: qsTr("Switch to %1").arg(modelData.name)
+                                onClicked: EngineBridge.switchAccount(index)
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         // --- 7.12.2 Playback ---
@@ -608,7 +698,7 @@ Flickable {
         Section {
             title: qsTr("About")
             Label { text: qsTr("Unrecorded %1 · engine API v%2").arg(AppSettings.appVersion).arg(EngineBridge.apiVersion) }
-            Label { secondary: true; text: qsTr("© 2026 Odetunde Mubarak and Okpeta Daniel") }
+            Label { secondary: true; text: qsTr("© 2026 Unsigned Hub") }
             // 9.10.3: notify only; nothing is ever downloaded or installed by the app.
             Toggle {
                 width: parent.width

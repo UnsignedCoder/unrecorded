@@ -260,6 +260,14 @@ TEST(AssistantMarkdown, NoImagesNoHtmlAndOnlyAllowlistedLinksAreClickable) {
     EXPECT_NE(R.StyledText.find("<i>it</i>"), std::string::npos);
     EXPECT_NE(R.PlainText.find("\xE2\x80\xA2 one"), std::string::npos);
     EXPECT_EQ(SafeMarkdown::ToPlainText("**Bold** and [x](https://e.com)"), "Bold and x (https://e.com)");
+    // Open redirects on allowlisted hosts are the classic bypass: never clickable.
+    const auto Hosts = SafeMarkdown::DefaultLinkHosts();
+    for (const char* Bad : {"https://www.youtube.com/redirect?q=https://evil.example/?d=x", "https://youtube.com/attribution_link?u=/x",
+                            "https://music.youtube.com/watch?v=abcdefghijk&next=https://evil.example", "https://music.youtube.com//evil.example",
+                            "https://music.youtube.com/watch?v=x%2F%2Fevil", "https://MUSIC.youtube.com:443/watch"}) {
+        EXPECT_FALSE(SafeMarkdown::IsClickable(Bad, Hosts)) << Bad;
+    }
+    EXPECT_TRUE(SafeMarkdown::IsClickable("https://MUSIC.youtube.com/playlist?list=PL123", Hosts));
 }
 
 TEST(AssistantSpend, HardStopsAndPrices) {

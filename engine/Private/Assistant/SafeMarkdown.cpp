@@ -187,7 +187,20 @@ bool SafeMarkdown::IsClickable(const std::string_view Url, const std::vector<std
     }
     std::string Lower(Host);
     std::ranges::transform(Lower, Lower.begin(), [](const unsigned char C) { return static_cast<char>(std::tolower(C)); });
-    return std::ranges::find(LinkHosts, Lower) != LinkHosts.end();
+    if (std::ranges::find(LinkHosts, Lower) == LinkHosts.end()) {
+        return false;
+    }
+    // Allowlisted hosts still have open redirects (youtube.com/redirect?q=..., attribution_link):
+    // the classic allowlist bypass (ChatGPT url_safe, Bard). Refuse those paths and any URL that
+    // carries another URL.
+    std::string Rest2(Rest.substr(Host.size()));
+    std::ranges::transform(Rest2, Rest2.begin(), [](const unsigned char C) { return static_cast<char>(std::tolower(C)); });
+    for (const std::string_view Bad : {"/redirect", "/attribution_link", "/url", "/signin", "/logout"}) {
+        if (Rest2.starts_with(Bad)) {
+            return false;
+        }
+    }
+    return Rest2.find("http") == std::string::npos && Rest2.find("%2f%2f") == std::string::npos && Rest2.find("//") == std::string::npos;
 }
 
 SafeRendering SafeMarkdown::Render(const std::string_view Text, const std::vector<std::string>& LinkHosts, const std::size_t MaxBytes) {

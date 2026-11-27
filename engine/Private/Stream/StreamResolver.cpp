@@ -10,6 +10,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "engine/Public/Core/AtomicFile.h"
 #include "engine/Public/Core/LogCategories.h"
 #include "engine/Public/InnerTube/InnerTubeClient.h"
 #include "engine/Public/Net/HttpClient.h"
@@ -316,8 +317,10 @@ Result<int> StreamResolver::EnsurePlayer(const std::string& PlayerId, const std:
     }
     std::error_code Ec;
     std::filesystem::create_directories(CacheDir, Ec);
-    if (std::ofstream Out(StsFile, std::ios::trunc); Out) {
-        Out << Sts;
+    // Durable, link-safe replace (SafeFs rules, M0-10); a failed write only costs a refetch.
+    const std::string StsText = std::to_string(Sts);
+    if (Result<void> Written = WriteFileAtomic(StsFile, std::span(reinterpret_cast<const std::uint8_t*>(StsText.data()), StsText.size())); !Written) {
+        YTM_LOG(LogStream, Warning, "Couldn't cache the signature timestamp: {}", Written.error().ToString());
     }
     SignatureTimestamps[PlayerId] = Sts;
     return Sts;

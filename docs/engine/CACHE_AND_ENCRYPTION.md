@@ -24,8 +24,8 @@ flowchart TD
 
 ```mermaid
 flowchart LR
-    RNG["BCryptGenRandom<br/>32 bytes, status checked"] --> DP["DPAPI protect<br/>user bound"]
-    DP --> KF["audio_cache_key.bin<br/>temp + flush + MoveFileEx"]
+    RNG["BCryptGenRandom<br/>32 bytes, status checked"] --> DP["SecretProtector<br/>DPAPI (user) + TPM wrap (machine)<br/>ADR-0140"]
+    DP --> KF["audio_cache_key.bin<br/>AtomicFileWriter, link-safe (ADR-0141)"]
     KF --> K["cache key in memory"]
     K --> GCM["AES-256-GCM<br/>file chunks + inventory"]
     K --> NK["NameKey = HMAC-SHA256(key,<br/>ytm-desktop.cache.name.v1)"]
@@ -51,7 +51,7 @@ flowchart TD
 
 - **File format v2** (`EncryptedFile.h`): 28-byte header (`YTMC`, version 2, chunk size, plaintext size, 8-byte random nonce prefix), then 64 KiB plaintext chunks, each `ciphertext || 16B tag`. Nonce = prefix || chunk index. AAD = header || index || is_last || u16 len || **videoId**. The header carries the magic and version, so the AAD pins the format too. Reordered chunks, transplanted chunks, truncation, extension, and **a file renamed or copied onto another track's name** all fail authentication. `EncryptedByteSource::Open` authenticates chunk 0 immediately, so a swapped file is rejected (and dropped from the inventory) before playback starts.
 - **Naming:** `hex(HMAC-SHA256(NameKey, videoId)).ytmc`, where NameKey = HMAC-SHA256(cache key, `"ytm-desktop.cache.name.v1"`). v1 used `SHA256(videoId)`, which let anyone with file access check whether a given track was cached by hashing its id. NameKey is derived from the DPAPI-protected key, so without the user's DPAPI context the names reveal nothing.
-- **Key:** random 32-byte key (BCryptGenRandom, whose status is checked: a failed RNG is a `CryptoError`, never zero bytes) protected by DPAPI (user bound). Written with `AtomicFileWriter`: temp file, `FlushFileBuffers`, `MoveFileExW(REPLACE_EXISTING | WRITE_THROUGH)`. A torn key would silently wipe the cache on the next start.
+- **Key:** random 32-byte key (BCryptGenRandom, whose status is checked: a failed RNG is a `CryptoError`, never zero bytes) protected by `SecretProtector`: DPAPI (user bound) plus, when the PC has a TPM, an AES-GCM layer whose key is wrapped by a non-exportable TPM key (machine bound; ADR-0140). A DPAPI-only key from an older build is re-wrapped in place on the next start; the key bytes don't change, so cached and downloaded files stay readable. A TPM that fails transiently makes the cache unavailable for that run (it is never a reason to make a new key); a TPM key that no longer exists (TPM cleared, another machine) means a new key and an empty cache, downloads included. Written with `AtomicFileWriter`: a fresh temp file (`CREATE_NEW`, no-follow), `FlushFileBuffers`, a rename by handle over the target, flush again (link-safe, ADR-0141). A torn key would silently wipe the cache on the next start.
 - **Inventory:** `inventory.bin` = nonce || AES-GCM(`{"format":2,"entries":[{v,b,t,p,i}]}`), AAD `ytm-desktop.inventory.v2`, written atomically. Every row is type-checked on load.
 - **Migration (v1 to v2):** a v1 inventory (empty AAD, bare array) is recognised at startup. Pinned rows are decrypted from the old SHA256 name (plaintext in memory only, wiped after) and re-sealed as v2 under the HMAC name. Unpinned rows are dropped and re-fetched on the next play, which keeps a 2 GB cache from stalling startup. Files that can't be mapped to an inventory row are deleted by the sweep.
 - **Orphan sweep:** at every start, every `*.tmp` (crash mid-write) and every `*.ytmc` the inventory doesn't reference is deleted. Other files in the folder are left alone.

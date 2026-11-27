@@ -50,7 +50,8 @@ TEST(EngineApi, StartsSignedOutAndPublishesTheStartupEvents) {
     EXPECT_EQ(E.GetBackendDecision().Choice, BackendChoice::Native); // fallback disabled in this test
     EXPECT_NE(E.GetLibrary(), nullptr);
     EXPECT_TRUE(E.SearchLibrary("anything").empty());
-    EXPECT_EQ(EngineApiVersion, 7);
+    EXPECT_EQ(EngineApiVersion, 8);
+    EXPECT_TRUE(E.GetIdentity().IsDefault());
     EXPECT_EQ(E.GetPlaybackPosition(), std::chrono::milliseconds{0}) << "nothing playing";
 }
 
@@ -128,6 +129,76 @@ TEST(EngineApi, TypeConfusedQueueFileIsQuarantinedNotFatal) {
         EXPECT_TRUE(std::filesystem::exists(Quarantine)) << "moved aside for inspection, like settings.json";
     }
     std::filesystem::remove(Quarantine);
+}
+
+// v7 (1.7.3): the stored identity picks its own queue, library and history files; the default
+// identity keeps the legacy names. Signed out, nothing is verified and no request is made.
+TEST(EngineApi, StoredIdentityUsesItsOwnQueueFile) {
+    const std::vector<Track> Mine = {Track{.VideoId = "dQw4w9WgXcQ", .Title = "Main"}};
+    const std::vector<Track> Theirs = {Track{.VideoId = "kJQP7kiw5Fk", .Title = "Brand"}};
+    EngineOptions AsBrand = Headless();
+    AsBrand.AuthUser = 1;
+    AsBrand.PageId = "100000000000000000001";
+    const std::string Suffix = AccountIdentity::Make(1, "100000000000000000001")->StorageSuffix();
+    {
+        auto E = Engine::Create(Headless());
+        ASSERT_TRUE(E);
+        (*E)->Queue().SetQueue(Mine, 0, QueueContext{});
+    }
+    {
+        auto E = Engine::Create(AsBrand);
+        ASSERT_TRUE(E);
+        EXPECT_EQ((*E)->GetIdentity().AuthUser, 1);
+        EXPECT_EQ((*E)->GetIdentity().PageId, "100000000000000000001");
+        EXPECT_TRUE((*E)->Queue().GetItems().empty()) << "another identity starts with its own (empty) queue";
+        (*E)->Queue().SetQueue(Theirs, 0, QueueContext{});
+    }
+    EXPECT_TRUE(std::filesystem::exists(Paths::GetDataDir() / ("queue" + Suffix + ".json")));
+    EXPECT_TRUE(std::filesystem::exists(Paths::GetDataDir() / ("listening" + Suffix + ".db")));
+    {
+        auto E = Engine::Create(Headless());
+        ASSERT_TRUE(E);
+        const auto Items = (*E)->Queue().GetItems();
+        ASSERT_EQ(Items.size(), 1u);
+        EXPECT_EQ(Items[0].Song.VideoId, "dQw4w9WgXcQ") << "the main account's queue was not touched";
+        (*E)->Queue().ClearUpcoming();
+    }
+    std::error_code Ec;
+    std::filesystem::remove(Paths::GetDataDir() / ("queue" + Suffix + ".json"), Ec);
+}
+
+TEST(EngineApi, InvalidStoredIdentityFallsBackToTheDefault) {
+    EngineOptions Bad = Headless();
+    Bad.AuthUser = 42;
+    Bad.PageId = "../../etc/passwd";
+    auto E = Engine::Create(Bad);
+    ASSERT_TRUE(E);
+    EXPECT_TRUE((*E)->GetIdentity().IsDefault());
+}
+
+TEST(EngineApi, SwitchingNeedsASessionAndAValidIdentity) {
+    auto Created = Engine::Create(Headless());
+    ASSERT_TRUE(Created);
+    std::promise<Result<AccountInfo>> SignedOut;
+    (*Created)->SwitchIdentity(*AccountIdentity::Make(1), [&](Result<AccountInfo> R) { SignedOut.set_value(std::move(R)); });
+    const auto R = SignedOut.get_future().get();
+    ASSERT_FALSE(R);
+    EXPECT_EQ(R.error().Code, ErrorCode::NotSignedIn);
+
+    AccountIdentity Forged;
+    Forged.AuthUser = 3;
+    Forged.PageId = "not-a-page-id";
+    std::promise<Result<AccountInfo>> Invalid;
+    (*Created)->SwitchIdentity(Forged, [&](Result<AccountInfo> X) { Invalid.set_value(std::move(X)); });
+    const auto I = Invalid.get_future().get();
+    ASSERT_FALSE(I);
+    EXPECT_EQ(I.error().Code, ErrorCode::InvalidArgument);
+
+    std::promise<Result<std::vector<AccountListEntry>>> List;
+    (*Created)->ListAccounts([&](Result<std::vector<AccountListEntry>> L) { List.set_value(std::move(L)); });
+    const auto L = List.get_future().get();
+    ASSERT_FALSE(L);
+    EXPECT_EQ(L.error().Code, ErrorCode::NotSignedIn);
 }
 
 // Whole stack through the facade: browse home, then play a track (null audio) and see the

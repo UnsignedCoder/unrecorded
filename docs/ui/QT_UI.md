@@ -118,7 +118,7 @@ flowchart LR
 
 | Type | QML | What it does |
 |---|---|---|
-| `EngineBridge` | singleton | `signedIn`, `accountName/Handle/Photo`, `premium`, `backend` + `backendReason` + `showFallbackBanner`, `online`, `syncing` + `syncStatus`, `libraryRevision`; `signIn()`, `signOut()`, `syncLibrary()`, `searchLibrary(q, playlistId)`, `playTracks(tracks, i, title)`, `playRadio(id)`, `rateTrack(id, like/dislike/none)`, `isPlayable(id)`; `toast(message)` signal |
+| `EngineBridge` | singleton | `signedIn`, `accountName/Handle/Photo`, `premium`, `backend` + `backendReason` + `showFallbackBanner`, `online`, `syncing` + `syncStatus`, `libraryRevision`; `signIn()`, `signOut()`, `syncLibrary()`, `searchLibrary(q, playlistId)`, `playTracks(tracks, i, title)`, `playRadio(id)`, `rateTrack(id, like/dislike/none)`, `isPlayable(id)`; `toast(message)` signal. Accounts (1.7.3): `accounts` (rows of name, handle, byline, photo, selected, brand, hasChannel, disabled, authUser; no page ids or emails), `accountsLoading`, `switchingAccount`, `refreshAccounts()`, `switchAccount(row)`, `identityChanged(degraded)` signal |
 | `PlayerBridge` | singleton | `state`, `playing`, `hasTrack`, `track` (map), `position`/`duration` (ms), `source` (native/fallback/cache), `ad`, `lastError`, `volume`; `togglePause/next/previous/seek/stop/setVolume` |
 | `TrackListModel` | element | `kind` (playlist/album/liked) + `sourceId` → rows of tracks, `header` map, `loading`/`error`; `playAt(i)`, `shuffleAll()` |
 | `ShelfPageModel` | element | `browseId` (home, explore, ...) → rows of shelves (title, strapline, moreBrowseId, cards[], tracks[]); `chips`, `topResult`; `search(q, chip)`; continuations via `canFetchMore`/`fetchMore` |
@@ -288,11 +288,30 @@ flowchart LR
 
 ### Settings (7.12)
 
+### Account switching (1.7.3)
+
+```mermaid
+flowchart LR
+    TB["TitleBar account button"] -->|click, signed in| AM["AccountMenu<br/>rows · check on current · Account settings"]
+    SP["Settings › Account › Switch account"] --> EB
+    AM -->|aboutToShow: refreshAccounts()| EB["EngineBridge.accounts<br/>(names only)"]
+    AM -->|switchAccount(row)| EB
+    EB -->|SwitchIdentity| E["Engine"]
+    E -->|IdentityChanged| EB
+    EB -->|PersistIdentity| S["settings.json<br/>account.auth_user · account.page_id"]
+    EB -->|identityChanged| M["Main.qml: Router.reset + page Loader rebuilt"]
+```
+
+- The title-bar button opens `AccountMenu` when signed in (sign-in otherwise). Opening it fetches the list (one rate-limited request); rows show the name and handle with a check on the current identity, brand accounts indented under their Google account.
+- QML never sees an identity: it switches by row index, and the bridge keeps the `AccountIdentity` values. A skin can't make the engine act as an arbitrary page id.
+- On `identityChanged` the shell drops back/forward (those pages belong to the previous identity), stays on Settings or Themes if that is where the switch happened, otherwise opens the start page, and rebuilds the page Loader so every model reloads. A fallback (`degraded`) also shows the engine's reason as a toast.
+- `account.auth_user` and `account.page_id` are written by `EngineBridge::PersistIdentity` (re-read, set, save, like the other writers) and read at startup by `SettingsBridge::ApplyToEngineOptions`, which drops values that fail validation. They are not in `AppSettings`' allowlist, so QML can't write them.
+
 `SettingsPage` (route `settings`, sidebar "Settings") binds every control to an `AppSettings` key:
 
 | Section | Keys / actions | Applied |
 |---|---|---|
-| Account | `EngineBridge.accountName/Photo/premium`, sign in, sign out (confirm dialog) | now |
+| Account | `EngineBridge.accountName/Photo/premium`, sign in, sign out (confirm dialog); **Switch account** (1.7.3): the session's Google accounts and their brand accounts (indented) from `EngineBridge.accounts`, the current one checked, a Switch button on the others, Refresh | now |
 | Playback | `playback.quality` (auto/normal/low), `playback.codec` (auto/aac/opus, stored), `playback.normalize`, `playback.crossfade_seconds` (0..12), `playback.gapless` (stored), `playback.output_device` (from `outputDevices`, enumerated off the GUI thread), `playback.exclusive` | normalise and crossfade live; the rest after a restart |
 | Storage | `cache.max_mb` (256 MB..100 GB), folder (read-only), Clear cache (downloads kept), downloads list with Remove | live |
 | General | `library.sync_interval_minutes` (manual, 15 min..1 day; signed in only), `startup.page` (home/explore/library), Appearance shortcut, `jam.server_url` (https/wss only, stored) | live / next start |
@@ -588,3 +607,31 @@ flowchart TB
 - `pragma ComponentBehavior: Bound` in the lyrics files and NowPlaying (delegates reach outer ids without qmllint `unqualified` warnings). No `Qt.` global functions in the new QML (they fail in this static module): `Binding` elements, a zero-interval `Timer`, hex colours.
 - **Found on the way:** a Loader sized to its item (`width: item.width`) resized the card back and broke the tall layout (the Loader now has no size); the shared `SegmentedControl`'s highlight is placed only while its row is laid out, so the overflow choice (shown late) uses Chips.
 - **Verified:** screenshots of the real view and editor on a fixture document (`local/p8-lyrics/`), frame timing in `docs/PERFORMANCE.md`, the app started clean with the new module. Not exercised live: real lyrics from the engine (the adapter gives plain lyrics; the synced path is tested with fixtures), the share sheet opening (needs an interactive session).
+
+## Assistant and Liner Notes pages (13.7, 13.8, ADR-0122 to ADR-0126)
+
+```mermaid
+flowchart LR
+    subgraph QML
+        AP["AssistantPage.qml<br/>setup + chat"]
+        LP["LinerNotesPage.qml<br/>card strip, year picker"]
+        LC["LinerNotesCard.qml<br/>360 x 640, plain text"]
+    end
+    AP <--> AB["Assistant (singleton)<br/>AssistantBridge"]
+    AB <--> AS["Engine::Assistant()<br/>AssistantService"]
+    LP --> LM["LinerNotesModel"]
+    LM --> E["Engine::GetLinerNotes /<br/>NarrateLinerNotes"]
+    LP --> LC
+    LP --> SCR["ShareCardRenderer<br/>(Phase 8)"]
+```
+
+Sidebar entries **Liner Notes** (`linerNotes`) and **Assistant** (`assistant`).
+
+**Assistant page.** Left: the master switch (off by default), "Only models on this computer", the provider picker, address and model fields (a custom address shows a warning), the API key field (password echo, write-only: `saveKey` clears it, then only "stored" is shown), the consent dialog with the engine's disclosure text and a separate **Withdraw consent** button (Esc never withdraws), and the spend meter. Right: the transcript and composer; **Stop** cancels a running answer. Rendering rules:
+- message bubbles and the streaming answer use `Text.StyledText` **only** with `Assistant`'s SafeMarkdown output (escaped by us; no `<img>`; hrefs are `link:N`); every other text on the page is `PlainText`
+- `onLinkActivated` resolves `link:N` with `Assistant.linkTarget()` and opens a dialog showing the full URL; `Assistant.openLink()` checks it again and ExternalUrlGuard checks it a third time
+- the page shows that app tools are not attached while `Assistant.toolsAttached` is false (the shared ToolRegistry comes with the MCP service)
+
+**Liner Notes page.** A horizontal, snapping `ListView` of `LinerNotesCard`s for one year (arrows change the year). The current card is full size and plays its entrance (content slides and fades in, list items stagger, a groove ring turns); neighbours are scaled to 92 %. Everything respects `A11y.reducedMotion`. **Save image**, **Copy image** and **Share…** hand the current card to `ShareCardRenderer` (3× grab: 1080 × 1920). **Add a few words from the assistant** appears only when the assistant is on and adds a plain-text narrative card before the outro. All card text is `Text.PlainText`.
+
+**Tests.** `ytm_assistant_ui_tests`: the bridge against a real `AssistantService` and a fake provider on 127.0.0.1 (no key in what QML sees, escaped user text, no `<img>`, `link:N` resolution, `openLink` refusals), the Liner Notes model, and the card layout measured from item sizes without rendering (the dev box is often locked, so no window is exposed). The 3× export renders only when a window can be exposed and skips otherwise.

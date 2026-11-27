@@ -14,6 +14,7 @@
 #include "engine/Private/Platform/Win/WebView2Environment.h"
 #include "engine/Public/Auth/WebView2Runtime.h"
 #include "engine/Public/Core/LogCategories.h"
+#include "engine/Public/Core/SafeFs.h"
 
 using Microsoft::WRL::Callback;
 using Microsoft::WRL::ComPtr;
@@ -321,19 +322,19 @@ bool IsAllowedLoginNavigation(const std::wstring_view Url) {
 }
 
 Result<void> RemoveProfileDirectory(const std::filesystem::path& Directory, const int Attempts, const std::chrono::milliseconds Delay) {
-    std::error_code Ec;
+    Result<void> Removed;
     for (int Attempt = 1; Attempt <= std::max(1, Attempts); ++Attempt) {
-        Ec.clear();
-        std::filesystem::remove_all(Directory, Ec);
-        std::error_code ExistsEc;
-        if (!std::filesystem::exists(Directory, ExistsEc) && !ExistsEc) {
+        // Never descends through a junction or symlink inside the profile (M0-10).
+        Removed = SafeFs::RemoveTree(Directory);
+        // Gone means gone by name (a dangling link still counts as present).
+        if (GetFileAttributesW(Directory.c_str()) == INVALID_FILE_ATTRIBUTES && (GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND)) {
             return {};
         }
         if (Attempt < Attempts) {
             std::this_thread::sleep_for(Delay);
         }
     }
-    return MakeError(ErrorCode::IoError, std::format("could not delete {} ({})", Directory.filename().string(), Ec ? Ec.message() : "still present"));
+    return MakeError(ErrorCode::IoError, std::format("could not delete {} ({})", Directory.filename().string(), Removed ? "still present" : Removed.error().Message));
 }
 
 Result<void> DeleteLoginProfile(const std::filesystem::path& ProfileDirectory) {

@@ -4,13 +4,17 @@
 #include <string>
 
 #include "engine/Public/Core/Result.h"
+#include "engine/Public/Crypto/SecretProtector.h"
 
 namespace unsignedhx {
     /**
-     * @brief The assistant's provider API keys, DPAPI-protected at rest (plan 13.7, AI_AND_MCP §3 "Keys").
+     * @brief The assistant's provider API keys, protected at rest (plan 13.7, AI_AND_MCP §3 "Keys").
      *
-     * One file per provider id (`<DataDir>/assistant/<provider>.key`), each a CryptProtectData blob
-     * (current user, app-specific entropy, no UI). The key is decrypted only inside the engine,
+     * One file per provider id (`<DataDir>/assistant/<provider>.key`), each a SecretProtector blob:
+     * DPAPI (current user, app-specific entropy) sealed under a non-exportable TPM key when the
+     * machine has one, the same protection as `cookies.bin` (ADR-0140). Older DPAPI-only files are
+     * re-wrapped on first read. Files are replaced through SafeFs-backed WriteFileAtomic (ADR-0141).
+     * The key is decrypted only inside the engine,
      * right before a request, into a buffer the caller wipes (WipeSecret). Rules:
      * - **never handed to QML/UI**: the UI calls Save() with what the user typed and afterwards
      *   only ever learns HasKey() (no getter is reachable through the Engine API)
@@ -21,12 +25,15 @@ namespace unsignedhx {
      *
      * Provider ids are app-defined (`^[a-z0-9_]{1,32}$`), so no path can be built from user text.
      *
-     * @note Thread-safe (one mutex). Windows implementation in Private/Platform/Win.
+     * @note Thread-safe (one mutex).
      */
     class ApiKeyStore {
     public:
-        /** @param InDirectory Folder that holds the key files. */
-        explicit ApiKeyStore(std::filesystem::path InDirectory);
+        /**
+         * @param InDirectory Folder that holds the key files.
+         * @param InProtection TPM use (tests can turn it off; the default key name follows YTM_DESKTOP_HOME).
+         */
+        explicit ApiKeyStore(std::filesystem::path InDirectory, SecretProtectorOptions InProtection = {});
 
         /**
          * @brief Stores (replaces) a provider's key.
@@ -52,6 +59,8 @@ namespace unsignedhx {
 
         /** Folder of the key files. */
         std::filesystem::path Directory;
+        /** Seals and opens the key blobs. */
+        SecretProtector Protector;
         /** Serialises file access. */
         mutable std::mutex Mutex;
     };

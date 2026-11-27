@@ -2,7 +2,7 @@
 
 > **When to read this:** adding or changing a command or event that a UI uses, or syncing the `ui/web` branch after an API change.
 
-**Status:** **v1 frozen 2026-11-26, now v6** (`EngineApiVersion = 6`, tag `engine-api-v1`). Headers: `engine/Public/Api/EngineApi.h` and `engine/Public/Api/Events.h`, plus the model, queue and playback types they use. Implementation: `engine/Private/Api/Engine.cpp`.
+**Status:** **v1 frozen 2026-11-26, now v8 on `phase/13-assistant`** (`EngineApiVersion = 8`, tag `engine-api-v1`). Headers: `engine/Public/Api/EngineApi.h` and `engine/Public/Api/Events.h`, plus the model, queue and playback types they use. Implementation: `engine/Private/Api/Engine.cpp`.
 
 ## Contract shape
 
@@ -116,7 +116,32 @@ sequenceDiagram
 
 > **Version numbers on parallel branches:** `phase/13-assistant` (this section) and `phase/13-mcp` both add to the API at the same time. Each bumps the number on its own branch; the numbers are reconciled when they merge.
 
-### v7 (Phase 13 assistant branch: history import, assistant, Liner Notes)
+### v8 (Phase 13 assistant branch: built-in assistant and Liner Notes)
+
+Additions only. `engine/Public/Assistant/*` and `engine/Public/LinerNotes/LinerNotes.h`; see `docs/ai/AI_AND_MCP.md` §3 and §4, ADR-0121 to ADR-0126. The MCP branch's additions (listed under "MCP branch" below) are numbered when it merges.
+
+| Addition | What for |
+|---|---|
+| `Engine::Assistant()` → `AssistantService` | Settings (`GetState`, `SetEnabled`, `SetLocalOnly`, `SelectProvider`, `SetProviderEndpoint`, `SetSpendCaps`), keys (`SaveKey`, `RemoveKey`; no getter: a key never leaves the engine), per-provider consent (`GetDisclosure`, `SetConsent`), the conversation (`Send`, `Cancel`, `ResetConversation`) and `Narrate`. Runs on its own one-thread pool and HttpClient |
+| `AssistantState`, `AssistantProviderView`, `AssistantTurnEvent`, `AssistantTurnOutcome` | What the panel shows; no secrets |
+| `SafeMarkdown::Render` (`SafeRendering`) | Model text to an escaped StyledText subset plus a `link:N` table (only allowlisted https hosts). The UI must render with `Text.StyledText` from this, never the raw text |
+| `Engine::GetLinerNotes(year, done)` (`LinerNotesStory`) | The year's story cards from StatsService, computed locally (no network) |
+| `Engine::NarrateLinerNotes(year, done)` | Optional AI paragraph through the assistant (same consent and caps); plain text |
+
+### v7 (Phase 1 accounts branch: AuthUser and brand account switching)
+
+Additions only. `engine/Public/Auth/AccountIdentity.h`, `AccountListEntry` in `engine/Public/InnerTube/AccountManager.h`; see `docs/engine/AUTH.md` "Accounts and brand accounts", ADR-0130 and ADR-0131.
+
+| Addition | What for |
+|---|---|
+| `AccountIdentity` (`AuthUser`, `PageId`, `Make`, `IsDefault`, `IsBrand`, `StorageSuffix`) | Which identity requests act as. Only `Make()` builds a valid one (AuthUser 0..9, page id of 10 to 32 digits) |
+| `Engine::GetIdentity()` | The active identity |
+| `Engine::ListAccounts(done)` | The session's Google and brand accounts (`AccountListEntry`: identity, name, handle, byline, avatar, selected, has channel, disabled). One request, two if the web endpoint fails; NotSignedIn without a session |
+| `Engine::SwitchIdentity(identity, done)` | Re-checks the list, then swaps the queue, library and listening history to the identity's own files and re-reads the account. NotFound if it is no longer listed |
+| `Events::IdentityChanged` (`Identity`, `bDegraded`, `Reason`) | After a switch, a sign-in/sign-out reset, or a fallback because the stored identity is gone (toast `Reason`). UIs rebuild their pages and persist the choice |
+| `EngineOptions::AuthUser`, `EngineOptions::PageId` | The identity to start as (`account.auth_user`, `account.page_id` in settings.json) |
+
+### v6 (Phase 13 assistant branch: history import)
 
 Additions only. `engine/Public/History/HistoryBackfill.h`; see `docs/ai/AI_AND_MCP.md` §1 "Backfill" and ADR-0120.
 
@@ -125,9 +150,10 @@ Additions only. `engine/Public/History/HistoryBackfill.h`; see `docs/ai/AI_AND_M
 | `HistoryImportStatus`, `Engine::GetHistoryImportStatus(done)` | Where the one-time YouTube Music history import stands (state, pages, rows, page cap hit, finished at). No continuation token crosses the API |
 | `Engine::ImportYouTubeHistory(done)` | Starts (or resumes) the import. User-triggered only; NotSignedIn without a session, InvalidState once done or while running |
 | `Engine::GetImportedHistory(limit, done)`, `Engine::DeleteImportedHistory(done)` | The imported rows (`ImportedHistoryEntry`: id, title, artists, album, section label, order) and their deletion. `ClearListeningHistory` deletes them too |
-### v6 (Phase 13, MCP and listening stats)
 
-Additions only. **Reconcile note:** the Jam client branch (Phase 10) may also have claimed v6; whichever merges second renumbers to v7 and keeps both rows.
+### MCP branch (Phase 13, MCP and listening stats; numbered when `phase/13-mcp` merges)
+
+Additions only. **Reconcile note:** written as v6 on `phase/13-mcp`; mainline took v6 (history import) and v7 (accounts), so it gets the next free number on merge.
 
 | Addition | What for |
 |---|---|
@@ -172,8 +198,10 @@ Additions only (no signature changes), for the settings page and error UX (plan 
 
 | Version | Date | Change |
 |---|---|---|
-| v7 (assistant branch) | 2026-11-26 | One-time YouTube Music history import (`ImportYouTubeHistory`, `GetHistoryImportStatus`, `GetImportedHistory`, `DeleteImportedHistory`), assistant and Liner Notes (see the v7 section). On top of the MCP branch's v6; may still collide with the Jam client's numbering: reconcile on merge |
-| v6 | 2026-11-26 | MCP and stats (Phase 13): `Music()`, `GetListeningDbPath()`, `SetReportAiPlays`, revision-checked queue writes, `Stats/` and `Mcp/` headers. May collide with the Jam client's v6: reconcile on merge |
+| v8 (assistant branch) | 2026-11-27 | Built-in assistant (`Assistant()`) and Liner Notes (`GetLinerNotes`, `NarrateLinerNotes`). On top of mainline v7; the MCP branch's additions (row below) still need their number: reconcile on merge |
+| MCP branch | 2026-11-26 | MCP and stats (Phase 13): `Music()`, `GetListeningDbPath()`, `SetReportAiPlays`, revision-checked queue writes, `Stats/` and `Mcp/` headers. Written as v6 there; renumber on merge |
+| v7 (accounts branch) | 2026-11-27 | Account switching: `GetIdentity`, `ListAccounts`, `SwitchIdentity`, `Events::IdentityChanged`, `EngineOptions::AuthUser/PageId`. Based on v6; to reconcile with the MCP branch's bump on merge |
+| v6 (assistant branch) | 2026-11-26 | One-time YouTube Music history import (`ImportYouTubeHistory`, `GetHistoryImportStatus`, `GetImportedHistory`, `DeleteImportedHistory`). Parallel with the MCP branch's bump: to reconcile on merge |
 | v5 | 2026-11-26 | Update check (`CheckForUpdate`), version stamping, data-folder migration |
 | v4 | 2026-11-26 | Synced lyrics: `GetSyncedLyrics`, `SetLyricsOffset`, `SetLrclibEnabled`, `GetPlaybackPosition`, `EngineOptions::bLyricsLrclib`; `SetSubscribed` takes the optional subscribe-button `Params` (source compatible) |
 | v3 | 2026-11-26 | Settings/error UX and the Phase 7 pages, see above |
