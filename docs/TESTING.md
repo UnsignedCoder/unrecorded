@@ -77,6 +77,20 @@ $env:YTM_UPDATE_GOLDEN = "1"; .\build\win-debug\app\ytm_lyrics_tests.exe GoldenC
 
 **Screenshots and frame timing:** set `YTM_SCREENSHOT_DIR` (keep it under the gitignored `local/`) and run `ytm_lyrics_tests ScreenshotsAndFrameTiming`: it renders the real lyrics view and share editor on a fixture document and logs frame timings (numbers in `docs/PERFORMANCE.md`). Without the variable the test is skipped.
 
+
+## MCP and stats tests (Phase 13)
+
+| Suite | What it proves |
+|---|---|
+| `StatsService.*` | Ranges, discovery, streaks, personality, multi-artist credit, AI-play exclusion, incognito never reaches stats, the 100k-play budget (asserted at 200 ms in release, loose in debug) |
+| `McpCore.GoldenTranscript` | MCP 2025-11-25 conformance from `tests/fixtures/golden/mcp/core.transcript`: `->` lines are sent, `<-` lines must be the next message (JSON-equal), `--` asserts silence. Covers negotiation, ping, pagination, errors, progress, cancellation and every refused method |
+| `McpCore.FuzzFramingNeverCrashesAndAlwaysAnswersWellFormed` | 20,000 mutated messages (fixed seed): no crash, every reply valid JSON-RPC. This is the deterministic stand-in for a libFuzzer target over `McpSession::HandleMessage` |
+| `ConsentGate.*`, `ToolRegistry.*`, `OutputSanitizer.*` | Lock, timeout, lockout, grants and budgets, Jam rules; schema checks on input and output; sanitisation |
+| `MusicTools.*` | The MVP tool set, the prompt-injection catalogue (`tests/fixtures/synthetic/mcp/injection_catalogue.json`), writes always through the gate, revision checks, undo, search caps, the AI bucket, `exclude_known`, incognito |
+| `McpPipe.*`, `McpService.*`, `McpShim.*` | DACL, squatting (server and shim side), remote-path clients, line framing, non-shim clients, pairing binding, the signer rule, and an end-to-end run of the real `unrecorded-mcp.exe` against a test server (`UNRECORDED_MCP_DEV_SERVER_IMAGE`, dev builds only) |
+| `ytm_ai_tests` | The consent/pairing UI through `AiBridge` (see QT_UI.md) |
+
+**Manual end to end with a real client:** start a debug `Unrecorded.exe` with `YTM_DESKTOP_HOME` set to a temp folder whose `roaming\settings.json` is `{"ai":{"mcp_enabled":true}}`, then run `claude -p "<prompt>" --mcp-config <file> --strict-mcp-config --allowedTools mcp__unrecorded__get_queue ...` from a scratch folder, where the file names the shim with `env: {"YTM_DESKTOP_HOME": <same folder>}`. `--strict-mcp-config` keeps the user's own Claude settings out of it. Answer the pairing and consent dialogs in the window (or through UI Automation by accessible name).
 ## Live tests
 
 - Run with `ctest --preset win-debug-live` and only when needed. All traffic goes through the engine `RateLimiter`.

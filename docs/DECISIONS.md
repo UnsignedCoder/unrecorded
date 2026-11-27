@@ -447,6 +447,17 @@ This replaces the regex plan for 3.2.3 and 3.2.4.
 - Search records the query in the activity panel. Whether InnerTube can search without adding to the account's search history is not verified (no request flag is known); recorded as M13-09.
 **Consequences:** a stale or hostile model can't clobber user edits, can't burst the account, and can't put text of its choosing into the consent dialog. The price is a few "read the queue again" errors when the user and the AI edit at the same time.
 
+### ADR-0113: The AI side of the app is one QML singleton; the activity log lives in memory; tray notices only point at the window (2026-11-27, plan 13.5, 13.6, 13.9)
+**Context:** the consent and pairing dialogs, the activity panel, the per-client switches, "Disconnect all AI", the privacy switches and the setup snippets all need the same engine objects (ToolRegistry, ConsentGate, AiActivityLog, MusicToolset, McpService). The built-in assistant (13.7, another branch) must use the same registry and gate. The plan's `ai_actions` audit table belongs in `listening.db`, whose schema the 5.9.6 history import was changing at the same time.
+**Decision:**
+- `AiBridge` (QML `Ai`) owns those objects, its own 2-thread TaskPool for tool calls, and both presenters (they post to the GUI thread). `AiBridge::Shared()` hands the registry, gate and log to the assistant. The gate stays enabled whether MCP is on or off (the assistant uses it); MCP on/off only starts or stops the pipe.
+- `StatsService` is reopened on `IdentityChanged`: each account identity has its own `listening.db` (ADR-0130).
+- The dialogs show `Ai.consent` / `Ai.pairing` (the app-computed proposal, the verified program). Deny is focused and is what Enter and Esc do; Allow is disabled until `Ai.allowUnlocked` (700 ms), and the engine refuses an early Allow anyway. They open and close imperatively (a `visible` binding on a Popup breaks when Esc closes it).
+- When a request arrives and the window isn't active, `Desktop.showNotice` shows a tray notification with no action. Clicking the tray icon brings the window up where the dialog waits.
+- The activity log is in memory (500 entries, this session). Persisting it as `ai_actions` (90 days, deleted with "delete history") is left for after both Phase 13 branches merge, to avoid two concurrent schema migrations.
+- Settings keys (allowlisted): `ai.mcp_enabled` (default off), `ai.no_training` (default on: AI-queued plays aren't reported to YouTube Music), `ai.exclude_from_stats`, `ai.share_playlist_names` (both off). Main.qml applies them at startup.
+**Consequences:** one place to audit what the UI can do with AI. Activity doesn't survive a restart yet (M13-20). The tray notice can't open the dialog by itself (no AUMID toasts, ADR-0047); it tells the user where to look.
+
 ### ADR-0114: MCP transport details: per-session pipe name, shim-side signer pinning with a dev-only exception, credentials bound to the verified parent image (2026-11-27, plan 13.3)
 **Context:** ADR-0013 fixes the shape (named pipe + stdio shim, pairing, no TCP). Implementation left open: the exact name, the DACL wording ("Everyone denied"), how the shim checks the signer when dev builds are unsigned, where credentials live, and what identifies a client.
 **Decision:**

@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 220" width="860" height="220" font-family="Segoe UI, sans-serif" font-size="13">
+  <title>An AI write travels from the client through the shim, the pipe, validation and the ConsentGate before the queue changes</title>
+  <rect width="860" height="220" fill="#0e0e10"/>
+  <g fill="#17171a" stroke="#3a3a42" stroke-width="1.5">
+    <rect x="15" y="70" width="110" height="60" rx="10"/>
+    <rect x="150" y="70" width="120" height="60" rx="10"/>
+    <rect x="295" y="70" width="120" height="60" rx="10"/>
+    <rect x="440" y="70" width="130" height="60" rx="10"/>
+    <rect x="595" y="70" width="120" height="60" rx="10"/>
+    <rect x="740" y="70" width="105" height="60" rx="10"/>
+  </g>
+  <g fill="#f4f4f5" text-anchor="middle">
+    <text x="70" y="96">AI client</text><text x="70" y="114" fill="#a1a1aa" font-size="11">tools/call</text>
+    <text x="210" y="96">unrecorded-mcp</text><text x="210" y="114" fill="#a1a1aa" font-size="11">verifies the app</text>
+    <text x="355" y="96">named pipe</text><text x="355" y="114" fill="#a1a1aa" font-size="11">pairing, identity</text>
+    <text x="505" y="96">tool layer</text><text x="505" y="114" fill="#a1a1aa" font-size="11">schema, ids, revision</text>
+    <text x="655" y="96">ConsentGate</text><text x="655" y="114" fill="#a1a1aa" font-size="11">Deny default, 700 ms</text>
+    <text x="792" y="96">queue</text><text x="792" y="114" fill="#a1a1aa" font-size="11">+ undo snapshot</text>
+  </g>
+  <g stroke="#52525b" stroke-width="2" marker-end="url(#a)">
+    <line x1="125" y1="100" x2="148" y2="100"/><line x1="270" y1="100" x2="293" y2="100"/>
+    <line x1="415" y1="100" x2="438" y2="100"/><line x1="570" y1="100" x2="593" y2="100"/>
+    <line x1="715" y1="100" x2="738" y2="100"/>
+  </g>
+  <defs><marker id="a" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#52525b"/></marker></defs>
+  <!-- the request token -->
+  <circle r="8" cy="100" fill="#7aa2ff">
+    <animate attributeName="cx" values="70;210;355;505;655;655;792" keyTimes="0;0.15;0.3;0.45;0.6;0.82;1" dur="6s" repeatCount="indefinite"/>
+    <animate attributeName="fill" values="#7aa2ff;#7aa2ff;#7aa2ff;#7aa2ff;#f2b84b;#3fb950;#3fb950" keyTimes="0;0.15;0.3;0.45;0.6;0.82;1" dur="6s" repeatCount="indefinite"/>
+  </circle>
+  <!-- the user's dialog appears while the token waits at the gate -->
+  <g opacity="0">
+    <animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.58;0.62;0.8;0.84;1" dur="6s" repeatCount="indefinite"/>
+    <rect x="575" y="150" width="160" height="52" rx="8" fill="#212126" stroke="#f2b84b"/>
+    <text x="655" y="171" fill="#f4f4f5" text-anchor="middle">"Add 1 song to play next"</text>
+    <text x="655" y="190" fill="#a1a1aa" text-anchor="middle" font-size="11">[Deny]  Allow once</text>
+  </g>
+  <!-- a squatter is refused at the shim -->
+  <g opacity="0">
+    <animate attributeName="opacity" values="0;1;1;0;0" keyTimes="0;0.05;0.12;0.16;1" dur="6s" repeatCount="indefinite"/>
+    <text x="210" y="50" fill="#f2545b" text-anchor="middle" font-size="12">wrong signer or squatter: refused</text>
+  </g>
+  <text x="430" y="25" fill="#a1a1aa" text-anchor="middle" font-size="12">Every AI write: verified transport, app-computed diff, the user's answer, then the change (with undo)</text>
+</svg>
