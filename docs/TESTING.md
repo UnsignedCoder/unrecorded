@@ -106,6 +106,8 @@ flowchart LR
 | `LiveParsers.LIVE_SearchFilterAndSuggestions` (2.3.9) | 3 | read only |
 | `LiveParsers.LIVE_WatchNextThenLyrics` (2.3.10, 2.3.11) | 2 | read only (lyric text is never printed) |
 | `LiveParsers.LIVE_GetQueue` (2.3.12) | 1 | read only |
+| `LiveAccounts.LIVE_ListsTheSessionsAccounts` (1.7.3) | 1 (cap 3) | read only: `getAccountSwitcherEndpoint` (falls back to `account/accounts_list`). Prints counts only (Google accounts, brand accounts, selected), never names or ids. Not run yet: no stored session on the dev machine on 2026-11-27 |
+| `LiveAccounts.LIVE_SwitchToAnotherIdentityAndBackReadOnly` (1.7.3) | 4 (cap 7) | read only: the list, `account_menu` as the original identity, as another one, and back. Skips with a single identity; never mutates as another identity |
 | `LiveMutations.LIVE_RateTrackLikeDislikeRemoveLike` (2.4.1) | 7 | `kJQP7kiw5Fk`: like, dislike, back to the original rating; skips if it was liked (re-liking would move it in Liked music) |
 | `LiveMutations.LIVE_PrivatePlaylistCreateEditDelete` (2.4.2, 2.4.3) | 9 | a PRIVATE "Unrecorded test (safe to delete)" playlist: add 3, move, remove by `setVideoId`, delete |
 | `LiveMutations.LIVE_AlbumLibraryAddRemove` (2.4.4) | 5 | album `MPREb_dcYZhAh5urI` saved and removed; skips if already saved |
@@ -113,6 +115,7 @@ flowchart LR
 | `LiveMutations.LIVE_RemoveOwnHistoryEntry` (2.4.6) | 6 | one reported play of `0125n60K-z8`, then that entry removed. Skips unless the whole history fits one page and the track is not in it, so it never removes a real entry |
 
 Run the mutation tests one at a time (`ctest --preset win-debug-live -R LiveMutations.<name> -V`), and read the `[live]` lines: a `revert … FAILED` line means the account needs a manual fix. YTM applies a subscription and a history removal with a lag of seconds, which the tests wait for (3 s, and 5 s then 15 s).
+- **Accounts fixture (1.7.3):** `tests/fixtures/synthetic/accounts_list.json` keeps the shape of the web client's account switcher (recon 2026-11-27) with synthetic names, handles, avatars and ids, plus hostile items (AuthUser 12, a `../../etc` page id, no index, control characters in a name, an http avatar) that `AccountsList.*` expects to be dropped or cleaned. No raw capture was kept: the real answer lists names and emails.
 - `LrclibProvider.LIVE_FindsAWellKnownSong` talks to lrclib.net (public, no account, at most two requests). Lyrics fixtures (`tests/fixtures/synthetic/lyrics_timed_android.json`, `lrclib_get.json`, `lrclib_search.json`) keep the real response shapes and timings with synthetic text: no copyrighted lyrics in the repo. Raw captures from `ytm-cli record-as` stay in `local/`.
 
 ## Concurrency tests

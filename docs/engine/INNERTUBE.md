@@ -51,7 +51,7 @@ Once a day the engine fetches the music.youtube.com HTML and parses `ytcfg.set({
 | Header | Source |
 |---|---|
 | `Authorization: SAPISIDHASH …` | `AUTH.md` |
-| `X-Goog-AuthUser` | AccountManager (brand/AuthUser switching) |
+| `X-Goog-AuthUser` | the active `AccountIdentity` (1.7.3), not ytcfg `SESSION_INDEX`; a brand account adds `X-Goog-PageId` and `context.user.onBehalfOfUser` (see AUTH.md, Accounts and brand accounts) |
 | `X-Goog-Visitor-Id` | ytcfg `visitorData` |
 | `X-Origin` | `https://music.youtube.com` |
 

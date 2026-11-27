@@ -203,7 +203,7 @@ ytm-desktop/
 - [ ] 1.7 **AccountManager:**
   - [x] 1.7.1 Read the account name, handle, avatar and channel from `account/account_menu`.
   - [ ] 1.7.2 **Premium detection**: if the account isn't Premium, the native engine is disabled and the user is sent to the fallback player so ads still play (keeps the doc's §8.1 promise).
-  - [ ] 1.7.3 Brand account and AuthUser switching.
+  - [x] 1.7.3 Brand account and AuthUser switching. `AccountIdentity` on every request (`X-Goog-AuthUser`, `onBehalfOfUser` + `X-Goog-PageId`), the account switcher parsed from `getAccountSwitcherEndpoint` (fallback `account/accounts_list`), per-identity library/queue/history, stale-identity fallback with a toast, Engine API v7, title-bar menu and Settings list (ADR-0130, ADR-0131). The read-only live tests are written but were not run: there was no stored session on the dev machine (2026-11-27).
 - [x] 1.8 **Tools:**
   - [x] 1.8.1 `ytm-cli whoami` and `ytm-cli raw <endpoint> <json>`.
   - [x] 1.8.2 `tools/fixture-recorder`, which saves responses to `local/`.
