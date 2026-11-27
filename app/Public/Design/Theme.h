@@ -56,6 +56,11 @@ namespace unsignedhx {
         Q_PROPERTY(QColor hairline READ GetHairline NOTIFY changed)
         /** Soft drop-shadow colour for floating surfaces. */
         Q_PROPERTY(QColor shadow READ GetShadow NOTIFY changed)
+        /**
+         * The base tint drawn once over the visualizer (or cover) backdrop itself, under every page
+         * (ADR-0161). Distinct from `acrylic`, which tints a surface layered on top of that base.
+         */
+        Q_PROPERTY(QColor visualizerAcrylic READ GetVisualizerAcrylic NOTIFY changed)
         // --- Typography / spacing / radii / motion (maps of numbers, see Defaults()) ---
         Q_PROPERTY(QString fontFamily READ GetFontFamily NOTIFY changed)
         Q_PROPERTY(QVariantMap font READ GetFont NOTIFY changed)
@@ -72,6 +77,8 @@ namespace unsignedhx {
         Q_PROPERTY(double motionScale READ GetMotionScale NOTIFY changed)
         /** False when the user turned animation off or Windows "Animation effects" is off. */
         Q_PROPERTY(bool animationsEnabled READ IsAnimationsEnabled NOTIFY changed)
+        /** Visualizer layer: `opacity` (0..1) and `resolution` (0.1..1, fraction of the window it renders at; lower is softer and cheaper). */
+        Q_PROPERTY(QVariantMap visualizer READ GetVisualizer NOTIFY changed)
         /** Name of the loaded theme. */
         Q_PROPERTY(QString name READ GetName NOTIFY changed)
 
@@ -139,6 +146,7 @@ namespace unsignedhx {
         QColor GetAcrylicRaised() const { return Colour("acrylicRaised"); }
         QColor GetHairline() const { return Colour("hairline"); }
         QColor GetShadow() const { return Colour("shadow"); }
+        QColor GetVisualizerAcrylic() const { return Colour("visualizerAcrylic"); }
         QString GetFontFamily() const { return FontFamily; }
         QVariantMap GetFont() const { return Font; }
         QVariantMap GetSpacing() const { return Spacing; }
@@ -147,6 +155,7 @@ namespace unsignedhx {
         QVariantMap GetMaterial() const { return Material; }
         double GetMotionScale() const { return MotionScale; }
         bool IsAnimationsEnabled() const { return bUserMotionEnabled && !bSystemReducedMotion; }
+        QVariantMap GetVisualizer() const { return Visualizer; }
         QString GetName() const { return Name; }
 
     signals:
@@ -176,5 +185,7 @@ namespace unsignedhx {
         QVariantMap Radius;
         QVariantMap Motion;
         QVariantMap Material;
+        /** Visualizer layer numbers (opacity, resolution). */
+        QVariantMap Visualizer;
     };
 } // namespace unsignedhx

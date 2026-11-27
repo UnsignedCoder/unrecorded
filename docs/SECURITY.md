@@ -659,3 +659,17 @@ flowchart LR
 **Logging:** JSON lines with ids, counts and codes only; never tokens, keys, signatures, names or chat text; strings truncated and stripped of control characters.
 
 **Residual risk:** identity is self-asserted (names can be impersonated; the UI must say so). A determined attacker with many IPs can still spend the per-IP budgets; the operator's proxy or provider is the next layer. Everything a participant shares (name, chat, queue) is visible to everyone in the room and to whoever runs the server. Not yet done: `/security-review` plus a code review over the merged M10 (with the client half), and a re-check of every pin at the milestone merge.
+
+### Visualizer mini pass (2026-11-27, UI polish, branch `ui/visualizer`)
+
+**Scope:** the engine audio tap, `SpectrumAnalyzer`, `Engine::GetAudioSpectrum` (Engine API v12), `AudioVisualizer`, the visualizer and cover-backdrop QML, four new shaders, the visualizer settings and theme tokens, the `VisualizerBackground` skin component. No new network access, no new dependency (our own FFT), no new file I/O.
+
+| Finding | Severity | Fix | Test |
+|---|---|---|---|
+| V-01: a skin could ship compiled shader bytecode (`.qsb`) for its own ShaderEffect, straight to the GPU driver | Low | Skin reading refuses `.qsb` files (the skin is invalid; consent can't override). Residual: a renamed file isn't detected by content; skins are consented code | `SkinsCantBringShadersAndCanOverrideTheVisualizer` |
+| V-02: `visualizer.style` is concatenated into the shader URL | Info | Settings allowlist plus a QML allowlist that maps anything else to `aurora` | `EveryStyleCompilesAndDraws` (a traversal string) |
+| V-03: the tap runs on the real-time audio thread | Info | Lock-free overwriting ring, no allocation, locks or logging, off when unused; overruns detected, never returned as data | `ConcurrentReadsAreNeverTornAndOverrunsAreReported` |
+| V-04 (found at the merge into mainline): the measurement switch `YTM_DEV_NATIVE_ONLY=1` turns the WebView2 fallback off, so in a shipped build a signed-out or free user could keep native, ad-free playback (against ADR-0017, §8.1) | Medium | Compiled out when `YTM_RELEASE_BUILD` is ON (`YTM_RELEASE_BUILD_FLAG` on the app target, `#if` in `Main.cpp`), the same gate as `YTM_MCP_ALLOW_UNSIGNED_DEV`; ADR-0161 | Review only (a compile-time gate; no unit test) |
+
+**Research applied:** GPU driver shader-compiler bugs reached through untrusted shader bytecode (the reason WebGL validates and translates shaders, and why skins don't get to bring any); music-player visualizer presets as code (Winamp/MilkDrop) as the precedent for keeping visual extensions built-in or consented; unbounded waits in audio callbacks (the reason the tap never waits for the reader).
+

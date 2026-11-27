@@ -996,6 +996,9 @@ private slots:
         const auto Owner = Theme::MakeStandalone();
         Theme& T = *Owner;
         QVERIFY(T.GetAcrylic().alpha() < 255); // translucent by default
+        QVERIFY(T.GetVisualizerAcrylic().alpha() < 255);                             // ADR-0161, the base tint over the visualizer
+        QCOMPARE(T.GetVisualizer().value("resolution").toDouble(), 0.25);            // the default theme defines both groups
+        QCOMPARE(T.GetMaterial().value("blur").toInt(), 48);
         QVERIFY(Theme::ColourTokens().contains("acrylic") && Theme::ColourTokens().contains("hairline"));
         const QStringList Problems = T.Load(QJsonDocument::fromJson(QByteArray(
             "{ \"colors\": {\"acrylic\": \"#80000000\", \"shadow\": \"black\"}, \"material\": {\"blur\": 20, \"saturation\": 5, \"glow\": 1}, \"motion\": {\"panel\": 300, \"list\": -1} }")).object());
@@ -1012,10 +1015,12 @@ private slots:
             QFile F(QString::fromLatin1(File));
             QVERIFY2(F.open(QIODevice::ReadOnly), File);
             const QJsonObject Doc = QJsonDocument::fromJson(F.readAll()).object();
-            for (const char* Token : {"acrylic", "acrylicRaised", "hairline", "shadow"}) {
+            for (const char* Token : {"acrylic", "acrylicRaised", "hairline", "shadow", "visualizerAcrylic"}) {
                 QVERIFY2(Doc.value("colors").toObject().contains(Token), File);
             }
             QVERIFY2(Doc.value("motion").toObject().size() == 10, File);
+            QVERIFY2(Doc.value("material").toObject().size() == 3, File);
+            QVERIFY2(Doc.value("visualizer").toObject().size() == 2, File); // ADR-0161: opacity, resolution
             const auto Built = Theme::MakeStandalone();
             QCOMPARE(Built->Load(Doc), QStringList());
         }
@@ -1340,6 +1345,29 @@ private slots:
             QVERIFY2(!M.trust(QString::fromLatin1(Bad)), Bad); // consent can't override it
         }
         QCOMPARE(M.GetActiveId(), QString());
+    }
+
+    // V-01 (visualizer pass): a skin can't ship compiled shader bytecode for the GPU driver, and
+    // the visualizer background is an overridable component that resolves to the built-in file.
+    void SkinsCantBringShadersAndCanOverrideTheVisualizer() {
+        QTemporaryDir Dir;
+        const QString Skins = Dir.filePath("skins");
+        WriteSkin(Skins + "/shader");
+        WriteFile(Skins + "/shader/fx/glow.QSB", "QSB bytes");
+        SkinManager M(Skins.toStdWString(), Dir.filePath("settings.json").toStdWString());
+        bool bFound = false;
+        for (const QVariant& V : M.GetSkins()) {
+            const QVariantMap Skin = V.toMap();
+            if (Skin.value("id").toString() == QLatin1String("shader")) {
+                bFound = true;
+                QVERIFY(!Skin.value("valid").toBool());
+                QVERIFY(Skin.value("problems").toStringList().join(" ").contains("compiled shader"));
+            }
+        }
+        QVERIFY(bFound);
+        QVERIFY(!M.trust(QStringLiteral("shader")));
+        QVERIFY(SkinManager::OverridableComponents().contains(QStringLiteral("VisualizerBackground")));
+        QCOMPARE(M.componentUrl(QStringLiteral("VisualizerBackground")), QUrl(QStringLiteral("qrc:/qt/qml/YtmDesktop/qml/visualizer/VisualizerBackground.qml")));
     }
 
     void SkinLoadsAreConfinedToTheActiveSkin() {

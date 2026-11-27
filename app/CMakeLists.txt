@@ -64,6 +64,7 @@ qt_add_qml_module(ytm_ui
             Private/Lyrics/LyricsBackend.cpp       Public/Lyrics/LyricsBackend.h
             Private/Lyrics/LyricsModel.cpp         Public/Lyrics/LyricsModel.h
             Private/Lyrics/ShareCardRenderer.cpp   Public/Lyrics/ShareCardRenderer.h
+            Private/Visualizer/AudioVisualizer.cpp Public/Visualizer/AudioVisualizer.h
                                                    Public/Lyrics/ShareSheet.h
         QML_FILES
             qml/Main.qml
@@ -153,6 +154,8 @@ qt_add_qml_module(ytm_ui
             qml/jam/JamPill.qml
             qml/jam/JamChatDrawer.qml
             qml/jam/JamReactionLayer.qml
+            qml/visualizer/VisualizerBackground.qml
+            qml/visualizer/CoverBackdrop.qml
         RESOURCES
             qml/design/icons/add.svg
             qml/design/icons/assistant.svg
@@ -224,7 +227,9 @@ qt_add_qml_module(ytm_ui
 # to .qsb at build time by Qt's own qsb (Qt ShaderTools, build-time only; ADR-0044).
 qt_add_shaders(ytm_ui "ytm_ui_shaders"
         PREFIX "/qt/qml/YtmDesktop"
-        FILES shaders/meshgradient.frag shaders/brandmark.frag)
+        FILES shaders/meshgradient.frag shaders/brandmark.frag
+              # Visualizer background styles (UI polish 2026-11-27, ADR-0161): one uniform block, build-time only.
+              shaders/visualizer_aurora.frag shaders/visualizer_bars.frag shaders/visualizer_radial.frag shaders/visualizer_waves.frag)
 # The Windows share sheet (8.6.2) is platform code; other systems get a stub.
 if (WIN32)
     target_sources(ytm_ui PRIVATE Private/Lyrics/Platform/Win/ShareSheetWin.cpp)
@@ -236,7 +241,8 @@ endif ()
 # The repo root for our "app/Public/..." includes, plus every Public/ folder that holds a
 # QML_ELEMENT header: qmltyperegistrar's generated code includes those by bare file name.
 target_include_directories(ytm_ui PUBLIC ${PROJECT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/Public/Bridge ${CMAKE_CURRENT_SOURCE_DIR}/Public/Models
-        ${CMAKE_CURRENT_SOURCE_DIR}/Public/Design ${CMAKE_CURRENT_SOURCE_DIR}/Public/Shell ${CMAKE_CURRENT_SOURCE_DIR}/Public/Platform ${CMAKE_CURRENT_SOURCE_DIR}/Public/Lyrics)
+        ${CMAKE_CURRENT_SOURCE_DIR}/Public/Design ${CMAKE_CURRENT_SOURCE_DIR}/Public/Shell ${CMAKE_CURRENT_SOURCE_DIR}/Public/Platform ${CMAKE_CURRENT_SOURCE_DIR}/Public/Lyrics
+        ${CMAKE_CURRENT_SOURCE_DIR}/Public/Visualizer)
 # Phase 9 Windows integration: portable logic (unit-tested) plus the Win32/WinRT pieces (ADR-0047).
 target_sources(ytm_ui PRIVATE
         Private/Platform/LinkRouter.cpp        Public/Platform/LinkRouter.h
@@ -278,6 +284,9 @@ if (WIN32)
     target_sources(ytm-desktop PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/Unrecorded.exe.manifest)
 endif ()
 target_link_libraries(ytm-desktop PRIVATE ytm_ui ytm_uiplugin)
+# Release builds compile out the development-only environment switches (YTM_DEV_NATIVE_ONLY,
+# ADR-0161): a signed-out user must not be able to skip the fallback player (ADR-0017).
+target_compile_definitions(ytm-desktop PRIVATE $<$<BOOL:${YTM_RELEASE_BUILD}>:YTM_RELEASE_BUILD_FLAG>)
 # The target keeps its working name; the file users see is Unrecorded.exe.
 set_target_properties(ytm-desktop PROPERTIES OUTPUT_NAME Unrecorded)
 
@@ -453,6 +462,21 @@ if (Qt6Test_FOUND AND YTM_BUILD_TESTS)
     add_dependencies(ytm_ai_tests ytm_lyrics_tests)
     add_test(NAME ytm_ai_tests COMMAND ytm_ai_tests)
     set_tests_properties(ytm_ai_tests PROPERTIES ENVIRONMENT "YTM_DESKTOP_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-home" TIMEOUT 120)
+    # Visualizer background (UI polish 2026-11-27): model, every style's shader, motion off,
+    # screenshots and frame timing. Needs a real window.
+    qt_add_executable(ytm_visualizer_tests ${PROJECT_SOURCE_DIR}/tests/app/VisualizerTests.cpp)
+    target_link_libraries(ytm_visualizer_tests PRIVATE ytm_ui ytm_uiplugin Qt6::Test)
+    if (MSVC)
+        target_compile_options(ytm_visualizer_tests PRIVATE /wd4702)
+    endif ()
+    add_dependencies(ytm_visualizer_tests ytm_assistant_ui_tests) # windeployqt runs one at a time
+    add_custom_command(TARGET ytm_visualizer_tests POST_BUILD
+            COMMAND "${YTM_WINDEPLOYQT}" --qmldir "${CMAKE_CURRENT_SOURCE_DIR}/qml" --no-translations --no-system-d3d-compiler
+                    --no-opengl-sw --no-compiler-runtime ${YTM_DEPLOY_EXCLUDES} $<IF:$<CONFIG:Debug>,--debug,--release> "$<TARGET_FILE:ytm_visualizer_tests>"
+            VERBATIM)
+    ytm_remove_banned_plugins(ytm_visualizer_tests)
+    add_test(NAME ytm_visualizer_tests COMMAND ytm_visualizer_tests)
+    set_tests_properties(ytm_visualizer_tests PROPERTIES ENVIRONMENT "YTM_DESKTOP_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-home" TIMEOUT 120)
 endif ()
 
 # QML tests (Qt Quick Test): components, router, window chrome against the real module.
@@ -482,7 +506,7 @@ if (MSVC)
 endif ()
 
 # Every app test runner keeps away from the real profile when run by hand (tests/common/TestHomeGuard.cpp).
-foreach (TestTarget ytm_app_tests ytm_page_tests ytm_platform_tests ytm_shell_tests ytm_lyrics_tests ytm_qml_tests)
+foreach (TestTarget ytm_app_tests ytm_page_tests ytm_platform_tests ytm_shell_tests ytm_lyrics_tests ytm_visualizer_tests ytm_qml_tests)
     if (TARGET ${TestTarget})
         target_sources(${TestTarget} PRIVATE ${PROJECT_SOURCE_DIR}/tests/common/TestHomeGuard.cpp)
     endif ()

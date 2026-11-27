@@ -2,7 +2,7 @@
 
 > **When to read this:** adding or changing a command or event that a UI uses, or syncing the `ui/web` branch after an API change.
 
-**Status:** **v1 frozen 2026-11-26, now v11** (`EngineApiVersion = 11`, tag `engine-api-v1`). Headers: `engine/Public/Api/EngineApi.h` and `engine/Public/Api/Events.h`, plus the model, queue and playback types they use. Implementation: `engine/Private/Api/Engine.cpp`.
+**Status:** **v1 frozen 2026-11-26, now v12** (`EngineApiVersion = 12`, tag `engine-api-v1`). Headers: `engine/Public/Api/EngineApi.h` and `engine/Public/Api/Events.h`, plus the model, queue and playback types they use. Implementation: `engine/Private/Api/Engine.cpp`.
 
 ## Contract shape
 
@@ -119,6 +119,17 @@ sequenceDiagram
 ## Changelog
 
 > **Version numbers on parallel branches:** `phase/13-assistant` adds v10 on top of mainline v9; the numbers are reconciled when branches merge.
+
+### v12 (UI polish, from branch `ui/visualizer`: audio spectrum for the visualizer)
+
+Additions only. `engine/Public/Audio/SpectrumAnalyzer.h` (`AudioSpectrum`, `SpectrumAnalyzer`), `engine/Public/Audio/AudioTap.h`, `engine/Public/Audio/Fft.h`; see `docs/engine/AUDIO_PIPELINE.md` "Audio tap for the visualizer" and ADR-0160. Written as v8 on its branch (based on v7) and renumbered v12 when it merged on top of v11 (the Jam v8, MCP v9, auto-sync v10, assistant v11).
+
+| Addition | What for |
+|---|---|
+| `Engine::SetAudioSpectrumEnabled(bool)` | Turns the Player's audio tap on while a visualizer is on screen. Off by default; off costs the audio callback one relaxed atomic load |
+| `Engine::GetAudioSpectrum(AudioSpectrum&)` → `bool` | Once per display frame from the UI tick: 32 log-spaced bands, RMS, peak and a beat pulse, smoothed, 0..1. Computed on the caller's thread, lock-free. Returns `bLive`; `bPcmAvailable` is false on the WebView2 fallback |
+| `PlaybackController::IsNativeLive()` | Whether the native Player (its clock and tap) belongs to the track on screen |
+| `Player::GetAudioTap()` | The tap itself (engine-internal users, tests) |
 
 ### v10 (Phase 13 assistant branch: built-in assistant and Liner Notes)
 
@@ -240,6 +251,7 @@ Additions only (no signature changes), for the settings page and error UX (plan 
 
 | Version | Date | Change |
 |---|---|---|
+| v12 | 2026-11-27 | Audio spectrum for the visualizer (ADR-0160): `SetAudioSpectrumEnabled`, `GetAudioSpectrum`, `AudioSpectrum` (`Audio/SpectrumAnalyzer.h`), `PlaybackController::IsNativeLive`. Was v8 on the visualizer branch (based on v7); renumbered on top of v11 when it merged |
 | v11 | 2026-11-27 | Built-in assistant (`Assistant()`) and Liner Notes (`GetLinerNotes`, `NarrateLinerNotes`). On top of mainline v9 (MCP); reconcile with other branches on merge |
 | v10 | 2026-11-27 | Automatic library sync and mutation consistency: `SyncTrigger`, `LibrarySyncProgress::Trigger`, `SetAppActive`, `SetLibrarySyncInterval`, `IsLibrarySyncing`, `RatePlaylist`, `EngineOptions::LibrarySyncIntervalMinutes`; `SyncLibrary` coalesces. Based on v7; to reconcile on merge |
 | v9 (MCP branch) | 2026-11-27 | MCP and stats (Phase 13): `Music()`, `GetListeningDbPath()`, `SetReportAiPlays`, revision-checked queue writes, `Stats/` and `Mcp/` headers. Numbered after the Jam client's v8 |

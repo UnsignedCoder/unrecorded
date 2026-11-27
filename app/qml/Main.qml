@@ -61,6 +61,30 @@ Window {
         function onToast(message) { toasts.show(message) }
     }
 
+    // Visualizer background (UI polish 2026-11-27, ADR-0161): behind every surface, under a dark
+    // acrylic tint; skinnable ("VisualizerBackground"). Paused while Now Playing covers it, off in
+    // high contrast. The title bar and sidebar let it through while it is shown.
+    Loader {
+        id: visualizerBackdrop
+        anchors.fill: parent
+        z: -1
+        active: AppSettings.revision >= 0 && AppSettings.value("visualizer.enabled") === true && !A11y.highContrast
+        source: SkinManager.revision >= 0 ? SkinManager.componentUrl("VisualizerBackground") : ""
+    }
+    Binding {
+        target: visualizerBackdrop.item
+        property: "running"
+        value: !(PlayerUi.nowPlayingOpen && !slide.running)
+        when: visualizerBackdrop.item !== null
+    }
+    Binding { target: appTitleBar; property: "color"; value: "transparent"; when: visualizerBackdrop.status === Loader.Ready }
+    Binding {
+        target: sidebar.item
+        property: "color"
+        value: "transparent"
+        when: visualizerBackdrop.status === Loader.Ready && sidebar.item !== null && ("color" in sidebar.item)
+    }
+
     WindowChrome {
         id: windowChrome
         window: root

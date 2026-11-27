@@ -119,6 +119,14 @@ const std::vector<SettingsBridge::Spec>& SettingsBridge::Specs() {
         {"ui.motion.enabled", K::Bool, true},
         // ADR-0152: the icon-only sidebar is the default; the toggle expands it.
         {"ui.sidebar.compact", K::Bool, true},
+        // UI polish 2026-11-27 (ADR-0161): the visualizer background. On by default; the layer
+        // and the engine's audio tap run only while it is on screen.
+        {"visualizer.enabled", K::Bool, true},
+        {"visualizer.style", K::String, QStringLiteral("aurora"), 0, 0,
+         {QStringLiteral("aurora"), QStringLiteral("bars"), QStringLiteral("radial"), QStringLiteral("waves")}},
+        {"visualizer.intensity", K::Int, 70, 0, 100},
+        // What full-screen surfaces (Now Playing, full-screen lyrics) draw behind themselves.
+        {"visualizer.fullscreen_background", K::String, QStringLiteral("visualizer"), 0, 0, {QStringLiteral("visualizer"), QStringLiteral("cover")}},
     };
     return All;
 }

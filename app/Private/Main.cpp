@@ -151,6 +151,15 @@ int main(int ArgCount, char* Args[]) {
         SettingsBridge::ApplyToEngineOptions(Store, Options);
         SettingsBridge::ApplyLogLevels(Store);
     }
+    // Measurements only (docs/PERFORMANCE.md "Visualizer"): YTM_DEV_NATIVE_ONLY=1 keeps the native
+    // backend signed out (about a minute per track, ADR-0017) instead of the fallback player.
+    // Development builds only: release builds compile it out (ADR-0161), because signed out or
+    // free, the fallback player is what keeps "free accounts get ads" (ADR-0017, §8.1).
+#if !defined(YTM_RELEASE_BUILD_FLAG)
+    if (qEnvironmentVariableIntValue("YTM_DEV_NATIVE_ONLY") == 1) {
+        Options.bAllowFallback = false;
+    }
+#endif
     std::future<Result<std::unique_ptr<Engine>>> EngineStart = std::async(std::launch::async, [Options] { return Engine::Create(Options); });
 
     QGuiApplication App(QtArgCount, QtArgs);

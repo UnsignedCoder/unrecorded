@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "engine/Public/Audio/AudioDecoder.h"
+#include "engine/Public/Audio/AudioTap.h"
 #include "engine/Public/Audio/SpscRing.h"
 #include "engine/Public/Audio/VariableRateResampler.h"
 #include "engine/Public/Core/Result.h"
@@ -152,6 +153,13 @@ namespace unsignedhx {
         /** @brief The preferred device (empty = system default). */
         const std::string& GetOutputDevice() const { return Options.DeviceId; }
 
+        /**
+         * @brief The visualizer tap (v12): post-mix, pre-volume mono copy of what the device gets.
+         *        Off until someone enables it (AudioTap::SetEnabled); then the callback copies into it.
+         */
+        AudioTap& GetAudioTap() { return Tap; }
+        const AudioTap& GetAudioTap() const { return Tap; }
+
         /** @brief miniaudio data callback trampoline target. Public only for the C callback; not API. */
         void RenderAudio(float* Out, std::uint32_t FrameCount);
 
@@ -182,6 +190,8 @@ namespace unsignedhx {
         std::atomic<bool> bDecodeFinished{false};
         std::atomic<std::uint32_t> Channels{2};
         std::atomic<std::uint32_t> SampleRate{44100};
+        /** Visualizer tap: the callback is its only producer (lock-free, overwriting). */
+        AudioTap Tap;
 
         // --- Track transitions (gapless / crossfade) ---
         /** Ring frame index (since last flush) where the next track starts; UINT64_MAX = none. Written by decode thread, read by callback. */

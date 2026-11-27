@@ -53,6 +53,8 @@ add_library(ytm_engine STATIC
         Private/InnerTube/Parsers/Pages.cpp
         # --- Audio ---
         Private/Audio/ByteSource.cpp
+        Private/Audio/Fft.cpp
+        Private/Audio/SpectrumAnalyzer.cpp
         Private/Audio/Mp4EditList.cpp
         Private/Audio/Mp4Validator.cpp
         Private/Audio/MiniaudioImpl.cpp

@@ -164,3 +164,49 @@ flowchart LR
 
 `Player::IsExclusive()` reports what was actually opened. Exclusive streams don't follow default-device changes, which is the trade-off for bit-exact output. It is ignored on the null backend. Verified on the dev machine: the device opened exclusive (`Player.LIVE_ExclusiveModeOpensOrFallsBackToShared`).
 
+
+## Audio tap for the visualizer (UI polish 2026-11-27, ADR-0160)
+
+![Animated: the audio callback copies post-mix PCM, before volume, into an overwriting ring; once per display frame the UI tick copies the newest window out, our FFT turns it into 32 smoothed bands, and the shader draws them](../diagrams/audio-tap.svg)
+
+```mermaid
+sequenceDiagram
+    participant CB as Audio callback (real time)
+    participant TAP as AudioTap (lock-free ring)
+    participant UI as UI tick (FrameAnimation)
+    participant E as Engine::GetAudioSpectrum
+    participant SA as SpectrumAnalyzer
+    Note over CB: resampler output = post-mix PCM
+    alt tap enabled (a visualizer is on screen)
+        CB->>TAP: Push(block): Claimed = W + n, write mono samples, Written = W + n
+    else tap off (default, minimised, hidden, setting off)
+        CB-->>CB: one relaxed load, nothing copied
+    end
+    CB->>CB: × volume × loudness gain → device
+    UI->>E: once per frame
+    E->>TAP: ReadLatest(2048): copy, then check Claimed
+    alt no new samples (paused, fallback, idle)
+        E->>SA: Decay(dt): ease to 0, bLive = false
+    else overrun (the copy was lapped)
+        E->>SA: hold the last frame
+    else fresh window
+        E->>SA: Analyze: Hann → Fft 2048 → 32 bands, RMS, peak, beat → smoothing
+    end
+    SA-->>UI: AudioSpectrum (0..1 values, bLive, bPcmAvailable)
+```
+
+The visualizer background (`docs/ui/QT_UI.md` "Visualizer background") needs the music as numbers, every frame, at no cost to playback:
+
+| Piece | File | Behaviour |
+|---|---|---|
+| `AudioTap` | `Audio/AudioTap.h` | 8192-sample mono ring, **overwriting**: one producer (the audio callback), no back-pressure. Elements are relaxed `std::atomic<float>`. The producer stores `Claimed` before writing and `Written` after (a seqlock), so `ReadLatest(n)` can tell afterwards whether any slot it copied was overwritten and report the overrun instead of returning torn data. Gated by `SetEnabled`: off, the callback pays one relaxed atomic load. |
+| Where it taps | `Player::RenderAudio` | After the resampler (so crossfades are already mixed and the ±2% Jam rate is applied), **before** volume and loudness gain: the bars don't shrink with the volume slider and still move when muted. Downmixed to mono (channel mean). |
+| `Fft` | `Audio/Fft.h` | Our own iterative radix-2 complex FFT (no new dependency, ADR-0160): bit-reversal table and twiddles precomputed, no allocation or trigonometry per call. |
+| `SpectrumAnalyzer` | `Audio/SpectrumAnalyzer.h` | Hann window, 2048-point FFT (21.5 Hz per bin at 44.1 kHz), 32 log-spaced bands from 40 Hz to 16 kHz (the loudest bin per band; bands narrower than a bin interpolate at their centre), dB with a +3 dB/octave tilt mapped -70..-6 dB → 0..1. RMS (60 dB scale) and peak from the newest 1024 samples. Beat: the bass bands (≤ 160 Hz) rising 0.1 above their 120 ms average, at most every 280 ms, then decaying over 180 ms. Every value has one-pole smoothing (attack 25 ms, release 250 ms) scaled by the real frame interval, so 60 and 144 Hz displays match. |
+| API | `Engine::SetAudioSpectrumEnabled(bool)`, `Engine::GetAudioSpectrum(AudioSpectrum&)` (v12) | Runs on the caller's thread (the UI tick), never the audio thread. Lock-free: an `atomic_flag` guard, a concurrent caller gets the previous frame. `bPcmAvailable` is false on the WebView2 fallback, which has no PCM: the UI shows an idle animation instead. |
+
+**Rules kept:** nothing on the audio thread allocates, locks, logs or waits for the reader; a reader that falls behind only loses old samples. Coming back from silence (pause, tap just enabled), samples older than the new ones are zeroed so a stale spectrum never flashes for a frame.
+
+Tests (`tests/engine/Audio/VisualizerTapTests.cpp`): the FFT against a naive DFT and on bin-exact sines and an impulse; a sine at each band's centre lights that band at 44.1 and 48 kHz; RMS/peak levels in dB; attack faster than release, no overshoot, frame-rate independent smoothing; a bass onset beats, a held bass note and a treble onset don't; ring wraparound, short reads, pushes larger than the ring, downmix; a concurrent producer at full speed never yields an accepted torn read (20 repeats); the Player feeds the tap only while enabled, at the track's rate, with the volume at 0; the engine returns silence and not-live with nothing playing.
+
+Try it: `ytm-cli play-file song.m4a 0 --spectrum` (muted, the bands still move: the tap is before the volume) or `ytm-cli play --native --spectrum <videoId>`. Verified 2026-11-27 with a signed-out native stream (the first minute, ADR-0017): the 32 bands follow the music, RMS around 0.7.

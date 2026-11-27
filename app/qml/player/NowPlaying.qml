@@ -28,12 +28,42 @@ Rectangle {
         item.lyrics = lyricsModel
         item.fullScreen = fullScreen
         item.paletteSource = palette
+        // Full screen, the lyrics float over Now Playing's own background (visualizer or cover).
+        if (fullScreen && "showBackdrop" in item)
+            item.showBackdrop = Qt.binding(() => root.backgroundMode === "palette")
         item.fullScreenToggled.connect(() => PlayerUi.lyricsFullScreen = !PlayerUi.lyricsFullScreen)
+    }
+
+    /**
+     * What this full-screen surface draws behind itself (UI polish 2026-11-27, ADR-0161):
+     * "visualizer" or "cover" (Settings > Visualizer > Full-screen background), or the palette
+     * wash when the visualizer is off (or in high contrast).
+     */
+    readonly property string backgroundMode: {
+        if (AppSettings.revision < 0)
+            return "palette"
+        if (AppSettings.value("visualizer.fullscreen_background") === "cover")
+            return "cover"
+        return AppSettings.value("visualizer.enabled") === true && !A11y.highContrast ? "visualizer" : "palette"
+    }
+    Loader {
+        id: visualizerBackground
+        anchors.fill: parent
+        active: root.backgroundMode === "visualizer"
+        source: SkinManager.revision >= 0 ? SkinManager.componentUrl("VisualizerBackground") : ""
+    }
+    Binding { target: visualizerBackground.item; property: "paletteSource"; value: palette; when: visualizerBackground.item !== null }
+    Binding { target: visualizerBackground.item; property: "running"; value: root.visible; when: visualizerBackground.item !== null }
+    Loader {
+        anchors.fill: parent
+        active: root.backgroundMode === "cover"
+        sourceComponent: CoverBackdrop { url: PlayerBridge.track.thumbnail || "" }
     }
 
     // Palette wash: the artwork's dark tone at the top fading into the theme background.
     Rectangle {
         anchors.fill: parent
+        visible: root.backgroundMode === "palette"
         opacity: palette.ready ? 1 : 0
         Behavior on opacity { NumberAnimation { duration: Theme.motion.normal } }
         gradient: Gradient {

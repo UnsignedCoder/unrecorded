@@ -36,6 +36,8 @@ namespace {
               {"splash", {0, 3000}}}},
             // ADR-0151: surface materials (a blur is drawn once per backdrop, never per row).
             {"material", {{"blur", {0, 64}}, {"saturation", {0, 1}}, {"elevation", {0, 32}}}},
+            // ADR-0161: the visualizer layer (its softness is the low-resolution upscale, not material.blur).
+            {"visualizer", {{"opacity", {0, 1}}, {"resolution", {0.1, 1}}}},
         };
         return Groups;
     }
@@ -73,7 +75,7 @@ Theme* Theme::create(QQmlEngine*, QJSEngine*) {
 const QStringList& Theme::ColourTokens() {
     static const QStringList Tokens = {"background", "surface", "surfaceRaised", "overlay", "textPrimary", "textSecondary", "textDisabled", "accent",
                                        "accentText", "divider",    "hover",         "pressed", "focus",       "danger",        "success",
-                                       "acrylic",    "acrylicRaised", "hairline", "shadow"};
+                                       "acrylic",    "acrylicRaised", "hairline", "shadow",        "visualizerAcrylic"};
     return Tokens;
 }
 
@@ -90,6 +92,9 @@ void Theme::Reset() {
         // colour at 92 % for floating surfaces, a faint white edge and a soft black shadow.
         {"acrylic", QColor("#c70e0e10")},    {"acrylicRaised", QColor("#eb212126")}, {"hairline", QColor("#1affffff")},
         {"shadow", QColor("#73000000")},
+        // ADR-0161: the base tint over the visualizer itself, under every page (70 % near-black:
+        // text keeps its contrast, the music shows through). `acrylic` surfaces sit on top of it.
+        {"visualizerAcrylic", QColor("#b3070709")},
     };
     // Windows 11's own variable UI font (ADR-0019); Segoe UI as the fallback on Windows 10.
     FontFamily = QStringLiteral("Segoe UI Variable Text");
@@ -100,6 +105,7 @@ void Theme::Reset() {
     Motion = {{"fast", 120},    {"normal", 200},  {"slow", 320},      {"page", 220},     {"panel", 260},
               {"list", 180},    {"shimmer", 1300}, {"spinner", 900}, {"ambient", 48000}, {"splash", 1200}};
     Material = {{"blur", 48}, {"saturation", 0.35}, {"elevation", 8}};
+    Visualizer = {{"opacity", 1.0}, {"resolution", 0.25}};
     emit changed();
 }
 
@@ -128,7 +134,8 @@ QStringList Theme::Load(const QJsonObject& Document) {
             Problems << QStringLiteral("fontFamily must be a plain font name");
         }
     }
-    QMap<QString, QVariantMap*> Targets = {{"font", &Font}, {"spacing", &Spacing}, {"radius", &Radius}, {"motion", &Motion}, {"material", &Material}};
+    QMap<QString, QVariantMap*> Targets = {{"font", &Font},     {"spacing", &Spacing},   {"radius", &Radius},
+                                           {"motion", &Motion}, {"material", &Material}, {"visualizer", &Visualizer}};
     for (auto Group = NumericGroups().begin(); Group != NumericGroups().end(); ++Group) {
         const QJsonObject In = Document.value(Group.key()).toObject();
         for (auto It = In.begin(); It != In.end(); ++It) {
@@ -143,7 +150,8 @@ QStringList Theme::Load(const QJsonObject& Document) {
         }
     }
     for (auto It = Document.begin(); It != Document.end(); ++It) {
-        static const QStringList Known = {"name", "colors", "fontFamily", "font", "spacing", "radius", "motion", "material", "version", "author"};
+        static const QStringList Known = {"name",   "colors",   "fontFamily", "font",    "spacing", "radius",
+                                          "motion", "material", "visualizer", "version", "author"};
         if (!Known.contains(It.key())) {
             Problems << QStringLiteral("unknown section '%1' ignored").arg(It.key().left(40));
         }
@@ -200,7 +208,8 @@ QJsonObject Theme::ToJson() const {
             {"spacing", QJsonObject::fromVariantMap(Spacing)},
             {"radius", QJsonObject::fromVariantMap(Radius)},
             {"motion", QJsonObject::fromVariantMap(Motion)},
-            {"material", QJsonObject::fromVariantMap(Material)}};
+            {"material", QJsonObject::fromVariantMap(Material)},
+            {"visualizer", QJsonObject::fromVariantMap(Visualizer)}};
 }
 
 } // namespace unsignedhx

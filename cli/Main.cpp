@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -14,6 +15,7 @@
 
 #include "engine/Public/Audio/AudioDecoder.h"
 #include "engine/Public/Audio/Player.h"
+#include "engine/Public/Audio/SpectrumAnalyzer.h"
 #include "engine/Public/Auth/CookieJar.h"
 #include "engine/Public/Auth/CredentialStore.h"
 #include "engine/Public/Auth/LoginWindow.h"
@@ -117,6 +119,16 @@ namespace {
         return 1;
     }
 
+    /** The visualizer's 32 bands as a line of characters, low to high (`--spectrum`). */
+    std::string SpectrumBars(const AudioSpectrum& Spectrum) {
+        static constexpr std::string_view Ramp = " .:-=+*#%@";
+        std::string Line;
+        for (const float Band : Spectrum.Bands) {
+            Line += Ramp[std::min<std::size_t>(Ramp.size() - 1, static_cast<std::size_t>(Band * static_cast<float>(Ramp.size())))];
+        }
+        return "[" + Line + "]";
+    }
+
     std::string ReadFile(const std::filesystem::path& Path) {
         std::ifstream File(Path, std::ios::binary);
         return {std::istreambuf_iterator<char>(File), std::istreambuf_iterator<char>()};
@@ -158,11 +170,13 @@ namespace {
                     "  history-import [--status] [--db <file>] [--max-pages N]\n"
                     "                                  one-time import of YouTube Music history (5.9.6)\n"
                     "  devices                         list audio output devices (* = default)\n"
-                    "  play-file <file.m4a> [volume]   play a local MP4/AAC file through the engine\n"
+                    "  play-file <file.m4a> [volume] [--spectrum]\n"
+                    "                                  play a local MP4/AAC file through the engine\n"
+                    "                                  (--spectrum: print the visualizer's bands)\n"
                     "  resolve <videoId> [auto|normal|low]  resolve a playable stream (no audio)\n"
                     "  record-player                   save the current player + solver outputs to local/fixtures (3.2.5)\n"
                     "  canary [videoId]                stream health check: resolve, fetch the head + a deep range\n"
-                    "  play [--volume v] [--exclusive] [--native|--fallback] <videoId...>\n"
+                    "  play [--volume v] [--exclusive] [--native|--fallback] [--spectrum] <videoId...>\n"
                     "                                  play tracks (backend chosen like the app); keys: space pause,\n"
                     "                                  left/right seek 10 s, n next, p previous, q quit\n");
     }
@@ -216,17 +230,25 @@ int main(int ArgCount, char** Args) {
         if (!Decoder) {
             return Fail(Decoder.error());
         }
+        // `--spectrum` anywhere after the file: print the visualizer's bands (the audio tap, v12).
+        const bool bSpectrum = std::find(Argv.begin() + 3, Argv.end(), std::string_view("--spectrum")) != Argv.end();
         Player P;
-        if (Argv.size() >= 4) {
+        if (Argv.size() >= 4 && Argv[3] != "--spectrum") {
             P.SetVolume(std::stof(std::string(Argv[3])));
         }
         if (const Result<void> Loaded = P.Load(std::move(*Decoder)); !Loaded) {
             return Fail(Loaded.error());
         }
+        P.GetAudioTap().SetEnabled(bSpectrum);
+        SpectrumAnalyzer Analyzer;
         P.Play();
         std::printf("Playing %s (%lld s). Ctrl+C to stop.\n", std::string(Argv[2]).c_str(), static_cast<long long>(P.GetDuration().count() / 1000));
         while (P.GetState() == PlayerState::Playing || P.GetState() == PlayerState::Buffering) {
             std::printf("\r  %5.1f s", static_cast<double>(P.GetPosition().count()) / 1000.0);
+            if (bSpectrum) {
+                const AudioSpectrum& S = Analyzer.Update(P.GetAudioTap(), 0.25f);
+                std::printf("  %s rms %.2f peak %.2f%s", SpectrumBars(S).c_str(), S.Rms, S.Peak, S.Beat > 0.5f ? " BEAT" : "     ");
+            }
             std::fflush(stdout);
             std::this_thread::sleep_for(std::chrono::milliseconds{250});
         }
@@ -472,6 +494,7 @@ int main(int ArgCount, char** Args) {
         float Volume = 1.0f;
         std::optional<BackendChoice> Forced;
         bool bExclusive = false;
+        bool bSpectrum = false;
         std::size_t FirstId = 2;
         while (FirstId < Argv.size() && Argv[FirstId].starts_with("--")) {
             if (Argv[FirstId] == "--volume" && FirstId + 1 < Argv.size()) {
@@ -485,6 +508,9 @@ int main(int ArgCount, char** Args) {
                 ++FirstId;
             } else if (Argv[FirstId] == "--fallback") {
                 Forced = BackendChoice::Fallback;
+                ++FirstId;
+            } else if (Argv[FirstId] == "--spectrum") {
+                bSpectrum = true;
                 ++FirstId;
             } else {
                 PrintUsage();
@@ -570,6 +596,8 @@ int main(int ArgCount, char** Args) {
                                                      : PlaybackController::DownloadFn{},
                                              });
         Controller.SetVolume(Volume);
+        Native.GetPlayer().GetAudioTap().SetEnabled(bSpectrum);
+        SpectrumAnalyzer Analyzer;
         Controller.PlayCurrent();
 
         // Wait for the first load, then follow the controller until the queue runs out.
@@ -616,6 +644,10 @@ int main(int ArgCount, char** Args) {
             const long long Dur = S.Duration.count() / 1000;
             std::printf("\r  %02lld:%02lld / %02lld:%02lld  %-9s %-8s %s%s", Pos / 60, Pos % 60, Dur / 60, Dur % 60, PlayerStateName(S.State),
                         S.Source.c_str(), S.bAd ? "[ad] " : "", S.bOnline ? "" : "[offline]");
+            if (bSpectrum) {
+                const AudioSpectrum& Levels = Analyzer.Update(Native.GetPlayer().GetAudioTap(), 0.15f);
+                std::printf(" %s rms %.2f%s", SpectrumBars(Levels).c_str(), Levels.Rms, Levels.Beat > 0.5f ? " BEAT" : "     ");
+            }
             std::fflush(stdout);
             std::this_thread::sleep_for(std::chrono::milliseconds{150});
         }

@@ -183,6 +183,12 @@ void Player::RenderAudio(float* Out, const std::uint32_t FrameCount) {
         }
     }
 
+    // Visualizer tap (v12): post-mix (crossfade is mixed on the decode thread), before volume and
+    // normalisation, so it doesn't fade out with the volume slider. One relaxed load when off.
+    if (Produced > 0 && Tap.IsEnabled()) {
+        Tap.Push(Out, Produced, Ch);
+    }
+
     const float G = Gain.load(std::memory_order_relaxed) * NormalisationGain.load(std::memory_order_relaxed);
     if (G != 1.0f) {
         for (std::size_t I = 0; I < Produced * Ch; ++I) {
@@ -300,6 +306,7 @@ Result<void> Player::Load(std::unique_ptr<IAudioDecoder> InDecoder) {
     }
     Channels.store(Format.Channels);
     SampleRate.store(Format.SampleRate);
+    Tap.SetSampleRate(Format.SampleRate);
     Resampler = std::make_unique<VariableRateResampler>(Format.Channels, ResamplerBlockFrames);
     SeenFlushes = 0;
     ConsumedSinceFlush = 0;

@@ -233,6 +233,12 @@ namespace unsignedhx {
          */
         std::chrono::milliseconds GetLivePosition() const;
         /**
+         * @brief True while the native backend plays the current track (its Player clock and audio
+         *        tap belong to the track on screen); false on the fallback, while loading or idle.
+         *        Lock-free, any thread. v12 (visualizer).
+         */
+        bool IsNativeLive() const { return bLiveNative.load(); }
+        /**
          * @brief Called after every change and on each tick: on the worker thread, except the
          *        "now loading" snapshot of PlayCurrent/PlayIndex/Next/Previous, which is delivered on
          *        the caller's thread before the call returns. Deliveries never overlap or reorder.
