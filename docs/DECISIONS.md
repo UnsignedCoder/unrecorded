@@ -369,3 +369,84 @@ This replaces the regex plan for 3.2.3 and 3.2.4.
 **Context:** Phase 10 is a single node; Phase 11 splits gateway and orchestrator with Redis. The installed Node is 25.9.0, which reached end of life on 2026-06-01 and gets no more security releases.
 **Decision:** `server.ts` runs one HTTP server: REST goes to the orchestrator, upgrades to the gateway. The gateway owns sockets, the challenge and signature check, pings (answered locally for the best clock-sync RTT), per-room seq and fan-out. The orchestrator owns every rule and all room state, runs each room's work under a FIFO per-room lock, and writes to the `StateStore` before publishing (write-then-broadcast). They talk only through `Bus` (`InProcessBus`: FIFO, asynchronous, never re-entrant). Timers (failover grace, reaction windows, the idle sweeper) live in the orchestrator process. "Idle" for FR-10 means no accepted command for the TTL, host pulses included. Development and the test suite run on the installed 25.9.0. The Docker image uses **Node 26.13.1 LTS** pinned by digest, and its `test` stage runs the whole suite on that version.
 **Consequences:** Phase 11 swaps `InProcessBus` and `InMemoryStateStore` and must move the timers somewhere shared (Redis key expiry or a leader-owned scheduler); the token buckets move to Redis then too. Moving the local toolchain to Node 26 LTS is recommended; nothing in the code needs 25.
+
+### ADR-0071: Our own Ed25519 on CNG's SHA-512, and a DPAPI-protected install key (2026-11-26, plan 10.3.1, 10.6)
+**Context:** the Jam handshake signs the challenge with an Ed25519 key (ADR-0063). Windows CNG has no Ed25519: `BCRYPT_ECC_CURVE_25519` is X25519 key agreement only. Vendoring a library (TweetNaCl, libsodium, ref10) would mean a new dependency through the gate for about 300 lines of arithmetic.
+**Decision:** `engine/*/Crypto/Ed25519` is our own implementation of RFC 8032 pure Ed25519. It follows the well-known TweetNaCl structure:
+- 16 limbs of 16 bits in int64;
+- a constant-time swap-add-double ladder over all 256 scalar bits;
+- no secret-dependent branches or table lookups;
+- SHA-512 from CNG.
+
+Verify (tests only) rejects S ≥ L. Three checks cover it:
+- the RFC 8032 §7.1 test vectors;
+- a cross-check with Node's `crypto.sign` for a fixed key and the exact hello string;
+- every integration test, which is a live interop check against the Node server's `crypto.verify`.
+
+The seed lives in `<Data>/jam-key.bin`: a DPAPI blob of a version byte plus the seed, user-bound, with app-specific entropy, written atomically and created on first use. A file that can't be decrypted is reported and kept, never silently replaced, because identity would rotate unnoticed; the session then uses a temporary key. Headless participants (`ytm-cli jam-client`, tests) use in-memory keys and never touch the file.
+**Consequences:** no new dependency. Our signer is security-relevant code: keep the vector tests, and re-run the Node cross-check after any change. Same-user malware can read the key, the same accepted risk as `cookies.bin`.
+
+### ADR-0072: The Jam talks over WinHTTP (WebSocket and REST), separate from the YouTube HTTP stack (2026-11-26, plan 10.6.1)
+**Context:** the client needs a WebSocket. The pinned curl 8.23.0 is built with `CURL_DISABLE_WEBSOCKETS=ON` and HTTP(S) protocols only (triplet hardening, ADR-0010), and `curl_version_info` reports `HTTP HTTPS`. Re-enabling WebSockets would rebuild curl for the whole app and widen the surface that the triplet test pins. Windows ships a WebSocket client in WinHTTP (`WinHttpWebSocketCompleteUpgrade`), and the engine already links winhttp.
+**Decision:** `IJamTransport` (`engine/Public/Jam/JamTransport.h`) with a WinHTTP implementation in `engine/Private/Platform/Win/WinHttpJamTransport.cpp`:
+- **WebSocket:** text frames only. A binary frame closes with 1003, an oversize one with 1009; the cap is 1 MiB.
+- **REST:** requests with a 256 KiB body cap.
+- **Hardening:** TLS 1.2 or later; cookies, redirects and automatic logon disabled; no Origin header.
+- **Proxy:** the system proxy for remote servers, none for loopback.
+- **Sessions:** its own. Nothing is shared with `HttpClient`, so a YouTube cookie or token can't reach a Jam server by construction.
+- **Schemes:** https/wss everywhere. Plain http/ws only for `localhost`, `127.0.0.1` and `[::1]` (dev and tests), enforced by `JamLink::ParseServerUrl` and again by the transport.
+- **Liveness:** the socket has no receive timeout. The client's own watchdog sends a keep-alive ping after 4 s without a received frame and declares the socket dead after 12 s.
+**Consequences:** no dependency change, and curl stays WebSocket-free. A non-Windows port needs its own transport behind the same interface.
+
+### ADR-0073: During a Jam the room is the authority over local playback (2026-11-26, plan 10.6, 10.7)
+**Context:** the engine's queue and PlaybackController were built for one listener: they auto-advance, skip unplayable tracks and obey the player bar. In a Jam, all of that would make listeners diverge.
+**Decision:** while in a Jam, `EngineJamPlayer` takes over local playback:
+- **Queue:** the local queue mirrors the room, with the current item plus up to two upcoming ones, so the existing prefetcher downloads the next stream into the encrypted cache ahead of time.
+- **Auto-advance:** off.
+- **Loading:** through `LoadCurrent`, which never skips an unplayable item. It shows "Unavailable in your region" and stays muted while still following the room.
+- **Shuffle and repeat:** switched off, and restored on leave.
+
+The follower re-applies the room state, so a local pause on the player bar doesn't stick while the room plays. The host drives playback from the Jam page (play, pause, skip) and adds songs with "Add to Jam" from any track menu. The host's pause and resume send its actual sample-clock position. Leaving releases the player: the rate goes back to 1.0, and auto-advance and the modes are restored.
+**Consequences:** the player bar's transport isn't routed to the room yet, so a host who uses it gets corrected back. A follow-up could route it when `Jam.isHost`. Local queue edits during a Jam are overwritten by the next room change.
+
+### ADR-0074: Sync design: the host is the clock, guests follow its pulse with a median-filtered drift controller (2026-11-26, plan 10.6.2 to 10.6.5)
+**Context:** the plan fixes the thresholds (50 ms, 300 ms, ±2%), but not who is the reference, how measurements are smoothed, or how transitions avoid gaps and cut-offs.
+**Decision:**
+- **Room state:** everyone applies the room's discrete state: the item, pause, seek, and the scheduled start at `at_server_ms`. The start is converted with the clock offset and hit with an exact wake-up.
+- **Host:** free-runs after that. Its 1 Hz pulse is read from its own sample clock and stamped `sampled_at_server_ms = server_now()` at the read.
+- **Guests:** compare their sample clock with the host's pulse extrapolated to now. Without a fresh pulse from this playback epoch, they compare with `pos_ms + (server_now − at_server_ms)`.
+- **DriftController:**
+  - It works on the median of the last 5 measurements, taken at 10 Hz.
+  - It starts correcting above 50 ms and stops under 20 ms (hysteresis).
+  - The rate is proportional, `1 − drift/1.5 s`, capped at ±2%, which removes up to 20 ms/s. So 50 ms closes in about 2.5 s and 300 ms in about 15 s: "1 to 2 s" holds only for the small drifts the controller normally sees.
+  - Above 300 ms, once two samples agree, it hard-seeks to the expected position plus an adaptive seek lead. After each seek and its 1.2 s settle, the lead moves by half the residual error, which learns the backend's seek latency.
+  - On the fallback backend it is hard-seek-only.
+- **Transitions:** the host asks for `skip` with `from_item_id` one transition lead (750 ms) before its track ends, so the next track's scheduled start lands where the current one ends. Listeners keep playing the old track, load the new one parked only 400 ms before its start, then start it on the wake-up.
+- **Disconnects:** 10 s of open loop on the local clock, then hold (no corrections) until the reconnect snapshot arrives.
+**Consequences:** in the integration tests, simulated players skewed by ±3000 ppm had a worst spread of 16 ms across a transition. The M10 target (p95 under 300 ms, aim for under 50 ms) still needs the drift-meter on real playback. A host whose own playback stalls drags the room with it, because it is the clock; a later version could let the host correct towards the server schedule.
+
+### ADR-0075: Jam client integration tests run the real Node server; headless participants use a simulated player (2026-11-26, plan 10.6, 10.8.1, 10.8.3)
+**Context:** the doc asks for integration tests without mocks. C++ clients against the TypeScript server are also the only real interop check of the handshake, the schemas and the timing.
+**Decision:**
+- **Server:** `ytm_jam_integration_tests` starts `node src/main.ts` in `server/jam` on an ephemeral port for each test, and reads the port from the `server.listening` log line. Timers are shortened where a test needs it (failover grace 1.5 s).
+- **Clients:** two or three real `JamClient`s connect over WinHTTP.
+- **Skipping:** the tests skip themselves when node or `server/jam/node_modules` is missing.
+- **Placement:** they carry the ctest label `jam`, are excluded from the `win-debug` preset and run with `ctest --preset win-debug-jam` (about a minute and a half).
+- **Audio:** a `SimulatedJamPlayer` (engine/Public/Jam). It is a silent player with a virtual sample clock, load and seek latency, clock skew in ppm and a list of region-blocked ids. Participants in one process share one steady clock, so the spread between players is measured directly.
+- **Chaos-lite:** test hooks:
+  - `CrashForTest`: vanish without leaving.
+  - `DropConnectionForTest(2 s)`: a network drop timed at a transition.
+  - Suspending the server's threads.
+- **Separate processes:** `ytm-cli jam-client` runs the same simulated player as its own process, so a host can also be killed for real.
+**Consequences:** the default fast suite stays fast and needs no Node. Drift in real audio is outside these tests; that is `tools/drift-meter`'s job.
+
+### ADR-0076: Jam UI rules: no default server, deep links prefill but never join, names are claims (2026-11-26, plan 10.7)
+**Context:** the user hasn't chosen hosting yet, a Jam link can arrive from anywhere (`unrecorded://jam/...`), and participant identity is self-asserted (ADR-0063).
+**Decision:**
+- **No default server:** the "Jam server" setting starts empty with explanatory text, and the Jam page explains that a server is needed.
+- **Links carry no server:** a share link carries only the join token, so a link can't point the client at a server the user didn't choose.
+- **Deep links:** a deep link opens the Jam page with the link filled in and a note: "Join only if you know who shared it." Joining is the user's click.
+- **Claims:** names, avatars and channel ids are labelled as what each person says about themselves. Avatars load only through the image provider's host allowlist.
+- **Plain text:** every participant string (names, chat, track titles) renders as `Text.PlainText` with no link activation, and a test checks the Jam QML for it.
+- **Kick:** the confirmation explains that a new link keeps someone out for good.
+**Consequences:** until hosting is decided, everyone in a Jam must configure the same server by hand. Rotating the link also stops existing guests from reconnecting after a drop, because the server checks the join token on every hello. That is finding M10-46, for the server side.
