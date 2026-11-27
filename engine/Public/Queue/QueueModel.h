@@ -4,6 +4,7 @@
 #include <optional>
 #include <random>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <nlohmann/json_fwd.hpp>
@@ -30,6 +31,13 @@ namespace unsignedhx {
     };
 
     enum class RepeatMode : std::uint8_t { Off, All, One };
+
+    /**
+     * @brief A song's radio: the watch playlist `RDAMVM<videoId>` that YouTube Music's own
+     *        "Start radio" plays (and continues) for that song.
+     * @return Empty unless VideoId is an 11-character video id (A-Z, a-z, 0-9, `-`, `_`).
+     */
+    std::string RadioPlaylistFor(std::string_view VideoId);
 
     /**
      * @brief The play queue: ordered items, a current index, shuffle/repeat, persistence.

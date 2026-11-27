@@ -200,3 +200,14 @@ TEST(QueueModel, HostileShapesAreRejectedWithoutThrowing) {
         EXPECT_TRUE(Q.GetItems().empty()) << "starts empty: " << Text;
     }
 }
+
+// "Start radio" plays the song's radio watch playlist; without it YouTube answers with the song
+// alone and the queue stopped after one track (2026-11-28).
+TEST(QueueRadio, RadioPlaylistIsRdamvmPlusTheVideoId) {
+    EXPECT_EQ(RadioPlaylistFor("dQw4w9WgXcQ"), "RDAMVMdQw4w9WgXcQ");
+    EXPECT_EQ(RadioPlaylistFor("a-b_c123XYZ"), "RDAMVMa-b_c123XYZ");
+    EXPECT_EQ(RadioPlaylistFor(""), "");
+    EXPECT_EQ(RadioPlaylistFor("short"), "");
+    EXPECT_EQ(RadioPlaylistFor("dQw4w9WgXcQx"), "");
+    EXPECT_EQ(RadioPlaylistFor("dQw4w9WgX/Q"), "");
+}

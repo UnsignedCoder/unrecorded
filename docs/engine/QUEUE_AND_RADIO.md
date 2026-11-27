@@ -46,6 +46,7 @@ stateDiagram-v2
 ## Design decisions
 
 - **Context sources:** playlist, album, artist, radio (`RDAMVM…`), search result. The UI shows "playing from" this context.
+- **Start radio on a song** (`Engine::PlayRadio`) asks `next` for the watch playlist `RDAMVM<videoId>` (`RadioPlaylistFor`), as YouTube Music's own button does, and keeps that id for the continuation. Until 2026-11-28 it sent no playlist id, and `next` then answers with the song alone: the radio played one track and stopped. Checked live: with the id the answer holds a full queue plus a continuation; without it, one song.
 - **Up next** comes from the `next` endpoint, with radio/autoplay continuation when the queue runs out.
 - **Shuffle can be undone:** the original order is kept so unshuffle restores it.
 - **Repeat:** off / all / one.

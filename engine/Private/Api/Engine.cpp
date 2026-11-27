@@ -1096,7 +1096,11 @@ void Engine::PlayTracks(const std::vector<Track>& Tracks, const std::size_t Star
 void Engine::PlayRadio(const std::string& VideoId, Completion<void> Done) {
     Impl& I = *Pimpl;
     I.Run<void>(std::move(Done), [&I, VideoId](const std::stop_token& T) -> Result<void> {
-        Result<Pages::WatchNext> Next = I.Api.GetWatchNext(VideoId, {}, T);
+        // A song's radio is the watch playlist "RDAMVM<videoId>", as YouTube Music's own "Start
+        // radio" asks for. Without a playlist id `next` answers with just that song, so the queue
+        // held one track and stopped after it (fixed 2026-11-28).
+        const std::string RadioId = RadioPlaylistFor(VideoId);
+        Result<Pages::WatchNext> Next = I.Api.GetWatchNext(VideoId, RadioId, T);
         if (!Next) {
             return std::unexpected(Next.error());
         }
@@ -1105,7 +1109,8 @@ void Engine::PlayRadio(const std::string& VideoId, Completion<void> Done) {
         }
         QueueContext Context;
         Context.Type = QueueContext::Kind::Radio;
-        Context.RadioPlaylistId = Next->PlaylistId;
+        // The continuation needs the radio's id; the answer usually echoes it.
+        Context.RadioPlaylistId = Next->PlaylistId.empty() ? RadioId : Next->PlaylistId;
         I.Queue.SetQueue(Next->Queue, 0, std::move(Context));
         I.Controller->PlayCurrent();
         return {};

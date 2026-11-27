@@ -8,6 +8,13 @@
 
 namespace unsignedhx {
 
+std::string RadioPlaylistFor(const std::string_view VideoId) {
+    const bool bValid = VideoId.size() == 11 && std::ranges::all_of(VideoId, [](const char C) {
+        return (C >= 'A' && C <= 'Z') || (C >= 'a' && C <= 'z') || (C >= '0' && C <= '9') || C == '-' || C == '_';
+    });
+    return bValid ? "RDAMVM" + std::string(VideoId) : std::string();
+}
+
 namespace {
     using JsonPredicate = bool (nlohmann::json::*)() const noexcept;
 
