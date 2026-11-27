@@ -33,6 +33,8 @@ export interface RollCallMember {
   connId: string;
   participantId: string;
   hello: VerifiedHello;
+  /** SHA-256 of the join token the hello presented, so a rebuilt room still admits it (M10-46). */
+  joinTokenHash?: string;
   /** Gateway monotonic-anchored server time when the connection attached. */
   attachedAtMs: number;
 }

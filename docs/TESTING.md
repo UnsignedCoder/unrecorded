@@ -226,15 +226,15 @@ flowchart LR
     end
 ```
 
-**Split suite** (11.1 to 11.5, 11.7.1): the FR and security suites run again against two gateways and two orchestrators on a real Redis, with WebSocket upgrades alternating between gateways so every room spans both, plus `test/split/` (key layout, write-ahead buffer and stale reads, reconstruction from a local copy and from a roll call, the gateway reaper, flags, draining, Postgres migrations, roles and the worker). Three edge-socket tests are skipped there because the in-test proxy distorts them (the edge code is the same in every role).
+**Split suite** (11.1 to 11.5, 11.7.1): the FR and security suites run again against two gateways and two orchestrators on a real Redis, with WebSocket upgrades alternating between gateways so every room spans both, plus `test/split/` (Redis TLS against a TLS-only Redis that demands client certificates, with a fresh PKI from `deploy/make-tls.ts` (M11-26); key layout, write-ahead buffer and stale reads, reconstruction from a local copy and from a roll call, the gateway reaper, flags, draining, Postgres migrations, roles and the worker). Three edge-socket tests are skipped there because the in-test proxy distorts them (the edge code is the same in every role).
 
 ```powershell
 cd server\jam
-npm run test:split           # starts Redis and Postgres containers, runs, removes them (~2 min)
+npm run test:split           # starts Redis, a TLS-only Redis (M11-26) and Postgres containers, runs, removes them (~2 min)
 $env:JAM_TEST_REDIS='127.0.0.1:6390'; $env:JAM_TEST_REDIS_PASSWORD='...'; npm run test:split   # reuse a running Redis
 ```
 
-`npm test` alone skips the Redis and Postgres tests (11 skipped). Results 2026-11-27: `npm test` 89 pass / 11 skipped; `npm run test:split` 61 pass / 7 skipped.
+`npm test` alone skips the Redis and Postgres tests (14 skipped). Results 2026-11-27 (after M10-46 and M11-26): `npm test` 117 tests, 103 pass / 14 skipped (the same on Node 26 in the image's test stage); `npm run test:split` 74 tests, 67 pass / 7 skipped.
 
 **Load test** (11.8): needs the dev stack with the load-test limits (one harness address opens thousands of sockets and creates hundreds of rooms):
 

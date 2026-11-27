@@ -2,18 +2,23 @@
  * `npm run test:split`: runs the FR and security suites plus the Redis/Postgres tests against the
  * split deployment (TESTING.md). Uses JAM_TEST_REDIS / JAM_TEST_PG if set; otherwise starts
  * throwaway containers (the pinned images, loopback only, random passwords, the repository's
- * db/init script) and removes them afterwards.
+ * db/init script) and removes them afterwards. A second Redis speaks TLS only and demands client
+ * certificates from a fresh dev PKI (JAM_TEST_REDIS_TLS, M11-26).
  */
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { makeDevPki, writeDevPki } from '../../deploy/make-tls.ts';
 
 const REDIS_IMAGE = 'redis:8.10.3-alpine@sha256:7958cfbb9d152f87dadfbc89f1b0b15938f0b81ff8982feb327476f4911935c3';
 const PG_IMAGE = 'postgres:18.7-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71';
 const here = dirname(fileURLToPath(import.meta.url));
 const env: NodeJS.ProcessEnv = { ...process.env, JAM_TEST_TOPOLOGY: 'split' };
 const containers: string[] = [];
+const tempDirs: string[] = [];
 const secret = (): string => randomBytes(18).toString('base64url');
 const port = (): string => String(16000 + Math.floor(Math.random() * 4000));
 
@@ -25,6 +30,7 @@ function docker(args: string[]): string {
 
 function cleanup(): void {
   for (const c of containers) spawnSync('docker', ['rm', '-f', c], { stdio: 'ignore' });
+  for (const d of tempDirs) rmSync(d, { recursive: true, force: true });
 }
 
 try {
@@ -34,6 +40,26 @@ try {
     containers.push(docker(['run', '-d', '--rm', '-p', `127.0.0.1:${p}:6379`, REDIS_IMAGE, 'redis-server', '--requirepass', password, '--save', '', '--appendonly', 'no']));
     env['JAM_TEST_REDIS'] = `127.0.0.1:${p}`;
     env['JAM_TEST_REDIS_PASSWORD'] = password;
+  }
+  if (!env['JAM_TEST_REDIS_TLS']) {
+    // M11-26: a second Redis that speaks only TLS and demands a client certificate, with a fresh
+    // dev PKI in a throwaway directory (test/split/redis-tls.test.ts).
+    const dir = mkdtempSync(join(tmpdir(), 'jam-redis-tls-'));
+    tempDirs.push(dir);
+    writeDevPki(dir, makeDevPki(['localhost', '127.0.0.1']));
+    const password = secret();
+    const p = port();
+    // On Linux the bind mount keeps host modes (0700 dir, 0600 files): run as the owner.
+    const user = typeof process.getuid === 'function' ? ['--user', `${process.getuid()}:${process.getgid?.() ?? 0}`] : [];
+    containers.push(docker([
+      'run', '-d', '--rm', ...user, '-p', `127.0.0.1:${p}:6379`, '-v', `${dir}:/tls:ro`, REDIS_IMAGE, 'redis-server',
+      '--port', '0', '--tls-port', '6379', '--tls-cert-file', '/tls/redis-server.crt', '--tls-key-file', '/tls/redis-server.key',
+      '--tls-ca-cert-file', '/tls/ca.crt', '--tls-auth-clients', 'yes', '--tls-protocols', 'TLSv1.2 TLSv1.3',
+      '--requirepass', password, '--save', '', '--appendonly', 'no',
+    ]));
+    env['JAM_TEST_REDIS_TLS'] = `127.0.0.1:${p}`;
+    env['JAM_TEST_REDIS_TLS_DIR'] = dir;
+    env['JAM_TEST_REDIS_TLS_PASSWORD'] = password;
   }
   if (!env['JAM_TEST_PG']) {
     const p = port();

@@ -16,7 +16,7 @@ import type { JamConfig } from '../config.ts';
 import { Protocol, PROTOCOL_VERSION } from '../protocol/Protocol.ts';
 import { serverNow, monoNow, wallNow } from '../clock.ts';
 import { TokenBucket } from '../util/TokenBucket.ts';
-import { helloSigningInput, randomSecret, verifyEd25519 } from '../util/crypto.ts';
+import { hashSecret, helloSigningInput, randomSecret, verifyEd25519 } from '../util/crypto.ts';
 import { log } from '../util/log.ts';
 import type { JamMetrics } from '../metrics/Metrics.ts';
 import type { Flags } from '../flags/Flags.ts';
@@ -57,6 +57,8 @@ interface Conn {
   helloAtMs: number;
   /** The verified hello without the host token, kept for a roll call after a lost shard (11.4.3). */
   hello: VerifiedHello | null;
+  /** SHA-256 of the join token that hello presented (roll call, M10-46); never the token itself. */
+  joinTokenHash: string | null;
   attachedAtMs: number;
   /** This connection holds a room-watch reference. */
   bWatching: boolean;
@@ -205,6 +207,7 @@ export class Gateway {
       openedAtMs: serverNow(),
       helloAtMs: 0,
       hello: null,
+      joinTokenHash: null,
       attachedAtMs: 0,
       bWatching: false,
     };
@@ -274,6 +277,7 @@ export class Gateway {
       if (h.channel_id !== undefined) hello.channelId = h.channel_id;
       // The roll-call copy never holds the host token or the join token.
       c.hello = { ...hello, joinToken: '' };
+      c.joinTokenHash = hashSecret(h.join_token);
       if (h.host_token !== undefined) hello.hostToken = h.host_token;
       void this.AfterHello(c, hello, msg.seq);
       return;
@@ -447,7 +451,7 @@ export class Gateway {
       case 'rollcall': {
         const members = [...(this.Rooms.get(m.sessionId) ?? [])]
           .filter((c) => c.hello !== null && c.participantId !== null && !c.bClosing)
-          .map((c) => ({ connId: c.id, participantId: c.participantId!, hello: c.hello!, attachedAtMs: c.attachedAtMs }));
+          .map((c) => ({ connId: c.id, participantId: c.participantId!, hello: c.hello!, ...(c.joinTokenHash ? { joinTokenHash: c.joinTokenHash } : {}), attachedAtMs: c.attachedAtMs }));
         if (members.length === 0) return;
         this.BusRef.Publish(TOPIC_ORCHESTRATOR, {
           kind: 'rollcall_reply', sessionId: m.sessionId, requestId: m.requestId, replyTo: m.replyTo, gatewayId: this.InstanceId, seq: this.Seq.get(m.sessionId) ?? 0, members,

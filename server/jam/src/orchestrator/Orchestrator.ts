@@ -33,6 +33,7 @@ import type { JamMetrics } from '../metrics/Metrics.ts';
 import type { Flags } from '../flags/Flags.ts';
 import { hashEquals, hashSecret, participantIdFor, randomId, randomSecret } from '../util/crypto.ts';
 import { allowChannelId, allowImageUrl, cleanText } from './identity.ts';
+import { admitsJoinToken, forgetAdmitted, rememberAdmitted } from './admission.ts';
 import { log } from '../util/log.ts';
 import { PROTOCOL_VERSION } from '../protocol/Protocol.ts';
 
@@ -250,6 +251,7 @@ export class Orchestrator {
       playback: { status: 'stopped', item_id: null, pos_ms: 0, at_server_ms: now },
       chat: [],
       denylist: [],
+      admitted: [],
       nextItem: 1,
       nextMessage: 1,
       seq: 0,
@@ -501,7 +503,10 @@ export class Orchestrator {
   // ---------------------------------------------------------------------------------------------
 
   private Join(room: RoomRecord, connId: string, hello: VerifiedHello, reSeq: number): void {
-    if (!hashEquals(hashSecret(hello.joinToken), hashSecret(room.joinToken))) {
+    // The current link admits any key; an earlier link only a key admitted with it (M10-46).
+    const pid = participantIdFor(room.sessionId, hello.publicKey);
+    const presentedHash = hashSecret(hello.joinToken);
+    if (!admitsJoinToken(room, pid, presentedHash)) {
       this.Reject(room, connId, 'not_found', 'no such room', reSeq, CLOSE_ROOM_CLOSED);
       return;
     }
@@ -514,7 +519,6 @@ export class Orchestrator {
       this.Reject(room, connId, 'bad_request', 'display name is empty', reSeq, CLOSE_HANDSHAKE_FAILED);
       return;
     }
-    const pid = participantIdFor(room.sessionId, hello.publicKey);
     const existing = room.participants.find((p) => p.id === pid);
     if (!existing && room.participants.length >= this.Config.participantsMax) {
       this.Reject(room, connId, 'room_full', 'room is full', reSeq, CLOSE_HANDSHAKE_FAILED);
@@ -563,6 +567,7 @@ export class Orchestrator {
     } else {
       room.participants.push(rec);
     }
+    rememberAdmitted(room, pid, presentedHash);
     room.lastActivityMs = now;
     room.stats.peakParticipants = Math.max(room.stats.peakParticipants, room.participants.length);
 
@@ -941,6 +946,8 @@ export class Orchestrator {
     if (!p) return fail('not_found', 'no such participant');
     if (!room.denylist.includes(p.publicKey)) room.denylist.push(p.publicKey);
     if (room.denylist.length > 1000) room.denylist.shift();
+    // No old-link readmission either, even once the key ages out of the denylist (M10-46).
+    forgetAdmitted(room, p.id);
     this.RemoveParticipant(room, p, 'kicked');
     this.Reject(room, p.connId, 'denied', 'you were removed from this room', 0, CLOSE_KICKED);
     log('info', 'room.kicked', { session: room.sessionId, pid: p.id });
@@ -1015,9 +1022,11 @@ export class Orchestrator {
     const now = serverNow();
     const members = [...rc.members.values()].sort((a, b) => a.attachedAtMs - b.attachedAtMs).slice(0, this.Config.participantsMax);
     const participants: ParticipantRecord[] = [];
+    const admittedFromRollCall: RoomRecord['admitted'] = [];
     for (const m of members) {
       const pid = participantIdFor(sessionId, m.hello.publicKey);
       if (pid !== m.participantId) continue; // a gateway can't vouch for an id the key doesn't give
+      if (typeof m.joinTokenHash === 'string' && /^[0-9a-f]{64}$/.test(m.joinTokenHash)) admittedFromRollCall.push({ id: pid, joinTokenHash: m.joinTokenHash });
       const rec: ParticipantRecord = { id: pid, publicKey: m.hello.publicKey, displayName: cleanText(m.hello.displayName, 64) || 'Guest', joinedAtMs: m.attachedAtMs, connId: m.connId, tokenHash: hashSecret(randomSecret()) };
       const avatar = allowImageUrl(m.hello.avatarUrl);
       if (avatar) rec.avatarUrl = avatar;
@@ -1044,6 +1053,8 @@ export class Orchestrator {
       playback: { status: 'stopped', item_id: null, pos_ms: 0, at_server_ms: now },
       chat: [],
       denylist: [],
+      // The link rotates below; the members keep the link they joined with (M10-46).
+      admitted: admittedFromRollCall,
       nextItem: 1,
       nextMessage: 1,
       seq: rc.maxSeq + RESYNC_SEQ_JUMP,

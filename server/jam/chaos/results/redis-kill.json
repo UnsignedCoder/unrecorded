@@ -1,22 +1,22 @@
 {
   "scenario": "redis-kill",
-  "at": "2026-11-27T17:22:50.618Z",
+  "at": "2026-11-27T21:46:53.998Z",
   "pass": true,
   "checks": [
     {
       "what": "Sentinel promoted the replica",
       "pass": true,
-      "value": "3849 ms after the kill"
+      "value": "4528 ms after the kill"
     },
     {
       "what": "commands are answered again within 15 s",
       "pass": true,
-      "value": "longest gap between acks 7875 ms"
+      "value": "longest gap between acks 5018 ms"
     },
     {
       "what": "no acknowledged chat was lost",
       "pass": true,
-      "value": "0 of 13"
+      "value": "0 of 17"
     },
     {
       "what": "the room works after recovery",
@@ -30,16 +30,16 @@
     }
   ],
   "data": {
-    "primary_before": "172.30.99.11",
-    "primary_after": "172.30.99.10",
-    "killed": "jam-redis-replica-1",
-    "promoted_after_ms": 3849,
-    "longest_ack_gap_ms": 7875,
-    "first_ack_after_kill_ms": 7381,
-    "sent": 27,
-    "acked": 13,
-    "errors": 10,
-    "unanswered": 4,
+    "primary_before": "172.30.99.10",
+    "primary_after": "172.30.99.11",
+    "killed": "jam-redis-primary-1",
+    "promoted_after_ms": 4528,
+    "longest_ack_gap_ms": 5018,
+    "first_ack_after_kill_ms": 4528,
+    "sent": 28,
+    "acked": 17,
+    "errors": 11,
+    "unanswered": 0,
     "acked_but_lost": 0,
     "observer_gaps": 0,
     "talker_closes": 0,

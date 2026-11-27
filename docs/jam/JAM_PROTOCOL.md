@@ -180,8 +180,23 @@ Share links are `unrecorded://jam/{join_token}` (ADR-0048). The `session_id` is 
 - **Signed input:** `unrecorded-jam-v1\nhello\n{session_id}\n{nonce}\n{public_key}` (UTF-8, `\n` = 0x0A). The nonce is single-use and dies with the connection; binding the session id stops cross-room replay.
 - **Self-asserted claims:** display name (cleaned, 1 to 64 code points), avatar URL (kept only for https on `*.ytimg.com` / `*.ggpht.com`), channel id (kept only as `UC` + 22). Show them as claims.
 - **`host_token`** (256-bit) from CreateRoom; the creator presents it in its first hello to claim the seat, which binds it to that key. It is rotated on every transfer and failover. **`participant_token`** (256-bit, per connection) authorises REST calls as that participant. Only hashes are stored server-side.
-- **Join links** are 128-bit random tokens, separate from `session_id`, rotatable by the host.
-- **Denylist (FR-14):** kick denylists the key in that room. A new key can still use the link, hence `rotate_join_token`.
+- **Join links** are 128-bit random tokens, separate from `session_id`, rotatable by the host. Rotation keeps out *new* keys only: a key the room already admitted may reconnect with the link it joined with for as long as the room lives (M10-46, ADR-0175; see "Which link admits whom" below).
+- **Denylist (FR-14):** kick denylists the key in that room and drops it from the admitted set. A new key can still use the current link, hence `rotate_join_token`.
+
+### Which link admits whom (M10-46)
+
+```mermaid
+flowchart TD
+    H["signed hello<br/>(key verified, join_token)"] --> C{"join_token is the<br/>current link?"}
+    C -- yes --> D{"key denylisted?<br/>(kicked, FR-14)"}
+    C -- no --> K{"this key was admitted<br/>with exactly this link?"}
+    K -- yes --> D
+    K -- no --> X1["error not_found, close 4004"]
+    D -- yes --> X2["error denied, close 4003"]
+    D -- no --> W["welcome; remember (key, SHA-256 of the link)"]
+```
+
+The server keeps, per room, the participant id (derived from the verified key) and the SHA-256 of the join token each key last joined with, least recently admitted first, at most 500 entries (keys in the room right now are never evicted). Nothing changes on the wire: a guest's client simply keeps presenting the link it joined with, and the host's client switches to the new link it gets in `join_token_rotated`. `GET /v1/join/{old}` still answers 404, and an old link never admits a key that hasn't used it.
 - **Rate limits** (doc §13): reactions 10 burst / 3 per s, chat 5 burst / 1 per s, queue adds 10 burst / 1 per 2 s, host pulses 5 burst / 4 per s, pings 20 burst / 10 per s, any frame 60 burst / 30 per s, REST 30 burst / 5 per s per IP.
 - Server-side hardening (compression off, size caps, timeouts, Origin checks, …): SECURITY.md, "M10 (server)".
 

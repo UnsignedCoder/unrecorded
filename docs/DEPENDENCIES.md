@@ -89,7 +89,7 @@ flowchart LR
         PC --> TD["tdigest 0.1.3"] --> BT["bintrees 1.0.2"]
         PJ["postgres 3.4.9<br/>0 dependencies"]
     end
-    OWN["our own code instead of a package:<br/>RESP2 Redis client, SQL migration runner"]
+    OWN["our own code instead of a package:<br/>RESP2 Redis client (TLS via node:tls),<br/>SQL migration runner, dev TLS certificate generator"]
 ```
 
 | Package | Pin | Role | CVE check (npm audit, OSV.dev, GHSA) | Provenance | Verdict |
@@ -108,6 +108,7 @@ flowchart LR
 | **ioredis 6.1.0** | OSV: none | 5 dependencies (debug, denque, redis-errors, standard-as-callback, @ioredis/commands) for the same features. |
 | **pg 8.23.1** | OSV: none | 6 direct dependencies (pg-pool, pg-protocol, pg-types and its postgres-* tree, pgpass, pg-connection-string) and an optional native peer; postgres.js does the same with none. |
 | **node-pg-migrate 9.0.0** (roadmap) | not installed | Requires pg as a peer plus glob, jiti and yargs (dozens of transitive packages) for forward-only SQL files: our ~70-line runner (checksums, advisory lock, transaction) replaces it (ADR-0094). |
+| X.509 generators (node-forge, selfsigned, @peculiar/x509) for the dev Redis TLS certificates (M11-26) | not installed | Dev-only tooling, and node:crypto already makes the keys and signatures; `deploy/make-tls.ts` DER-encodes the certificates itself (ADR-0176). No image ships openssl, and a host openssl isn't guaranteed. |
 
 **Docker images (all pinned by index digest in `deploy/compose.yaml`; pulled 2026-11-27):**
 

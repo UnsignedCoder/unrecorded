@@ -116,7 +116,7 @@ async function blackhole(): Promise<boolean> {
 }
 
 function sentinelPrimary(): string {
-  return docker('exec', `${PROJECT}-sentinel-1-1`, 'sh', '-c', 'redis-cli -p 26379 --no-auth-warning --user jam-sentinel --pass "$(cat /run/secrets/redis_sentinel_password)" sentinel get-master-addr-by-name jam').split('\n')[0]!.trim();
+  return docker('exec', `${PROJECT}-sentinel-1-1`, 'sh', '-c', 'redis-cli -p 26379 --tls --cacert /run/secrets/redis_tls_ca --cert /run/secrets/redis_tls_server_cert --key /run/secrets/redis_tls_server_key --no-auth-warning --user jam-sentinel --pass "$(cat /run/secrets/redis_sentinel_password)" sentinel get-master-addr-by-name jam').split('\n')[0]!.trim();
 }
 
 /** 11.9.2: the Redis primary is killed mid-session; Sentinel promotes the replica. */

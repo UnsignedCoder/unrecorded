@@ -30,7 +30,7 @@ flowchart LR
     C["clients"] --> LB["HAProxy<br/>balance uri depth 3,<br/>hash-type consistent"]
     LB -- "/v1/rooms/{id}/ws" --> GW1["jam-gateway"] & GW2["jam-gateway"]
     LB -- "REST, /meta" --> OR1["jam-orchestrator"] & OR2["jam-orchestrator"]
-    GW1 & GW2 -- "jam:orch:{owner}<br/>(rendezvous hash)" --> RB[("Redis Pub/Sub")]
+    GW1 & GW2 -- "jam:orch:{owner}<br/>(rendezvous hash)" --> RB[("Redis Pub/Sub<br/>(mutual TLS, ADR-0176)")]
     RB -- "jam:room:{id}" --> GW1 & GW2
     OR1 & OR2 <--> RB
     OR1 & OR2 --> RS[("Redis state<br/>meta, queue, participants,<br/>join-ts, playhead, timers, lease")]
@@ -85,7 +85,7 @@ If Redis fails mid-way, the write lands in the write-ahead buffer, the room keep
 | `test/` | `unit/`, `fr/` (one file per FR group), `security.test.ts`, `phase11-single.test.ts`, `split/` (topology, Redis and Postgres tests, `run.ts`), `helpers.ts` |
 | `src/roles.ts`, `src/gateway-main.ts`, `src/orchestrator-main.ts`, `src/persist-main.ts` | Phase 11 deployables (same image, different command) |
 | `src/http/Edge.ts` | the HTTP edge every role runs; the internal `/metrics` listener |
-| `src/redis/` | our RESP2 client (ADR-0092), the write-ahead buffer |
+| `src/redis/` | our RESP2 client (ADR-0092; TLS: ADR-0176), the write-ahead buffer |
 | `src/bus/RedisBus.ts`, `src/store/RedisStateStore.ts` | Phase 11 `Bus` and `StateStore` |
 | `src/cluster/` | membership and rendezvous hashing, room lease, shared timers, gateway reaper, flag source, summary sink |
 | `src/persist/` | summaries, Postgres writer, migration runner, stream worker; `db/` holds migrations and the role init script |
@@ -125,6 +125,7 @@ sequenceDiagram
 - Failover after a **5 s grace** to the earliest joiner still connected (FR-09); earliest means the first time that key joined the room, kept across reconnects. A host that leaves hands over immediately. Rooms expire after **24 h without an accepted command** (FR-10), host pulses included, so a room that is playing never expires. Snapshot **within 1 s** for late joiners (FR-11: measured in tests at a few ms on loopback).
 - The **50-message chat backfill** is a ring in the room record, sent inside every `state_snapshot`.
 - Reactions are aggregated per room over a 250 ms window into one `reaction_burst`.
+- **Link rotation keeps out new keys only** (M10-46, ADR-0175): the room remembers each admitted key with the hash of the link it used (`admitted`, 500 entries, part of the room record in both stores and in roll-call replies), so a guest who drops after a rotation reconnects with its old link. Kick drops the key from that set as well as denylisting it. Flow: JAM_PROTOCOL.md, "Which link admits whom".
 - Each FR has integration tests with real WS/REST clients, **no mocks** (doc §17). All timers are configurable, so the tests run the production logic with short timers.
 
 ## Configuration
@@ -152,6 +153,7 @@ Phase 11 adds:
 | `JAM_REDIS_USERNAME`, `JAM_REDIS_PASSWORD` or `_FILE` | none | ACL user (`jam` in the stacks) |
 | `JAM_REDIS_SENTINEL_USERNAME`, `JAM_REDIS_SENTINEL_PASSWORD` or `_FILE` | none | Sentinel's own ACL user |
 | `JAM_REDIS_COMMAND_TIMEOUT_MS` | 500 | fail-fast timeout (ADR-0093) |
+| `JAM_REDIS_TLS`, `JAM_REDIS_SENTINEL_TLS`, `JAM_REDIS_TLS_CA_FILE`, `_CERT_FILE`, `_KEY_FILE`, `_SERVERNAME` | on in production, off locally | TLS (and mTLS) to Redis and the Sentinels, M11-26, ADR-0176; full table in JAM_OPERATIONS.md, "Redis TLS" |
 | `JAM_PG_HOST` / `PORT` / `DATABASE` / `SSL` | 127.0.0.1 / 5432 / jam / verify-full | persistence worker and migrations; `SSL=off` only on one host |
 | `JAM_PG_<ROLE>_PASSWORD` or `_FILE` | none | `MIGRATOR`, `WRITER`, `READER` |
 | `JAM_METRICS_HOST`, `JAM_METRICS_PORT` | 127.0.0.1, off | internal `/metrics` listener (9100 in the stacks) |
@@ -165,7 +167,7 @@ Room keys carry the room id as a Cluster hash tag (`{id}`), so one room's keys s
 
 | Key | Type | Notes |
 |---|---|---|
-| `jam:{id}:meta` | hash | scalar fields as JSON plus `ver` (random per write); TTL (idle TTL + 1 h) refreshed on every mutation (11.2.1) |
+| `jam:{id}:meta` | hash | scalar fields as JSON plus `ver` (random per write); TTL (idle TTL + 1 h) refreshed on every mutation (11.2.1). Includes `denylist` and `admitted` (participant id + SHA-256 of the link each key joined with, M10-46; a record without it reads as empty) |
 | `jam:{id}:queue` | sorted set | queue items, score = position (11.2.2) |
 | `jam:{id}:participants` + `:pdata` + `:joined` | set + hash + hash | ids; records (with order); first-join server time per id, the failover order (11.2.3) |
 | `jam:{id}:playhead` | string | last host pulse, **PX 2000** (11.2.4) |
@@ -243,7 +245,7 @@ Written once per room, when it expires, by `jam-persist` (ADR-0094). Each table 
 | FR-11 | late-join snapshot | `fr09-12`: under 1 s, full state |
 | FR-12 | leave | `fr09-12`: guest and host |
 | FR-13 | 200 cap | `fr04-05-13` |
-| FR-14 | kick, no rejoin | `fr14-15`: denylist, rotation |
+| FR-14 | kick, no rejoin | `fr14-15`: denylist, rotation; M10-46: old link readmits only keys admitted with it, never a kicked key |
 | FR-15 | GET /meta | `fr14-15` |
 
 FR numbering follows the roadmap's grouping; the design doc with the original FR text is not in the repository.
@@ -254,4 +256,4 @@ FR numbering follows the roadmap's grouping; the design doc with the original FR
 - ~~Where the timers go~~: a claimable sorted set, not key-expiry notifications (those are fire-and-forget and lost while a subscriber is down) and not a leader (ADR-0091).
 - Whether `/meta` should report load (rooms, sockets) once there is an operator view; today it reports nothing about rooms on purpose (operators have `/metrics`).
 - Token buckets stay per orchestrator (soft state kept on one instance by rendezvous ownership). Revisit if abuse shows up across ownership changes.
-- TLS in our Redis client, before Redis ever runs on another host (M11-26).
+- ~~TLS in our Redis client~~: node:tls with CA and name checks and client certificates, Redis and Sentinel TLS-only in the stacks (M11-26, ADR-0176).

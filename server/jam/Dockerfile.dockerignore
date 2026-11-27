@@ -8,6 +8,7 @@
 !server/jam/src/**
 !server/jam/test/**
 !server/jam/db/**
+!server/jam/deploy/make-tls.ts
 !server/jam/loadtest/**
 !protocol/jam/**
 **/node_modules

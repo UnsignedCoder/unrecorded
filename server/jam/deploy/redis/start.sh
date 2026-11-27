@@ -4,6 +4,9 @@
 # Nothing listens without authentication: the default user is disabled, and each client gets only
 # the commands and keys it needs (ACL allowlists). Secrets are read from /run/secrets and written
 # only to a tmpfs, never to the image or the data volume.
+# TLS only (M11-26, ADR-0176): no plain TCP port. Clients, replicas and Sentinels must present a
+# certificate from the stack's CA (mutual TLS), and replication and Sentinel traffic is TLS too.
+# The dev certificates come from deploy/make-tls.ts (run by make-secrets.ts).
 set -eu
 ROLE="$1"
 # Static addresses on the backend network (compose.yaml): this container's, and the initial primary's.
@@ -13,6 +16,9 @@ S=/run/secrets
 APP_PW="$(cat "$S/redis_app_password")"
 REPL_PW="$(cat "$S/redis_replica_password")"
 SENT_PW="$(cat "$S/redis_sentinel_password")"
+for f in redis_tls_ca redis_tls_server_cert redis_tls_server_key; do
+  [ -r "$S/$f" ] || { echo "missing $S/$f: run node deploy/make-secrets.ts" >&2; exit 1; }
+done
 CONF=/tmp/redis
 mkdir -p "$CONF"
 chmod 700 "$CONF"
@@ -20,7 +26,14 @@ chmod 700 "$CONF"
 if [ "$ROLE" = "sentinel" ]; then
   # Sentinel rewrites its config file, so it lives on the tmpfs and is rebuilt on every start.
   cat > "$CONF/sentinel.conf" <<EOF
-port 26379
+port 0
+tls-port 26379
+tls-cert-file $S/redis_tls_server_cert
+tls-key-file $S/redis_tls_server_key
+tls-ca-cert-file $S/redis_tls_ca
+tls-auth-clients yes
+tls-replication yes
+tls-protocols "TLSv1.2 TLSv1.3"
 protected-mode no
 # Addresses, not names: a killed container's name stops resolving, and Sentinel's blocking
 # lookups then put it in TILT mode, where it never fails over (found by chaos 11.9.2).
@@ -52,6 +65,8 @@ EOF
 chmod 600 "$CONF/users.acl"
 
 set -- --aclfile "$CONF/users.acl" --protected-mode yes --masteruser replica --masterauth "$REPL_PW" \
+  --port 0 --tls-port 6379 --tls-cert-file "$S/redis_tls_server_cert" --tls-key-file "$S/redis_tls_server_key" \
+  --tls-ca-cert-file "$S/redis_tls_ca" --tls-auth-clients yes --tls-replication yes --tls-protocols "TLSv1.2 TLSv1.3" \
   --appendonly yes --appendfsync everysec --no-appendfsync-on-rewrite yes --save "" \
   --auto-aof-rewrite-percentage 400 --auto-aof-rewrite-min-size 256mb --dir /data --maxmemory 256mb --maxmemory-policy noeviction \
   --replica-announce-ip "$ANNOUNCE_IP" --enable-debug-command no --enable-module-command no
