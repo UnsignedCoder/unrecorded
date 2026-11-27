@@ -59,7 +59,8 @@ namespace {
         wchar_t Path[MAX_PATH * 2];
         swprintf_s(Path, L"%s\\crash-%04u%02u%02u-%02u%02u%02u.txt", ReportDirectory.data(), Now.wYear, Now.wMonth, Now.wDay, Now.wHour, Now.wMinute,
                    Now.wSecond);
-        const HANDLE File = CreateFileW(Path, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        // CREATE_NEW + OPEN_REPARSE_POINT: a planted link at the name fails the open instead of being followed (M0-10).
+        const HANDLE File = CreateFileW(Path, GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
         if (File == INVALID_HANDLE_VALUE) {
             return EXCEPTION_CONTINUE_SEARCH;
         }

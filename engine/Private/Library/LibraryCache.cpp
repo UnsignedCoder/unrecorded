@@ -6,6 +6,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "engine/Public/Core/AtomicFile.h"
 #include "engine/Public/Core/Json.h"
 #include "engine/Public/Core/LogCategories.h"
 #include "engine/Public/Core/SchemaValidator.h"
@@ -221,20 +222,12 @@ Result<bool> LibraryCacheManager::Publish(LibrarySnapshot Snapshot) {
         if (Checksum == CurrentChecksum) {
             return false;
         }
-        std::filesystem::path Temp = MetadataFile;
-        Temp += ".tmp";
         std::error_code Ec;
         std::filesystem::create_directories(MetadataFile.parent_path(), Ec);
-        {
-            std::ofstream File(Temp, std::ios::binary | std::ios::trunc);
-            File << Json.dump();
-            if (!File) {
-                return MakeError(ErrorCode::IoError, "metadata write failed");
-            }
-        }
-        std::filesystem::rename(Temp, MetadataFile, Ec);
-        if (Ec) {
-            return MakeError(ErrorCode::IoError, "metadata rename failed");
+        // Durable, link-safe replace (SafeFs rules, M0-10).
+        const std::string Text = Json.dump();
+        if (Result<void> Written = WriteFileAtomic(MetadataFile, std::span(reinterpret_cast<const std::uint8_t*>(Text.data()), Text.size())); !Written) {
+            return MakeError(ErrorCode::IoError, "metadata write failed: " + Written.error().Message);
         }
         Current = std::make_shared<const LibrarySnapshot>(std::move(Snapshot));
         CurrentChecksum = Checksum;

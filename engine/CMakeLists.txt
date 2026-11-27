@@ -14,6 +14,7 @@ add_library(ytm_engine STATIC
         Private/Core/Json.cpp
         Private/Core/ProcessHardening.cpp
         Private/Core/AtomicFile.cpp
+        Private/Core/SafeFs.cpp
         Private/Core/Version.cpp
         # --- Crypto ---
         Private/Crypto/Hash.cpp

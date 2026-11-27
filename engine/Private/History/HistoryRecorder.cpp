@@ -7,7 +7,9 @@
 #include <sqlite3.h>
 #include <nlohmann/json.hpp>
 
+#include "engine/Public/Core/AtomicFile.h"
 #include "engine/Public/Core/LogCategories.h"
+#include "engine/Public/Core/SafeFs.h"
 
 namespace unsignedhx {
 
@@ -111,6 +113,12 @@ namespace {
 
     /** Consistent copy of the database. The path is a bound parameter, so quotes in it can't become SQL. */
     bool VacuumInto(sqlite3* H, const std::filesystem::path& OutFile) {
+        // SQLite opens the file by name and would write through a planted link (M0-10): refuse a
+        // link at the name or in a folder below the data root.
+        if (Result<void> Links = SafeFs::RefuseLinks(OutFile); !Links) {
+            YTM_LOG(LogLibrary, Warning, "Not writing a database copy: {}", Links.error().ToString());
+            return false;
+        }
         Statement Backup(H, "VACUUM INTO ?1;");
         Backup.Bind(1, Utf8Path(OutFile));
         return Backup.Ok() && Backup.Step() == SQLITE_DONE;
@@ -162,6 +170,12 @@ Result<std::unique_ptr<HistoryRecorder>> HistoryRecorder::Open(const std::filesy
     Recorder->DbPath = DbFile;
     std::error_code Ec;
     std::filesystem::create_directories(DbFile.parent_path(), Ec);
+    // SQLite opens these by name; none of them may be a link (M0-10).
+    for (const char* Suffix : {"", "-wal", "-shm"}) {
+        if (Result<void> Links = SafeFs::RefuseLinks(std::filesystem::path(DbFile) += Suffix); !Links) {
+            return std::unexpected(Links.error());
+        }
+    }
 
     const auto OpenDb = [&]() -> bool {
         Recorder->Database = std::make_unique<Db>();
@@ -183,7 +197,9 @@ Result<std::unique_ptr<HistoryRecorder>> HistoryRecorder::Open(const std::filesy
         Recorder->Database.reset();
         std::filesystem::path Quarantine = DbFile;
         Quarantine += ".corrupt";
-        std::filesystem::rename(DbFile, Quarantine, Ec);
+        if (Result<void> Moved = SafeFs::Rename(DbFile, Quarantine, true); !Moved) {
+            YTM_LOG(LogLibrary, Warning, "Couldn't quarantine listening.db: {}", Moved.error().ToString());
+        }
         std::filesystem::remove(std::filesystem::path(DbFile) += "-wal", Ec);
         std::filesystem::remove(std::filesystem::path(DbFile) += "-shm", Ec);
         Recorder->bQuarantinedOnOpen = true;
@@ -635,9 +651,12 @@ Result<void> HistoryRecorder::ExportJson(const std::filesystem::path& OutFile) {
                         {"listened_ms", P.ListenedMs}, {"completed", P.bCompleted}, {"skipped", P.bSkipped}, {"sampled", P.bSampled},
                         {"source", P.SourceContext}});
     }
-    std::ofstream File(OutFile, std::ios::binary | std::ios::trunc);
-    File << nlohmann::json({{"format", "ytm-desktop-history-v1"}, {"plays", Rows}}).dump(2);
-    return File ? Result<void>{} : MakeError(ErrorCode::IoError, "export failed");
+    // Link-safe, durable replace (SafeFs rules, M0-10).
+    const std::string Text = nlohmann::json({{"format", "ytm-desktop-history-v1"}, {"plays", Rows}}).dump(2);
+    if (Result<void> Written = WriteFileAtomic(OutFile, std::span(reinterpret_cast<const std::uint8_t*>(Text.data()), Text.size())); !Written) {
+        return MakeError(ErrorCode::IoError, "export failed: " + Written.error().Message);
+    }
+    return {};
 }
 
 } // namespace unsignedhx

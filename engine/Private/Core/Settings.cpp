@@ -4,8 +4,10 @@
 #include <fstream>
 #include <string_view>
 
+#include "engine/Public/Core/AtomicFile.h"
 #include "engine/Public/Core/Json.h"
 #include "engine/Public/Core/LogCategories.h"
+#include "engine/Public/Core/SafeFs.h"
 
 namespace unsignedhx {
 
@@ -111,7 +113,9 @@ Result<void> Settings::Load(const std::filesystem::path& InFilePath) {
     if (!Parsed || !Parsed->is_object() || !IsWellTyped(*Parsed)) {
         std::filesystem::path Quarantine = FilePath;
         Quarantine += ".corrupt";
-        std::filesystem::rename(FilePath, Quarantine, Ec);
+        if (Result<void> Moved = SafeFs::Rename(FilePath, Quarantine, true); !Moved) {
+            YTM_LOG(LogCore, Warning, "Couldn't quarantine the settings file: {}", Moved.error().ToString());
+        }
         YTM_LOG(LogCore, Error, "Settings file was corrupt or had wrongly typed values; moved to settings.json.corrupt and reset to defaults");
         Document["schema_version"] = CurrentSchemaVersion;
         return {};
@@ -143,23 +147,10 @@ Result<void> Settings::Save() const {
         return MakeError(ErrorCode::InvalidState, "Settings: Save() before Load()");
     }
 
-    std::filesystem::path TempPath = FilePath;
-    TempPath += ".tmp";
-    {
-        std::ofstream File(TempPath, std::ios::binary | std::ios::trunc);
-        if (!File) {
-            return MakeError(ErrorCode::IoError, "Settings: cannot write " + TempPath.string());
-        }
-        File << Document.dump(2);
-        if (!File) {
-            return MakeError(ErrorCode::IoError, "Settings: write failed for " + TempPath.string());
-        }
-    }
-
-    std::error_code Ec;
-    std::filesystem::rename(TempPath, FilePath, Ec); // replaces the existing file atomically on NTFS
-    if (Ec) {
-        return MakeError(ErrorCode::IoError, "Settings: cannot replace " + FilePath.string() + ": " + Ec.message());
+    // Durable and link-safe (temp + flush + rename by handle, SafeFs rules; M0-10).
+    const std::string Text = Document.dump(2);
+    if (Result<void> Written = WriteFileAtomic(FilePath, std::span(reinterpret_cast<const std::uint8_t*>(Text.data()), Text.size())); !Written) {
+        return MakeError(ErrorCode::IoError, "Settings: cannot save: " + Written.error().Message);
     }
     return {};
 }

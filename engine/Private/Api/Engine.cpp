@@ -15,6 +15,7 @@
 #include "engine/Public/Core/Json.h"
 #include "engine/Public/Core/LogCategories.h"
 #include "engine/Public/Core/Paths.h"
+#include "engine/Public/Core/SafeFs.h"
 #include "engine/Public/Core/TaskPool.h"
 #include "engine/Public/Core/Version.h"
 #include "engine/Public/History/HistoryBackfill.h"
@@ -274,7 +275,9 @@ struct Engine::Impl {
         }
         std::filesystem::path Quarantine = File;
         Quarantine += ".corrupt";
-        std::filesystem::rename(File, Quarantine, Ec);
+        if (Result<void> Moved = SafeFs::Rename(File, Quarantine, true); !Moved) { // link-safe (M0-10)
+            YTM_LOG(LogQueue, Warning, "Couldn't quarantine queue.json: {}", Moved.error().ToString());
+        }
         YTM_LOG(LogQueue, Error, "Saved queue was unreadable ({}); moved to queue.json.corrupt and starting empty", Loaded.error().ToString());
     }
 

@@ -15,6 +15,7 @@
 #include "engine/Public/Core/AtomicFile.h"
 #include "engine/Public/Core/Json.h"
 #include "engine/Public/Core/LogCategories.h"
+#include "engine/Public/Core/SafeFs.h"
 #include "engine/Public/Crypto/Hash.h"
 
 namespace unsignedhx {
@@ -122,6 +123,10 @@ Result<std::unique_ptr<AudioCacheManager>> AudioCacheManager::Create(const std::
     std::filesystem::create_directories(Directory, Ec);
     if (Ec) {
         return MakeError(ErrorCode::IoError, "cannot create cache directory");
+    }
+    // The sweeps below delete by name: a junctioned cache folder would point them elsewhere (M0-10).
+    if (Result<void> Links = SafeFs::RefuseLinks(Directory); !Links) {
+        return std::unexpected(Links.error());
     }
     bool bNewKey = false;
     Result<std::vector<std::uint8_t>> Key = LoadOrCreateKey(KeyFile, bNewKey);

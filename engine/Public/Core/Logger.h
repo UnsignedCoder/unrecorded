@@ -14,6 +14,8 @@
 #include <string_view>
 #include <vector>
 
+#include "engine/Public/Core/SafeFs.h"
+
 namespace unsignedhx {
     /**
      * @brief Severity levels for log messages, ordered from least to most severe.
@@ -206,15 +208,26 @@ namespace unsignedhx {
         /** Adds a category to the registry; called from LogCategory's constructor. */
         void RegisterCategory(LogCategory& Category);
 
-        /** Shifts ytm.N.log files up by one and moves the live file to ytm.1.log. Caller holds Mutex. */
+        /** Shifts ytm.N.log files up by one and moves the live file to ytm.1.log (link-safe renames). Caller holds Mutex. */
         void RotateFiles();
+
+        /** Creates a fresh ytm.log through SafeFs (never follows a planted link). Caller holds Mutex. */
+        bool OpenLiveFile();
+
+        /** Writes LogBuffer to LogFile. Caller holds Mutex. */
+        void FlushBuffer();
+
+        /** Flushes and closes LogFile. Caller holds Mutex. */
+        void CloseLiveFile();
 
         /** Guards the file stream, the counters and the category registry. */
         mutable std::mutex Mutex;
         /** Every category constructed so far (static storage, never freed). */
         std::vector<LogCategory*> Categories;
-        /** File stream for persistent log storage; stays open between messages. */
-        std::ofstream LogFile;
+        /** The live ytm.log, created with CREATE_NEW + FILE_FLAG_OPEN_REPARSE_POINT (M0-10); stays open between messages. */
+        UniqueFileHandle LogFile;
+        /** Lines not yet written to LogFile (flushed at 64 KB, on warnings, Flush() and rotation). */
+        std::string LogBuffer;
         /** Directory the log files live in. */
         std::filesystem::path LogDirectory;
         /** Size threshold for mid-session rotation. */

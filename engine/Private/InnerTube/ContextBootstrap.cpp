@@ -5,6 +5,7 @@
 #include <nlohmann/json.hpp>
 
 #include "engine/Public/Auth/CookieJar.h"
+#include "engine/Public/Core/AtomicFile.h"
 #include "engine/Public/Core/Json.h"
 #include "engine/Public/Core/LogCategories.h"
 #include "engine/Public/Net/HttpClient.h"
@@ -212,8 +213,10 @@ Result<InnerTubeConfig> ContextBootstrap::Get(const CookieJar* Cookies, const bo
     Cached = *Config;
     std::error_code Ec;
     std::filesystem::create_directories(CacheFile.parent_path(), Ec);
-    if (std::ofstream File(CacheFile, std::ios::binary | std::ios::trunc); File) {
-        File << Cached->ToJson().dump();
+    // Durable, link-safe replace (SafeFs rules, M0-10); a failed write only costs a refetch.
+    const std::string Text = Cached->ToJson().dump();
+    if (Result<void> Written = WriteFileAtomic(CacheFile, std::span(reinterpret_cast<const std::uint8_t*>(Text.data()), Text.size())); !Written) {
+        YTM_LOG(LogInnerTube, Warning, "Couldn't cache the InnerTube context: {}", Written.error().ToString());
     }
     return *Config;
 }
