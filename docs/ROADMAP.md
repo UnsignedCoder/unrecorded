@@ -189,6 +189,7 @@ ytm-desktop/
   - [x] 1.2.2 Once it lands on music.youtube.com, read the cookies through `CoreWebView2CookieManager` (SAPISID, __Secure-3PAPISID, SID, HSID, SSID, APISID, LOGIN_INFO and friends), then destroy the window.
   - [x] 1.2.3 Alternative path: import a Netscape `cookies.txt` (covers Google blocking the embedded login).
 - [x] 1.3 **CredentialStore:** a DPAPI-encrypted `cookies.bin`, user-bound. It is never logged and never handed to the UI layer.
+  - [x] 1.3.1 Open findings pass (2026-11-27): TPM-wrapped layer over DPAPI for `cookies.bin` and the cache key, with in-place migration (M0-09, ADR-0140); link-safe file replacement everywhere (M0-10, ADR-0141); MP4 validation gate in front of Media Foundation (M6-23, ADR-0142); Discord pipe server signer check (M9-06, ADR-0143); optional Authenticode signing pipeline, certificate pending (M9-47, ADR-0144). See SECURITY.md "Open findings pass (2026-11-27)".
 - [x] 1.4 **SapisidHash:**
   - [x] 1.4.1 `SAPISIDHASH <ts>_<sha1(ts + " " + SAPISID + " " + origin)>` using CNG SHA-1.
   - [x] 1.4.2 Unit test with a known vector.

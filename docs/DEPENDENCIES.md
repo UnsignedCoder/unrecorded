@@ -16,6 +16,13 @@ flowchart LR
     G --> H[Re-check every milestone]
 ```
 
+## Open findings pass (2026-11-27): nothing new installed
+
+- **M0-09 (ADR-0140):** `ncrypt.dll` (CNG key storage, Microsoft Platform Crypto Provider) is an OS library. It is linked and delay-loaded from System32 like the other non-KnownDLLs (M9-08).
+- **M9-06 (ADR-0143):** `wintrust.dll` and `crypt32.dll` are OS libraries and were already delay-loaded.
+- **M6-23 (ADR-0142):** Media Foundation's in-box `mfmp4srcsnk.dll` and `MSAudDecMFT.dll` are OS components, loaded from System32 only. The MP4 validator is our own code.
+- **M9-47 (ADR-0144):** `signtool.exe` comes from the Windows SDK that is already installed with the build tools. `tools/signing.ps1` uses the newest SDK copy and refuses it unless its Authenticode signer is Microsoft Corporation. The optional Azure Artifact Signing client (`Microsoft.Azure.ArtifactSigningClientTools`, its `Azure.CodeSigning.Dlib.dll`) is not installed. When the user sets it up, it goes through the gate: pin the version, check CVEs, and check provenance via winget's Microsoft-signed package. The script also refuses a dlib that isn't Microsoft-signed.
+
 ## Phase 9 packaging and brand (2026-11-26)
 
 | Tool | Pin | Source | CVE check | Provenance | Verdict |

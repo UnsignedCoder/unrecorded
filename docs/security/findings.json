@@ -98,18 +98,20 @@
       "kind": "research",
       "title": "Infostealers abusing DPAPI as the user",
       "technique": "Discord token stealers, Chrome App-Bound Encryption bypasses",
-      "fix": "Not fully defendable against same-user malware: threat model corrected, DPAPI store, youtube.com-only cookies, sandbox has no profile access"
+      "fix": "Mitigated, not fixed (ADR-0140): SecretProtector adds an AES-256-GCM layer whose key is wrapped by a non-exportable, user-scoped TPM key (Microsoft Platform Crypto Provider) over the unchanged DPAPI blob for cookies.bin and audio_cache_key.bin; DPAPI-only without a TPM; old blobs migrated in place. Stops stolen files + DPAPI master keys being decrypted elsewhere; same-user code on this PC can still ask the TPM. Tests SecretProtector.* (incl. ABlobIsUselessOnceTheTpmKeyIsGone, CredentialStoreMigratesALegacyBlob, CacheKeyMigrationKeepsCachedAudioReadable); ytm-cli login-import wrote an UNRT cookies.bin in a temp home",
+      "commit": "b5342f9"
     },
     {
       "id": "M0-10",
       "milestone": "M0",
       "area": "Platform",
       "severity": "info",
-      "status": "planned",
+      "status": "fixed",
       "kind": "research",
       "title": "Symlink/junction attacks on renames",
       "technique": "Junction redirection of atomic renames and log rotation by an elevated process",
-      "fix": "None needed while unprivileged; revisit if an elevated updater is ever added (Phase 9)"
+      "fix": "SafeFs (ADR-0141): FILE_FLAG_OPEN_REPARSE_POINT opens, no reparse points below the data roots, GetFinalPathNameByHandleW verification, rename by handle with the destination folder pinned, CREATE_NEW fresh temps, link-safe RemoveTree. Applied to AtomicFileWriter (cache store, downloader, inventory, keys, queue, lyrics, thumbnails, update state), Settings save/quarantine, credential/library/cipher/InnerTube writes, history quarantine/backup/export and db files, data-folder migration, log rotation and live log, crash reports, WebView2 profile deletion, cache sweeps. Tests SafeFs.*",
+      "commit": "9ba883f"
     },
     {
       "id": "M6-01",
@@ -380,22 +382,24 @@
       "milestone": "M6",
       "area": "Audio",
       "severity": "info",
-      "status": "accepted",
+      "status": "mitigated",
       "kind": "research",
       "title": "Media Foundation parsing in the main process",
       "technique": "System decoders parse media in-process",
-      "fix": "Noted; FFmpeg handles streams, Media Foundation is not on the hot path"
+      "fix": "Out-of-process decode evaluated and rejected for now (ADR-0142: byte-pull IPC, PCM streaming, gapless/seek across the boundary). Instead Mp4ValidatingSource validates box structure, sizes, depth/count caps and sample tables, whitelists one AAC-LC/HE-AAC v1 track and hides metadata before Media Foundation; in-box MPEG-4 source and AAC decoder loaded from System32 only; DXVA and converters disabled. Tests Mp4Validator.* (18)",
+      "commit": "5f4765c"
     },
     {
       "id": "M6-24",
       "milestone": "M6",
       "area": "Packaging",
       "severity": "high",
-      "status": "planned",
+      "status": "fixed",
       "kind": "research",
       "title": "Update-channel hijack",
       "technique": "Unsigned or downgraded update payloads (common desktop-updater attacks)",
-      "fix": "Signed releases plus hash and version checks (Phase 9.10)"
+      "fix": "Verified on security/open-findings (2026-11-27): UpdateChecker makes one pinned GET (no redirects, no retries, 256 KB), reads only tag_name/draft/prerelease, rebuilds the page URL from the tag; UpdateBridge re-checks it and opens it in the browser via ExternalUrlGuard; no code path downloads or runs an update (repo search for URLDownloadToFile/ShellExecute/CreateProcess/QProcess/msiexec finds only JsSandbox). ADR-0081; tests UpdateChecker.*. Signed releases tracked in M9-47",
+      "commit": "f08f158"
     },
     {
       "id": "M6-25",
@@ -624,12 +628,12 @@
       "milestone": "M9",
       "area": "Discord",
       "severity": "low",
-      "status": "accepted",
+      "status": "fixed",
       "kind": "research",
       "title": "Discord IPC pipe spoofing",
       "technique": "Any process can create \\\\.\\pipe\\discord-ipc-0 first and receive what clients send, or answer with crafted frames",
-      "fix": "Only title, artist and timestamps are sent; SECURITY_IDENTIFICATION; servers in another session skipped; frames capped at 64 KB and never acted on; off by default and needs the user's own client id. Same-user spoofing accepted (that process can read the screen anyway). Test DiscordPresenceSpeaksTheIpcProtocol",
-      "commit": "ed5a5d2"
+      "fix": "ADR-0143: before any byte is written, GetNamedPipeServerProcessId -> same session -> image path -> WinVerifyTrust (cache-only revocation) -> leaf signer O= exactly \"Discord Inc.\"; unverified servers closed unwritten, logged once. Tests DiscordServerPolicyTrustsOnlyDiscordSignedServers, DiscordPresenceRefusesAnUnverifiedServer (0 bytes reach a fake server), DiscordIdentifyServerReadsTheServerProcess, DiscordPresenceSpeaksTheIpcProtocol",
+      "commit": "ef4a7f8"
     },
     {
       "id": "M9-07",
@@ -813,7 +817,8 @@
       "kind": "review",
       "title": "Installer is not code-signed",
       "technique": "Unsigned downloads get no SmartScreen reputation; look-alike sites can serve modified installers",
-      "fix": "SHA256SUMS plus Sigstore build-provenance attestation for now; obtain a code-signing certificate and add SignTool to the .iss"
+      "fix": "Ready, certificate pending with the user (ADR-0144): tools/package.ps1 -Sign / -SignMode store|pfx|trusted-signing (UNRECORDED_SIGN_*) signs every unsigned PE in dist plus the uninstaller and setup.exe (Inno SignTool=, /DSign=1) with SHA-256 + RFC 3161 timestamps and fails on any unsigned/invalid file; signtool must be Microsoft-signed; tools/signing-selftest.ps1. SHA256SUMS + provenance attestation stay. Options: Azure Artifact Signing (~$9.99/mo, US/CA individuals), OV cert on a token; SignPath Foundation needs a public OSI repo (this one is private, PolyForm NC)",
+      "commit": "4d546ce"
     },
     {
       "id": "M9-48",

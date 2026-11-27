@@ -185,3 +185,13 @@ sequenceDiagram
 | Release | **pending** | The dev box stopped exposing windows during this session (locked session: Qt reported "window was never exposed", frames stop). Re-measure on an unlocked desktop at the 9.7.5 profiling pass: run `out\dist\Unrecorded\ytm-desktop.exe` with an empty `YTM_DESKTOP_HOME` and read the log line. |
 
 **Found while measuring:** with no frames rendering (locked session, display off) the overlay stayed on its last frame forever. A wall-clock `Timer` (duration + 1 s) now ends it regardless of rendering.
+
+## Secrets at rest: TPM unwrap (2026-11-27, ADR-0140)
+
+| Operation | Measured (this dev box, firmware TPM 2.0, Debug build) | When |
+|---|---|---|
+| RSA-2048 key generation in the TPM | 1.2 to 3.5 s (`TpmWrappedRoundTripAndTamperDetection`, 3 runs) | once per user and machine: the first start after the upgrade (migration) or the first sign-in |
+| Unwrap (`NCryptDecrypt`, RSA-OAEP) | 83 to 90 ms per secret (3 runs, printed by the test) | every start: `cookies.bin` and `audio_cache_key.bin`, about 180 ms in `Engine::Create` |
+| Protect | about one unwrap (the round-trip check) plus DPAPI | every session save |
+
+Single-threaded and on the startup path before the window exists. If the 180 ms shows up in the startup budget, move the cache-key unwrap onto the TaskPool (the cache is not needed for the first frame).
