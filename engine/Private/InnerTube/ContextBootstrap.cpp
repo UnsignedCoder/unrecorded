@@ -1,5 +1,6 @@
 #include "engine/Public/InnerTube/ContextBootstrap.h"
 
+#include <format>
 #include <fstream>
 
 #include <nlohmann/json.hpp>
@@ -68,7 +69,7 @@ nlohmann::json InnerTubeConfig::ToJson() const {
             {"api_key", ApiKey},                {"visitor_data", VisitorData},     {"hl", Hl},
             {"gl", Gl},                         {"player_js_url", PlayerJsUrl},    {"player_id", PlayerId},
             {"logged_in", bLoggedIn},           {"is_subscriber", bIsSubscriber},  {"session_index", SessionIndex},
-            {"datasync_id", DataSyncId},        {"fetched_at", FetchedAtUnix}};
+            {"datasync_id", DataSyncId},        {"fetched_at", FetchedAtUnix},     {"authuser", FetchedForAuthUser}};
 }
 
 InnerTubeConfig InnerTubeConfig::FromJson(const nlohmann::json& Json) {
@@ -90,6 +91,9 @@ InnerTubeConfig InnerTubeConfig::FromJson(const nlohmann::json& Json) {
     Config.SessionIndex = StringOr(Json, "session_index", "0");
     Config.DataSyncId = StringOr(Json, "datasync_id");
     Config.FetchedAtUnix = Json.value("fetched_at", std::int64_t{0});
+    if (const auto It = Json.find("authuser"); It != Json.end() && It->is_number_integer()) {
+        Config.FetchedForAuthUser = It->get<int>();
+    }
     return Config;
 }
 
@@ -154,7 +158,7 @@ void ContextBootstrap::Invalidate() {
     std::filesystem::remove(CacheFile, Ec);
 }
 
-Result<InnerTubeConfig> ContextBootstrap::Get(const CookieJar* Cookies, const bool bForceRefresh) {
+Result<InnerTubeConfig> ContextBootstrap::Get(const CookieJar* Cookies, const bool bForceRefresh, const int AuthUser) {
     std::scoped_lock Lock(Mutex);
     const std::int64_t Now = NowUnix();
     const bool bWantLoggedIn = Cookies && Cookies->HasSignedInSession();
@@ -169,12 +173,13 @@ Result<InnerTubeConfig> ContextBootstrap::Get(const CookieJar* Cookies, const bo
         }
     }
     if (Cached && !bForceRefresh && !Cached->ClientVersion.empty() && Now - Cached->FetchedAtUnix < Ttl.count() &&
-        Cached->bLoggedIn == bWantLoggedIn) {
+        Cached->bLoggedIn == bWantLoggedIn && (!bWantLoggedIn || Cached->FetchedForAuthUser == AuthUser)) {
         return *Cached;
     }
 
     HttpRequest Request;
-    Request.Url = "https://music.youtube.com/";
+    // The page's ytcfg (IS_SUBSCRIBER, DATASYNC_ID, SESSION_INDEX) belongs to the account the URL names.
+    Request.Url = bWantLoggedIn && AuthUser > 0 ? std::format("https://music.youtube.com/?authuser={}", AuthUser) : std::string("https://music.youtube.com/");
     Request.Headers["Accept-Language"] = "en-US,en;q=0.9";
     if (bWantLoggedIn) {
         Request.Headers["Cookie"] = Cookies->ToHeader();
@@ -203,6 +208,7 @@ Result<InnerTubeConfig> ContextBootstrap::Get(const CookieJar* Cookies, const bo
         return Config;
     }
     Config->FetchedAtUnix = Now;
+    Config->FetchedForAuthUser = bWantLoggedIn ? AuthUser : 0;
     if (bWantLoggedIn && !Config->bLoggedIn) {
         YTM_LOG(LogAuth, Warning, "Cookies were sent but the page reports LOGGED_IN=false (session expired?)");
     }

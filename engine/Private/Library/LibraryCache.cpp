@@ -182,8 +182,28 @@ void LibraryCacheManager::SetUpdatedCallback(UpdatedCallback Callback) {
     OnUpdated = std::move(Callback);
 }
 
+void LibraryCacheManager::Rebind(std::filesystem::path InMetadataFile) {
+    std::scoped_lock Lock(Mutex);
+    MetadataFile = std::move(InMetadataFile);
+    Current = std::make_shared<const LibrarySnapshot>();
+    CurrentChecksum.clear();
+    ++Epoch;
+}
+
+std::uint64_t LibraryCacheManager::GetEpoch() const {
+    std::scoped_lock Lock(Mutex);
+    return Epoch;
+}
+
 Result<void> LibraryCacheManager::LoadFromDisk() {
-    std::ifstream File(MetadataFile, std::ios::binary);
+    std::filesystem::path Source;
+    std::uint64_t StartEpoch = 0;
+    {
+        std::scoped_lock Lock(Mutex);
+        Source = MetadataFile;
+        StartEpoch = Epoch;
+    }
+    std::ifstream File(Source, std::ios::binary);
     if (!File) {
         return MakeError(ErrorCode::NotFound, "no cached library yet");
     }
@@ -198,13 +218,16 @@ Result<void> LibraryCacheManager::LoadFromDisk() {
         return std::unexpected(Snapshot.error());
     }
     std::scoped_lock Lock(Mutex);
+    if (Epoch != StartEpoch) {
+        return MakeError(ErrorCode::Cancelled, "the account changed while the library was loading");
+    }
     Current = std::make_shared<const LibrarySnapshot>(std::move(*Snapshot));
     CurrentChecksum = Hash::ToHex(Hash::Sha256(Text));
     YTM_LOG(LogLibrary, Info, "Warm start: {} playlists from cache", Current->Playlists.size());
     return {};
 }
 
-Result<bool> LibraryCacheManager::Publish(LibrarySnapshot Snapshot) {
+Result<bool> LibraryCacheManager::Publish(LibrarySnapshot Snapshot, const std::optional<std::uint64_t> ExpectedEpoch) {
     const nlohmann::json Json = Snapshot.ToJson();
     // Validate what we're about to write: never persist something we couldn't read back.
     if (Result<LibrarySnapshot> Check = LibrarySnapshot::FromJson(Json); !Check) {
@@ -218,6 +241,9 @@ Result<bool> LibraryCacheManager::Publish(LibrarySnapshot Snapshot) {
     std::shared_ptr<const LibrarySnapshot> Published;
     {
         std::scoped_lock Lock(Mutex);
+        if (ExpectedEpoch && *ExpectedEpoch != Epoch) {
+            return MakeError(ErrorCode::Cancelled, "the account changed during the library sync; result dropped");
+        }
         if (Checksum == CurrentChecksum) {
             return false;
         }
@@ -255,6 +281,7 @@ Result<int> SyncService::RunOnce(const std::stop_token& Token, const ProgressCal
             OnProgress({std::move(Stage), Done, Total});
         }
     };
+    const std::uint64_t StartEpoch = Cache.GetEpoch(); // read before the snapshot: a Rebind in between still fails the publish
     const std::shared_ptr<const LibrarySnapshot> Previous = Cache.GetLibrary();
     LibrarySnapshot Next;
     Next.FetchedAtUnix = NowUnix();
@@ -322,7 +349,7 @@ Result<int> SyncService::RunOnce(const std::stop_token& Token, const ProgressCal
     if (auto Artists = Source.GetLibraryArtists(Token); Artists) { Next.Artists = std::move(*Artists); }
     if (auto Subs = Source.GetLibrarySubscriptions(Token); Subs) { Next.Subscriptions = std::move(*Subs); }
 
-    if (Result<bool> Published = Cache.Publish(std::move(Next)); !Published) {
+    if (Result<bool> Published = Cache.Publish(std::move(Next), StartEpoch); !Published) {
         return std::unexpected(Published.error());
     }
     Report("done", 1, 1);

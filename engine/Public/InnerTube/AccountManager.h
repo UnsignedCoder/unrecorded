@@ -1,9 +1,11 @@
 #pragma once
 #include <stop_token>
 #include <string>
+#include <vector>
 
 #include <nlohmann/json_fwd.hpp>
 
+#include "engine/Public/Auth/AccountIdentity.h"
 #include "engine/Public/Core/Result.h"
 
 namespace unsignedhx {
@@ -26,6 +28,29 @@ namespace unsignedhx {
     };
 
     /**
+     * @brief One row of the account switcher: a Google account of the session or a brand
+     *        account under one. No secrets, no email addresses.
+     */
+    struct AccountListEntry {
+        /** What to switch to (validated AuthUser index and page id). */
+        AccountIdentity Identity;
+        /** Display name (control characters stripped, at most 200 bytes). */
+        std::string Name;
+        /** "@handle", may be empty. */
+        std::string Handle;
+        /** Secondary line YouTube shows ("2 subscribers", "No channel"), may be empty. */
+        std::string Byline;
+        /** Avatar URL (https only), may be empty. */
+        std::string PhotoUrl;
+        /** The identity the response was made for (the one currently active). */
+        bool bSelected = false;
+        /** The identity has a YouTube channel. */
+        bool bHasChannel = false;
+        /** YouTube shows it greyed out (cannot be selected). */
+        bool bDisabled = false;
+    };
+
+    /**
      * @brief Reads account identity and Premium status.
      *
      * Premium comes from ytcfg `IS_SUBSCRIBER` (recon 2026-11-25), and identity from the
@@ -45,6 +70,24 @@ namespace unsignedhx {
          * @note Public for fixture tests. Missing fields are logged as parser drift.
          */
         static Result<AccountInfo> ParseAccountMenu(const nlohmann::json& Response);
+
+        /**
+         * @brief Lists the identities of the session (`account/accounts_list`, one rate-limited
+         *        request). NotSignedIn without a session.
+         */
+        Result<std::vector<AccountListEntry>> FetchAccountsList(const std::stop_token& Token = {});
+
+        /**
+         * @brief Pure parser for an accounts list: the InnerTube `account/accounts_list` answer or
+         *        the web page's `getAccountSwitcherEndpoint` (`{"data": {...}}`, `)]}'` prefix removed).
+         *
+         * Every `accountItem` is read: the AuthUser index from its sign-in URL (`authuser=`), the
+         * page id from a `pageIdToken`, the sign-in URL's `pageid=`, or a delegated
+         * `datasyncIdToken` (`<pageId>||<userId>`). Items whose ids fail validation are dropped
+         * and logged as parser drift (never with their values). Duplicates are merged.
+         * @return ParseError if the shape is not recognised at all; an empty list is never returned.
+         */
+        static Result<std::vector<AccountListEntry>> ParseAccountsList(const nlohmann::json& Response);
 
     private:
         /** Shared InnerTube client. */

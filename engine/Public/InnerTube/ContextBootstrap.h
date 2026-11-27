@@ -49,6 +49,8 @@ namespace unsignedhx {
         std::string DataSyncId;
         /** When this config was fetched (Unix seconds). */
         std::int64_t FetchedAtUnix = 0;
+        /** The `?authuser=` the page was fetched for (1.7.3): IS_SUBSCRIBER and DATASYNC_ID belong to that account. */
+        int FetchedForAuthUser = 0;
 
         /** @brief Serialised form for the on-disk cache. */
         nlohmann::json ToJson() const;
@@ -79,8 +81,11 @@ namespace unsignedhx {
          * @brief Returns a fresh-enough config, fetching if the cache is stale or bForceRefresh is set.
          * @param Cookies Session cookies; null fetches the signed-out page.
          * @param bForceRefresh Ignore the cache (used after a 401 or a version mismatch).
+         * @param AuthUser Google account index of the session (1.7.3). A cached config fetched for
+         *        another index is stale; a signed-in fetch for a non-zero index asks for
+         *        `https://music.youtube.com/?authuser=N`.
          */
-        Result<InnerTubeConfig> Get(const CookieJar* Cookies, bool bForceRefresh = false);
+        Result<InnerTubeConfig> Get(const CookieJar* Cookies, bool bForceRefresh = false, int AuthUser = 0);
 
         /** @brief Drops the cached config (sign out / account switch). */
         void Invalidate();
