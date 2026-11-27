@@ -38,6 +38,21 @@ Window {
         PlayerUi.router = appRouter // player surfaces link artists/albums through it
         if (Desktop.startMinimized)
             root.showMinimized()
+        // 13.3/13.6: AI switches from settings.json (AI access is off until the user turns it on).
+        Ai.aiDoesNotTrain = AppSettings.value("ai.no_training") !== false
+        Ai.excludeAiFromStats = AppSettings.value("ai.exclude_from_stats") === true
+        Ai.sharePlaylistNames = AppSettings.value("ai.share_playlist_names") === true
+        if (AppSettings.value("ai.mcp_enabled") === true)
+            Ai.setMcpEnabled(true)
+    }
+    // 13.5: an AI request waits in the window. In the background, a tray notice says so; it
+    // only brings the window up (clicking the tray icon), it never approves.
+    Connections {
+        target: Ai
+        function onAttentionNeeded(title, text) {
+            if (!root.active || root.visibility === Window.Minimized || !root.visible)
+                Desktop.showNotice(title, text)
+        }
     }
     // Links (9.5): pasted, from a second launch or unrecorded:// open a page here.
     Connections {
@@ -107,6 +122,7 @@ Window {
             case "artist": return artistPage
             case "themes": return themesPage
             case "settings": return settingsPage
+            case "ai": return aiPage
             }
             return homePage
         }
@@ -151,6 +167,7 @@ Window {
     Component { id: libraryPage; LibraryPage { router: appRouter } }
     Component { id: themesPage; ThemesPage {} }
     Component { id: settingsPage; SettingsPage { router: appRouter } }
+    Component { id: aiPage; AiPage { router: appRouter } }
     Component {
         id: artistPage
         ArtistPage { router: appRouter; channelId: appRouter.current.props.channelId || ""; onToast: (t) => toasts.show(t) }
@@ -426,4 +443,7 @@ Window {
     }
     Shortcut { sequence: "F6"; onActivated: root.focusRegion(1) }
     Shortcut { sequence: "Shift+F6"; onActivated: root.focusRegion(-1) }
+    // 13.5: AI consent and pairing (above everything; Deny focused, Allow locked for 700 ms).
+    ConsentDialog {}
+    PairingDialog {}
 }

@@ -647,6 +647,12 @@ QVariantMap WindowsIntegration::chordFromKey(const int Key, const int Modifiers)
     return {{QStringLiteral("chord"), Chord->ToString()}, {QStringLiteral("error"), QString()}};
 }
 
+void WindowsIntegration::showNotice(const QString& Title, const QString& Text) {
+    if (Win && Win->Tray) {
+        Win->Tray->ShowMessage(Title.left(63).toStdWString(), Text.left(255).toStdWString());
+    }
+}
+
 void WindowsIntegration::showWindow() {
     if (!Window) {
         return;

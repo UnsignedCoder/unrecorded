@@ -189,6 +189,21 @@ Flickable {
 
         Label { role: "display"; text: qsTr("Settings") }
 
+        // --- 13.6 / 13.9 AI and MCP (own page) ---
+        Section {
+            title: qsTr("AI")
+            Row2 {
+                title: qsTr("AI and MCP")
+                note: Ai.mcpEnabled ? qsTr("AI apps may connect. Every change needs your approval.") : qsTr("Off. Connect Claude or another MCP app to your music.")
+                Button {
+                    objectName: "openAiSettings"
+                    text: qsTr("Open")
+                    variant: "tonal"
+                    onClicked: page.router.go("ai", {})
+                }
+            }
+        }
+
         // --- 7.12.1 Account ---
         Section {
             title: qsTr("Account")
