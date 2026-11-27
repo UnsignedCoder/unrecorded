@@ -35,6 +35,8 @@
 #include "app/Public/Models/PageModels.h"
 #include "app/Public/Models/SearchModels.h"
 #include "engine/Public/Library/SearchEngine.h"
+#include "engine/Public/Library/LibraryCache.h"
+#include "engine/Public/Library/LibraryEdits.h"
 #include "app/Public/Models/RelatedModel.h"
 #include "app/Public/Shell/ExternalUrlGuard.h"
 #include "engine/Public/Core/Logger.h"
@@ -246,6 +248,75 @@ private slots:
         QCOMPARE(Model.get(0).value("title").toString(), QStringLiteral("Around the World"));
         Model.SetSort(QStringLiteral("artist"));
         QCOMPARE(Model.get(0).value("artistsText").toString(), QStringLiteral("Beach House"));
+    }
+
+    // ADR-0171: what the engine does around a mutation (a local edit through
+    // LibraryCacheManager::Update, then the refresh's answer) reaches the library page.
+    void LibraryUpdatesAfterEachMutationsLocalEdit() {
+        QTemporaryDir Dir;
+        EventBus Bus;
+        LibraryCacheManager Cache(std::filesystem::path(Dir.path().toStdWString()) / "metadata.json");
+        Cache.SetUpdatedCallback([&Bus](std::shared_ptr<const LibrarySnapshot> S) { Bus.Publish(Events::LibraryUpdated{std::move(S)}); });
+        LibraryModel Model;
+        Model.SubscribeTo(Bus);
+        QVERIFY(*Cache.Publish(SyntheticLibrary()));
+        QTRY_COMPARE(Model.rowCount(), 2); // Liked music + Road trip
+
+        // Create, then add a known track to it: a row at once, then its count.
+        QVERIFY(*Cache.Update([](LibrarySnapshot& S) { return LibraryEdits::AddCreatedPlaylist(S, "PLfresh", "Fresh", "", "PRIVATE", {}, {}); }));
+        QTRY_COMPARE(Model.rowCount(), 3);
+        QCOMPARE(Model.get(1).value("title").toString(), QStringLiteral("Fresh"));
+        const LibrarySnapshot Known = *Cache.GetLibrary();
+        QVERIFY(*Cache.Update([&Known](LibrarySnapshot& S) {
+            return LibraryEdits::ApplyPlaylistEdits(S, "PLfresh", {PlaylistEdit{.Action = PlaylistEdit::Kind::AddVideo, .VideoId = "halo0000001"}},
+                                                    [&Known](const std::string& Id) { return LibraryEdits::FindTrack(Known, Id); });
+        }));
+        QTRY_COMPARE(Model.get(1).value("trackCount").toInt(), 1);
+
+        // Delete: the row goes.
+        QVERIFY(*Cache.Update([](LibrarySnapshot& S) { return LibraryEdits::RemovePlaylist(S, "VLPLroad"); }));
+        QTRY_COMPARE(Model.rowCount(), 2);
+
+        // Unlike from the player: the song leaves liked songs, and with it the Songs tab.
+        Model.SetSection(QStringLiteral("songs"));
+        QCOMPARE(Model.rowCount(), 2);
+        QVERIFY(*Cache.Update([](LibrarySnapshot& S) { return LibraryEdits::ApplyTrackRating(S, "around00001", LikeStatus::Indifferent, {}); }));
+        QTRY_COMPARE(Model.rowCount(), 1);
+
+        // Album removed: the Albums tab follows; the refresh's answer (the server's list) wins after.
+        Model.SetSection(QStringLiteral("albums"));
+        QCOMPARE(Model.rowCount(), 3);
+        QVERIFY(*Cache.Update([](LibrarySnapshot& S) { return LibraryEdits::ApplyPlaylistRating(S, "OLAK5uy_x", LikeStatus::Indifferent, "MPREb_d"); }));
+        QTRY_COMPARE(Model.rowCount(), 2);
+        QVERIFY(*Cache.Update([](LibrarySnapshot& S) {
+            S.Albums.push_back(Card{.Kind = ItemKind::Album, .Title = "Saved on the phone", .BrowseId = "MPREb_p"});
+            return true;
+        }));
+        QTRY_COMPARE(Model.rowCount(), 3);
+    }
+
+    // ADR-0170: the sync indicator shows automatic syncs; only syncs the user waits on toast a failure.
+    void SyncIndicatorShowsAutomaticSyncsAndToastsOnlyUserFacingFailures() {
+        EngineBridge Bridge(nullptr);
+        QSignalSpy Changed(&Bridge, &EngineBridge::syncChanged);
+        QSignalSpy Toasts(&Bridge, &EngineBridge::toast);
+        Bridge.ApplySyncProgress(Events::LibrarySyncProgress{.Stage = "playlists", .Done = 3, .Total = 12, .Trigger = SyncTrigger::SignIn});
+        QVERIFY(Bridge.IsSyncing());
+        QCOMPARE(Bridge.GetSyncStatus(), QStringLiteral("Syncing playlists 4/12"));
+        QCOMPARE(Bridge.GetSyncTrigger(), QStringLiteral("sign-in"));
+        Bridge.ApplySyncProgress(Events::LibrarySyncProgress{.Stage = "liked songs", .Done = 0, .Total = 1, .Trigger = SyncTrigger::FocusRegained});
+        QCOMPARE(Bridge.GetSyncStatus(), QStringLiteral("Syncing liked songs…"));
+
+        Bridge.ApplySyncProgress(Events::LibrarySyncProgress{.bFinished = true, .Error = "offline", .Trigger = SyncTrigger::Periodic});
+        QVERIFY(!Bridge.IsSyncing());
+        QVERIFY(Bridge.GetSyncTrigger().isEmpty());
+        QCOMPARE(Toasts.count(), 0); // a background sync fails quietly and tries again later
+
+        Bridge.ApplySyncProgress(Events::LibrarySyncProgress{.bFinished = true, .Error = "not signed in", .Trigger = SyncTrigger::Manual});
+        QCOMPARE(Toasts.count(), 1);
+        QCOMPARE(Toasts.last().at(0).toString(), QStringLiteral("Sign in to sync your library"));
+        QCOMPARE(Changed.count(), 4);
+        Bridge.OnApplicationStateChanged(Qt::ApplicationInactive); // no engine: nothing to forward, no crash
     }
 
     void LibraryCardsFilterAndSort() {
@@ -1369,6 +1440,18 @@ private slots:
         QCOMPARE(Options.CrossfadeSeconds, 6);
         QCOMPARE(Options.OutputDeviceId, std::string("0a1B"));
         QCOMPARE(Options.AudioCacheBytes, 512ull * 1024 * 1024);
+        QCOMPARE(Options.LibrarySyncIntervalMinutes, 60); // the default reaches the engine's scheduler (ADR-0170)
+        {
+            Settings Interval;
+            QVERIFY(Interval.Load(File));
+            Interval.Set("library.sync_interval_minutes", 7); // hand-edited, not a choice: the default instead
+            EngineOptions Hostile;
+            SettingsBridge::ApplyToEngineOptions(Interval, Hostile);
+            QCOMPARE(Hostile.LibrarySyncIntervalMinutes, 60);
+            Interval.Set("library.sync_interval_minutes", 0);
+            SettingsBridge::ApplyToEngineOptions(Interval, Hostile);
+            QCOMPARE(Hostile.LibrarySyncIntervalMinutes, 0); // manual
+        }
 
         SettingsBridge Reloaded(File, nullptr); // a restart sees the same values
         QCOMPARE(Reloaded.value("playback.quality").toString(), QStringLiteral("low"));

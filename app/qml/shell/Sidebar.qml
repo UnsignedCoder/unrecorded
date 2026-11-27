@@ -37,11 +37,27 @@ Rectangle {
         }
         Rectangle { width: nav.width; height: 1; color: Theme.divider }
         Item { width: 1; height: Theme.spacing.s }
-        Label {
+        // Sync indicator (ADR-0170): a small ring and the stage in place of the "Playlists"
+        // caption while the library syncs. Never modal; automatic syncs show the same way.
+        Row {
+            id: syncIndicator
+            objectName: "sidebarSyncIndicator"
             leftPadding: Theme.spacing.m
-            role: "caption"
-            secondary: true
-            text: EngineBridge.syncing ? EngineBridge.syncStatus : qsTr("Playlists")
+            spacing: Theme.spacing.s
+            Accessible.role: Accessible.StatusBar
+            Accessible.name: EngineBridge.syncing ? EngineBridge.syncStatus : qsTr("Playlists")
+            Spinner {
+                anchors.verticalCenter: parent.verticalCenter
+                visible: EngineBridge.syncing
+                size: Theme.spacing.m
+                color: Theme.textSecondary
+            }
+            Label {
+                anchors.verticalCenter: parent.verticalCenter
+                role: "caption"
+                secondary: true
+                text: EngineBridge.syncing ? EngineBridge.syncStatus : qsTr("Playlists")
+            }
         }
     }
 
@@ -82,7 +98,9 @@ Rectangle {
             wrapMode: Text.Wrap
             role: "caption"
             secondary: true
-            text: EngineBridge.signedIn ? qsTr("Sync your library (F5) to see your playlists.") : qsTr("Sign in to see your playlists.")
+            text: !EngineBridge.signedIn ? qsTr("Sign in to see your playlists.")
+                  : EngineBridge.syncing ? qsTr("Getting your playlists…")
+                  : qsTr("No playlists yet. Press F5 to sync again.")
         }
     }
 

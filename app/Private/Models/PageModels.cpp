@@ -560,11 +560,20 @@ namespace {
 LibraryModel::LibraryModel(QObject* Parent) : VariantListModel(LibraryRoleKeys(), Parent), EngineRef(AppContext::GetEngine()) {
     if (EngineRef) {
         SongSearch = [E = EngineRef](const std::string& Query) { return E->SearchLibrary(Query, {}, 500); };
-        Subscriptions.push_back(EngineRef->Events().Subscribe<Events::LibraryUpdated>([this, Self = QPointer<QObject>(this)](const Events::LibraryUpdated&) {
-            PostToGui(Self, [this] { Refresh(); });
-        }));
+        SubscribeTo(EngineRef->Events());
     }
     Refresh();
+}
+
+void LibraryModel::SubscribeTo(EventBus& Bus) {
+    Subscriptions.push_back(Bus.Subscribe<Events::LibraryUpdated>([this, Self = QPointer<QObject>(this)](const Events::LibraryUpdated& E) {
+        PostToGui(Self, [this, Library = E.Library] {
+            if (Library) {
+                Snapshot = Library; // the published snapshot itself: a mutation's edit shows in the same frame
+                Rebuild();
+            }
+        });
+    }));
 }
 
 void LibraryModel::SetSection(const QString& Value) {

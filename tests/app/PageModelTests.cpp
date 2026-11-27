@@ -9,6 +9,7 @@
 #include "app/Public/Bridge/BridgeSupport.h"
 #include "app/Public/Models/ArtistPageModel.h"
 #include "app/Public/Models/CollectionPageModel.h"
+#include "engine/Public/Library/LibraryCache.h"
 
 using namespace unsignedhx;
 
@@ -418,6 +419,51 @@ private slots:
         QTRY_VERIFY(!Store.Find(CollectionStore::KeyOf("playlist", "PLlong"))->bRefreshing);
         QCOMPARE(Ytm.Continuations.load(), Continuations);
         QCOMPARE(Again.rowCount(), 300);
+    }
+
+    // ADR-0171: an open playlist page follows its library copy when that copy changes (an add
+    // from another page, a refresh where the server disagreed), never an unchanged older one.
+    void TheOpenPlaylistFollowsItsLibraryCopyWhenItChanges() {
+        CollectionStore Store;
+        const QString Key = Store.Put(QStringLiteral("playlist"), QStringLiteral("PL123"), OwnedHeader(), Playlist4());
+        CollectionPageModel Model;
+        Model.SetStore(&Store);
+        Model.SetKind(QStringLiteral("playlist"));
+        Model.SetSourceId(QStringLiteral("PL123"));
+        QCOMPARE(Model.rowCount(), 4);
+        const auto Library = [](std::vector<Track> Tracks, const int Count, const std::string& OtherTitle = "Other") {
+            auto S = std::make_shared<LibrarySnapshot>();
+            S->Playlists = {Playlist{.Id = "PL123", .Title = "Road Trip", .TrackCount = Count, .Tracks = std::move(Tracks)},
+                            Playlist{.Id = "PLother", .Title = OtherTitle, .TrackCount = 1, .Tracks = {Song("zzzzzzzzzzz", "Z", "Z")}}};
+            return S;
+        };
+        QVERIFY2(Store.FollowLibrary(Library(Playlist4(), 4)).isEmpty(), "the library agrees with the page");
+
+        // Added from a track menu on another page; the refresh brought its entry id.
+        std::vector<Track> Five = Playlist4();
+        Five.push_back(Song("eeeeeeeeeee", "Added Elsewhere", "Someone", "S5"));
+        QCOMPARE(Store.FollowLibrary(Library(Five, 5)), QStringList{Key});
+        QCOMPARE(Model.rowCount(), 5);
+        QCOMPARE(Model.GetHeader().value("trackCount").toInt(), 5);
+
+        // Another playlist changed: this page is not rolled back to the library's copy.
+        Store.Find(Key)->Tracks.pop_back(); // the page has seen something newer meanwhile
+        Store.NotifyReset(Key);
+        QVERIFY(Store.FollowLibrary(Library(Five, 5, "Renamed")).isEmpty());
+        QCOMPARE(Model.rowCount(), 4);
+
+        // A short copy (a sync that stopped early) is not taken either.
+        std::vector<Track> Two = Playlist4();
+        Two.resize(2);
+        QVERIFY(Store.FollowLibrary(Library(Two, 40)).isEmpty());
+        QCOMPARE(Model.rowCount(), 4);
+
+        // The server disagreed with an optimistic edit: the page follows the server.
+        std::vector<Track> Three = Playlist4();
+        Three.erase(Three.begin() + 1);
+        QCOMPARE(Store.FollowLibrary(Library(Three, 3)), QStringList{Key});
+        QCOMPARE(Titles(Model), (QStringList{"Crazy in Love", "Umbrella", "Énergie"}));
+        QCOMPARE(Model.GetHeader().value("trackCount").toInt(), 3);
     }
 
     void AFailedBatchKeepsWhatLoadedAndRetryResumes() {

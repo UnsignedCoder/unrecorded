@@ -260,6 +260,11 @@ namespace unsignedhx {
         void Show(const LibrarySnapshot& Library);
         /** @brief Replaces the song search (tests). By default it is Engine::SearchLibrary. */
         void SetSongSearch(SongSearchFn InSearch) { SongSearch = std::move(InSearch); }
+        /**
+         * @brief Shows every LibraryUpdated published on Bus (the engine's bus by default; a test
+         *        bus in tests). A mutation's local edit and a sync both arrive this way.
+         */
+        void SubscribeTo(EventBus& Bus);
 
         /** @brief Songs section: plays the visible rows, starting at Index. */
         Q_INVOKABLE void playAt(int Index);

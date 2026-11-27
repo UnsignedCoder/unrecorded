@@ -7,6 +7,7 @@
 #include <QVariantList>
 #include <QtQml/qqmlregistration.h>
 
+#include "engine/Public/Api/Events.h"
 #include "engine/Public/Core/EventBus.h"
 #include "engine/Public/Core/Result.h"
 #include "engine/Public/InnerTube/AccountManager.h"
@@ -71,6 +72,11 @@ namespace unsignedhx {
         Q_PROPERTY(bool syncing READ IsSyncing NOTIFY syncChanged)
         /** "Syncing playlists 4/12" while syncing. */
         Q_PROPERTY(QString syncStatus READ GetSyncStatus NOTIFY syncChanged)
+        /**
+         * Why the running sync runs (v8, ADR-0170): "sign-in", "account-switch", "first-start",
+         * "startup", "periodic", "focus" or "manual"; empty when idle. The indicator's tooltip.
+         */
+        Q_PROPERTY(QString syncTrigger READ GetSyncTrigger NOTIFY syncChanged)
         /** Library snapshot changes bump this (models re-read). */
         Q_PROPERTY(int libraryRevision READ GetLibraryRevision NOTIFY libraryChanged)
         /** Oldest Edge WebView2 runtime sign-in and the fallback player accept (7.14: the "update WebView2" message). */
@@ -104,6 +110,7 @@ namespace unsignedhx {
         bool IsOnline() const { return bOnline; }
         bool IsSyncing() const { return bSyncing; }
         QString GetSyncStatus() const { return SyncStatus; }
+        QString GetSyncTrigger() const { return SyncTrigger; }
         int GetLibraryRevision() const { return LibraryRevision; }
         QString GetWebViewMinimumVersion() const;
 
@@ -125,8 +132,17 @@ namespace unsignedhx {
          *        set, save, like SettingsBridge. Public for tests.
          */
         static bool PersistIdentity(const std::filesystem::path& SettingsFile, const AccountIdentity& Identity);
-        /** @brief Starts a library sync (F5). */
+        /** @brief Starts a library sync (F5). Joins one that is already running. */
         Q_INVOKABLE void syncLibrary();
+        /**
+         * @brief Applies a library sync progress event (GUI thread): the indicator, and a toast
+         *        when a sync the user waits on fails (background ones fail quietly). Public for tests.
+         */
+        void ApplySyncProgress(const Events::LibrarySyncProgress& Progress);
+        /** @brief "Syncing playlists 4/12" for a progress event. Public for tests. */
+        static QString FormatSyncStatus(const std::string& Stage, int Done, int Total);
+        /** @brief Forwards the window going to the background or coming back (focus sync, ADR-0170). Public for tests. */
+        void OnApplicationStateChanged(Qt::ApplicationState State);
         /**
          * @brief Local library search, instant (under 5 ms).
          * @return [{videoId, title, artistsText, playlistId, score}].
@@ -184,6 +200,8 @@ namespace unsignedhx {
         bool bOnline = true;
         bool bSyncing = false;
         QString SyncStatus;
+        /** Trigger of the running sync (empty when idle). */
+        QString SyncTrigger;
         int LibraryRevision = 0;
         std::vector<EventSubscription> Subscriptions;
     };
