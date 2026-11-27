@@ -66,7 +66,7 @@ Add a `### M<N> (<date>)` section for each pass, covering: scope reviewed, findi
 
 **Checked and not an issue:** `TaskPool` cannot terminate on a throwing task, because `std::packaged_task` captures the exception into the future (test `TaskPool.PropagatesExceptionsThroughFuture`).
 
-**Open (could not verify):** Qt git-tag signing, WER LocalDumps configuration on dev machines, `QT_QML_DEBUG` absence in release builds (check at packaging).
+**Closed 2026-11-27 (were "could not verify"):** `QT_QML_DEBUG` is absent from the release build (not in `build/win-release/build.ninja`, no "QML debugging is enabled" string in `Unrecorded.exe`, no `qmldbg` plugins in the build or `out\dist`), and `tools\package.ps1` fails the package if `qmltooling` is deployed. WER LocalDumps is not configured on the dev machine (no `HKLM\...\Windows Error Reporting\LocalDumps` key), so no full-memory dumps holding session cookies are written outside our own redacted minidumps. Qt git-tag signing: **accepted**: the Qt archives carry no publisher signature, so integrity rests on SHA-256 hashes pinned in the repo (`tools/qt-<version>.sha256`) that must also match the `.sha256` served by download.qt.io over HTTPS (`tools/build-qt.ps1`).
 
 ### M1 to M6: one combined pass (2026-11-26)
 
@@ -169,7 +169,7 @@ flowchart LR
 | Resource exhaustion (huge bodies, line floods, deep JSON) | New code | Response, input, line, stamp, word and text caps; depth 16; fuzz-style invariant test (M8-04) |
 | Path traversal through cache keys | New code | Strict id check, SHA-256 file names, hashed offset keys (M8-05) |
 | Poisoned caches causing crash loops (seen with thumbnail/font caches) | New code | Entries re-validated like network data and deleted when bad (M8-06) |
-| Markup in third-party text (NTLM leaks via `<img src=\host>` in rich text, M1-M6 research) | Engine sanitises; the view is not built yet | **Open for the UI:** lyrics and attribution must be `Text.PlainText` (M8-07) |
+| Markup in third-party text (NTLM leaks via `<img src=\host>` in rich text, M1-M6 research) | Engine sanitises; every QML text is `Text.PlainText` (the design-system `Label` and raw `Text` items alike); the assistant's replies are the only `StyledText`, built by SafeMarkdown from escaped text with no `<img>` | **Fixed (M8-07):** enforced by `EveryQmlTextIsPlainText` and `JamQmlUsesPlainTextOnly` (AppBridgeTests) |
 | Account fingerprinting through an unusual client | The spike client could have sent cookies | ANDROID_MUSIC request without cookies, rate-limited (M8-08) |
 
 **No new dependencies.** Everything is first-party code over the existing HttpClient, nlohmann (via `ParseJson`) and CNG hashing.
