@@ -188,6 +188,40 @@ bool InnerTubeClient::IsAllowedStatsUrl(const std::string_view Url) {
     return false;
 }
 
+Result<nlohmann::json> InnerTubeClient::GetAccountSwitcher(const std::stop_token& Token) {
+    HttpRequest Request;
+    Request.Url = "https://music.youtube.com/getAccountSwitcherEndpoint";
+    Request.Timeout = std::chrono::seconds(20);
+    Request.MaxResponseBytes = 2 * 1024 * 1024;
+    Request.bFollowRedirects = false; // a redirect here means the session is gone: answer with the 3xx, don't follow it to a login page
+    Request.Headers["Origin"] = std::string(Origin);
+    Request.Headers["Referer"] = "https://music.youtube.com/";
+    const AccountIdentity Active = GetIdentity();
+    {
+        std::scoped_lock Lock(CookieMutex);
+        if (!Cookies.HasSignedInSession()) {
+            return MakeError(ErrorCode::NotSignedIn, "the account switcher needs a signed-in session");
+        }
+        ApplySessionHeaders(Request, Cookies, Origin, Active, NowUnix());
+    }
+    if (!AcquireSlot(Token)) {
+        return MakeError(ErrorCode::Cancelled, "cancelled while rate-limited");
+    }
+    Result<HttpResponse> Response = Http.Send(Request, Token);
+    if (!Response) {
+        return std::unexpected(Response.error());
+    }
+    if (const ErrorCode Code = MapStatus(Response->Status, Response->Body); Code != ErrorCode::None) {
+        YTM_LOG(LogInnerTube, Warning, "getAccountSwitcherEndpoint failed with HTTP {} ({})", Response->Status, ErrorCodeToString(Code));
+        return MakeError(Code, "account switcher request failed", static_cast<int>(Response->Status));
+    }
+    std::string_view Body = Response->Body;
+    if (Body.starts_with(")]}'")) {
+        Body.remove_prefix(4);
+    }
+    return ParseJson(Body, JsonLimits{.MaxDepth = 64, .MaxBytes = 2 * 1024 * 1024});
+}
+
 Result<void> InnerTubeClient::SendStatsPing(const std::string& Url, const std::stop_token& Token) {
     if (!IsAllowedStatsUrl(Url)) {
         YTM_LOG(LogInnerTube, Warning, "Refusing a stats ping to a non-YouTube stats URL");

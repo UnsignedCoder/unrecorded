@@ -1,5 +1,6 @@
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -137,7 +138,8 @@ namespace {
                     "  login                           sign in with Google in a secure window\n"
                     "  login-import <cookies.txt>      import a Netscape cookies.txt export instead\n"
                     "  logout                          delete the stored session and login profile\n"
-                    "  whoami                          show the signed-in account and Premium status\n"
+                    "  whoami [authuser [pageid]]      show the signed-in account and Premium status (as another identity: read only)\n"
+                    "  accounts                        list the session's Google and brand accounts (one request)\n"
                     "  browse home|explore|charts [CC]|moods|library|history|liked\n"
                     "  browse playlist|album|artist|search|next <id-or-query>\n"
                     "                                  fetch + parse a page, print canonical JSON\n"
@@ -267,7 +269,28 @@ int main(int ArgCount, char** Args) {
         std::printf("Signed out: stored session and login profile deleted.\n");
         return 0;
     }
+    if (Command == "accounts") {
+        AccountManager Accounts(Session.InnerTube);
+        const auto List = Accounts.FetchAccountsList();
+        if (!List) {
+            return Fail(List.error());
+        }
+        for (const AccountListEntry& Entry : *List) {
+            std::printf("%s authuser=%d %-6s %s %s%s\n", Entry.bSelected ? "*" : " ", Entry.Identity.AuthUser, Entry.Identity.IsBrand() ? "brand" : "google",
+                        Entry.Name.c_str(), Entry.Handle.c_str(), Entry.Identity.IsBrand() ? (" pageid=" + Entry.Identity.PageId).c_str() : "");
+        }
+        std::printf("requests: %llu\n", static_cast<unsigned long long>(Session.InnerTube.GetRequestCount()));
+        return 0;
+    }
     if (Command == "whoami") {
+        if (Argv.size() >= 3) {
+            const int AuthUser = std::atoi(std::string(Argv[2]).c_str());
+            const Result<AccountIdentity> As = AccountIdentity::Make(AuthUser, Argv.size() >= 4 ? std::string(Argv[3]) : std::string());
+            if (!As) {
+                return Fail(As.error());
+            }
+            Session.InnerTube.SetIdentity(*As); // this process only; nothing is persisted
+        }
         AccountManager Accounts(Session.InnerTube);
         const Result<AccountInfo> Info = Accounts.FetchAccount();
         if (!Info) {

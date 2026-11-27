@@ -26,6 +26,7 @@ add_executable(ytm_engine_tests
         engine/InnerTube/PagesV3Tests.cpp
         engine/InnerTube/RecordedFixtureTests.cpp
         engine/InnerTube/LiveParserTests.cpp
+        engine/InnerTube/LiveAccountTests.cpp
         engine/InnerTube/LiveMutationTests.cpp
         engine/Audio/DecoderTests.cpp
         engine/Audio/Mp4EditListTests.cpp

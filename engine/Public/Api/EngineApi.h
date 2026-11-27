@@ -27,7 +27,7 @@ namespace unsignedhx {
     class ThumbnailCache;
 
     /** @brief Engine API level. Bumped on every change to this header or Events.h (ENGINE_API.md changelog). */
-    inline constexpr int EngineApiVersion = 6;
+    inline constexpr int EngineApiVersion = 7;
 
     /** @brief Completion of an async command. Runs on an engine worker thread, never the caller's. */
     template <typename T>
@@ -67,6 +67,15 @@ namespace unsignedhx {
         int CrossfadeSeconds = 0;
         /** v4: ask LRCLIB for lyrics (`lyrics.lrclib`; sends title/artist/album/duration to lrclib.net). SetLrclibEnabled() changes it live. */
         bool bLyricsLrclib = true;
+        /**
+         * v7: the identity to start as (`account.auth_user`, `account.page_id` in settings.json):
+         * a Google account index of the session and an optional brand page id. Invalid values
+         * start the default identity; a brand account the user lost access to falls back to its
+         * Google account at startup (Events::IdentityChanged with bDegraded).
+         */
+        int AuthUser = 0;
+        /** v7: brand account page id (digits) or empty. See AuthUser. */
+        std::string PageId;
     };
 
     /** @brief The one-time history import as the UI sees it (v6). The continuation token stays in the engine. */
@@ -140,6 +149,29 @@ namespace unsignedhx {
         void SignOut(Completion<void> Done);
         /** @brief Current native/fallback decision. */
         BackendDecision GetBackendDecision() const;
+
+        // --- Accounts and brand accounts (v7, plan 1.7.3) ---
+        /** @brief The identity requests act as now (AuthUser index + brand page id; not secrets). */
+        AccountIdentity GetIdentity() const;
+        /**
+         * @brief The session's Google accounts and brand accounts (one rate-limited request,
+         *        two if the web endpoint fails), with the active one marked bSelected.
+         * @param Done NotSignedIn without a session.
+         */
+        void ListAccounts(Completion<std::vector<AccountListEntry>> Done);
+        /**
+         * @brief Acts as another identity from now on.
+         *
+         * Re-checks the accounts list first (the target must still be listed and enabled), then:
+         * stops playback, flushes pending playback reports, saves the queue and loads the target's
+         * own queue, library (`metadata-<key>.json`) and listening history (`listening-<key>.db`);
+         * the audio, thumbnail and lyrics caches stay shared. Re-reads the account and the
+         * backend decision (Premium can differ) and publishes Events::IdentityChanged. The app
+         * persists the choice in settings.json.
+         * @param Done The new account; NotFound if the target is no longer in the session's list,
+         *        NotSignedIn without a session, InvalidArgument for an invalid identity.
+         */
+        void SwitchIdentity(const AccountIdentity& Target, Completion<AccountInfo> Done);
 
         // --- Browse ---
         /** @brief Any shelf page by browse id (Pages::BrowseIds: home, explore, charts, moods, library, history). */

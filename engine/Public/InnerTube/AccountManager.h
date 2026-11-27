@@ -1,4 +1,5 @@
 #pragma once
+#include <optional>
 #include <stop_token>
 #include <string>
 #include <vector>
@@ -72,8 +73,10 @@ namespace unsignedhx {
         static Result<AccountInfo> ParseAccountMenu(const nlohmann::json& Response);
 
         /**
-         * @brief Lists the identities of the session (`account/accounts_list`, one rate-limited
-         *        request). NotSignedIn without a session.
+         * @brief Lists the identities of the session: `GET /getAccountSwitcherEndpoint` (what the
+         *        web client uses), falling back to InnerTube `account/accounts_list` if that fails
+         *        or changes shape. One rate-limited request normally, two at most.
+         * @return NotSignedIn without a session.
          */
         Result<std::vector<AccountListEntry>> FetchAccountsList(const std::stop_token& Token = {});
 
@@ -88,6 +91,13 @@ namespace unsignedhx {
          * @return ParseError if the shape is not recognised at all; an empty list is never returned.
          */
         static Result<std::vector<AccountListEntry>> ParseAccountsList(const nlohmann::json& Response);
+
+        /**
+         * @brief The stale-identity rule (1.7.3, security): nullopt while Active is listed and
+         *        enabled; otherwise what to fall back to: a brand account's own Google account if
+         *        that is listed, else the default identity. Pure, for tests.
+         */
+        static std::optional<AccountIdentity> ChooseFallback(const AccountIdentity& Active, const std::vector<AccountListEntry>& List);
 
     private:
         /** Shared InnerTube client. */

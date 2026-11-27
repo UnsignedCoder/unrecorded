@@ -92,6 +92,16 @@ namespace unsignedhx {
         Result<nlohmann::json> PostAs(const ClientProfile& Profile, std::string_view Endpoint, nlohmann::json Body, const std::stop_token& Token = {});
 
         /**
+         * @brief Fetches the web client's account switcher, `GET /getAccountSwitcherEndpoint`
+         *        (what music.youtube.com itself calls when "Switch account" opens; recon 2026-11-27).
+         *
+         * Rate-limited like Post and signed like it (cookies, SAPISIDHASH, AuthUser). The fixed
+         * path is the only one this can fetch. The `)]}'` anti-JSON-hijacking prefix is removed.
+         * @return NotSignedIn without a session; the parsed JSON (`{"code":"SUCCESS","data":{...}}`).
+         */
+        Result<nlohmann::json> GetAccountSwitcher(const std::stop_token& Token = {});
+
+        /**
          * @brief Sends one playback-stats ping (PlaybackReporter, 4.9) with the account session.
          *
          * The URL comes from a `/player` response (untrusted) and the request carries the

@@ -218,15 +218,42 @@ Result<std::vector<AccountListEntry>> AccountManager::ParseAccountsList(const nl
     return Out;
 }
 
+std::optional<AccountIdentity> AccountManager::ChooseFallback(const AccountIdentity& Active, const std::vector<AccountListEntry>& List) {
+    const auto Listed = [&List](const AccountIdentity& Identity) {
+        return std::ranges::any_of(List, [&Identity](const AccountListEntry& E) { return E.Identity == Identity && !E.bDisabled; });
+    };
+    if (Active.IsDefault() || Listed(Active)) {
+        return std::nullopt; // the default identity is the session itself: never "stale"
+    }
+    if (Active.IsBrand()) {
+        if (Result<AccountIdentity> Owner = AccountIdentity::Make(Active.AuthUser); Owner && Listed(*Owner)) {
+            return *Owner;
+        }
+    }
+    return AccountIdentity{};
+}
+
 Result<std::vector<AccountListEntry>> AccountManager::FetchAccountsList(const std::stop_token& Token) {
     if (!Client.HasSession()) {
         return MakeError(ErrorCode::NotSignedIn, "no session cookies loaded");
     }
-    Result<nlohmann::json> Response = Client.Post("account/accounts_list", nlohmann::json::object(), Token);
-    if (!Response) {
-        return std::unexpected(Response.error());
+    // What the web client calls (recon 2026-11-27); the InnerTube endpoint is the fallback if it moves.
+    Result<std::vector<AccountListEntry>> List = MakeError(ErrorCode::NotFound, "not fetched");
+    if (Result<nlohmann::json> Switcher = Client.GetAccountSwitcher(Token); Switcher) {
+        List = ParseAccountsList(*Switcher);
+    } else if (Switcher.error().Code == ErrorCode::Cancelled || Switcher.error().Code == ErrorCode::NotSignedIn) {
+        return std::unexpected(Switcher.error());
+    } else {
+        List = std::unexpected(Switcher.error());
     }
-    Result<std::vector<AccountListEntry>> List = ParseAccountsList(*Response);
+    if (!List && List.error().Code != ErrorCode::RateLimited && List.error().Code != ErrorCode::BotCheck) {
+        YTM_LOG(LogInnerTube, Info, "Account switcher unavailable ({}); trying account/accounts_list", List.error().ToString());
+        Result<nlohmann::json> Response = Client.Post("account/accounts_list", nlohmann::json::object(), Token);
+        if (!Response) {
+            return std::unexpected(Response.error());
+        }
+        List = ParseAccountsList(*Response);
+    }
     if (List) {
         YTM_LOG(LogAuth, Info, "Accounts list: {} identities", List->size()); // names deliberately not logged (PII)
     }

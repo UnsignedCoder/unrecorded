@@ -25,6 +25,21 @@ namespace unsignedhx::Events {
         AccountInfo Account;
     };
 
+    /**
+     * The identity requests act as changed (v7): a user switch, a reset to the default identity
+     * on sign-in or sign-out, or a fallback because the stored brand account or Google account
+     * is no longer in the session (bDegraded, with Reason for the toast). The library, queue
+     * and history now belong to Identity; UIs reload their pages. AccountChanged follows.
+     */
+    struct IdentityChanged {
+        /** The identity now active. */
+        AccountIdentity Identity;
+        /** True when the engine fell back on its own (the chosen identity was not available). */
+        bool bDegraded = false;
+        /** Why it fell back (empty for a user switch). No names or ids. */
+        std::string Reason;
+    };
+
     /** Native vs. fallback decision (startup, or a later canary). */
     struct BackendChanged {
         BackendDecision Decision;

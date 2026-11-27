@@ -125,6 +125,34 @@ TEST(AccountsList, MergesDuplicatesAndBoundsDepth) {
     EXPECT_FALSE(AccountManager::ParseAccountsList(Deep));
 }
 
+// --- Stale identity (security: a lost brand account degrades instead of failing every request) ---
+
+TEST(StaleIdentity, ListedIdentityStaysAndALostBrandFallsBackToItsGoogleAccount) {
+    const auto List = AccountManager::ParseAccountsList(LoadSynthetic("accounts_list.json"));
+    ASSERT_TRUE(List);
+    EXPECT_FALSE(AccountManager::ChooseFallback({}, *List)) << "the default identity is never stale";
+    EXPECT_FALSE(AccountManager::ChooseFallback(*AccountIdentity::Make(0, "100000000000000000001"), *List));
+    EXPECT_FALSE(AccountManager::ChooseFallback(*AccountIdentity::Make(1), *List));
+
+    const auto LostBrandOfSecond = AccountManager::ChooseFallback(*AccountIdentity::Make(1, "100000000000000000099"), *List);
+    ASSERT_TRUE(LostBrandOfSecond);
+    EXPECT_EQ(*LostBrandOfSecond, *AccountIdentity::Make(1)) << "its own Google account is still signed in";
+
+    const auto LostGoogleAccount = AccountManager::ChooseFallback(*AccountIdentity::Make(5), *List);
+    ASSERT_TRUE(LostGoogleAccount);
+    EXPECT_TRUE(LostGoogleAccount->IsDefault());
+
+    const auto LostBrandOfLostAccount = AccountManager::ChooseFallback(*AccountIdentity::Make(6, "100000000000000000001"), *List);
+    ASSERT_TRUE(LostBrandOfLostAccount);
+    EXPECT_TRUE(LostBrandOfLostAccount->IsDefault());
+
+    std::vector<AccountListEntry> Disabled = *List;
+    Disabled[1].bDisabled = true; // greyed out in YouTube's own switcher
+    const auto Greyed = AccountManager::ChooseFallback(Disabled[1].Identity, Disabled);
+    ASSERT_TRUE(Greyed);
+    EXPECT_TRUE(Greyed->IsDefault());
+}
+
 // --- Requests carry the identity ---
 
 TEST(InnerTubeIdentity, ContextCarriesOnBehalfOfUserOnlyForABrandAccount) {
