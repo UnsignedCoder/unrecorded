@@ -16,6 +16,7 @@
 #include "engine/Public/Core/Json.h"
 #include "engine/Public/Core/LogCategories.h"
 #include "engine/Public/Core/SafeFs.h"
+#include "engine/Public/Crypto/SecretProtector.h"
 #include "engine/Public/Crypto/Hash.h"
 
 namespace unsignedhx {
@@ -40,43 +41,50 @@ namespace {
         return {std::istreambuf_iterator<char>(File), std::istreambuf_iterator<char>()};
     }
 
-    /** Loads the DPAPI-protected cache key, or creates one. OutCreated = true when a fresh key was made. */
+    /**
+     * Loads the protected cache key (DPAPI, plus the TPM when available: ADR-0140), or creates one.
+     * OutCreated = true when a fresh key was made. A DPAPI-only key from an older build is
+     * re-protected with the TPM (same key bytes, so every cached file stays readable). A transient
+     * TPM failure is an error, never a reason to make a new key (that would discard every download).
+     */
     Result<std::vector<std::uint8_t>> LoadOrCreateKey(const std::filesystem::path& KeyFile, bool& OutCreated) {
-        DATA_BLOB Entropy{static_cast<DWORD>(sizeof(KeyEntropy) - 1), reinterpret_cast<BYTE*>(const_cast<char*>(KeyEntropy))};
+        const SecretProtector Protector(std::string_view(KeyEntropy, sizeof(KeyEntropy) - 1));
         OutCreated = false;
         std::error_code Ec;
         if (std::filesystem::exists(KeyFile, Ec)) {
             std::vector<std::uint8_t> Blob = ReadAll(KeyFile);
-            DATA_BLOB In{static_cast<DWORD>(Blob.size()), Blob.data()};
-            DATA_BLOB Out{};
-            if (CryptUnprotectData(&In, nullptr, &Entropy, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &Out)) {
-                const bool bRightSize = Out.cbData == AesGcm::KeyBytes;
-                std::vector<std::uint8_t> Key;
-                if (bRightSize) {
-                    Key.assign(Out.pbData, Out.pbData + Out.cbData);
-                }
-                SecureZeroMemory(Out.pbData, Out.cbData);
-                LocalFree(Out.pbData);
-                if (bRightSize) {
-                    return Key;
-                }
+            Result<SecretProtector::Unprotected> Opened = Protector.Unprotect(Blob);
+            if (!Opened && Opened.error().Code == ErrorCode::DeviceError) {
+                return MakeError(ErrorCode::DeviceError, "the TPM didn't answer; the audio cache is unavailable this run: " + Opened.error().Message);
             }
-            YTM_LOG(LogCache, Warning, "Cache key unusable (different user/machine?); creating a new key and discarding the old cache");
+            if (Opened && Opened->Plain.size() == AesGcm::KeyBytes) {
+                if (Opened->Format == SecretFormat::DpapiOnly && Protector.WillUseTpm()) {
+                    Result<std::vector<std::uint8_t>> Rewrapped = Protector.Protect(Opened->Plain, L"ytm-desktop cache key");
+                    if (Rewrapped && SecretProtector::DetectFormat(*Rewrapped) == SecretFormat::TpmWrapped && WriteFileAtomic(KeyFile, *Rewrapped)) {
+                        YTM_LOG(LogCache, Info, "Cache key migrated to TPM-wrapped protection");
+                    } else {
+                        YTM_LOG(LogCache, Warning, "Couldn't migrate the cache key to TPM protection; keeping the DPAPI-only key");
+                    }
+                }
+                return std::move(Opened->Plain);
+            }
+            if (Opened) {
+                SecureZeroMemory(Opened->Plain.data(), Opened->Plain.size());
+            }
+            YTM_LOG(LogCache, Warning, "Cache key unusable (different user/machine, or the TPM was cleared?); creating a new key and discarding the old cache");
         }
         Result<std::vector<std::uint8_t>> Key = AesGcm::RandomBytes(AesGcm::KeyBytes);
         if (!Key) {
             return std::unexpected(Key.error());
         }
-        DATA_BLOB In{static_cast<DWORD>(Key->size()), Key->data()};
-        DATA_BLOB Out{};
-        if (!CryptProtectData(&In, L"ytm-desktop cache key", &Entropy, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &Out)) {
+        Result<std::vector<std::uint8_t>> Blob = Protector.Protect(*Key, L"ytm-desktop cache key");
+        if (!Blob) {
             SecureZeroMemory(Key->data(), Key->size());
             return MakeError(ErrorCode::CryptoError, "could not protect the cache key");
         }
         std::filesystem::create_directories(KeyFile.parent_path(), Ec);
         // Atomic + flushed: a crash mid-write must never leave a torn key (that would wipe the cache).
-        const Result<void> Written = WriteFileAtomic(KeyFile, std::span<const std::uint8_t>(Out.pbData, Out.cbData));
-        LocalFree(Out.pbData);
+        const Result<void> Written = WriteFileAtomic(KeyFile, *Blob);
         if (!Written) {
             SecureZeroMemory(Key->data(), Key->size());
             return std::unexpected(Written.error());

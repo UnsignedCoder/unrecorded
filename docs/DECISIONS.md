@@ -437,3 +437,53 @@ This replaces the regex plan for 3.2.3 and 3.2.4.
 - **Excluded from stats:** rows never reach `plays` or `daily_rollups`. StatsService and Liner Notes must not read `imported_history` except as an explicitly labelled count. `also_recorded` marks rows whose track also has a recorded play, so the History page can de-duplicate. That is how "only before recording starts" is met: the import sits beside recorded plays and never merges with them.
 - **Schema v2** adds `imported_history` and `meta` with an incremental, idempotent migration (backup first).
 **Consequences:** no surprise traffic and no double counting. The cost: a user who never presses the button never gets the import. Writing the migration test also exposed a latent bug: the pre-migration `VACUUM INTO` backup always failed with "SQL statements in progress" (an unfinalized `PRAGMA user_version` statement). That is now fixed and tested.
+
+### ADR-0140: Secrets at rest get a TPM-wrapped layer on top of DPAPI when the machine has a TPM (2026-11-27, open findings pass)
+**Context:** M0-09: `cookies.bin` and `audio_cache_key.bin` were bare DPAPI blobs. DPAPI binds a secret to the Windows user, so any code running as that user can decrypt it, and infostealers (Lumma, StealC, Vidar, Discord token stealers) do exactly that. Many also exfiltrate the blob plus the user's DPAPI master-key files and decrypt offline with the password, a cracked master-key hash or a domain backup key (SharpDPAPI, Mimikatz `dpapi::`). After the 2024 wave, real apps tried several defences:
+- **Chrome App-Bound Encryption** (Chrome 127, July 2024): an elevated COM service (`IElevator`) that checks the caller's path. It needs an admin-installed service, which we don't have as a per-user app, and it was bypassed within weeks (IElevator abuse by Glove Stealer, remote debugging, ChromeKatz memory reads).
+- **Signal Desktop** moved its database key from plaintext `config.json` to Electron `safeStorage` (DPAPI) in 2024, which equals what we had.
+- **Chrome Device Bound Session Credentials** (Windows, 2026) bind sessions to a TPM key, but they need the server's cooperation; YouTube's server side isn't ours to change.
+- **Windows Hello** (`KeyCredentialManager`) or a PIN- or UI-protected key would need a user gesture for each use. Playback starts unattended, so it doesn't fit.
+- **DPAPI-NG** (`NCryptProtectSecret`) with `LOCAL=user` is the same user binding. No Windows API binds a secret to one unpackaged process.
+
+**Decision:** a `SecretProtector` (engine/Crypto, Windows CNG only, no new dependency).
+- **Layers:** the secret is DPAPI-protected as before, with the same entropy. That blob is then sealed with AES-256-GCM under a fresh random 256-bit key K, and K is wrapped with RSA-OAEP by a non-exportable RSA-2048 decrypt-only key in the **Microsoft Platform Crypto Provider** (the TPM).
+- **The TPM key:** user-scoped, so no admin rights are needed. Its name is `Unrecorded-SecretWrap-v1`, or that plus `-home-<hash>` under `YTM_DESKTOP_HOME`, so tests never touch the real key.
+- **Envelope:** `UNRT | v1 | oaep | key name | wrapped K | nonce | ciphertext+tag`. Everything before the nonce is the AAD.
+- **Validation:** the key name read from a file must be a short plain identifier.
+- **Safety at write time:** every wrap is round-trip-checked before it is written. Without a usable TPM (none, disabled, a VM without vTPM) new blobs stay DPAPI-only, in the old format.
+- **Migration:** reading accepts both formats. `CredentialStore::Load` and the cache-key loader re-protect a DPAPI-only blob in place, through the atomic, link-safe writer. The cache key's bytes don't change, so every cached and downloaded file stays readable.
+- **Errors:** a missing TPM key is permanent (`CryptoError`). The session then asks for sign-in again, and the cache key is regenerated. A TPM that fails this time is transient (`DeviceError`): the cache is unavailable for this run, and nothing is discarded.
+
+**Consequences:**
+- **What it stops:** a stolen `cookies.bin` or cache key is useless off this PC, even together with the user's DPAPI master keys or password. Decrypting now takes a live TPM operation on the victim's machine, about 85 to 90 ms each here, so harvesting has to happen on the machine.
+- **What it doesn't stop:** malware running as the user on this PC can call the TPM exactly as we do. This is a mitigation, not a fix, and M0-09 stays accepted with a reduced scope.
+- **Machine-bound side effects:** clearing the TPM, replacing the motherboard or roaming to another machine means signing in again and losing the audio cache, offline downloads included. A roaming profile gets a fresh session per machine.
+- **Cost:**
+  - one-time RSA key generation in the TPM, 1.2 to 3.5 s on first use, i.e. on the first start after the upgrade;
+  - two unwraps (session and cache key) on every start, about 180 ms;
+  - the same once on every save (the round-trip check).
+- The key blob lives in the user's `%APPDATA%\Microsoft\Crypto\PCPKSP`.
+
+### ADR-0141: All file replacement goes through link-safe SafeFs primitives (2026-11-27, open findings pass)
+**Context:** M0-10: renames and replaces used `std::filesystem::rename`, `MoveFileExW`, `ofstream(trunc)` on a fixed `.tmp` name and `remove_all`. Each of these follows a planted junction, symlink or hard link. This is the bug class behind many Windows privilege escalations (Forshaw's symbolic-link testing tools, CVE-2015-2370, the ESET CVE-2024-0353, installer and updater "controlled move = arbitrary write"). We run unprivileged, so a same-user planter gains little today, but an elevated updater or installer repair would inherit the bug, and a stray junction could make us write outside our data roots.
+
+**Decision:** `SafeFs` (engine/Core) with these rules.
+- **The leaf:** opened with `FILE_FLAG_OPEN_REPARSE_POINT` and refused by `FileAttributeTagInfo`, read from the handle.
+- **The folders:** no reparse point is allowed between a target and its trusted root (`Paths` registers the data and local roots). The root and everything above it are trusted, so a user who junctioned AppData keeps working.
+- **The handle check:** `GetFinalPathNameByHandleW` must equal the root's final path plus the expected tail. This catches a swap made after the name checks.
+- **The rename:** done by handle (`FileRenameInfo`), while the destination folder is held open without `FILE_SHARE_DELETE`.
+- **Fresh files:** they unlink whatever holds the name and use `CREATE_NEW`.
+- **Deleting a tree:** `RemoveTree` never descends through a link.
+
+`AtomicFileWriter` now uses these primitives and renames through its own exclusive handle (flush, rename, flush). Callers moved onto them:
+- Settings, the credential, library, cipher, signature-timestamp, InnerTube-context and history-export writes, which now go through `WriteFileAtomic`;
+- every quarantine rename (Settings, queue, history), via `SafeFs::Rename`;
+- the data-folder migration, now a rename by handle;
+- log rotation and the live log, which is now a handle created fresh;
+- crash reports (`CREATE_NEW` plus no-follow);
+- WebView2 profile deletion (`RemoveTree`);
+- the history database, whose backup, WAL and SHM names are checked before SQLite opens them by name;
+- the cache folders, which refuse to sweep a linked folder.
+
+**Consequences:** the same small rule set everywhere, auditable in one file. Writes cost two extra handle opens. A link planted below a root is refused (the write fails) rather than followed. Remaining name-based operations: plain `remove` of single entries, which unlinks a link and doesn't follow it, and SQLite's own file opens, which are covered by the pre-check but not by handle. The Logger keeps its handle shareable for readers by re-opening the verified file without DELETE access.

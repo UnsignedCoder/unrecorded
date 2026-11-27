@@ -55,10 +55,52 @@ flowchart LR
 | Login in WebView2 | A `LoginWindow` with a navigation filter locked to `accounts.google.com`, `*.google.com` and `music.youtube.com`. It shares its WebView2 environment with the fallback player. |
 | Minimum WebView2 runtime | `RunInteractiveLogin` checks `WebView2Runtime::CheckInstalled()` before opening any window. Below `157.0.4341.46` (CVE-2026-125350 fix) it returns `WebViewOutdated` and the UI asks the user to update Edge WebView2; the password is never typed into a runtime with a known exploited bug (ADR-0022) |
 | Cookie import fallback | Netscape `cookies.txt`, for when Google blocks embedded sign-in. |
-| Storage | `cookies.bin` in `%APPDATA%\Unrecorded`, DPAPI-encrypted and user-bound. |
+| Storage | `cookies.bin` in `%APPDATA%\Unrecorded`: DPAPI (user-bound) plus, with a TPM, an AES-GCM layer whose key is wrapped by a TPM key (machine-bound). See "At-rest protection" below (ADR-0140). |
 | Secrets never leave the engine | Cookies are never logged, never committed and never handed to the UI layer. `Logger::Redact` is a safety net only. |
 | Premium gate | Non-Premium accounts get the fallback player so ads still play (doc §8.1). |
 | Re-auth | InnerTube 401 triggers re-auth (see `INNERTUBE.md`). |
+
+## At-rest protection (M0-09, ADR-0140)
+
+```mermaid
+flowchart LR
+    J["CookieJar JSON"] --> D["DPAPI protect<br/>user-bound, app entropy"]
+    D --> Q{"TPM usable?"}
+    Q -->|no| B1["cookies.bin = DPAPI blob<br/>(pre-0140 format)"]
+    Q -->|yes| K["random 256-bit K"]
+    K --> G["AES-256-GCM(K, DPAPI blob)<br/>AAD = envelope header"]
+    K --> W["RSA-OAEP wrap of K<br/>TPM key, Platform Crypto Provider<br/>user-scoped, non-exportable"]
+    G --> B2["cookies.bin = UNRT envelope"]
+    W --> B2
+```
+
+```mermaid
+sequenceDiagram
+    participant E as Engine start
+    participant CS as CredentialStore
+    participant SP as SecretProtector
+    participant T as TPM
+    E->>CS: Load()
+    CS->>SP: Unprotect(blob)
+    alt UNRT envelope
+        SP->>T: NCryptDecrypt (unwrap K), ~90 ms
+        SP->>SP: AES-GCM open, then DPAPI unprotect
+    else DPAPI-only (older build)
+        SP->>SP: DPAPI unprotect
+        CS->>SP: Protect again (TPM), write atomically
+        Note over CS: migrated in place, the old file is kept on failure
+    end
+    SP-->>CS: cookies
+```
+
+| Attacker | Before | Now |
+|---|---|---|
+| Another Windows user, offline disk theft, backups | blocked (DPAPI) | blocked |
+| Stolen `cookies.bin` plus the user's DPAPI master keys, password or hash, decrypted elsewhere | **decrypts** | blocked: the wrap key never leaves this TPM |
+| Malware running as the user on this PC | decrypts | **still decrypts** (it can ask the TPM too). A mitigation, not a fix |
+| TPM cleared, new motherboard, roaming profile on another PC | (DPAPI only) | the session can't be opened: sign in again |
+
+`CryptoError` (tampered, wrong user, TPM key gone) means "sign in again". `DeviceError` (the TPM failed this time) leaves the file alone.
 
 ## Tasks (from the plan)
 
