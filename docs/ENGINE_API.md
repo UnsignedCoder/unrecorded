@@ -2,7 +2,7 @@
 
 > **When to read this:** adding or changing a command or event that a UI uses, or syncing the `ui/web` branch after an API change.
 
-**Status:** **v1 frozen 2026-11-26, now v8** (`EngineApiVersion = 8`, tag `engine-api-v1`). Headers: `engine/Public/Api/EngineApi.h` and `engine/Public/Api/Events.h`, plus the model, queue and playback types they use. Implementation: `engine/Private/Api/Engine.cpp`.
+**Status:** **v1 frozen 2026-11-26, now v9** (`EngineApiVersion = 9`, tag `engine-api-v1`). Headers: `engine/Public/Api/EngineApi.h` and `engine/Public/Api/Events.h`, plus the model, queue and playback types they use. Implementation: `engine/Private/Api/Engine.cpp`.
 
 ## Contract shape
 
@@ -105,6 +105,10 @@ sequenceDiagram
 | `PlaybackInstanceSeeked` | instance_id, from_ms, to_ms, by_user | Jam hard seeks have by_user = false |
 | `PlaybackInstanceEnded` | instance_id, reason (completed, skipped, replaced, stopped, error) | The instance closes |
 | `QueueChanged` | revision, change summary | Every queue mutation. `revision` backs AI optimistic concurrency |
+| `JamChanged` (v8) | `JamClientSnapshot`: connection, room (participants, now playing, queue, playback, recent chat), self id, is-host, share link, sync status, resyncing, limits, end reason | Any Jam state change, at most about 1 Hz for sync-only changes. Never carries host or participant tokens |
+| `JamChat` (v8) | `JamChatMessage` | A live chat line (the backfill comes inside the snapshot). Plain text from another person |
+| `JamReactions` (v8) | `[JamReaction{emoji, count, from}]` | A `reaction_burst` (floating emoji) |
+| `JamNoticeRaised` (v8) | `JamNotice{kind, text, retry_after_ms}` | "You're the DJ now", rate limited, refused command, the Jam ended. Text is ours, never server text |
 
 ## Tasks (from the plan)
 
@@ -114,9 +118,9 @@ sequenceDiagram
 
 ## Changelog
 
-### v8 (Phase 13 MCP branch: MCP and listening stats)
+### v9 (Phase 13 MCP branch: MCP and listening stats)
 
-Additions only, on top of v7. **Reconcile note:** numbered after the assistant branch's v6 and the accounts branch's v7; the Jam client branch may claim the same number, so renumber at the final merge.
+Additions only, on top of v8 (the Jam client). **Reconcile note:** numbered after the assistant branch's v6, the accounts branch's v7 and the Jam client's v8; renumber at the final merge if another branch took v9.
 
 | Addition | What for |
 |---|---|
@@ -126,6 +130,28 @@ Additions only, on top of v7. **Reconcile note:** numbered after the assistant b
 | `QueueModel::InsertUpcoming(tracks, offset, source, expectedRevision)`, `ReplaceUpcoming(...)`, `RemoveItems(ids)` | Revision-checked, atomic AI writes and their undo (M3). `RemoveItems` never removes the playing item |
 | `engine/Public/Stats/StatsService.h` | Local stats (13.1): summary, top artists/tracks, discovery, streaks, personality, known ids |
 | `engine/Public/Mcp/*` | `ToolRegistry`, `ConsentGate`, `McpSession`, `MusicToolset` + `IMusicToolHost`/`EngineToolHost`, `AiActivityLog`, `OutputSanitizer`, `McpPipeServer`, `McpPairingStore`, `McpService`, `McpClientConfig` (see `docs/ai/AI_AND_MCP.md`) |
+### v8 (Phase 10, the Jam client)
+
+Additions only, plus three additive playback members. Types: `engine/Public/Jam/` (`JamTypes.h`, `JamClient.h`, `JamFollower.h`); behaviour: `docs/jam/JAM_CLIENT_SYNC.md`. 
+
+```mermaid
+flowchart LR
+    UI["JamBridge (QML Jam)"] -->|"Create / Join / Leave,<br/>AddToQueue, Chat, React,<br/>host: Play/Pause/Seek/Skip,<br/>Kick, TransferHost, RotateJoinLink"| JC["Engine::Jam()<br/>JamClient (own thread)"]
+    JC -->|"JamChanged, JamChat,<br/>JamReactions, JamNoticeRaised"| UI
+    JC --> EJP["EngineJamPlayer"] -->|"LoadCurrent, SetPaused,<br/>SetPlaybackRate, Seek"| PC["PlaybackController"]
+```
+
+| Addition | What for |
+|---|---|
+| `Engine::Jam()` → `JamClient&` | The Jam client, created on first use (loads or creates the DPAPI-protected `jam-key.bin`). All commands queue and return at once |
+| `Engine::JamAddTrack(const Track&)` | "Add to Jam" from any track menu (converts to the protocol's track) |
+| `Events::JamChanged`, `JamChat`, `JamReactions`, `JamNoticeRaised` | See the event table |
+| `PlaybackController::LoadCurrent(start, bStartPaused)` | Load the queue's current item at a position, optionally parked for a scheduled start; never skips an unplayable item (the room decides) |
+| `PlaybackController::SetPaused(bool)` | Idempotent pause/resume (scheduled starts) |
+| `PlaybackController::SetPlaybackRate(double)` / `GetPlaybackRate()` | Drift correction on the native backend (clamped 0.9 to 1.1; the Jam uses ±2%), kept across loads |
+| `PlaybackController::SetAutoAdvance(bool)` | Off during a Jam: a track that ends doesn't advance the local queue |
+| `PlaybackController::SupportsRateControl()` | False on the fallback backend (hard-seek-only, 10.6.7) |
+| `IPlaybackBackend::SetPlaybackRate(double)` (default no-op), `NativeBackend` override | Rate reaches the Player's resampler (4.7) |
 > **Version numbers on parallel branches:** `phase/13-assistant` (this section) and `phase/13-mcp` both add to the API at the same time. Each bumps the number on its own branch; the numbers are reconciled when they merge.
 
 ### v7 (Phase 1 accounts branch: AuthUser and brand account switching)
@@ -185,7 +211,8 @@ Additions only (no signature changes), for the settings page and error UX (plan 
 
 | Version | Date | Change |
 |---|---|---|
-| v8 (MCP branch) | 2026-11-27 | MCP and stats (Phase 13): `Music()`, `GetListeningDbPath()`, `SetReportAiPlays`, revision-checked queue writes, `Stats/` and `Mcp/` headers. May collide with the Jam client's number: reconcile on merge |
+| v9 (MCP branch) | 2026-11-27 | MCP and stats (Phase 13): `Music()`, `GetListeningDbPath()`, `SetReportAiPlays`, revision-checked queue writes, `Stats/` and `Mcp/` headers. Numbered after the Jam client's v8 |
+| v8 | 2026-11-27 | The Jam client: `Engine::Jam()`, `JamAddTrack`, the four `Jam*` events; `PlaybackController::LoadCurrent`, `SetPaused`, `SetPlaybackRate`, `SetAutoAdvance`, `SupportsRateControl`; `IPlaybackBackend::SetPlaybackRate` |
 | v7 (accounts branch) | 2026-11-27 | Account switching: `GetIdentity`, `ListAccounts`, `SwitchIdentity`, `Events::IdentityChanged`, `EngineOptions::AuthUser/PageId`. Based on v6; to reconcile with the MCP branch's bump on merge |
 | v6 (assistant branch) | 2026-11-26 | One-time YouTube Music history import (`ImportYouTubeHistory`, `GetHistoryImportStatus`, `GetImportedHistory`, `DeleteImportedHistory`). Parallel with the MCP branch's bump: to reconcile on merge |
 | v5 | 2026-11-26 | Update check (`CheckForUpdate`), version stamping, data-folder migration |

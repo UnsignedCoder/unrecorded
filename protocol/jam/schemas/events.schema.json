@@ -1,0 +1,504 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "events.schema.json",
+  "title": "Jam protocol v1: server to client event payloads",
+  "description": "Each key under definitions is an envelope type; its schema is that message's payload. Private = sent to one connection, seq not advanced. Broadcast = sent to the room, seq + 1. Volatile broadcast (playhead, reaction_burst) = sent to the room, ephemeral, seq not advanced.",
+  "definitions": {
+    "challenge": {
+      "description": "Private. First message on every connection. The client must answer with hello within the handshake timeout (10 s).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "nonce",
+        "protocol",
+        "server_time_ms"
+      ],
+      "properties": {
+        "nonce": {
+          "$ref": "common.schema.json#/definitions/B64Secret"
+        },
+        "protocol": {
+          "type": "integer",
+          "const": 1
+        },
+        "server_time_ms": {
+          "$ref": "common.schema.json#/definitions/ServerTimeMs"
+        }
+      }
+    },
+    "welcome": {
+      "description": "Private. The handshake was accepted. participant_token authorises REST calls (AddToQueue) as this participant; it is rotated on every connection.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "session_id",
+        "participant_id",
+        "participant_token",
+        "is_host",
+        "server_time_ms",
+        "limits"
+      ],
+      "properties": {
+        "session_id": {
+          "$ref": "common.schema.json#/definitions/B64Id"
+        },
+        "participant_id": {
+          "$ref": "common.schema.json#/definitions/ParticipantId"
+        },
+        "participant_token": {
+          "$ref": "common.schema.json#/definitions/B64Secret"
+        },
+        "is_host": {
+          "type": "boolean"
+        },
+        "server_time_ms": {
+          "$ref": "common.schema.json#/definitions/ServerTimeMs"
+        },
+        "limits": {
+          "$ref": "common.schema.json#/definitions/Limits"
+        }
+      }
+    },
+    "host_granted": {
+      "description": "Private, to the new host after a transfer or failover. The previous host_token is revoked. message is the UI text (\"You're the DJ now\").",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "host_token",
+        "reason",
+        "message"
+      ],
+      "properties": {
+        "host_token": {
+          "$ref": "common.schema.json#/definitions/B64Secret"
+        },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "transfer",
+            "failover",
+            "host_left"
+          ]
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 80
+        }
+      }
+    },
+    "state_snapshot": {
+      "description": "Private. Full room state, sent within 1 s of an accepted hello (FR-11) and on resync. Its seq is the broadcast seq the state reflects.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "room"
+      ],
+      "properties": {
+        "room": {
+          "$ref": "common.schema.json#/definitions/RoomState"
+        }
+      }
+    },
+    "state_delta": {
+      "description": "Broadcast. One incremental change, applied in seq order.",
+      "oneOf": [
+        {
+          "$ref": "#/definitions/DeltaQueueAdd"
+        },
+        {
+          "$ref": "#/definitions/DeltaQueueRemove"
+        },
+        {
+          "$ref": "#/definitions/DeltaQueueMove"
+        },
+        {
+          "$ref": "#/definitions/DeltaNowPlaying"
+        },
+        {
+          "$ref": "#/definitions/DeltaPlayback"
+        }
+      ]
+    },
+    "DeltaQueueAdd": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "item",
+        "index"
+      ],
+      "properties": {
+        "op": {
+          "type": "string",
+          "const": "queue_add"
+        },
+        "item": {
+          "$ref": "common.schema.json#/definitions/QueueItem"
+        },
+        "index": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 199
+        }
+      }
+    },
+    "DeltaQueueRemove": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "item_id"
+      ],
+      "properties": {
+        "op": {
+          "type": "string",
+          "const": "queue_remove"
+        },
+        "item_id": {
+          "$ref": "common.schema.json#/definitions/ItemId"
+        }
+      }
+    },
+    "DeltaQueueMove": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "item_id",
+        "to_index"
+      ],
+      "properties": {
+        "op": {
+          "type": "string",
+          "const": "queue_move"
+        },
+        "item_id": {
+          "$ref": "common.schema.json#/definitions/ItemId"
+        },
+        "to_index": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 199
+        }
+      }
+    },
+    "DeltaNowPlaying": {
+      "description": "The current item changed (skip or play from an empty current). When it came from the queue head, a queue_remove for it precedes this delta.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "now_playing",
+        "playback"
+      ],
+      "properties": {
+        "op": {
+          "type": "string",
+          "const": "now_playing"
+        },
+        "now_playing": {
+          "oneOf": [
+            {
+              "$ref": "common.schema.json#/definitions/QueueItem"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "playback": {
+          "$ref": "common.schema.json#/definitions/Playback"
+        }
+      }
+    },
+    "DeltaPlayback": {
+      "description": "Play, pause or seek on the current item (FR-06).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "playback"
+      ],
+      "properties": {
+        "op": {
+          "type": "string",
+          "const": "playback"
+        },
+        "playback": {
+          "$ref": "common.schema.json#/definitions/Playback"
+        }
+      }
+    },
+    "playhead": {
+      "description": "Volatile broadcast (seq not advanced) to everyone except the host. The host's 1 s pulse: pos_ms was the host's sample-clock position at sampled_at_server_ms (the host's estimate of server time); server_received_ms is when the server got it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "item_id",
+        "pos_ms",
+        "sampled_at_server_ms",
+        "server_received_ms",
+        "playing"
+      ],
+      "properties": {
+        "item_id": {
+          "$ref": "common.schema.json#/definitions/ItemId"
+        },
+        "pos_ms": {
+          "$ref": "common.schema.json#/definitions/DurationMs"
+        },
+        "sampled_at_server_ms": {
+          "$ref": "common.schema.json#/definitions/ServerTimeMs"
+        },
+        "server_received_ms": {
+          "$ref": "common.schema.json#/definitions/ServerTimeMs"
+        },
+        "playing": {
+          "type": "boolean"
+        }
+      }
+    },
+    "reaction_burst": {
+      "description": "Volatile broadcast (seq not advanced). Reactions aggregated over window_ms (FR-07).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "window_ms",
+        "reactions"
+      ],
+      "properties": {
+        "window_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000
+        },
+        "reactions": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 12,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "emoji",
+              "count",
+              "from"
+            ],
+            "properties": {
+              "emoji": {
+                "$ref": "common.schema.json#/definitions/ReactionEmoji"
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "from": {
+                "description": "Up to 10 distinct senders.",
+                "type": "array",
+                "maxItems": 10,
+                "items": {
+                  "$ref": "common.schema.json#/definitions/ParticipantId"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "chat_message": {
+      "description": "Broadcast (FR-08).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "message"
+      ],
+      "properties": {
+        "message": {
+          "$ref": "common.schema.json#/definitions/ChatMessage"
+        }
+      }
+    },
+    "host_changed": {
+      "description": "Broadcast after a transfer, a failover once the grace period ends (FR-09), or the host leaving. host_id null means nobody is connected to take over; the next participant to join becomes host.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "host_id",
+        "previous_host_id",
+        "reason"
+      ],
+      "properties": {
+        "host_id": {
+          "oneOf": [
+            {
+              "$ref": "common.schema.json#/definitions/ParticipantId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "previous_host_id": {
+          "oneOf": [
+            {
+              "$ref": "common.schema.json#/definitions/ParticipantId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "transfer",
+            "failover",
+            "host_left",
+            "claimed"
+          ]
+        }
+      }
+    },
+    "participant_joined": {
+      "description": "Broadcast to everyone except the joiner (the joiner's snapshot already includes it).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "participant"
+      ],
+      "properties": {
+        "participant": {
+          "$ref": "common.schema.json#/definitions/Participant"
+        }
+      }
+    },
+    "participant_left": {
+      "description": "Broadcast. The participant is removed from the list. disconnected = the socket dropped; if it was the host, host_id keeps naming it for the grace period (FR-09) and host_changed follows only if it does not come back.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "participant_id",
+        "reason"
+      ],
+      "properties": {
+        "participant_id": {
+          "$ref": "common.schema.json#/definitions/ParticipantId"
+        },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "left",
+            "disconnected",
+            "kicked"
+          ]
+        }
+      }
+    },
+    "ack": {
+      "description": "Private. The command with this client seq was applied.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "re_seq"
+      ],
+      "properties": {
+        "re_seq": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "pong": {
+      "description": "Private. Clock sync (10.5). server_time_ms is the protocol clock (monotonic, epoch-anchored); server_wall_ms is the raw wall clock and server_mono_ms the raw monotonic clock, both informational.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ping_id",
+        "client_ts",
+        "server_time_ms",
+        "server_wall_ms",
+        "server_mono_ms"
+      ],
+      "properties": {
+        "ping_id": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "client_ts": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "server_time_ms": {
+          "$ref": "common.schema.json#/definitions/ServerTimeMs"
+        },
+        "server_wall_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "server_mono_ms": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "error": {
+      "description": "Private. re_seq is the client seq of the command that failed, if any.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "message"
+      ],
+      "properties": {
+        "code": {
+          "$ref": "common.schema.json#/definitions/ErrorCode"
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "re_seq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "retry_after_ms": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "room_closed": {
+      "description": "Broadcast just before the server closes every socket of the room (close code 4004).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "reason"
+      ],
+      "properties": {
+        "reason": {
+          "type": "string",
+          "enum": [
+            "expired",
+            "shutdown"
+          ]
+        }
+      }
+    },
+    "join_token_rotated": {
+      "description": "Private, to the host. The old join link no longer works.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "join_token"
+      ],
+      "properties": {
+        "join_token": {
+          "$ref": "common.schema.json#/definitions/B64Id"
+        }
+      }
+    }
+  }
+}

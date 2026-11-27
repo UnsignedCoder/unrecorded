@@ -1,0 +1,56 @@
+/**
+ * Random tokens, hashing and Ed25519 verification with node:crypto only.
+ */
+import { randomBytes, createHash, createPublicKey, verify, timingSafeEqual } from 'node:crypto';
+
+/** 128-bit random id, base64url (22 chars): session ids and join tokens. */
+export function randomId(): string {
+  return randomBytes(16).toString('base64url');
+}
+
+/** 256-bit random secret, base64url (43 chars): host and participant tokens, nonces. */
+export function randomSecret(): string {
+  return randomBytes(32).toString('base64url');
+}
+
+/** SHA-256 hex of a secret; only hashes of tokens are stored. */
+export function hashSecret(secret: string): string {
+  return createHash('sha256').update(secret, 'utf8').digest('hex');
+}
+
+/** Constant-time comparison of two hex hashes of equal length. */
+export function hashEquals(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  return timingSafeEqual(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8'));
+}
+
+/** Participant id: base64url of the first 16 bytes of SHA-256("jam-pid\n" + session + "\n" + key). */
+export function participantIdFor(sessionId: string, publicKeyB64: string): string {
+  return createHash('sha256').update(`jam-pid\n${sessionId}\n${publicKeyB64}`, 'utf8').digest().subarray(0, 16).toString('base64url');
+}
+
+/** The exact bytes a hello signature covers. */
+export function helloSigningInput(sessionId: string, nonce: string, publicKeyB64: string): Buffer {
+  return Buffer.from(`unrecorded-jam-v1\nhello\n${sessionId}\n${nonce}\n${publicKeyB64}`, 'utf8');
+}
+
+/** Decodes strict, canonical base64url of an exact byte length, or null. */
+function decodeB64url(s: string, bytes: number): Buffer | null {
+  if (!/^[A-Za-z0-9_-]+$/.test(s)) return null;
+  const buf = Buffer.from(s, 'base64url');
+  if (buf.length !== bytes || buf.toString('base64url') !== s) return null;
+  return buf;
+}
+
+/** Verifies an Ed25519 signature over data. Never throws. */
+export function verifyEd25519(publicKeyB64: string, signatureB64: string, data: Buffer): boolean {
+  const raw = decodeB64url(publicKeyB64, 32);
+  const sig = decodeB64url(signatureB64, 64);
+  if (!raw || !sig) return false;
+  try {
+    const key = createPublicKey({ key: { kty: 'OKP', crv: 'Ed25519', x: publicKeyB64 }, format: 'jwk' });
+    return verify(null, data, key, sig);
+  } catch {
+    return false;
+  }
+}

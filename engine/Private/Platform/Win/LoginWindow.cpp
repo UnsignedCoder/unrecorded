@@ -399,14 +399,14 @@ Result<CookieJar> RunInteractiveLogin(const LoginOptions& Options) {
 
     const auto EnvOptions = WebView2Shared::MakeOptions(); // same profile + options as the fallback player (3.8.4)
     const HRESULT EnvResult = CreateCoreWebView2EnvironmentWithOptions(Runtime->FolderArgument(), Options.ProfileDirectory.c_str(), EnvOptions.Get(),
-        Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>([&State](HRESULT Result, ICoreWebView2Environment* Environment) -> HRESULT {
+        Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>([&State, &Options](HRESULT Result, ICoreWebView2Environment* Environment) -> HRESULT {
             if (FAILED(Result) || !Environment) {
                 State.FailureCode = Result;
                 PostMessageW(State.Window, WM_CLOSE, 0, 0);
                 return S_OK;
             }
             return Environment->CreateCoreWebView2Controller(State.Window,
-                Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>([&State](HRESULT Result, ICoreWebView2Controller* Controller) -> HRESULT {
+                Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>([&State, &Options](HRESULT Result, ICoreWebView2Controller* Controller) -> HRESULT {
                     if (FAILED(Result) || !Controller) {
                         State.FailureCode = Result;
                         PostMessageW(State.Window, WM_CLOSE, 0, 0);
@@ -462,7 +462,9 @@ Result<CookieJar> RunInteractiveLogin(const LoginOptions& Options) {
                     RECT Bounds;
                     GetClientRect(State.Window, &Bounds);
                     State.Controller->put_Bounds(Bounds);
-                    State.WebView->Navigate(L"https://accounts.google.com/ServiceLogin?service=youtube&passive=true&continue=https%3A%2F%2Fmusic.youtube.com%2F");
+                    State.WebView->Navigate(Options.bAddAccount
+                                                ? L"https://accounts.google.com/AddSession?service=youtube&continue=https%3A%2F%2Fmusic.youtube.com%2F"
+                                                : L"https://accounts.google.com/ServiceLogin?service=youtube&passive=true&continue=https%3A%2F%2Fmusic.youtube.com%2F");
                     return S_OK;
                 }).Get());
         }).Get());

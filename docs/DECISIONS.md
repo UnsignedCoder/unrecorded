@@ -350,15 +350,18 @@ This replaces the regex plan for 3.2.3 and 3.2.4.
 **Decision:** option (a): text reports only. `crash-<time>.txt` holds the version, the exception code and its meaning, the address and the faulting thread's symbolized frames (module!function, file name without folders, line). 9.9 widens what reaches it: abort() and std::terminate, pure virtual calls and invalid CRT parameters are raised as our own SEH codes (0xE0A60001 to 0xE0A60003), and a 64 KB stack guarantee on the main thread lets a stack overflow be reported. Windows Error Reporting still sees every crash, so a user who wants a full dump can turn on WER LocalDumps themselves, knowingly.
 **Consequences:** some crashes (heap corruption far from its cause, `__fastfail`) can't be diagnosed from a stack alone; we accept that rather than ship a file that can carry the session. The ROADMAP's "minidumps" is answered with this ADR. `CrashReporterTests` crash a child process four ways and check the report.
 
+
 ### ADR-0055: The diagnostic bundle is a stored-only zip we write ourselves, saved where the user picks, redacted twice (2026-11-26, plan 9.9)
 **Context:** a bug report needs versions, logs, crash reports and the settings in one piece. Plain text on the clipboard would be up to 12 MB (six logs at 2 MB) and lose the file structure. zlib is in the build only as a DLL dependency of curl and Qt, not as an engine API, and compression of a few MB of text isn't worth a new link-time dependency.
 **Decision:** `DiagnosticBundle` (engine, no Qt) writes `unrecorded-diagnostics-<time>.zip` with stored entries (our own `ZipWriter`: CRC-32, local headers, central directory, UTF-8 names, refuses unsafe names) into a folder the user picks in Settings > Logs, then the app puts the path on the clipboard. Contents: README, about.txt (app/engine/Qt/Windows versions and a settings summary that shows free-text values only as `<set>`/`<empty>`), the last 2 MB of each log cut at a line start, and the ten newest crash reports. Every file goes through `BundleRedactor`: the Logger's filter again, then credential keys in any case and quoting (headers, JSON, query strings), auth schemes, `ya29.`/`1//` token shapes, e-mail addresses, the account's name and handle read from `Engine::GetAccount()`, and profile paths as `%USERPROFILE%`. settings.json, cookies.bin, caches and databases are never included. Nothing is uploaded.
 **Consequences:** the zip is larger than a deflated one (text, a few MB). An account name shorter than three characters isn't scrubbed (it would erase ordinary words); handles and e-mails still are.
 
+
 ### ADR-0056: System DLLs our code imports are delay-loaded from System32; Qt's later plugins get their imports preloaded (2026-11-26, finding M9-08)
 **Context:** `dwmapi.dll` and `dbghelp.dll` (and, on a full `dumpbin /dependents` sweep, `bcrypt`, `crypt32`, `winhttp`, `wintrust`, `userenv`, `mfplat`, `mfreadwrite`) are not KnownDLLs, so the loader resolves them from the exe's folder before System32, before `main()` runs. `/DEPENDENTLOADFLAG:0x800` would also apply to our Qt DLLs, which live in that folder; `0xA00` still searches the folder first. `PreferSystem32Images` set through `SetProcessMitigationPolicy` at runtime was measured to change nothing for name-based loads.
 **Decision:** every executable that links the engine delay-loads those DLLs (`/DELAYLOAD` on the engine's and ytm_ui's link interfaces, `/IGNORE:4199` for exes that don't call one of them). The delay-load hook (`__pfnDliNotifyHook2` in ProcessHardening.cpp) loads each with `LOAD_LIBRARY_SEARCH_SYSTEM32`. `HardenProcess` also preloads from System32 the system DLLs that Qt's later-loaded plugins import (qwindows, the schannel TLS backend, the native style), so those imports bind to the loaded copies. The image load policy refuses remote and low-integrity images.
 **Consequences:** a planted copy of any of those names next to the exe is ignored (tested). The load-time imports of Qt6Core/Gui/Network and libcurl are still resolved app-folder-first (M9-20); that needs write access to the install folder and is handled with the 9.10 installer. A new system import in our code needs adding to `YTM_DELAYLOAD_SYSTEM_DLLS`; the sweep is a `dumpbin /dependents` loop over the deployed folder (SECURITY.md M9 part 2).
+
 
 ### ADR-0057: Keyboard focus is roving per list, rings follow keyboard input, and Windows motion/contrast settings override Theme tokens (2026-11-26, plan 9.8)
 **Context:** every component was already a Templates control with an accessible name and a FocusRing, but the ring used `visualFocus` (missed programmatic and arrow-key focus), Enter did nothing on buttons (Qt Quick on Windows maps only Space), every card and row was its own Tab stop (Home alone had hundreds), the global Space shortcut took Space away from focused buttons, Now Playing let Tab wander into the hidden page, the hotkey field trapped Tab, and Windows "Animation effects" and contrast themes were ignored.
@@ -369,40 +372,179 @@ This replaces the regex plan for 3.2.3 and 3.2.4.
 - `QuerySystemAccessibility` (SPI_GETCLIENTAREAANIMATION, SPI_GETHIGHCONTRAST, GetSysColor) feeds `Theme.SetSystemOverrides`, re-read on WM_SETTINGCHANGE. Components keep reading only Theme, so skins and user themes are covered too; theme export keeps the theme's own values.
 **Consequences:** keyboard users get one stop per list instead of hundreds. Song shelves (column-major Repeaters) remain a stop per row: fewer than 20 each. High contrast replaces our palette entirely while it's on (album art is unchanged). Qt's own `QAccessibilityHints` was not used for motion: the Win32 setting is read directly so the behaviour doesn't depend on the platform plugin.
 
+
+### ADR-0058: The RAM budget splits into minimised and visible (2026-11-27, plan 9.7.2)
+**Context:** the plan's budget was "under 150 MB RAM while playing". The 9.7 pass measured 238 MB and found 96 MB of it was the stall watchdog's DbgHelp symbol tables, kept for the whole session; freeing them after each report, compacting the heap and trimming when minimised brought playback to 14–38 MB minimised and 160–170 MB visible. A bare Qt Quick window costs ~81 MB, the full UI idles at 141–149 MB, playback adds ~15 MB (decoder, ring buffers, Media Foundation). The Windows segment heap was tried and made no difference.
+**Decision:** the budget is minimised-while-playing under 50 MB working set, and visible-while-playing under 180 MB. The user agreed to revise it when further gains would mean cutting UI features rather than removing waste.
+**Consequences:** 9.7.2 is met. A slow rise of ~5 MB over 90 s of playback is noted in PERFORMANCE.md to watch for a leak. Re-measure at every release with the same method.
+
+
+### ADR-0059: The publisher is Unsigned Hub and the app file is Unrecorded.exe (2026-11-27, plan 9.11.4)
+**Context:** the exe's version info, the installer, the About page, the README and the license notice still named two people as the company and copyright holders, and the built file was still `ytm-desktop.exe` although the product is Unrecorded. The user set the publisher to Unsigned Hub (the project also left GitHub the same day; see the local-only note in ROADMAP).
+**Decision:**
+- Publisher and copyright holder everywhere users see it: **Unsigned Hub** (VERSIONINFO `CompanyName`/`LegalCopyright`, Inno Setup `AppPublisher`/`AppCopyright`, About, README, the LICENSE Required Notice). The GitHub URLs left the installer.
+- The CMake target keeps its working name `ytm-desktop`; its `OUTPUT_NAME` is `Unrecorded`, so the file is `Unrecorded.exe` (`InternalName`/`OriginalFilename` follow). The installer's `[InstallDelete]` removes an old `ytm-desktop.exe` on upgrade.
+- Internal labels stay: the DPAPI entropy and cache key labels (`unsignedhx.ytm-desktop.*`), the legacy data-folder name used by the migration, `QGuiApplication::setOrganizationName("unsignedhx")` (Qt's own cache paths). Changing those would make saved sign-ins and the audio cache unreadable or move Qt caches, with nothing visible gained.
+**Consequences:** supersedes the copyright-holder part of ADR-0020 (the license itself is unchanged: PolyForm Noncommercial 1.0.0). A protocol or autostart registration made by an older build points at `ytm-desktop.exe`; turning the setting off and on again re-registers the new name, and the uninstaller removes registrations that point at this install.
+
+
+### ADR-0063: Jam identity is self-asserted, held together by a per-install Ed25519 key (2026-11-26, plan 10.3.1, 10.3.6)
+**Context:** the plan's doc assumes a "YTM Auth Service" that vouches for who a participant is. There is none: Google won't verify a YouTube Music session for a third-party server, and we never send cookies off the machine (SECURITY.md). Anyone with the join link can claim any display name, avatar or channel id.
+**Decision:** each install generates an Ed25519 key pair; the public key is the participant's identity, and continuity of that key is all the server proves. Every connection opens with a server `challenge` (a 32-byte single-use nonce, 10 s to answer); the `hello` signs `unrecorded-jam-v1\nhello\n{session_id}\n{nonce}\n{public_key}`, which binds the room and the connection, so a signature can't be replayed elsewhere. The participant id is `SHA-256("jam-pid", session_id, public_key)[0..16]`: stable within a room, unlinkable across rooms. Display name, avatar URL and channel id are **self-asserted**. The name is NFC-normalised, stripped of control, zero-width and bidi-override characters, and capped at 64 code points. The avatar is kept only for https on `*.ytimg.com` / `*.ggpht.com` with no userinfo or port (otherwise it is dropped, not rejected). The channel id is kept only if it has the `UC` + 22 shape. Host authority is a 256-bit `host_token` returned by CreateRoom, claimed by the creator's first hello and then **bound to that key**; it is rotated on every transfer or failover (`host_granted`, private). REST calls authenticate with that token or a per-connection `participant_token`. Join links are separate 128-bit tokens that the host can rotate. Kick denylists the key in that room.
+**Consequences:** the UI must present names as claims, never as verified accounts, and must never treat a channel id as proof. Kick stops a key, not a person: someone can mint a new key and use the link again, which is why `rotate_join_token` exists. Key theft from the install folder is the same-user-malware case already accepted for cookies. Unrecorded Connect (ADR-0036) reuses the key per device.
+
+
+### ADR-0064: The Jam server uses ws, Node's own TypeScript support and node:test, not uWebSockets.js and vitest (2026-11-26, plan 10.2)
+**Context:** the roadmap names uWebSockets.js and vitest. The dependency gate (DEPENDENCIES.md, "Jam server npm packages") found that uWebSockets.js is not on the npm registry, ships as prebuilt native binaries in a git tag with no checksums, signatures or build attestation, and has no binary for Node 25 (ABI 141). vitest pulls 13 direct dependencies plus vite's native toolchain. Node 25 has a WebSocket client but no server.
+**Decision:** `ws` 8.23.0 (zero dependencies; the release that fixes the Ping-flood memory DoS), with compression off, 16 KiB frames, `maxPendingAutoPongs: 8` and `noServer` (our HTTP server owns routing, Origin checks and limits). TypeScript runs directly through Node's type stripping (erasable syntax only, `.ts` import specifiers): no build step, no bundler. `tsc --noEmit` (typescript 6.0.3, the last JavaScript compiler; 7.x is native binaries) only type-checks. Tests use `node:test` and `node:assert`.
+**Consequences:** one runtime package. Code must stay within erasable TypeScript (no enums, namespaces or parameter properties; `tsconfig` enforces it). If the Phase 11 load test shows ws is the bottleneck, uWS gets built from a pinned source commit rather than taken as a binary.
+
+
+### ADR-0065: Our own JSON Schema subset validator and type generator for the Jam protocol (2026-11-26, plan 10.1)
+**Context:** the protocol is JSON Schema so the server (TypeScript) and the engine (C++, valijson) validate the same contract. ajv, the usual choice, compiles schemas to code with `new Function` (our rule: no eval) and adds four packages; JSON-Schema-to-TypeScript generators bring larger trees.
+**Decision:** the schemas use a closed draft-07 keyword subset (`type`, `properties`, `required`, `additionalProperties`, `items`, `minItems`, `maxItems`, `enum`, `const`, `minLength`, `maxLength`, `pattern`, `minimum`, `maximum`, `oneOf`, `$ref` to `definitions`, plus annotations). `server/jam/src/protocol/validator.ts` implements exactly that and **refuses any other keyword at load**, as does the generator `protocol/jam/tools/gen-types.ts`, so nothing can silently depend on a feature only valijson understands. Every object is closed. Patterns must be anchored and free of quantified groups or back-references (ReDoS). Recursion follows the schema, never the data, and errors never echo values. Lower snake_case definition keys are message types; PascalCase keys are helpers. The generated `jam-types.ts` is committed, and `--check` runs in the tests.
+**Consequences:** adding a keyword means implementing it in the validator and the generator and checking that valijson supports it. valijson is a full implementation and stricter on some edge cases, which can only make the C++ side reject more, never less.
+
+
+### ADR-0066: Jam wire semantics: monotonic server time, seq only for state broadcasts, scheduled starts (2026-11-26, plan 10.1, 10.5, 10.6.5)
+**Context:** the plan fixes the envelope `{type, seq, ts, payload}` and the gap-triggers-resync rule, but not what `ts` is, which messages count for `seq`, or how a track transition is scheduled.
+**Decision:** all protocol times are **server time**: `Date.now()` read once at startup plus `performance.now()` since then. It is epoch-shaped but never steps when NTP adjusts the wall clock; `pong` also reports the raw wall and monotonic clocks. `seq` is per room and assigned by the gateway. **State broadcasts** advance it by one. **Volatile broadcasts** (`playhead`, `reaction_burst`: ephemeral, and the host is left out of its own pulse) and **private messages** carry the current seq without advancing it. A client takes the seq of its first `state_snapshot` as the baseline; any later `seq > last + 1` means a missed state change, and the client sends `resync`. Playback is `{status, item_id, pos_ms, at_server_ms}`: while playing, the position at server time t is `pos_ms + (t − at_server_ms)`, and an `at_server_ms` in the future is a scheduled start. play, seek and skip are scheduled `transition_lead_ms` ahead (750 ms by default, at least 500 ms), which is the track-transition handshake 10.6.5 needs. Skip takes an optional `from_item_id`, so a host auto-advancing at the end of a track can't double-skip.
+**Consequences:** the harness's seq-gap check caught the host-exclusion gap before this rule existed; every integration test now asserts gap-free, schema-valid streams. Phase 11's Redis Bus must keep per-room ordering, which Pub/Sub per channel does.
+
+
+### ADR-0067: One Jam process, orchestrator and gateway split by an in-process Bus; deploy on Node 26 LTS (2026-11-26, plan 10.2, 10.9)
+**Context:** Phase 10 is a single node; Phase 11 splits gateway and orchestrator with Redis. The installed Node is 25.9.0, which reached end of life on 2026-06-01 and gets no more security releases.
+**Decision:** `server.ts` runs one HTTP server: REST goes to the orchestrator, upgrades to the gateway. The gateway owns sockets, the challenge and signature check, pings (answered locally for the best clock-sync RTT), per-room seq and fan-out. The orchestrator owns every rule and all room state, runs each room's work under a FIFO per-room lock, and writes to the `StateStore` before publishing (write-then-broadcast). They talk only through `Bus` (`InProcessBus`: FIFO, asynchronous, never re-entrant). Timers (failover grace, reaction windows, the idle sweeper) live in the orchestrator process. "Idle" for FR-10 means no accepted command for the TTL, host pulses included. Development and the test suite run on the installed 25.9.0. The Docker image uses **Node 26.13.1 LTS** pinned by digest, and its `test` stage runs the whole suite on that version.
+**Consequences:** Phase 11 swaps `InProcessBus` and `InMemoryStateStore` and must move the timers somewhere shared (Redis key expiry or a leader-owned scheduler); the token buckets move to Redis then too. Moving the local toolchain to Node 26 LTS is recommended; nothing in the code needs 25.
+
+
+### ADR-0071: Our own Ed25519 on CNG's SHA-512, and a DPAPI-protected install key (2026-11-26, plan 10.3.1, 10.6)
+**Context:** the Jam handshake signs the challenge with an Ed25519 key (ADR-0063). Windows CNG has no Ed25519: `BCRYPT_ECC_CURVE_25519` is X25519 key agreement only. Vendoring a library (TweetNaCl, libsodium, ref10) would mean a new dependency through the gate for about 300 lines of arithmetic.
+**Decision:** `engine/*/Crypto/Ed25519` is our own implementation of RFC 8032 pure Ed25519. It follows the well-known TweetNaCl structure:
+- 16 limbs of 16 bits in int64;
+- a constant-time swap-add-double ladder over all 256 scalar bits;
+- no secret-dependent branches or table lookups;
+- SHA-512 from CNG.
+
+Verify (tests only) rejects S ≥ L. Three checks cover it:
+- the RFC 8032 §7.1 test vectors;
+- a cross-check with Node's `crypto.sign` for a fixed key and the exact hello string;
+- every integration test, which is a live interop check against the Node server's `crypto.verify`.
+
+The seed lives in `<Data>/jam-key.bin`: a DPAPI blob of a version byte plus the seed, user-bound, with app-specific entropy, written atomically and created on first use. A file that can't be decrypted is reported and kept, never silently replaced, because identity would rotate unnoticed; the session then uses a temporary key. Headless participants (`ytm-cli jam-client`, tests) use in-memory keys and never touch the file.
+**Consequences:** no new dependency. Our signer is security-relevant code: keep the vector tests, and re-run the Node cross-check after any change. Same-user malware can read the key, the same accepted risk as `cookies.bin`.
+
+
+### ADR-0072: The Jam talks over WinHTTP (WebSocket and REST), separate from the YouTube HTTP stack (2026-11-26, plan 10.6.1)
+**Context:** the client needs a WebSocket. The pinned curl 8.23.0 is built with `CURL_DISABLE_WEBSOCKETS=ON` and HTTP(S) protocols only (triplet hardening, ADR-0010), and `curl_version_info` reports `HTTP HTTPS`. Re-enabling WebSockets would rebuild curl for the whole app and widen the surface that the triplet test pins. Windows ships a WebSocket client in WinHTTP (`WinHttpWebSocketCompleteUpgrade`), and the engine already links winhttp.
+**Decision:** `IJamTransport` (`engine/Public/Jam/JamTransport.h`) with a WinHTTP implementation in `engine/Private/Platform/Win/WinHttpJamTransport.cpp`:
+- **WebSocket:** text frames only. A binary frame closes with 1003, an oversize one with 1009; the cap is 1 MiB.
+- **REST:** requests with a 256 KiB body cap.
+- **Hardening:** TLS 1.2 or later; cookies, redirects and automatic logon disabled; no Origin header.
+- **Proxy:** the system proxy for remote servers, none for loopback.
+- **Sessions:** its own. Nothing is shared with `HttpClient`, so a YouTube cookie or token can't reach a Jam server by construction.
+- **Schemes:** https/wss everywhere. Plain http/ws only for `localhost`, `127.0.0.1` and `[::1]` (dev and tests), enforced by `JamLink::ParseServerUrl` and again by the transport.
+- **Liveness:** the socket has no receive timeout. The client's own watchdog sends a keep-alive ping after 4 s without a received frame and declares the socket dead after 12 s.
+**Consequences:** no dependency change, and curl stays WebSocket-free. A non-Windows port needs its own transport behind the same interface.
+
+
+### ADR-0073: During a Jam the room is the authority over local playback (2026-11-26, plan 10.6, 10.7)
+**Context:** the engine's queue and PlaybackController were built for one listener: they auto-advance, skip unplayable tracks and obey the player bar. In a Jam, all of that would make listeners diverge.
+**Decision:** while in a Jam, `EngineJamPlayer` takes over local playback:
+- **Queue:** the local queue mirrors the room, with the current item plus up to two upcoming ones, so the existing prefetcher downloads the next stream into the encrypted cache ahead of time.
+- **Auto-advance:** off.
+- **Loading:** through `LoadCurrent`, which never skips an unplayable item. It shows "Unavailable in your region" and stays muted while still following the room.
+- **Shuffle and repeat:** switched off, and restored on leave.
+
+The follower re-applies the room state, so a local pause on the player bar doesn't stick while the room plays. The host drives playback from the Jam page (play, pause, skip) and adds songs with "Add to Jam" from any track menu. The host's pause and resume send its actual sample-clock position. Leaving releases the player: the rate goes back to 1.0, and auto-advance and the modes are restored.
+**Consequences:** the player bar's transport isn't routed to the room yet, so a host who uses it gets corrected back. A follow-up could route it when `Jam.isHost`. Local queue edits during a Jam are overwritten by the next room change.
+
+
+### ADR-0074: Sync design: the host is the clock, guests follow its pulse with a median-filtered drift controller (2026-11-26, plan 10.6.2 to 10.6.5)
+**Context:** the plan fixes the thresholds (50 ms, 300 ms, ±2%), but not who is the reference, how measurements are smoothed, or how transitions avoid gaps and cut-offs.
+**Decision:**
+- **Room state:** everyone applies the room's discrete state: the item, pause, seek, and the scheduled start at `at_server_ms`. The start is converted with the clock offset and hit with an exact wake-up.
+- **Host:** free-runs after that. Its 1 Hz pulse is read from its own sample clock and stamped `sampled_at_server_ms = server_now()` at the read.
+- **Guests:** compare their sample clock with the host's pulse extrapolated to now. Without a fresh pulse from this playback epoch, they compare with `pos_ms + (server_now − at_server_ms)`.
+- **DriftController:**
+  - It works on the median of the last 5 measurements, taken at 10 Hz.
+  - It starts correcting above 50 ms and stops under 20 ms (hysteresis).
+  - The rate is proportional, `1 − drift/1.5 s`, capped at ±2%, which removes up to 20 ms/s. So 50 ms closes in about 2.5 s and 300 ms in about 15 s: "1 to 2 s" holds only for the small drifts the controller normally sees.
+  - Above 300 ms, once two samples agree, it hard-seeks to the expected position plus an adaptive seek lead. After each seek and its 1.2 s settle, the lead moves by half the residual error, which learns the backend's seek latency.
+  - On the fallback backend it is hard-seek-only.
+- **Transitions:** the host asks for `skip` with `from_item_id` one transition lead (750 ms) before its track ends, so the next track's scheduled start lands where the current one ends. Listeners keep playing the old track, load the new one parked only 400 ms before its start, then start it on the wake-up.
+- **Disconnects:** 10 s of open loop on the local clock, then hold (no corrections) until the reconnect snapshot arrives.
+**Consequences:** in the integration tests, simulated players skewed by ±3000 ppm had a worst spread of 16 ms across a transition. The M10 target (p95 under 300 ms, aim for under 50 ms) still needs the drift-meter on real playback. A host whose own playback stalls drags the room with it, because it is the clock; a later version could let the host correct towards the server schedule.
+
+
+### ADR-0075: Jam client integration tests run the real Node server; headless participants use a simulated player (2026-11-26, plan 10.6, 10.8.1, 10.8.3)
+**Context:** the doc asks for integration tests without mocks. C++ clients against the TypeScript server are also the only real interop check of the handshake, the schemas and the timing.
+**Decision:**
+- **Server:** `ytm_jam_integration_tests` starts `node src/main.ts` in `server/jam` on an ephemeral port for each test, and reads the port from the `server.listening` log line. Timers are shortened where a test needs it (failover grace 1.5 s).
+- **Clients:** two or three real `JamClient`s connect over WinHTTP.
+- **Skipping:** the tests skip themselves when node or `server/jam/node_modules` is missing.
+- **Placement:** they carry the ctest label `jam`, are excluded from the `win-debug` preset and run with `ctest --preset win-debug-jam` (about a minute and a half).
+- **Audio:** a `SimulatedJamPlayer` (engine/Public/Jam). It is a silent player with a virtual sample clock, load and seek latency, clock skew in ppm and a list of region-blocked ids. Participants in one process share one steady clock, so the spread between players is measured directly.
+- **Chaos-lite:** test hooks:
+  - `CrashForTest`: vanish without leaving.
+  - `DropConnectionForTest(2 s)`: a network drop timed at a transition.
+  - Suspending the server's threads.
+- **Separate processes:** `ytm-cli jam-client` runs the same simulated player as its own process, so a host can also be killed for real.
+**Consequences:** the default fast suite stays fast and needs no Node. Drift in real audio is outside these tests; that is `tools/drift-meter`'s job.
+
+
+### ADR-0076: Jam UI rules: no default server, deep links prefill but never join, names are claims (2026-11-26, plan 10.7)
+**Context:** the user hasn't chosen hosting yet, a Jam link can arrive from anywhere (`unrecorded://jam/...`), and participant identity is self-asserted (ADR-0063).
+**Decision:**
+- **No default server:** the "Jam server" setting starts empty with explanatory text, and the Jam page explains that a server is needed.
+- **Links carry no server:** a share link carries only the join token, so a link can't point the client at a server the user didn't choose.
+- **Deep links:** a deep link opens the Jam page with the link filled in and a note: "Join only if you know who shared it." Joining is the user's click.
+- **Claims:** names, avatars and channel ids are labelled as what each person says about themselves. Avatars load only through the image provider's host allowlist.
+- **Plain text:** every participant string (names, chat, track titles) renders as `Text.PlainText` with no link activation, and a test checks the Jam QML for it.
+- **Kick:** the confirmation explains that a new link keeps someone out for good.
+**Consequences:** until hosting is decided, everyone in a Jam must configure the same server by hand. Rotating the link also stops existing guests from reconnecting after a drop, because the server checks the join token on every hello. That is finding M10-46, for the server side.
+
 ### ADR-0080: Packaging is one script; WebView2 stays the system Evergreen runtime (2026-11-26, plan 9.10.1)
 **Context:** the release needs a self-contained folder with the same Qt allowlist as dev builds (M6), no debug symbols, and an answer to ADR-0034's open question: bundle the Fixed Version WebView2 runtime (about 200 MB) or not.
 **Decision:** `tools/package.ps1` builds `win-release` with `YTM_RELEASE_BUILD=ON`, stages `out/dist/Unrecorded/` (exe, JS sandbox, vcpkg DLLs, the app-local MSVC runtime, then `windeployqt` + `qmlimportscanner` with `YTM_DEPLOY_EXCLUDES`), and **fails** on PDBs, a banned or unexpected image plugin, `qmltooling`, debug Qt DLLs or an absolute `qt.conf`. PDBs go to `Unrecorded-<v>-symbols.zip`. WebView2: the **Evergreen** runtime by default (preinstalled on Windows 11 and serviced by Microsoft); `-WebView2RuntimeDir` bundles a Microsoft-signed Fixed Version runtime into `WebView2Runtime\` for locked-down machines.
 **Consequences:** a 26 MB installer instead of about 230 MB, and Edge security fixes reach users without an app release. Machines with a broken Edge updater use a bundled build or `tools/webview2-fixed.ps1`. The installer warns (never downloads) when no runtime is registered.
+
 
 ### ADR-0081: The update check only notifies; it never downloads or runs anything (2026-11-26, plan 9.10.3)
 **Context:** auto-updaters are a favourite attack path: Notepad++'s WinGUp (CVE-2025-15556, six months of hijacked updates in 2025), eScan's HTTP updates (GuptiMiner, 2019 to 2023), electron-updater's name-based signature check (Doyensec 2020), and signed-but-trojanised builds (CCleaner 2017, ASUS ShadowHammer 2019, 3CX 2023). An updater that downloads and runs code needs signatures, pinned keys, downgrade protection and an elevation story. We have no code-signing certificate yet.
 **Decision:** `UpdateChecker` makes one GET to the pinned `https://api.github.com/repos/blackingg/ytm-desktop/releases/latest` (HTTPS only, no redirects, no retries, 10 s, 256 KB, JSON depth 16), reads only `tag_name`, `draft` and `prerelease`, requires a strict `v<semver>` tag and offers it only if it is newer by semver. The release page URL is **rebuilt from the tag** (`https://github.com/blackingg/ytm-desktop/releases/tag/<tag>`); the response's URLs, names and notes are ignored. The app shows a banner and opens that page in the user's browser through `ExternalUrlGuard`. Daily by default (`updates.check`, on), at most once per 24 h across restarts (`<Data>/update_check.json`), plus "Check now". The User-Agent is `Unrecorded/<version>`: no token, cookies or machine data.
 **Consequences:** the worst a hijacked or spoofed answer can do is announce a version that doesn't exist (a 404 on github.com) or hide an update. Installing stays a human step with the browser's download protections and SmartScreen. GitHub's anonymous rate limit (60 per hour per IP) is far above one call a day. On by default because a notify-only check sends nothing but the IP address and version to GitHub, and users would otherwise miss security releases; the toggle is in Settings > About.
 
+
 ### ADR-0082: The rename moves the data folders in one rename and never merges (2026-11-26, plan 9.11.4)
 **Context:** builds before the rename kept data in `%APPDATA%\ytm-desktop` and `%LOCALAPPDATA%\ytm-desktop`. Users must keep their sign-in, library, history, downloads and settings. Copying gigabytes of cache is slow and can leave half-copied state; merging two folders could mix two accounts' keys and caches.
 **Decision:** `Paths::Initialise` calls `MigrateLegacyFolder` for each root before anything opens a file: if only the old folder exists, one `MoveFileExW` without `MOVEFILE_COPY_ALLOWED` (atomic on one volume); an empty new folder is replaced; if both hold data, nothing is touched, the new one is used and the fact is logged; a junction or symlink at the old name is never followed or moved; if the rename fails (files in use by an old build, folder redirection across volumes), the **old** folder is used this run and the move is retried next start. The outcome is logged once the log file is open. DPAPI blobs (`cookies.bin`, `audio_cache_key.bin`) are bound to the user, not the path; a test proves both still open after the move. The DPAPI entropy strings and AAD labels keep their old `ytm-desktop` text: changing them would orphan every existing file.
 **Consequences:** no data copy, no partial states, no merges. A user who ran a new build first and an old one later keeps two folders; the old one stays until they delete it. `YTM_DESKTOP_HOME` runs never migrate.
+
 
 ### ADR-0083: One version source; dev builds carry the git SHA (2026-11-26, plan 9.10.5)
 **Context:** the version appeared in the engine header only. The exe had no VERSIONINFO, the installer needs the number, and bug reports from dev builds need the commit.
 **Decision:** `project(VERSION)` in the root `CMakeLists.txt` is the only source. It feeds `Version.h` (`EngineVersion`, major/minor/patch, `ProductName`), the exe's VERSIONINFO (`app/resources/Unrecorded.rc.in`), the About page, the update check, the installer (`tools/package.ps1` reads it and passes `/DAppVersion`), and the release workflow (the tag must equal `v<version>`). `BuildVersion` is `<version>-dev+<short sha>` unless `YTM_RELEASE_BUILD=ON`. The SHA comes from `cmake/GitRevision.cmake` at **build** time, written only when it changes, and only `Version.cpp` includes it.
 **Consequences:** a new commit relinks one file instead of rebuilding the engine. Release builds show a clean version; a dev build's About page and log say exactly which commit it is. To release: bump `project(VERSION)`, commit, tag `v<version>`.
 
+
 ### ADR-0084: The mark is three open record grooves, generated from one geometry by our own script (2026-11-26, plan 9.11.2)
 **Context:** the app needs an original icon (no YouTube logo or play-button shape, CONTRIBUTING rule 9) in many sizes, with small sizes that stay legible. The tray icon was a red rounded tile with a play triangle, close to YouTube's mark. The dependency gate makes image tooling (Pillow, Inkscape, ImageMagick) a cost.
 **Decision:** three concentric grooves of a record, each open at the top so together they read as a "U" (a record not yet closed: *un*-recorded), around a centre dot, in a teal-to-violet gradient (`#2EC4B6` to `#7B5CFF`) on a near-black aubergine tile (`#15121F`). `tools/brand/make_brand.py` (Python standard library only) holds the geometry and writes the SVG masters (colour, app tile, mono black and white), the `.ico` (16, 20, 24, 32, 40, 48, 64, 256 as PNG entries), tray and taskbar PNGs, and the installer art. It rasterises with analytic signed distances and supersampling. Sizes of 24 px and below use a simplified two-groove mark with thicker strokes. The startup shader uses the same numbers.
 **Consequences:** no new dependency; the assets can't drift apart because they all come from one script. The tray, window and taskbar now show our mark. Re-run the script after changing the geometry and commit its output.
+
 
 ### ADR-0085: The startup animation is an overlay that takes no input and never waits (2026-11-26, plan 9.11.3)
 **Context:** the brand reveal must not delay interactivity (the 800 ms startup budget) and must respect Windows' "Animation effects" setting.
 **Decision:** `StartupSplash.qml` is a Loader-managed overlay above the window, created only when animations are on and the app isn't starting hidden. One fragment shader (`brandmark.frag`) draws the grooves growing from the bottom and the dot landing; the name is revealed by a clip (no per-frame text layout). It is driven by `FrameAnimation`: the first frame starts the clock, later steps are capped at 100 ms, and a wall-clock timer ends it even if no frames render. It has no focus and no mouse handling, so clicks go straight to the window. An application-wide event filter (`Startup.watching`) sees the first key or mouse press, skips the animation and lets the event through. 1.2 s on a cold start, 0.6 s when a library snapshot exists. It logs frames, elapsed time and the worst frame.
 **Consequences:** the window and the warm-start load come up underneath at full speed, and the first click both skips and acts. With reduced motion nothing is created. GPU cost: one full-screen rectangle and a 22 %-of-height quad with an ALU-only shader.
 
+
 ### ADR-0086: A per-user Inno Setup installer and a release workflow that only drafts (2026-11-26, plan 9.10.2, 9.10.4)
 **Context:** M9 needs an installer and a release pipeline. WiX needs .NET tooling; NSIS's scripting is weak at uninstall logic. Admin installers widen the attack surface (an elevated updater is a privilege-escalation target, and DLL planting in writable install folders). Inno Setup 7.1.1 passed the dependency gate (`docs/DEPENDENCIES.md`).
 **Decision:** Inno Setup with `PrivilegesRequired=lowest` into `%LOCALAPPDATA%\Programs\Unrecorded`, one Start-menu shortcut carrying AppUserModelID `Unsignedhx.Unrecorded` (the app sets the same id at startup), nothing else registered. The protocol handler and autostart stay opt-in in the app. The uninstaller removes them only if they point at this copy, and asks before deleting user data (default No; silent uninstalls keep it). The release workflow runs on `v*` tags: SHA-pinned actions, `contents: read` except the final job (`contents: write`, `id-token`/`attestations: write` for build provenance), the tag must equal `project(VERSION)`, Qt comes from the verified source build cached between runs, Inno Setup is hash- and signature-checked, and the result is a **draft** release with the installer, portable zip, symbols zip and `SHA256SUMS`.
 **Consequences:** no UAC prompt and no machine-wide footprint. The installer is unsigned until there is a code-signing certificate, so SmartScreen warns; provenance attestation and `SHA256SUMS` are the verification path until then. The first workflow run may spend hours building Qt; if it exceeds the runner limit, run `tools/package.ps1` locally and attach the files to the draft.
+
 
 ### ADR-0087: Name clearance for "Unrecorded" (2026-11-26, plan 9.11.1)
 **Context:** the user chose "Unrecorded" on 2026-11-25. This records a reasonable clearance check (web searches and public registries, not a legal opinion). The name stays.
@@ -451,6 +593,7 @@ This replaces the regex plan for 3.2.3 and 3.2.4.
 **Context:** the consent and pairing dialogs, the activity panel, the per-client switches, "Disconnect all AI", the privacy switches and the setup snippets all need the same engine objects (ToolRegistry, ConsentGate, AiActivityLog, MusicToolset, McpService). The built-in assistant (13.7, another branch) must use the same registry and gate. The plan's `ai_actions` audit table belongs in `listening.db`, whose schema the 5.9.6 history import was changing at the same time.
 **Decision:**
 - `AiBridge` (QML `Ai`) owns those objects, its own 2-thread TaskPool for tool calls, and both presenters (they post to the GUI thread). `AiBridge::Shared()` hands the registry, gate and log to the assistant. The gate stays enabled whether MCP is on or off (the assistant uses it); MCP on/off only starts or stops the pipe.
+- The ConsentGate's Jam role comes from `Events::JamChanged` (an atomic updated on the event thread, so checking it never creates the Jam client or its key). Connecting or reconnecting counts as in the Jam, and an unknown seat as a guest.
 - `StatsService` is reopened on `IdentityChanged`: each account identity has its own `listening.db` (ADR-0130).
 - The dialogs show `Ai.consent` / `Ai.pairing` (the app-computed proposal, the verified program). Deny is focused and is what Enter and Esc do; Allow is disabled until `Ai.allowUnlocked` (700 ms), and the engine refuses an early Allow anyway. They open and close imperatively (a `visible` binding on a Popup breaks when Esc closes it).
 - When a request arrives and the window isn't active, `Desktop.showNotice` shows a tray notification with no action. Clicking the tray icon brings the window up where the dialog waits.
@@ -491,6 +634,25 @@ This replaces the regex plan for 3.2.3 and 3.2.4.
 - **Schema v2** adds `imported_history` and `meta` with an incremental, idempotent migration (backup first).
 **Consequences:** no surprise traffic and no double counting. The cost: a user who never presses the button never gets the import. Writing the migration test also exposed a latent bug: the pre-migration `VACUUM INTO` backup always failed with "SQL statements in progress" (an unfinalized `PRAGMA user_version` statement). That is now fixed and tested.
 
+
+### ADR-0130: Each account identity keeps its own library, queue and history; ids are validated and a stale identity falls back as a whole (2026-11-27, plan 1.7.3)
+**Context:** one Google session can hold several Google accounts (`X-Goog-AuthUser` 0, 1 …) and brand accounts under them (`onBehalfOfUser`). Switching must not mix their data, and the ids come from untrusted responses and a hand-editable `settings.json`.
+**Decision:**
+- **Identity:** `AccountIdentity {AuthUser, PageId}`, built only through `Make()`: AuthUser 0..9, page id empty or 10 to 32 ASCII digits. Requests send `X-Goog-AuthUser` from it (not ytcfg's `SESSION_INDEX`), and for a brand account `context.user.onBehalfOfUser` plus `X-Goog-PageId`. SAPISIDHASH is unchanged. The ytcfg is fetched per AuthUser (`?authuser=N`) because Premium and `DATASYNC_ID` are per account.
+- **Per-identity files:** `metadata`, `queue` and `listening` get the suffix `-<16 hex of SHA-256(identity)>`; the default identity keeps the legacy names, so nothing moves for existing installs and page ids never appear in file names. The audio cache, offline pins, thumbnails and lyrics stay shared (they hold no account data).
+- **History attribution:** a separate `listening.db` per identity rather than an identity column. A play belongs to the identity active when it started (the switch ends it first); stats, Liner Notes and the history import can't mix identities by construction, and deletion stays per identity.
+- **Switch order:** stop playback, flush playback reports, save the queue, then switch the client and rebind the files. A library sync started before the switch can't publish into the new identity (`LibraryCacheManager` epoch).
+- **Persistence:** the app stores `account.auth_user` and `account.page_id` (not secrets) in `settings.json`; `ApplyToEngineOptions` and `Engine::Create` validate them again.
+- **Stale identities:** at startup (non-default identity only) and after a 401/403 as a non-default identity (at most every 10 minutes) the engine re-checks the accounts list. A brand account that is gone falls back to its Google account, a Google account that is gone to the default identity, with `IdentityChanged{bDegraded}` and a toast. A failed check (offline) changes nothing. The engine never retries a single failed request as another identity: a write would land on the wrong account.
+- **Sign-in and sign-out** reset to the default identity (another session's indices can mean other people).
+**Consequences:** switching costs one list request, the account read, the ytcfg page for the AuthUser and the backend decision; every identity starts with an empty queue and a cold library until its first sync. One extra request per startup when a non-default identity is stored. QML switches by row index, so no page id crosses into skins.
+
+
+### ADR-0131: The account list comes from the web client's account switcher, with InnerTube accounts_list as the fallback (2026-11-27, plan 1.7.3)
+**Context:** the plan named `account/accounts_list`. Recon of music.youtube.com (read only, 2026-11-27) showed that opening "Switch account" sends `GET /getAccountSwitcherEndpoint` instead, answering `)]}'` + `{"code":"SUCCESS","data":{…multiPageMenuRenderer…}}` with one section per Google account.
+**Decision:** `InnerTubeClient::GetAccountSwitcher()` fetches that fixed path, rate-limited and signed like `Post` (cookies, SAPISIDHASH, AuthUser), without following redirects, size- and depth-limited. If it fails (other than cancel, sign-out, 429 or a bot check) or its shape isn't recognised, `FetchAccountsList` POSTs `account/accounts_list`. One parser (`ParseAccountsList`) reads both: it collects every `accountItem` (bounded depth and count) and takes the AuthUser from the sign-in URL's top-level `authuser=` and the page id from `pageIdToken`, `pageid=` or a delegated `datasyncIdToken`.
+**Consequences:** we call what YouTube Music itself calls, so the traffic looks like the web client's. Two requests at worst when the web endpoint moves. The brand-account item shape is inferred (the recon session had no brand account) and covered by synthetic fixtures; re-check it on a session that has one.
+
 ### ADR-0140: Secrets at rest get a TPM-wrapped layer on top of DPAPI when the machine has a TPM (2026-11-27, open findings pass)
 **Context:** M0-09: `cookies.bin` and `audio_cache_key.bin` were bare DPAPI blobs. DPAPI binds a secret to the Windows user, so any code running as that user can decrypt it, and infostealers (Lumma, StealC, Vidar, Discord token stealers) do exactly that. Many also exfiltrate the blob plus the user's DPAPI master-key files and decrypt offline with the password, a cracked master-key hash or a domain backup key (SharpDPAPI, Mimikatz `dpapi::`). After the 2024 wave, real apps tried several defences:
 - **Chrome App-Bound Encryption** (Chrome 127, July 2024): an elevated COM service (`IElevator`) that checks the caller's path. It needs an admin-installed service, which we don't have as a per-user app, and it was bypassed within weeks (IElevator abuse by Glove Stealer, remote debugging, ChromeKatz memory reads).
@@ -518,6 +680,7 @@ This replaces the regex plan for 3.2.3 and 3.2.4.
   - the same once on every save (the round-trip check).
 - The key blob lives in the user's `%APPDATA%\Microsoft\Crypto\PCPKSP`.
 
+
 ### ADR-0141: All file replacement goes through link-safe SafeFs primitives (2026-11-27, open findings pass)
 **Context:** M0-10: renames and replaces used `std::filesystem::rename`, `MoveFileExW`, `ofstream(trunc)` on a fixed `.tmp` name and `remove_all`. Each of these follows a planted junction, symlink or hard link. This is the bug class behind many Windows privilege escalations (Forshaw's symbolic-link testing tools, CVE-2015-2370, the ESET CVE-2024-0353, installer and updater "controlled move = arbitrary write"). We run unprivileged, so a same-user planter gains little today, but an elevated updater or installer repair would inherit the bug, and a stray junction could make us write outside our data roots.
 
@@ -540,6 +703,7 @@ This replaces the regex plan for 3.2.3 and 3.2.4.
 - the cache folders, which refuse to sweep a linked folder.
 
 **Consequences:** the same small rule set everywhere, auditable in one file. Writes cost two extra handle opens. A link planted below a root is refused (the write fails) rather than followed. Remaining name-based operations: plain `remove` of single entries, which unlinks a link and doesn't follow it, and SQLite's own file opens, which are covered by the pre-check but not by handle. The Logger keeps its handle shareable for readers by re-opening the verified file without DELETE access.
+
 ### ADR-0142: Media Foundation keeps decoding in process, behind our own MP4 validation gate (2026-11-27, open findings pass)
 **Context:** M6-23. The engine decodes YouTube's MP4/AAC with Media Foundation's MPEG-4 source and AAC decoder inside the main process (ADR-0014). That covers itags 140 and 141, plus 139 for low quality. The bytes come from googlevideo or the encrypted cache, so they are attacker-influenced input to a system parser that shares a process with the session cookies. Media Foundation's MP4/QuickTime parser has had RCE bugs: CVE-2019-1430, for example, is a use-after-free in `mfmp4srcsnk.dll`'s QuickTime metadata handling. Comparable MP4 parsers have been exploited in the wild: Stagefright `stsc`, the WhatsApp MP4 bug, and the CoreAudio AAC bug CVE-2025-31200. Two options were evaluated: move demux and decode into the `ytm-jsbox` pattern (ADR-0010b: a zero-capability AppContainer with job limits and mitigations), or harden the in-process path.
 **Decision:** keep decoding in process, and put a strict gate in front of it.
@@ -564,6 +728,7 @@ This replaces the regex plan for 3.2.3 and 3.2.4.
 - If YouTube changes the container and adds a box we don't know, playback falls back to the WebView2 player and the rule is logged. The fix is an allowlist entry.
 - Local files played through `ytm-cli play-file` face the same rules, so chapter tracks and multi-track files are refused.
 
+
 ### ADR-0143: Discord Rich Presence talks only to a pipe server signed by Discord Inc. (2026-11-27, open findings pass)
 **Context:** M9-06 was accepted with the argument that a same-user process posing as Discord could read the screen anyway. But any process of the user can create `\\.\pipe\discord-ipc-0` before Discord does, and it would receive our handshake (the user's client id) and every track played. Such a pipe squatter needs no injection, no elevation and nothing a security product flags. Pipe-name squatting is a known class (CVE-2020-11492 Docker Desktop, CVE-2022-21893/24533 RDP). The fix pattern is to check the peer before trusting it. We already verify signers with WinVerifyTrust for WebView2 (ADR-0034).
 **Decision:** before anything, the handshake included, is written, `DiscordPresence` identifies the server through Windows rather than through the pipe:
@@ -574,6 +739,7 @@ This replaces the regex plan for 3.2.3 and 3.2.4.
 
 The pure policy `DiscordFrame::IsTrustedServer` accepts only: same session, signature Valid or RevocationUnknown (offline without cached revocation data), and organisation exactly `Discord Inc.`, which covers Discord, PTB and Canary. Revoked, invalid, unsigned or any other signer is refused: the handle is closed unwritten and the next index tried. A refused process (id plus start time, at most 16 remembered) is not re-hashed or re-logged on the 15 s retries. The Warning carries only the image file name, the verdict and the signer. Tests get `DiscordPresenceOptions` (pipe base name, `VerifyServer`), a constructor argument with no setting or environment path. The app uses the defaults.
 **Consequences:** a squatter gets nothing, and every connection costs one hash of Discord.exe on the worker thread. If Discord ever changes its signing organisation, presence silently stays "not running" with a Warning in the log until we update `TrustedSigner`. Not covered, and documented in PLATFORM_WINDOWS.md: a same-user attacker can still run the genuine signed Discord.exe with a modified `resources`/`app.asar` or `discord_desktop_core`, which the exe's signature does not cover, or inject into Discord. That is a compromised account, not a pipe squatter. M9-06 moves from accepted to fixed.
+
 
 ### ADR-0144: Optional Authenticode signing in the package step; off until there is a certificate (2026-11-27, open findings pass)
 **Context:** M9-47: the installer is unsigned. SmartScreen warns with "unknown publisher", and nothing in a download ties it to us, so a trojanised copy on a look-alike site looks just like ours (KeeLoader 2025, fake Advanced IP Scanner). A certificate needs the user's identity and money (Artifact Signing, or an OV/EV certificate on a hardware token), so the agent can't get one. The pipeline can be ready and tested anyway. Since 2023-06-01 public CAs issue code-signing keys only on hardware or HSMs, and since August 2024 EV gives no instant SmartScreen reputation.
@@ -586,19 +752,3 @@ The pure policy `DiscordFrame::IsTrustedServer` accepts only: same session, sign
 - PFX mode is for tests and legacy keys, and its password comes only from the environment. `tools/signing-selftest.ps1` exercises everything with a throwaway self-signed certificate that is never trusted. Only the self-test may accept that untrusted root, and `package.ps1` refuses to run while `UNRECORDED_SIGN_SELFTEST` is set.
 **Consequences:** releases stay unsigned until the user gets a certificate; then one environment setup turns signing on. The recommended route is Artifact Signing Basic ($9.99/month, individuals in the US/Canada only), else an OV certificate with a token. A signing failure or an unsigned file now fails the release instead of shipping silently. PFX mode exposes the password on signtool's command line to same-user processes while it runs (documented); store and trusted-signing modes have no secret on the command line. SHA256SUMS and the provenance attestation stay. M9-47 stays open/"ready": the pipeline is done, the certificate is pending with the user.
 
-### ADR-0130: Each account identity keeps its own library, queue and history; ids are validated and a stale identity falls back as a whole (2026-11-27, plan 1.7.3)
-**Context:** one Google session can hold several Google accounts (`X-Goog-AuthUser` 0, 1 …) and brand accounts under them (`onBehalfOfUser`). Switching must not mix their data, and the ids come from untrusted responses and a hand-editable `settings.json`.
-**Decision:**
-- **Identity:** `AccountIdentity {AuthUser, PageId}`, built only through `Make()`: AuthUser 0..9, page id empty or 10 to 32 ASCII digits. Requests send `X-Goog-AuthUser` from it (not ytcfg's `SESSION_INDEX`), and for a brand account `context.user.onBehalfOfUser` plus `X-Goog-PageId`. SAPISIDHASH is unchanged. The ytcfg is fetched per AuthUser (`?authuser=N`) because Premium and `DATASYNC_ID` are per account.
-- **Per-identity files:** `metadata`, `queue` and `listening` get the suffix `-<16 hex of SHA-256(identity)>`; the default identity keeps the legacy names, so nothing moves for existing installs and page ids never appear in file names. The audio cache, offline pins, thumbnails and lyrics stay shared (they hold no account data).
-- **History attribution:** a separate `listening.db` per identity rather than an identity column. A play belongs to the identity active when it started (the switch ends it first); stats, Liner Notes and the history import can't mix identities by construction, and deletion stays per identity.
-- **Switch order:** stop playback, flush playback reports, save the queue, then switch the client and rebind the files. A library sync started before the switch can't publish into the new identity (`LibraryCacheManager` epoch).
-- **Persistence:** the app stores `account.auth_user` and `account.page_id` (not secrets) in `settings.json`; `ApplyToEngineOptions` and `Engine::Create` validate them again.
-- **Stale identities:** at startup (non-default identity only) and after a 401/403 as a non-default identity (at most every 10 minutes) the engine re-checks the accounts list. A brand account that is gone falls back to its Google account, a Google account that is gone to the default identity, with `IdentityChanged{bDegraded}` and a toast. A failed check (offline) changes nothing. The engine never retries a single failed request as another identity: a write would land on the wrong account.
-- **Sign-in and sign-out** reset to the default identity (another session's indices can mean other people).
-**Consequences:** switching costs one list request, the account read, the ytcfg page for the AuthUser and the backend decision; every identity starts with an empty queue and a cold library until its first sync. One extra request per startup when a non-default identity is stored. QML switches by row index, so no page id crosses into skins.
-
-### ADR-0131: The account list comes from the web client's account switcher, with InnerTube accounts_list as the fallback (2026-11-27, plan 1.7.3)
-**Context:** the plan named `account/accounts_list`. Recon of music.youtube.com (read only, 2026-11-27) showed that opening "Switch account" sends `GET /getAccountSwitcherEndpoint` instead, answering `)]}'` + `{"code":"SUCCESS","data":{…multiPageMenuRenderer…}}` with one section per Google account.
-**Decision:** `InnerTubeClient::GetAccountSwitcher()` fetches that fixed path, rate-limited and signed like `Post` (cookies, SAPISIDHASH, AuthUser), without following redirects, size- and depth-limited. If it fails (other than cancel, sign-out, 429 or a bot check) or its shape isn't recognised, `FetchAccountsList` POSTs `account/accounts_list`. One parser (`ParseAccountsList`) reads both: it collects every `accountItem` (bounded depth and count) and takes the AuthUser from the sign-in URL's top-level `authuser=` and the page id from `pageIdToken`, `pageid=` or a delegated `datasyncIdToken`.
-**Consequences:** we call what YouTube Music itself calls, so the traffic looks like the web client's. Two requests at worst when the web endpoint moves. The brand-account item shape is inferred (the recon session had no brand account) and covered by synthetic fixtures; re-check it on a session that has one.

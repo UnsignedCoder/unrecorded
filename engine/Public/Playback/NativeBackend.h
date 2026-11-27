@@ -40,6 +40,7 @@ namespace unsignedhx {
         std::chrono::milliseconds GetPosition() const override { return Output.GetPosition(); }
         std::chrono::milliseconds GetDuration() const override { return Output.GetDuration(); }
         bool SupportsRateControl() const override { return true; }
+        void SetPlaybackRate(double Rate) override { Output.SetPlaybackRate(Rate); }
         void SetStateCallback(StateCallback Callback) override { Output.SetStateCallback(std::move(Callback)); }
 
         Result<void> LoadSource(std::shared_ptr<IByteSource> Source) override;

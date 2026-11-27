@@ -95,6 +95,19 @@ add_library(ytm_engine STATIC
         Private/Model/Models.cpp
         # --- DevTools ---
         Private/DevTools/FixtureScrubber.cpp
+        # --- Jam (Phase 10.6) ---
+        Private/Crypto/Ed25519.cpp
+        Private/Jam/JamProtocol.cpp
+        Private/Jam/ClockSync.cpp
+        Private/Jam/SeqTracker.cpp
+        Private/Jam/DriftController.cpp
+        Private/Jam/JamIdentity.cpp
+        Private/Jam/JamRoom.cpp
+        Private/Jam/JamFollower.cpp
+        Private/Jam/JamClient.cpp
+        Private/Jam/JamLink.cpp
+        Private/Jam/EngineJamPlayer.cpp
+        Private/Jam/SimulatedJamPlayer.cpp
         # --- Diagnostics (9.9) ---
         Private/Diagnostics/BundleRedactor.cpp
         Private/Diagnostics/ZipWriter.cpp
@@ -102,6 +115,7 @@ add_library(ytm_engine STATIC
 )
 
 if (WIN32)
+    target_sources(ytm_engine PRIVATE Private/Platform/Win/WinHttpJamTransport.cpp)
     target_sources(ytm_engine PRIVATE Private/Platform/Win/LoginWindow.cpp Private/Platform/Win/MfDecoder.cpp Private/Platform/Win/NetworkMonitor.cpp Private/Platform/Win/JsSandbox.cpp Private/Platform/Win/FallbackBackend.cpp Private/Platform/Win/WebView2Runtime.cpp Private/Platform/Win/CrashReporter.cpp
             Private/Platform/Win/ProcessIdentity.cpp Private/Platform/Win/McpPipeServer.cpp)
     target_link_libraries(ytm_engine PRIVATE mfplat mfreadwrite mfuuid propsys)
@@ -114,6 +128,29 @@ file(READ ${CMAKE_CURRENT_SOURCE_DIR}/Private/Library/metadata_schema.json YTM_M
 file(WRITE ${PROJECT_BINARY_DIR}/generated/generated/MetadataSchema.h
      "#pragma once\n// Generated from engine/Private/Library/metadata_schema.json\ninline constexpr const char* EmbeddedMetadataSchema = R\"schema(${YTM_METADATA_SCHEMA})schema\";\n")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/Private/Library/metadata_schema.json)
+
+# Embed the Jam protocol schemas (single source of truth: protocol/jam/schemas, ADR-0065) as
+# byte arrays, so the client validates against exactly what the server loads, with no file access.
+set(YTM_JAM_SCHEMA_HEADER "#pragma once
+// Generated from protocol/jam/schemas by engine/CMakeLists.txt. Do not edit.
+#include <string>
+")
+foreach (YTM_JAM_SCHEMA IN ITEMS common envelope events commands rest)
+    set(YTM_JAM_SCHEMA_FILE ${PROJECT_SOURCE_DIR}/protocol/jam/schemas/${YTM_JAM_SCHEMA}.schema.json)
+    file(READ ${YTM_JAM_SCHEMA_FILE} YTM_JAM_HEX HEX)
+    string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," YTM_JAM_HEX "${YTM_JAM_HEX}")
+    string(SUBSTRING ${YTM_JAM_SCHEMA} 0 1 YTM_JAM_FIRST)
+    string(TOUPPER ${YTM_JAM_FIRST} YTM_JAM_FIRST)
+    string(SUBSTRING ${YTM_JAM_SCHEMA} 1 -1 YTM_JAM_REST)
+    string(APPEND YTM_JAM_SCHEMA_HEADER "inline std::string JamSchema${YTM_JAM_FIRST}${YTM_JAM_REST}() {
+    static constexpr unsigned char Bytes[] = {${YTM_JAM_HEX}};
+    return std::string(reinterpret_cast<const char*>(Bytes), sizeof(Bytes));
+}
+")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${YTM_JAM_SCHEMA_FILE})
+endforeach ()
+file(WRITE ${PROJECT_BINARY_DIR}/generated/generated/JamSchemas.h.tmp "${YTM_JAM_SCHEMA_HEADER}")
+configure_file(${PROJECT_BINARY_DIR}/generated/generated/JamSchemas.h.tmp ${PROJECT_BINARY_DIR}/generated/generated/JamSchemas.h COPYONLY)
 
 find_package(nlohmann_json CONFIG REQUIRED)
 find_package(valijson CONFIG REQUIRED)

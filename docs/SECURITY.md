@@ -35,7 +35,7 @@
 | User skins/themes | Code execution, data exfiltration | **Implemented (6.6/6.7):** themes are data: allowlisted tokens, re-serialised before storage, slug file names, 64 KB cap. Skins are code: per-skin explicit trust before anything runs, only allowlisted slots from the skin's own folder, QML has no network at all (`OfflineQmlNetworkFactory`, tested and live-verified) and no file APIs. Residual: a trusted skin can use bridge commands and `Qt.openUrlExternally` (documented in the consent text) |
 | Updates | Hijacked update channel, malicious payloads, downgrades | **Implemented (9.10.3):** notify only. The app never downloads or runs an update; one pinned HTTPS GET to GitHub's API, no redirects, strict semver tag, page URL rebuilt from the tag and opened in the browser (ADR-0081). Releases carry `SHA256SUMS` and a build provenance attestation |
 | Installer | Elevation abuse, planted DLLs, leftover registrations | **Implemented (9.10.2):** per-user, no admin, registers only a Start-menu shortcut; uninstall removes our opt-in HKCU entries only if they point at this copy (ADR-0086) |
-| Jam server | Spoofed host actions, spam, DoS, room enumeration | Server-side authority checks, 128-bit join tokens, token-bucket limits, schema validation |
+| Jam server | Spoofed host actions, spam, DoS, room enumeration, CSWSH, decompression bombs | **Implemented (M10 server pass):** signed Ed25519 challenge handshake, host authority checks plus a key-bound rotating `host_token`, 128-bit join tokens separate from session ids, token buckets per socket, participant and IP, closed schemas, Origin allowlist, compression off, size caps and timeouts. Identity stays self-asserted (ADR-0063) |
 
 ## Milestone log
 
@@ -520,3 +520,100 @@ Tests:
 - SignPath Foundation doesn't apply: it needs a public, OSI-licensed repository, and this project is private and PolyForm Noncommercial.
 
 Re-check the prices before buying.
+
+### M10 (client): Jam client and UI, mini pass (2026-11-27)
+
+**Scope:** the engine `JamClient` (`engine/*/Jam`, the WinHTTP transport), the Jam UI (`JamBridge`, `app/qml/jam`), `ytm-cli jam-client` and `tools/drift-meter`, which together are 10.6 to 10.8. No new dependency (DEPENDENCIES.md, "Phase 10 Jam client"). Findings M10-40 to M10-50 are in `docs/security/findings.json`; the design is in ADR-0071 to ADR-0076.
+
+```mermaid
+flowchart LR
+    HS["hostile or compromised<br/>Jam server / participant"] -- "frames" --> CAP{"1 MiB, depth 16"}
+    CAP --> SCH{"valijson, closed schemas<br/>fixed event table"}
+    SCH --> ROOM["room copy<br/>(bounded lists)"]
+    ROOM --> UI{"QML: Text.PlainText,<br/>image allowlist"}
+    ROOM --> PLAY{"follower: valid video ids only,<br/>rate 0.9 to 1.1, positions ≤ duration"}
+    YT["YouTube session<br/>(cookies, tokens)"] -. "never: separate WinHTTP sessions,<br/>cookies off" .-x HS
+    KEY["jam-key.bin (DPAPI)"] -. "signature only" .-> HS
+```
+
+**Real-world precedent checked:**
+- **Malicious servers attacking WebSocket clients:**
+  - Decompression bombs in client libraries ([CVE-2026-1526](https://nvd.nist.gov/vuln/detail/CVE-2026-1526) in undici; see M10 (server)).
+  - Oversized-message exhaustion in clients.
+  - Our client never negotiates permessage-deflate (WinHTTP doesn't offer it), and it caps messages at 1 MiB.
+- **Regex DoS through validators fed hostile data:** valijson compiles `pattern` with `std::regex`, and MSVC's engine recurses per character. Our patterns are anchored and bounded, and a test pushes a 900 KB id through it.
+- **Chat-message markup injection in desktop apps:** Electron and Qt apps that render peer text as rich text have leaked NTLM hashes through UNC `<img>` sources and run links. The M1 pass already made `Label` plain text; the Jam QML is checked for it.
+- **Session and cookie leakage through third-party features:** a "listen together" server must not receive the user's Google cookies. Ours can't, because the Jam uses separate transport sessions.
+- **Deep links that act without consent:** protocol-handler bugs where a link joins a call or room on open, as in the Zoom auto-join (CVE-2019-13450 class).
+
+| Threat | Exposure | Fix / status | Test |
+|---|---|---|---|
+| Hostile server frames: huge, deep, wrong types, extra keys, unknown events (M10-40) | High | 1 MiB per message (1009 close), JSON depth 16, envelope plus a fixed event table, payload validated against the embedded schemas before any field is read, unknown types dropped and logged by name only, never content | `JamProtocol.HostileServerFramesAreRejected`, `EveryServerExampleValidates` |
+| Regex DoS through valijson's `std::regex` (M10-41) | Medium | All patterns anchored with bounded quantifiers; frame cap first; a 900 KB id fails in milliseconds | same test |
+| YouTube cookies or tokens reaching a Jam server (M10-42) | High | The Jam has its own WinHTTP sessions (cookies, redirects, auto-logon off, no Origin), never `HttpClient`. The hello carries only the display name and avatar URL (claims). Host and participant tokens stay inside `JamClient`: not in snapshots, events, logs or QML | structural (`JamClientSnapshot` has no token field); integration tests |
+| Install key theft or silent rotation (M10-43) | Medium | DPAPI with app entropy, atomic write, a version byte; an undecryptable file is reported and kept, never replaced; headless and test participants use in-memory keys. **Accepted:** same-user malware (as `cookies.bin`) | `JamIdentity.KeyFileIsCreatedOnce…` |
+| Markup or link injection through names, chat and titles (M10-44) | High | All participant text renders as `Text.PlainText` with no link activation; avatars only through the image provider's host allowlist (QML has no network) | `JamQmlUsesPlainTextOnly`, `JamBridgeMapsTheRoom` |
+| A link that joins a room on open (M10-45) | Medium | `unrecorded://jam/<token>` fills in the join field; joining is a click, with a "join only if you know who shared it" note. Links carry no server, so a link can't point the client at an unknown server | `tst_jam.qml` `deepLinkPrefillsButNeverJoins` |
+| Rotating the link strands existing guests after a drop (M10-46) | Low (availability) | **Open, server side:** every hello is checked against the current join token, so a guest who reconnects after a rotation gets 4004. The UI warns when rotating. Fix in the server (accept a participant's earlier key for the room) or send the new token privately to members | documented |
+| Transport downgrade or redirection (M10-47) | High | https/wss only; plain ws/http only for loopback (URL parser plus transport); TLS 1.2+; certificate checks never disabled; redirects off; `ws_path` must match `/v1/rooms/<22>/ws` on the configured host | `JamLink.ServerUrlRules`, `JoinInputAndShareLinks` |
+| Resource exhaustion from a chatty room (M10-48) | Medium | Lists bounded by the schemas (queue 200, people 50, reactions 12); chat ring 50; at most 24 floating emoji; pending pings capped; client buckets for chat and reactions | `JamRoom.AppliesDeltas…`, `tst_jam.qml` |
+| A hostile host driving playback (M10-49) | Low | **Accepted (inherent to the Jam):** the room picks which YouTube tracks play through the listener's own session, and those plays reach the listener's history. Limited to valid 11-character ids; the rate is clamped to 0.9 to 1.1 and positions to 24 h; leaving restores normal playback | follower tests |
+| Host declared dead while healthy (M10-50) | Medium (availability) | Found live: a host hears nothing back for its own pulses, so its sends were treated as liveness and it never pinged; the 12 s watchdog then dropped it. The keep-alive is now keyed on received frames only | `JamIntegration.HostStaysConnectedWhileOnlySendingPulses` |
+
+**Logging:** `LogJam` lines carry phases, close codes, seq numbers and error categories only. Never frame content, names, chat text, tokens, keys, nonces or signatures.
+
+**Residual risk:** identity is self-asserted, and the UI says so. The chosen Jam server sees what is played and said in its rooms, plus the display name and avatar URL. The Ed25519 signer is our own code; its RFC vectors and the Node interop tests must stay green.
+
+### M10 (server): Jam protocol and single-node server, mini pass (2026-11-26)
+
+**Scope:** `protocol/jam` (schemas, generator), `server/jam` (gateway, orchestrator, Bus, StateStore, REST, Dockerfile), 10.1 to 10.5 and 10.9. Not in scope: the engine `JamClient` and the Jam UI (10.6, 10.7), which get their own pass. New dependencies and their gate: DEPENDENCIES.md, "Jam server npm packages" (ws 8.23.0 at runtime; typescript, @types/node, @types/ws, undici-types for dev). Findings M10-01 to M10-24 in `docs/security/findings.json`; design in ADR-0063 to ADR-0067.
+
+```mermaid
+flowchart LR
+    A["attacker"] -- "web page<br/>(CSWSH, CSRF)" --> O{"Origin allowlist"}
+    A -- "floods, slowloris,<br/>huge frames" --> E{"edge limits<br/>timeouts, caps, buckets"}
+    A -- "forged identity,<br/>replay" --> H{"signed challenge"}
+    A -- "crafted JSON" --> V{"closed schemas<br/>own validator"}
+    A -- "guessing rooms" --> T{"128-bit join tokens<br/>uniform errors"}
+    O & E & H & V & T --> R["orchestrator rules<br/>host checks, rate limits"]
+```
+
+**Real-world precedent researched:**
+- **Cross-site WebSocket hijacking** (CWE-1385, [MITRE](https://cwe.mitre.org/data/definitions/1385.html), [OWASP cheat sheet](https://cheatsheetseries.owasp.org/cheatsheets/WebSocket_Security_Cheat_Sheet), [Praetorian](https://www.praetorian.com/blog/cross-site-websocket-hijacking-cswsh/)): servers that accept any Origin. Recent cases: @grackle-ai/server checked auth but not Origin ([GHSA-w3hv-x4fp-6h6j](https://advisories.gitlab.com/npm/@grackle-ai/server/GHSA-w3hv-x4fp-6h6j/)); HTTP.jl's Origin check ignored scheme and port ([JLSEC-2026-614](https://security.julialang.org/advisories/JLSEC-2026-614/)); Mailpit before 1.28.2 and the Next.js dev server's `Origin: null` bypass ([CVE mirror listing](https://cve.circl.lu/cwe/CWE-1385?page=2); identifiers from a mirror, not re-verified at the source).
+- **Decompression bombs** through permessage-deflate: undici's WebSocket client ([CVE-2026-1526](https://nvd.nist.gov/vuln/detail/CVE-2026-1526), ~6 MB → 1 GB), websocket-driver checking the size before inflation ([CVE-2026-54464](https://nvd.nist.gov/vuln/detail/CVE-2026-54464)), Bandit ([CVE-2026-39804](https://access.redhat.com/security/cve/CVE-2026-39804)).
+- **ws's own history:** ReDoS in `Sec-WebSocket-Protocol` ([CVE-2021-32640](https://nvd.nist.gov/vuln/detail/CVE-2021-32640)), many-headers crash (CVE-2024-37890), uninitialised memory (CVE-2026-45736), tiny-fragment exhaustion (CVE-2026-48779), and the Ping-flood auto-Pong exhaustion fixed in 8.23.0 (2026-11-12, release notes; not yet in OSV).
+- **Parser type confusion and prototype pollution:** socket.io-parser attachment parsing let crafted packets put prototype members and functions into decoded objects ([CVE-2022-2421](https://osv.dev/vulnerability/GHSA-qm95-pgcg-qqfq), CVSS 9.8).
+- **Slowloris** against Node's HTTP server ([CVE-2018-12122](https://nvd.nist.gov/vuln/detail/CVE-2018-12122)), the reason `headersTimeout` exists.
+- **Room enumeration:** Zoom meeting ids were guessable (Check Point found ~4% of random ids valid, [research](https://research.checkpoint.com/2020/zoom-zoom-we-are-watching-you/)); zWarDial found ~110 meetings an hour through Tor ([Krebs](https://krebsonsecurity.com/2020/04/war-dialing-tool-exposes-zooms-password-problems/)). Zoom's fixes (secrets, no valid/invalid oracle, blocking scanners) are the ones we apply.
+- **Trojan Source** (CVE-2021-42574): bidi controls make code read differently from how it runs.
+
+| Threat | Exposure | Fix / status | Test |
+|---|---|---|---|
+| CSWSH and REST CSRF from a web page (M10-01) | High if unhandled | Exact Origin allowlist (empty by default) on upgrades and REST; no Origin = native client; `null` refused; no CORS headers; JSON Content-Type required; no cookies anywhere | `security.test.ts` M10-01 |
+| Commands before the handshake, a second hello, guest host commands, cross-room bearers (M10-02) | High | Closed state machine; host checks on every host command; bearers checked against the room's own hashes | M10-02, FR-05 tests |
+| Room enumeration (M10-03) | Medium | 128-bit join tokens separate from session ids; wrong token and unknown room are indistinguishable; per-IP buckets; link rotation | M10-03 |
+| Handshake replay, cross-room signatures (M10-04) | High | Single-use 32-byte nonce, 10 s; signed input binds room, nonce and key; strict base64url | `fr01-03` handshake tests |
+| permessage-deflate bombs (M10-05) | High | Compression off; never negotiated | M10-05 |
+| Oversized frames and bodies (M10-06) | Medium | 16 KiB frames (1009) and bodies (413), 64 fragments | M10-06 |
+| Message floods (M10-07) | Medium | Per-socket frame bucket (4008) before parsing; per-participant buckets with `retry_after_ms`; reactions aggregated | M10-07, FR-07/08 |
+| Prototype pollution, type confusion (M10-08) | High | Closed schemas, own-keys validator, field-by-field copies, Maps | M10-08, `protocol.test.ts` |
+| Malformed and binary frames (M10-09) | Low | Error after the handshake, close before it; binary closes 4002 | M10-09 |
+| Slowloris (M10-10), header floods (M10-11) | Medium | headersTimeout 10 s, requestTimeout 15 s, 10 s socket handshake, heartbeat; 8 KiB headers (431), 64 headers | M10-10, M10-11 |
+| Connection floods (M10-12), room spam (M10-13) | Medium | 20 sockets per IP, 5,000 total, 50 per room, 1,000 rooms; CreateRoom 5 then 1 per minute per IP | M10-12, M10-13 |
+| Identity spoofing (M10-14) | Medium | Names cleaned, avatars only from YouTube image hosts (else dropped), channel-id shape. **Residual, accepted:** plain-name impersonation (ADR-0063) | M10-14 |
+| Slow readers (M10-15) | Medium | Terminated past 1 MiB unsent | M10-15 |
+| ReDoS (M10-16) | Medium | ws ≥ 7.4.6 fix; our patterns anchored, no quantified groups (checked at load); inputs capped first | `protocol.test.ts` |
+| ws Ping flood (M10-17) | High | ws 8.23.0, `maxPendingAutoPongs: 8` | DEPENDENCIES.md |
+| Unverifiable native binaries (M10-18) | High | uWebSockets.js rejected; 5 packages total, exact pins, lockfile, `ignore-scripts`, registry signatures verified | `npm audit signatures` |
+| End-of-life runtime (M10-19) | High | Image on Node 26.13.1 LTS by digest; suite passes there. **Open:** move the local toolchain off EOL Node 25.9.0 | Docker `test` stage |
+| Trojan Source (M10-20) | Medium | Found in our own code (a tool wrote raw invisible characters for `\u` escapes), re-escaped; a test now fails on any | `source-hygiene.test.ts` |
+| Seq gaps from sender-excluded broadcasts (M10-21) | Medium (resync storm) | Volatile broadcasts don't advance seq (ADR-0066); every test asserts gap-free streams | all integration tests |
+| Kick evasion with a new key (M10-22) | Low | **Accepted:** key denylist plus link rotation | FR-14 tests |
+| In-memory state, per-process timers (M10-23) | Low | **Accepted** for Phase 10; Phase 11 moves them to Redis | n/a |
+| eval, new Function, computed require, dynamic import (M10-24) | Medium | None in `src` (own validator instead of ajv); ws native add-ons disabled before it loads | `source-hygiene.test.ts` |
+
+**Container:** non-root (uid 1000), read-only root filesystem works, `--cap-drop ALL` and `no-new-privileges` in the guide, base pinned by digest, no npm/yarn/corepack in the runtime layer, no secrets in the image or the environment, `.dockerignore` allowlists only `server/jam` and `protocol/jam` (so `local/`, cookies and `.claude/` can never reach a layer).
+
+**Logging:** JSON lines with ids, counts and codes only; never tokens, keys, signatures, names or chat text; strings truncated and stripped of control characters.
+
+**Residual risk:** identity is self-asserted (names can be impersonated; the UI must say so). A determined attacker with many IPs can still spend the per-IP budgets; the operator's proxy or provider is the next layer. Everything a participant shares (name, chat, queue) is visible to everyone in the room and to whoever runs the server. Not yet done: `/security-review` plus a code review over the merged M10 (with the client half), and a re-check of every pin at the milestone merge.

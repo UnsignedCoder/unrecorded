@@ -1,0 +1,147 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "commands.schema.json",
+  "title": "Jam protocol v1: client to server command payloads",
+  "description": "Each key under definitions is an envelope type; its schema is that command's payload. The first command on a connection must be hello; anything else before it closes the socket (4001). Host-only commands from a non-host get error forbidden.",
+  "definitions": {
+    "hello": {
+      "description": "Answers challenge. signature is Ed25519 over the UTF-8 bytes of \"unrecorded-jam-v1\\nhello\\n\" + session_id + \"\\n\" + nonce + \"\\n\" + public_key (all as sent). Binding the room and the single-use nonce stops replay across connections and rooms. host_token is presented only by the room creator on its first connection, to claim the host seat.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["protocol", "join_token", "public_key", "signature", "display_name"],
+      "properties": {
+        "protocol": { "type": "integer", "minimum": 1, "maximum": 1000 },
+        "join_token": { "$ref": "common.schema.json#/definitions/B64Id" },
+        "public_key": {
+          "description": "Raw 32-byte Ed25519 public key, base64url (43 characters). Per install; the continuity of this key is the identity (ADR-0063).",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{43}$"
+        },
+        "signature": {
+          "description": "64-byte Ed25519 signature, base64url (86 characters).",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{86}$"
+        },
+        "display_name": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "avatar_url": { "type": "string", "maxLength": 1024 },
+        "channel_id": { "type": "string", "maxLength": 64 },
+        "host_token": { "$ref": "common.schema.json#/definitions/B64Secret" }
+      }
+    },
+    "ping": {
+      "description": "Clock sync. client_ts is the client's local monotonic time in ms when sent; it is echoed back.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ping_id", "client_ts"],
+      "properties": {
+        "ping_id": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+        "client_ts": { "type": "number", "minimum": 0, "maximum": 9007199254740991 }
+      }
+    },
+    "resync": {
+      "description": "Ask for a fresh state_snapshot (after a seq gap).",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {}
+    },
+    "queue_add": {
+      "description": "Anyone (FR-04). Appended at the end; error queue_full at 200 (FR-13).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["track"],
+      "properties": {
+        "track": { "$ref": "common.schema.json#/definitions/Track" }
+      }
+    },
+    "queue_remove": {
+      "description": "Host only (FR-05).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["item_id"],
+      "properties": {
+        "item_id": { "$ref": "common.schema.json#/definitions/ItemId" }
+      }
+    },
+    "queue_move": {
+      "description": "Host only (FR-05). to_index is clamped to the queue.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["item_id", "to_index"],
+      "properties": {
+        "item_id": { "$ref": "common.schema.json#/definitions/ItemId" },
+        "to_index": { "type": "integer", "minimum": 0, "maximum": 199 }
+      }
+    },
+    "playback": {
+      "description": "Host only (FR-05/06). play resumes (or starts the queue head when nothing is current); pause freezes at pos_ms (or the computed position); seek needs pos_ms; skip advances to the queue head. from_item_id makes skip idempotent: it is ignored (acked, no change) unless that item is current, so a host auto-advancing at the end of a track can't double-skip. play, seek and skip start at server time now + transition lead.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["action"],
+      "properties": {
+        "action": { "type": "string", "enum": ["play", "pause", "seek", "skip"] },
+        "pos_ms": { "$ref": "common.schema.json#/definitions/DurationMs" },
+        "from_item_id": { "$ref": "common.schema.json#/definitions/ItemId" }
+      }
+    },
+    "playhead": {
+      "description": "Host only, about once a second, from the audio sample clock (10.6.2). Not acked. Ignored if item_id isn't current.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["item_id", "pos_ms", "sampled_at_server_ms", "playing"],
+      "properties": {
+        "item_id": { "$ref": "common.schema.json#/definitions/ItemId" },
+        "pos_ms": { "$ref": "common.schema.json#/definitions/DurationMs" },
+        "sampled_at_server_ms": { "$ref": "common.schema.json#/definitions/ServerTimeMs" },
+        "playing": { "type": "boolean" }
+      }
+    },
+    "reaction": {
+      "description": "Anyone. Token bucket 10 burst, 3 per second.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["emoji"],
+      "properties": {
+        "emoji": { "$ref": "common.schema.json#/definitions/ReactionEmoji" }
+      }
+    },
+    "chat": {
+      "description": "Anyone. Token bucket 5 burst, 1 per second. The server strips control and bidi-override characters and trims.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["text"],
+      "properties": {
+        "text": { "type": "string", "minLength": 1, "maxLength": 500 }
+      }
+    },
+    "transfer_host": {
+      "description": "Host only. The target must be connected.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["to_participant_id"],
+      "properties": {
+        "to_participant_id": { "$ref": "common.schema.json#/definitions/ParticipantId" }
+      }
+    },
+    "kick": {
+      "description": "Host only (FR-14). The participant's key is denylisted for the room. A new key can still use the join link, so the host can also rotate_join_token.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["participant_id"],
+      "properties": {
+        "participant_id": { "$ref": "common.schema.json#/definitions/ParticipantId" }
+      }
+    },
+    "rotate_join_token": {
+      "description": "Host only. Answered with join_token_rotated.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {}
+    },
+    "leave": {
+      "description": "Leave the room (FR-12). The server closes the socket with 1000. A host leaving hands over immediately, with no grace period.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {}
+    }
+  }
+}

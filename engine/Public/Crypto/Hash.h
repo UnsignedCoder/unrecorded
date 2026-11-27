@@ -21,6 +21,9 @@ namespace unsignedhx {
         /** @brief SHA-256 digest (32 bytes). */
         std::array<std::uint8_t, 32> Sha256(std::span<const std::uint8_t> Data);
 
+        /** @brief SHA-512 digest (64 bytes): Ed25519 (RFC 8032) hashes with it. */
+        std::array<std::uint8_t, 64> Sha512(std::span<const std::uint8_t> Data);
+
         /** @brief Convenience overloads over string bytes. */
         std::array<std::uint8_t, 20> Sha1(std::string_view Text);
         std::array<std::uint8_t, 32> Sha256(std::string_view Text);

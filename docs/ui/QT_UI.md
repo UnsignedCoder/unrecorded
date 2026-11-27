@@ -625,3 +625,65 @@ flowchart LR
 - **AI page** (`AiPage.qml`, route `ai`, linked from Settings): master switch `ai.mcp_enabled` (default off), "AI sessions don't train my recommendations" (`ai.no_training`, default on), "leave AI plays out of my stats" and "share playlist names" (both off), security alert banner, paired apps with an Allow switch and Forget, session grants, activity (newest first, Undo on undoable rows), "Disconnect all AI", and the three setup snippets with Copy.
 - **Background requests:** `Ai.attentionNeeded` â†’ Main.qml shows a tray notice when the window isn't active; clicking the tray brings the window up. A notice never approves.
 - **Tests:** `ytm_ai_tests` (QtTest) drives the dialogs through the bridge: the app-computed fields, the 700 ms lock, Deny, grants, the replace-never-grantable rule, the activity list and the snippets (the dev display may be asleep, so the QML isn't rendered there).
+## The Jam (10.7, ADR-0076)
+
+```mermaid
+flowchart TB
+    subgraph QML["app/qml/jam"]
+        PAGE["JamPage<br/>lobby: start / join (prefilled by a deep link)<br/>room: share link, now playing, host transport,<br/>reactions bar, Up next (added by), People (host badge)"]
+        PILL["JamPill<br/>Resyncing / Reconnecting / You're the host /<br/>Basic sync (backup player)"]
+        CHAT["JamChatDrawer<br/>plain text, rate-limited send"]
+        FLOAT["JamReactionLayer<br/>floating emoji, at most 24"]
+    end
+    MENU["TrackMenu: Add to Jam"] --> JB
+    SIDE["Sidebar: Jam / Jam (live)"] --> PAGE
+    LINK["unrecorded://jam/token<br/>(WindowsIntegration)"] -- "openRoute('jam', {joinToken})" --> PAGE
+    PAGE & CHAT & FLOAT & PILL --> JB["JamBridge (singleton Jam)"]
+    JB -- "commands" --> ENG["Engine::Jam() (JamClient)"]
+    ENG -- "JamChanged / JamChat / JamReactions / JamNoticeRaised<br/>(PostToGui)" --> JB
+    JB -- "toast" --> TOAST["Main.qml ToastHost"]
+    SET["Settings: Jam server URL<br/>(empty by default)"] -. "read on start / join" .-> JB
+```
+
+**`Jam` (JamBridge, `app/Public/Bridge/JamBridge.h`):**
+- **Properties:**
+  - `active`, `connection`, `isHost`
+  - `roomName`, `shareLink`
+  - `participants`: host first, each `{id, name, avatar, channelId, isHost, isSelf}`
+  - `nowPlaying`, `queue`: rows carry `addedBy`, the adder's claimed name, or "Someone who left"
+  - `chat`
+  - `syncState`, `driftMs`, `resyncing`, `unavailableHere`, `hardSeekOnly`
+  - `endReason`, `reactionSet`, `chatMaxChars`
+- **Commands:**
+  - anyone: `start`, `join`, `leave`, `addTracks`, `sendChat`, `react`, `copyLink`
+  - host only: `play`, `pause`, `skip`, `removeItem`, `kick`, `transferHost`, `rotateLink`
+- **Signals:** `changed`, `chatChanged`, `reaction(emoji, count)`, `toast(message)`.
+- **Engine and server:** it reads the server from `jam.server_url` at each start or join.
+- **Helper:** `validateJoinInput` validates the join field live.
+
+**Rules:**
+- **Plain text:** everything a participant typed renders as `Text.PlainText` (`Label`, or explicit on raw `Text`). `AppBridgeTests::JamQmlUsesPlainTextOnly` fails on rich text or `onLinkActivated` in `qml/jam`.
+- **Claims:** names, avatars and channel ids are labelled as what each person says about themselves. Avatars go through `Artwork`, the image provider with its host allowlist.
+- **Deep links:** a deep link only fills in the join field and shows a warning; joining is the user's click.
+- **No default server:** without a server, the page explains why one is needed and links to Settings.
+- **The room drives playback (ADR-0073):** the host uses the transport on the Jam page. The player bar still shows the track, but its buttons aren't routed to the room yet.
+- **Notices:** they toast on any page (a `Connections` on `Jam` in Main.qml).
+
+**Tests:**
+- `AppBridgeTests::JamJoinInputValidation` and `JamBridgeMapsTheRoom`, which uses a snapshot and no engine.
+- `tst_jam.qml`:
+  - the lobby renders;
+  - a deep link fills in the join field but never joins;
+  - the join field validates;
+  - the reaction cap holds.
+
+**Exercised in the running app** (2026-11-27) against a local server, with `ytm-cli jam-client` as the host:
+- `--url unrecorded://jam/…` opened the prefilled page.
+- Join (invoked through UI Automation) showed the room: queue with "added by", people with the host badge, and the chat backfill.
+- Reactions sent from the app reached the CLI host.
+- Leave removed the participant.
+
+**Open:**
+- Route the player bar's transport to the room when `Jam.isHost`.
+- Reorder the room queue by drag (`MoveInQueue` exists in the engine).
+- Show a key fingerprint beside names, the JAM_PROTOCOL.md open question.
