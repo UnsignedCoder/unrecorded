@@ -42,6 +42,17 @@ namespace unsignedhx::Events {
         std::string Reason;
     };
 
+    /**
+     * v13: the user's default account (EngineOptions::DefaultAccountKey) is not signed in to
+     * this session, so startup opened another identity. Non-fatal, a notice only: UIs show
+     * "Your default account isn't signed in, so Unrecorded opened <OpenedName>." Published at
+     * most once per start, after IdentityChanged if startup also switched.
+     */
+    struct DefaultAccountUnavailable {
+        /** Display name of the account that opened instead (from the accounts list; may be empty). No ids. */
+        std::string OpenedName;
+    };
+
     /** Native vs. fallback decision (startup, or a later canary). */
     struct BackendChanged {
         BackendDecision Decision;

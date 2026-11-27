@@ -49,6 +49,13 @@ namespace unsignedhx {
         bool bHasChannel = false;
         /** YouTube shows it greyed out (cannot be selected). */
         bool bDisabled = false;
+        /**
+         * v13: stable account key (AccountDirectory::MakeAccountKey): 16 lower-case hex digits
+         * of SHA-256 over the account's Google user id and page id. Unlike the AuthUser index it
+         * survives Google renumbering the session's accounts. Empty when the response carried
+         * no valid user id. The raw ids are never kept; only this hash is.
+         */
+        std::string AccountKey;
     };
 
     /**
@@ -88,6 +95,9 @@ namespace unsignedhx {
          * page id from a `pageIdToken`, the sign-in URL's `pageid=`, or a delegated
          * `datasyncIdToken` (`<pageId>||<userId>`). Items whose ids fail validation are dropped
          * and logged as parser drift (never with their values). Duplicates are merged.
+         * The AccountKey comes from the Google user id in the `datasyncIdToken` (`<userId>||` or
+         * `<pageId>||<userId>`), else `accountStateToken.obfuscatedGaiaId`; an item without a
+         * valid one keeps an empty key (counted as drift).
          * @return ParseError if the shape is not recognised at all; an empty list is never returned.
          */
         static Result<std::vector<AccountListEntry>> ParseAccountsList(const nlohmann::json& Response);

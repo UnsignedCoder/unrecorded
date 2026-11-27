@@ -133,6 +133,12 @@
                           },
                           {
                             "accountItem": {
+                              "accountName": { "simpleText": "Bad user id" },
+                              "serviceEndpoint": { "selectActiveIdentityEndpoint": { "supportedTokens": [ { "accountStateToken": { "obfuscatedGaiaId": "../../etc" } }, { "accountSigninToken": { "signinUrl": "/signin?authuser=3" } }, { "datasyncIdToken": { "datasyncIdToken": "12ab||" } } ] } }
+                            }
+                          },
+                          {
+                            "accountItem": {
                               "accountName": { "simpleText": "No index at all" },
                               "serviceEndpoint": { "selectActiveIdentityEndpoint": { "supportedTokens": [ { "datasyncIdToken": { "datasyncIdToken": "200000000000000000003||" } } ] } }
                             }

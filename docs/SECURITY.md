@@ -674,6 +674,20 @@ flowchart LR
 **Research applied:** GPU driver shader-compiler bugs reached through untrusted shader bytecode (the reason WebGL validates and translates shaders, and why skins don't get to bring any); music-player visualizer presets as code (Winamp/MilkDrop) as the precedent for keeping visual extensions built-in or consented; unbounded waits in audio callbacks (the reason the tap never waits for the reader).
 
 
+### Default account and stable account keys, note (2026-11-27, plan 1.7.4)
+
+**Scope:** `AccountListEntry::AccountKey`, `AccountDirectory` (`accounts.json`), `account.default_key`, the startup identity resolution, the Settings and account-menu controls, `ytm-cli accounts --set-default`. No new dependency, no new endpoint (the existing rate-limited accounts list, now once per signed-in start and once after sign-in).
+
+| Concern | Measure | Test |
+|---|---|---|
+| Google user ids are personal identifiers | Never stored, logged or handed to QML: only the 16-hex SHA-256 prefix (`MakeAccountKey`) is kept. Invalid ids are counted as drift without values | `AccountKey.GoogleAndBrandRowsGetAKeyFromTheirUserIdAndPageId`, `AccountDirectory.RoundTripsAndDropsHostileRows` |
+| `accounts.json` and `account.default_key` are hand-editable | Every row validated (`AccountIdentity::Make`, exactly 16 lower-case hex, no duplicate place or person, at most 64 rows, 64 KiB, depth 8); a broken file is the same as none; a bad default key is ignored by the bridge, the settings reader and the engine | `AccountDirectory.RoundTripsAndDropsHostileRows`, `LoadAndSaveThroughTheDataFolder`, `DefaultAccountIsSetByRowAndPersistedAsAKey` |
+| Keys reaching file names | Only validated hex keys become a file suffix (`-<key>`), so no traversal through a hand-edited file | `AccountDirectory.FirstListMakesAuthUserZeroTheLegacyOwnerAndNamesTheOthersByKey` |
+| Acting as an identity nobody chose | The default and the remembered account are only used if the fresh list offers them (listed, enabled); otherwise the 1.7.3 fallback as a whole. A failed list changes nothing | `StartIdentity.*` |
+| A skin setting the default to an arbitrary account | QML sets it by row index only; the key never crosses the bridge | `DefaultAccountIsSetByRowAndPersistedAsAKey` |
+
+**Residual risk:** the key is a stable pseudonym of the user inside the profile folder (same exposure as the page id already in settings.json). If Google reordered the session before this version first ran, the legacy files go to the new first account (ADR-0173).
+
 ### M11: Jam scale-out (Redis, Postgres, HAProxy, observability), pass (2026-11-27)
 
 **Scope:** `server/jam` Phase 11: the split roles (`roles.ts`, `gateway-main.ts`, `orchestrator-main.ts`, `persist-main.ts`), our RESP client (`src/redis/`), the Redis Bus and store, cluster coordination, persistence (`src/persist/`, `db/`), and `deploy/` (dev compose, production overlay, HAProxy, Redis/Sentinel ACLs, Prometheus, Grafana, Toxiproxy). New dependencies and images and their gate: DEPENDENCIES.md, "Phase 11". Findings M11-01 to M11-26 in `docs/security/findings.json`; design in ADR-0090 to ADR-0097. Nothing is deployed.

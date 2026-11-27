@@ -53,9 +53,14 @@ namespace unsignedhx {
         Q_PROPERTY(bool premium READ IsPremium NOTIFY accountChanged)
         /**
          * The account switcher's rows (1.7.3): [{name, handle, byline, photo, selected, brand,
-         * hasChannel, disabled, authUser}]. No page ids or emails: QML switches by row index.
+         * hasChannel, disabled, authUser, isDefault, canBeDefault}]. No page ids, account keys
+         * or emails: QML switches and sets the default by row index.
          */
         Q_PROPERTY(QVariantList accounts READ GetAccounts NOTIFY accountsChanged)
+        /** v13: a default account is set (it may not be in the loaded rows). */
+        Q_PROPERTY(bool hasDefaultAccount READ HasDefaultAccount NOTIFY accountsChanged)
+        /** v13: display name of the default account if it is in the loaded rows, else empty. */
+        Q_PROPERTY(QString defaultAccountName READ GetDefaultAccountName NOTIFY accountsChanged)
         /** The accounts list is being fetched. */
         Q_PROPERTY(bool accountsLoading READ IsAccountsLoading NOTIFY accountsChanged)
         /** A switch is running (pages show their placeholders until identityChanged). */
@@ -85,7 +90,8 @@ namespace unsignedhx {
     public:
         /**
          * @param InEngine The engine, or null (no-engine mode).
-         * @param InSettingsFile settings.json, where the active identity is remembered (empty = don't persist: tests).
+         * @param InSettingsFile settings.json, where the active identity and the default account
+         *        (`account.default_key`, read here) are remembered (empty = don't persist: tests).
          */
         explicit EngineBridge(Engine* InEngine, QObject* Parent = nullptr, std::filesystem::path InSettingsFile = {});
         ~EngineBridge() override;
@@ -103,6 +109,8 @@ namespace unsignedhx {
         bool IsPremium() const { return bPremium; }
         QVariantList GetAccounts() const;
         bool IsAccountsLoading() const { return bAccountsLoading; }
+        bool HasDefaultAccount() const { return !DefaultKey.empty(); }
+        QString GetDefaultAccountName() const;
         bool IsSwitchingAccount() const { return bSwitchingAccount; }
         QString GetBackend() const { return Backend; }
         QString GetBackendReason() const { return BackendReason; }
@@ -132,6 +140,21 @@ namespace unsignedhx {
          *        set, save, like SettingsBridge. Public for tests.
          */
         static bool PersistIdentity(const std::filesystem::path& SettingsFile, const AccountIdentity& Identity);
+        /**
+         * @brief Makes the account in row Row of `accounts` the one Unrecorded opens whenever it
+         *        is signed in (v13, `account.default_key`). Rows without an account key can't be
+         *        the default; takes effect at the next start.
+         */
+        Q_INVOKABLE void setDefaultAccount(int Row);
+        /** @brief Removes the default account: the next start opens the remembered account again. */
+        Q_INVOKABLE void clearDefaultAccount();
+        /**
+         * @brief Writes `account.default_key` (empty clears it): re-read, set, save, like
+         *        PersistIdentity. Only a valid 16-hex key or empty is written. Public for tests.
+         */
+        static bool PersistDefaultAccount(const std::filesystem::path& SettingsFile, const std::string& Key);
+        /** @brief "Your default account isn't signed in, so Unrecorded opened <name>." Public for tests. */
+        static QString DefaultUnavailableMessage(const QString& OpenedName);
         /** @brief Starts a library sync (F5). Joins one that is already running. */
         Q_INVOKABLE void syncLibrary();
         /**
@@ -187,6 +210,8 @@ namespace unsignedhx {
         std::filesystem::path SettingsFile;
         /** The last accounts list (identities stay on this side of the bridge). */
         std::vector<AccountListEntry> AccountRows;
+        /** v13: the default account's key (from settings.json; never handed to QML). Empty = none. */
+        std::string DefaultKey;
         bool bAccountsLoading = false;
         bool bSwitchingAccount = false;
         bool bSignedIn = false;

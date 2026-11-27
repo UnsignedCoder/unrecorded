@@ -25,10 +25,13 @@ ContextMenu {
             // Brand accounts are indented under their Google account, as YouTube Music shows them.
             text: (modelData.brand ? "    " : "") + modelData.name + (modelData.handle !== "" ? "  " + modelData.handle : "")
             iconName: modelData.selected ? "check" : "person"
+            // v13: the account Unrecorded opens at every start (set in Settings).
+            badge: modelData.isDefault === true ? qsTr("Default") : ""
             enabled: !modelData.disabled && !EngineBridge.switchingAccount
-            Accessible.name: modelData.selected ? qsTr("%1, current account").arg(modelData.name)
-                                                : modelData.brand ? qsTr("Switch to the brand account %1").arg(modelData.name)
-                                                                  : qsTr("Switch to %1").arg(modelData.name)
+            Accessible.name: (modelData.selected ? qsTr("%1, current account").arg(modelData.name)
+                                                 : modelData.brand ? qsTr("Switch to the brand account %1").arg(modelData.name)
+                                                                   : qsTr("Switch to %1").arg(modelData.name))
+                             + (modelData.isDefault === true ? qsTr(", default account") : "")
             onTriggered: EngineBridge.switchAccount(index)
         }
         onObjectAdded: (index, object) => menu.insertItem(index + 1, object)

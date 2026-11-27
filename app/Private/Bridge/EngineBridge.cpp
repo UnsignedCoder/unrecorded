@@ -1,10 +1,13 @@
 #include "app/Public/Bridge/EngineBridge.h"
 
+#include <algorithm>
+
 #include <QGuiApplication>
 #include <QQmlEngine>
 
 #include "app/Public/Bridge/Artwork.h"
 #include "app/Public/Bridge/BridgeSupport.h"
+#include "engine/Public/Auth/AccountDirectory.h"
 #include "engine/Public/Auth/WebView2Runtime.h"
 #include "engine/Public/Core/Paths.h"
 #include "engine/Public/Core/Settings.h"
@@ -14,6 +17,14 @@ namespace unsignedhx {
 
 EngineBridge::EngineBridge(Engine* InEngine, QObject* Parent, std::filesystem::path InSettingsFile)
     : QObject(Parent), EngineRef(InEngine), SettingsFile(std::move(InSettingsFile)) {
+    if (!SettingsFile.empty()) {
+        // v13: the default account (a hand-editable file: only a valid key counts).
+        Settings Store;
+        (void)Store.Load(SettingsFile);
+        if (std::string Key = Store.Get<std::string>("account.default_key", ""); AccountDirectory::IsValidKey(Key)) {
+            DefaultKey = std::move(Key);
+        }
+    }
     if (!EngineRef) {
         return;
     }
@@ -55,6 +66,9 @@ EngineBridge::EngineBridge(Engine* InEngine, QObject* Parent, std::filesystem::p
             }
             emit identityChanged(E.bDegraded);
         });
+    }));
+    Subscriptions.push_back(Bus.Subscribe<Events::DefaultAccountUnavailable>([this, Self = QPointer<QObject>(this)](const Events::DefaultAccountUnavailable& E) {
+        PostToGui(Self, [this, Name = E.OpenedName] { emit toast(DefaultUnavailableMessage(Q(Name))); });
     }));
     Subscriptions.push_back(Bus.Subscribe<Events::BackendChanged>([this, Self = QPointer<QObject>(this)](const Events::BackendChanged& E) {
         PostToGui(Self, [this, E] {
@@ -183,9 +197,66 @@ QVariantList EngineBridge::GetAccounts() const {
             {"hasChannel", Row.bHasChannel},
             {"disabled", Row.bDisabled},
             {"authUser", Row.Identity.AuthUser},
+            {"isDefault", !DefaultKey.empty() && Row.AccountKey == DefaultKey},
+            {"canBeDefault", AccountDirectory::IsValidKey(Row.AccountKey)},
         });
     }
     return Out;
+}
+
+QString EngineBridge::GetDefaultAccountName() const {
+    if (DefaultKey.empty()) {
+        return {};
+    }
+    const auto It = std::ranges::find_if(AccountRows, [this](const AccountListEntry& Row) { return Row.AccountKey == DefaultKey; });
+    return It == AccountRows.end() ? QString() : Q(It->Name);
+}
+
+QString EngineBridge::DefaultUnavailableMessage(const QString& OpenedName) {
+    if (OpenedName.isEmpty()) {
+        return tr("Your default account isn't signed in, so Unrecorded opened another account.");
+    }
+    return tr("Your default account isn't signed in, so Unrecorded opened %1.").arg(OpenedName);
+}
+
+bool EngineBridge::PersistDefaultAccount(const std::filesystem::path& File, const std::string& Key) {
+    if (!Key.empty() && !AccountDirectory::IsValidKey(Key)) {
+        return false;
+    }
+    Settings Store;
+    (void)Store.Load(File); // re-read first: other bridges write the same file
+    Store.Set("account.default_key", Key); // a hash of the account's ids, never the ids themselves
+    return Store.Save().has_value();
+}
+
+void EngineBridge::setDefaultAccount(const int Row) {
+    if (Row < 0 || Row >= static_cast<int>(AccountRows.size())) {
+        return;
+    }
+    const AccountListEntry& Target = AccountRows[static_cast<std::size_t>(Row)];
+    if (!AccountDirectory::IsValidKey(Target.AccountKey) || Target.AccountKey == DefaultKey) {
+        return;
+    }
+    if (!SettingsFile.empty() && !PersistDefaultAccount(SettingsFile, Target.AccountKey)) {
+        emit toast(tr("Couldn't save the default account"));
+        return;
+    }
+    DefaultKey = Target.AccountKey;
+    emit accountsChanged();
+    emit toast(tr("%1 is now your default account").arg(Q(Target.Name)));
+}
+
+void EngineBridge::clearDefaultAccount() {
+    if (DefaultKey.empty()) {
+        return;
+    }
+    if (!SettingsFile.empty() && !PersistDefaultAccount(SettingsFile, {})) {
+        emit toast(tr("Couldn't save the default account"));
+        return;
+    }
+    DefaultKey.clear();
+    emit accountsChanged();
+    emit toast(tr("No default account: Unrecorded opens the account you used last"));
 }
 
 void EngineBridge::SetAccountRows(std::vector<AccountListEntry> Rows) {

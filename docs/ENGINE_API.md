@@ -2,7 +2,7 @@
 
 > **When to read this:** adding or changing a command or event that a UI uses, or syncing the `ui/web` branch after an API change.
 
-**Status:** **v1 frozen 2026-11-26, now v12** (`EngineApiVersion = 12`, tag `engine-api-v1`). Headers: `engine/Public/Api/EngineApi.h` and `engine/Public/Api/Events.h`, plus the model, queue and playback types they use. Implementation: `engine/Private/Api/Engine.cpp`.
+**Status:** **v1 frozen 2026-11-26, now v13** (`EngineApiVersion = 13`, tag `engine-api-v1`). Headers: `engine/Public/Api/EngineApi.h` and `engine/Public/Api/Events.h`, plus the model, queue and playback types they use. Implementation: `engine/Private/Api/Engine.cpp`.
 
 ## Contract shape
 
@@ -119,6 +119,19 @@ sequenceDiagram
 ## Changelog
 
 > **Version numbers on parallel branches:** `phase/13-assistant` adds v10 on top of mainline v9; the numbers are reconciled when branches merge.
+
+### v13 (1.7.4: default account and stable account keys)
+
+Additions only, plus one behaviour change at startup. `engine/Public/Auth/AccountDirectory.h` (`AccountDirectory`, `AccountDirectoryEntry`, `StartIdentityChoice`); see `docs/engine/AUTH.md` "Default account and stable account keys", ADR-0173 and ADR-0174.
+
+| Addition | What for |
+|---|---|
+| `AccountListEntry::AccountKey` | 16 hex digits of SHA-256 over the account's Google user id and page id: who the row is, independent of the AuthUser index Google renumbers. Empty if the response had no valid user id. Not a secret, but UIs keep it out of QML anyway |
+| `EngineOptions::DefaultAccountKey` | The account to open at every start while it is signed in (`account.default_key`). Invalid values are ignored |
+| `Events::DefaultAccountUnavailable` (`OpenedName`) | The default isn't in this session; startup opened `OpenedName` instead (a notice for a toast) |
+
+Behaviour: the startup check now runs on every signed-in start (one accounts-list request; v7 skipped it for the first account) and follows the remembered account by key to its new AuthUser. Per-identity files are named by account key once known (`accounts.json`); `GetListeningDbPath()` returns the database as opened. Sign-in fetches the list once to name the new session's files.
+
 
 ### v12 (UI polish, from branch `ui/visualizer`: audio spectrum for the visualizer)
 
@@ -256,6 +269,7 @@ Additions only (no signature changes), for the settings page and error UX (plan 
 
 | Version | Date | Change |
 |---|---|---|
+| v13 | 2026-11-27 | Default account and stable account keys (ADR-0173, ADR-0174): `AccountListEntry::AccountKey`, `EngineOptions::DefaultAccountKey`, `Events::DefaultAccountUnavailable`, `Auth/AccountDirectory.h`; startup resolves the identity with one accounts-list request |
 | v12 | 2026-11-27 | Audio spectrum for the visualizer (ADR-0160): `SetAudioSpectrumEnabled`, `GetAudioSpectrum`, `AudioSpectrum` (`Audio/SpectrumAnalyzer.h`), `PlaybackController::IsNativeLive`. Was v8 on the visualizer branch (based on v7); renumbered on top of v11 when it merged |
 | v11 | 2026-11-27 | Built-in assistant (`Assistant()`) and Liner Notes (`GetLinerNotes`, `NarrateLinerNotes`). On top of mainline v9 (MCP); reconcile with other branches on merge |
 | v10 | 2026-11-27 | Automatic library sync and mutation consistency: `SyncTrigger`, `LibrarySyncProgress::Trigger`, `SetAppActive`, `SetLibrarySyncInterval`, `IsLibrarySyncing`, `RatePlaylist`, `EngineOptions::LibrarySyncIntervalMinutes`; `SyncLibrary` coalesces. Based on v7; to reconcile on merge |

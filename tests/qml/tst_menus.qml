@@ -187,4 +187,27 @@ TestCase {
         compare(spy.count, 1)
         verify(!entry(m, "Loading accounts…").visible)
     }
+
+    // v13: the "Default" marker in the account menu is the design MenuItem's badge.
+    Component { id: badgeItemComp; MenuItem { text: "Ann"; iconName: "person" } }
+    function test_menuItemBadgeShowsOnlyWhenSet() {
+        const item = createTemporaryObject(badgeItemComp, tc)
+        const badge = findChild(item, "menuItemBadge")
+        verify(badge !== null)
+        verify(!badge.visible)
+        item.badge = "Default"
+        verify(badge.visible)
+        verify(badge.width > 0)
+    }
+
+    // v13: with no engine there is no default account, so "Clear default" stays hidden.
+    function test_settingsHasNoDefaultAccountWithoutAnEngine() {
+        const p = createTemporaryObject(settingsComp, tc)
+        verify(!EngineBridge.hasDefaultAccount)
+        compare(EngineBridge.defaultAccountName, "")
+        const clear = findChild(p, "clearDefaultButton")
+        verify(clear !== null)
+        verify(!clear.visible)
+        compare(clear.Accessible.name, "Clear the default account")
+    }
 }

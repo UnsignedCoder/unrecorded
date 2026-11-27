@@ -290,6 +290,35 @@ Flickable {
                     secondary: true
                     text: qsTr("Accounts signed in to the same Google session, and their brand accounts. Each keeps its own library, queue and listening history.")
                 }
+                // v13: the default account opens at every start while it is signed in; otherwise the last one used does.
+                Item {
+                    width: parent.width
+                    height: Math.max(defaultNote.implicitHeight, clearDefaultButton.implicitHeight)
+                    Label {
+                        id: defaultNote
+                        anchors.left: parent.left
+                        anchors.right: clearDefaultButton.left
+                        anchors.rightMargin: Theme.spacing.m
+                        anchors.verticalCenter: parent.verticalCenter
+                        wrapMode: Text.Wrap
+                        role: "caption"
+                        secondary: true
+                        text: !EngineBridge.hasDefaultAccount ? qsTr("No default account: Unrecorded opens the account you used last.")
+                              : EngineBridge.defaultAccountName !== "" ? qsTr("Unrecorded opens %1 at every start while it is signed in.").arg(EngineBridge.defaultAccountName)
+                              : qsTr("Your default account isn't in this session; Unrecorded opens the account you used last.")
+                    }
+                    Button {
+                        id: clearDefaultButton
+                        objectName: "clearDefaultButton"
+                        visible: EngineBridge.hasDefaultAccount
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        variant: "text"
+                        text: qsTr("Clear default")
+                        Accessible.name: qsTr("Clear the default account")
+                        onClicked: EngineBridge.clearDefaultAccount()
+                    }
+                }
                 Repeater {
                     model: EngineBridge.accounts
                     delegate: Item {
@@ -322,16 +351,38 @@ Flickable {
                                       .filter((s) => s !== "").join(" · ")
                             }
                         }
-                        Item {
+                        Row {
                             id: rowAction
                             anchors.right: parent.right
                             anchors.verticalCenter: parent.verticalCenter
-                            width: Math.max(currentMark.implicitWidth, switchButton.implicitWidth)
-                            height: switchButton.implicitHeight
+                            spacing: Theme.spacing.s
+                            // v13: the account Unrecorded opens whenever it is signed in.
+                            Rectangle {
+                                objectName: "defaultBadge"
+                                visible: modelData.isDefault === true
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: defaultBadgeText.implicitWidth + Theme.spacing.m
+                                height: defaultBadgeText.implicitHeight + 4
+                                radius: height / 2
+                                color: "transparent"
+                                border.width: 1
+                                border.color: Theme.accent
+                                Accessible.role: Accessible.StaticText
+                                Accessible.name: qsTr("%1 is your default account").arg(modelData.name)
+                                Label { id: defaultBadgeText; anchors.centerIn: parent; role: "caption"; color: Theme.accent; text: qsTr("Default") }
+                            }
+                            Button {
+                                objectName: "setDefaultButton"
+                                visible: modelData.isDefault !== true && modelData.canBeDefault === true
+                                anchors.verticalCenter: parent.verticalCenter
+                                variant: "text"
+                                text: qsTr("Set as default")
+                                Accessible.name: qsTr("Make %1 your default account").arg(modelData.name)
+                                onClicked: EngineBridge.setDefaultAccount(index)
+                            }
                             Row {
                                 id: currentMark
                                 visible: modelData.selected
-                                anchors.right: parent.right
                                 anchors.verticalCenter: parent.verticalCenter
                                 spacing: Theme.spacing.xs
                                 Icon { name: "check"; size: 18; color: Theme.accent; anchors.verticalCenter: parent.verticalCenter }
@@ -340,7 +391,7 @@ Flickable {
                             Button {
                                 id: switchButton
                                 visible: !modelData.selected
-                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
                                 variant: "tonal"
                                 text: qsTr("Switch")
                                 enabled: !modelData.disabled && !EngineBridge.switchingAccount

@@ -18,6 +18,7 @@ add_executable(ytm_engine_tests
         engine/Core/CrashReporterTests.cpp
         engine/Diagnostics/DiagnosticsTests.cpp
         engine/Auth/AccountIdentityTests.cpp
+        engine/Auth/AccountDirectoryTests.cpp
         engine/Auth/AuthTests.cpp
         engine/Auth/SecretProtectorTests.cpp
         engine/Auth/WebView2RuntimeTests.cpp

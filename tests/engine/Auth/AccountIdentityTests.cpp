@@ -5,6 +5,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "engine/Public/Auth/AccountDirectory.h"
 #include "engine/Public/Auth/AccountIdentity.h"
 #include "engine/Public/Auth/CookieJar.h"
 #include "engine/Public/Auth/SapisidHash.h"
@@ -63,7 +64,7 @@ TEST(AccountIdentity, DefaultKeepsLegacyFileNamesOthersGetAHashedSuffix) {
 TEST(AccountsList, ParsesGoogleAndBrandAccountsAndDropsInvalidIds) {
     const auto List = AccountManager::ParseAccountsList(LoadSynthetic("accounts_list.json"));
     ASSERT_TRUE(List) << List.error().ToString();
-    ASSERT_EQ(List->size(), 4u); // 3 invalid items dropped, the link renderer ignored
+    ASSERT_EQ(List->size(), 5u); // 3 invalid items dropped, the link renderer ignored; "Bad user id" kept without a key
 
     const AccountListEntry& Main = (*List)[0];
     EXPECT_TRUE(Main.Identity.IsDefault());
@@ -98,7 +99,69 @@ TEST(AccountsList, AcceptsTheWebPagesAccountSwitcherWrapper) {
     const json Wrapped = {{"code", "SUCCESS"}, {"data", LoadSynthetic("accounts_list.json")}};
     const auto List = AccountManager::ParseAccountsList(Wrapped);
     ASSERT_TRUE(List);
-    EXPECT_EQ(List->size(), 4u);
+    EXPECT_EQ(List->size(), 5u);
+}
+
+// --- Stable account keys (v13): who, not where ---
+
+TEST(AccountKey, GoogleAndBrandRowsGetAKeyFromTheirUserIdAndPageId) {
+    const auto List = AccountManager::ParseAccountsList(LoadSynthetic("accounts_list.json"));
+    ASSERT_TRUE(List);
+    const AccountListEntry& Main = (*List)[0];
+    const AccountListEntry& Brand = (*List)[1];
+    const AccountListEntry& Second = (*List)[2];
+    const AccountListEntry& Other = (*List)[3];
+    EXPECT_EQ(Main.AccountKey, AccountDirectory::MakeAccountKey("200000000000000000001", ""));
+    EXPECT_EQ(Brand.AccountKey, AccountDirectory::MakeAccountKey("200000000000000000001", "100000000000000000001")); // owner's id from the delegated datasync id
+    EXPECT_EQ(Second.AccountKey, AccountDirectory::MakeAccountKey("200000000000000000001", "100000000000000000002"));
+    EXPECT_EQ(Other.AccountKey, AccountDirectory::MakeAccountKey("200000000000000000002", ""));
+    for (const AccountListEntry* Row : {&Main, &Brand, &Second, &Other}) {
+        EXPECT_TRUE(AccountDirectory::IsValidKey(Row->AccountKey)) << Row->Name;
+        EXPECT_EQ(Row->AccountKey.find("2000000000"), std::string::npos) << "only the hash, never the raw id";
+    }
+    EXPECT_NE(Main.AccountKey, Brand.AccountKey) << "a brand account and its owner are different people";
+    EXPECT_NE(Brand.AccountKey, Second.AccountKey);
+    EXPECT_NE(Main.AccountKey, Other.AccountKey);
+}
+
+TEST(AccountKey, TheSameAccountAtAnotherAuthUserKeepsItsKey) {
+    // Google renumbered: the "Other" account is now authuser=0 (verified live 2026-11-27).
+    json Section = LoadSynthetic("accounts_list.json")["actions"][0]["getMultiPageMenuAction"]["menu"]["multiPageMenuRenderer"]["sections"][1];
+    const auto Before = AccountManager::ParseAccountsList(Section);
+    ASSERT_TRUE(Before);
+    json& Tokens = Section["accountSectionListRenderer"]["contents"][0]["accountItemSectionRenderer"]["contents"][0]["accountItem"]["serviceEndpoint"]
+                          ["selectActiveIdentityEndpoint"]["supportedTokens"];
+    Tokens[1]["accountSigninToken"]["signinUrl"] = "/signin?action_handle_signin=true&authuser=0&next=https%3A%2F%2Fmusic.youtube.com%2F";
+    const auto After = AccountManager::ParseAccountsList(Section);
+    ASSERT_TRUE(After);
+    EXPECT_EQ((*Before)[0].Identity.AuthUser, 1);
+    EXPECT_EQ((*After)[0].Identity.AuthUser, 0);
+    EXPECT_EQ((*After)[0].AccountKey, (*Before)[0].AccountKey);
+
+    // Without a datasyncIdToken the obfuscated gaia id gives the same key.
+    Tokens.erase(2);
+    const auto GaiaOnly = AccountManager::ParseAccountsList(Section);
+    ASSERT_TRUE(GaiaOnly);
+    EXPECT_EQ((*GaiaOnly)[0].AccountKey, (*Before)[0].AccountKey);
+}
+
+TEST(AccountKey, InvalidUserIdsLeaveTheKeyEmpty) {
+    const auto List = AccountManager::ParseAccountsList(LoadSynthetic("accounts_list.json"));
+    ASSERT_TRUE(List);
+    const AccountListEntry& Bad = (*List)[4];
+    EXPECT_EQ(Bad.Name, "Bad user id");
+    EXPECT_EQ(Bad.Identity.AuthUser, 3);
+    EXPECT_TRUE(Bad.AccountKey.empty());
+
+    EXPECT_EQ(AccountDirectory::MakeAccountKey("", ""), "");
+    EXPECT_EQ(AccountDirectory::MakeAccountKey("12a", ""), "");
+    EXPECT_EQ(AccountDirectory::MakeAccountKey(std::string(65, '1'), ""), "");
+    EXPECT_EQ(AccountDirectory::MakeAccountKey("1", "../../etc"), "");
+    EXPECT_EQ(AccountDirectory::MakeAccountKey(std::string(64, '1'), "").size(), 16u);
+    EXPECT_TRUE(AccountDirectory::IsValidKey("0123456789abcdef"));
+    EXPECT_FALSE(AccountDirectory::IsValidKey("0123456789ABCDEF"));
+    EXPECT_FALSE(AccountDirectory::IsValidKey("0123456789abcde"));
+    EXPECT_FALSE(AccountDirectory::IsValidKey("0123456789abcdeg"));
 }
 
 TEST(AccountsList, RejectsUnknownShapesAndAllInvalidLists) {

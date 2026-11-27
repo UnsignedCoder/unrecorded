@@ -2,10 +2,12 @@ import QtQuick
 import QtQuick.Templates as T
 import YtmDesktop
 
-// One entry of ContextMenu: optional icon + text.
+// One entry of ContextMenu: optional icon + text, and an optional trailing badge ("Default").
 T.MenuItem {
     id: control
     property string iconName: ""
+    /** Short accent tag after the text (empty = none). Plain text. */
+    property string badge: ""
     implicitWidth: 240
     implicitHeight: 36
     // Hidden entries collapse, so menus can show items conditionally (TrackMenu, CardMenu).
@@ -31,6 +33,26 @@ T.MenuItem {
             font: control.font
             color: control.enabled ? Theme.textPrimary : Theme.textDisabled
             anchors.verticalCenter: parent.verticalCenter
+        }
+        Rectangle {
+            objectName: "menuItemBadge"
+            visible: control.badge !== ""
+            anchors.verticalCenter: parent.verticalCenter
+            width: badgeText.implicitWidth + Theme.spacing.m
+            height: badgeText.implicitHeight + 4
+            radius: height / 2
+            color: "transparent"
+            border.width: 1
+            border.color: Theme.accent
+            Text {
+                id: badgeText
+                anchors.centerIn: parent
+                textFormat: Text.PlainText
+                text: control.badge
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.font.caption
+                color: Theme.accent
+            }
         }
     }
     background: Rectangle {

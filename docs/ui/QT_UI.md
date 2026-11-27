@@ -307,11 +307,27 @@ flowchart LR
 - On `identityChanged` the shell drops back/forward (those pages belong to the previous identity), stays on Settings or Themes if that is where the switch happened, otherwise opens the start page, and rebuilds the page Loader so every model reloads. A fallback (`degraded`) also shows the engine's reason as a toast.
 - `account.auth_user` and `account.page_id` are written by `EngineBridge::PersistIdentity` (re-read, set, save, like the other writers) and read at startup by `SettingsBridge::ApplyToEngineOptions`, which drops values that fail validation. They are not in `AppSettings`' allowlist, so QML can't write them.
 
+#### Default account (1.7.4)
+
+```mermaid
+flowchart LR
+    SP["Settings › Switch account<br/>Default badge · Set as default · Clear default"] -->|"setDefaultAccount(row)<br/>clearDefaultAccount()"| EB["EngineBridge<br/>DefaultKey (C++ only)"]
+    EB -->|PersistDefaultAccount| S["settings.json<br/>account.default_key"]
+    S -->|next start: ApplyToEngineOptions| E["EngineOptions::DefaultAccountKey"]
+    E -->|"DefaultAccountUnavailable"| EB
+    EB -->|toast| T["Your default account isn't signed in,<br/>so Unrecorded opened NAME."]
+    EB -->|"accounts[].isDefault"| AM["AccountMenu: Default badge"]
+```
+
+- Rows gain `isDefault` and `canBeDefault` (a row without an account key can't be the default). QML still switches and sets the default by row index; the key itself never reaches QML. `hasDefaultAccount` and `defaultAccountName` (empty while the default isn't in the loaded rows) drive the note and **Clear default**.
+- Setting the default takes effect at the next start; it doesn't switch now (use Switch for that). The bridge reads `account.default_key` at construction and ignores anything that isn't 16 lower-case hex digits.
+- `MenuItem` (design system) has an optional `badge` (a plain-text outlined accent tag) that the account menu uses for "Default".
+
 `SettingsPage` (route `settings`, sidebar "Settings") binds every control to an `AppSettings` key:
 
 | Section | Keys / actions | Applied |
 |---|---|---|
-| Account | `EngineBridge.accountName/Photo/premium`, sign in, sign out (confirm dialog); **Switch account** (1.7.3): the session's Google accounts and their brand accounts (indented) from `EngineBridge.accounts`, the current one checked, a Switch button on the others, Refresh | now |
+| Account | `EngineBridge.accountName/Photo/premium`, sign in, sign out (confirm dialog); **Switch account** (1.7.3): the session's Google accounts and their brand accounts (indented) from `EngineBridge.accounts`, the current one checked, a Switch button on the others, Refresh; **Default** badge, **Set as default** and **Clear default** (1.7.4, `account.default_key`) | now (default: next start) |
 | Playback | `playback.quality` (auto/normal/low), `playback.codec` (auto/aac/opus, stored), `playback.normalize`, `playback.crossfade_seconds` (0..12), `playback.gapless` (stored), `playback.output_device` (from `outputDevices`, enumerated off the GUI thread), `playback.exclusive` | normalise and crossfade live; the rest after a restart |
 | Storage | `cache.max_mb` (256 MB..100 GB), folder (read-only), Clear cache (downloads kept), downloads list with Remove | live |
 | General | `library.sync_interval_minutes` (manual, 15 min..1 day; signed in only; the engine runs it, plus the focus sync, ADR-0170), `startup.page` (home/explore/library), Appearance shortcut, `jam.server_url` (https/wss only, stored) | live / next start |

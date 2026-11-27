@@ -101,7 +101,7 @@ sequenceDiagram
     end
 ```
 
-- **Per-identity state:** library cache, queue and listening history live in files keyed by `AccountIdentity::StorageSuffix()` (16 hex digits of SHA-256 over the identity; the page id never appears in a file name). The default identity (AuthUser 0, no brand) keeps the old names, so existing installs see no change. A library sync that started for the previous identity cannot publish into the new one (`LibraryCacheManager` epoch).
+- **Per-identity state:** library cache, queue and listening history live in per-account files. Since 1.7.4 they are named by the **account key** (below) once the engine has seen it in an accounts list; until then (offline first run of this version) by `AccountIdentity::StorageSuffix()` (16 hex digits of SHA-256 over the AuthUser index and page id, the 1.7.3 scheme). The page id never appears in a file name. The legacy owner keeps the old unsuffixed names, so existing installs see no change. A library sync that started for the previous identity cannot publish into the new one (`LibraryCacheManager` epoch).
 - **Shared state:** the audio cache, offline pins, thumbnails, lyrics cache and lyrics nudges. They hold no account data.
 - **Sign-in and sign-out** reset to the default identity: another session's AuthUser indices can mean other people.
 
@@ -109,16 +109,52 @@ sequenceDiagram
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Active: startup with account.auth_user / page_id
-    Active --> Check: startup (non-default only), or a 401/403 as a non-default identity (at most every 10 min)
-    Check --> Active: still listed, or the list request failed (offline)
+    [*] --> Active: startup with account.auth_user / page_id (or the default account, 1.7.4)
+    Active --> Check: startup (always, signed in: one list request), or a 401/403 as a non-default identity (at most every 10 min)
+    Check --> Active: still listed (by account key, else by index), or the list request failed (offline)
     Check --> GoogleAccount: brand page id gone, its Google account listed
     Check --> Default: Google account gone
     GoogleAccount --> [*]: IdentityChanged(bDegraded) + toast
     Default --> [*]: IdentityChanged(bDegraded) + toast
 ```
 
-A brand account the user lost access to must not fail every request. The engine never retries a failed request as another identity by itself (a like or playlist edit would land on the wrong account); it re-checks the accounts list and switches as a whole, with a toast that says why (`AccountManager::ChooseFallback`).
+A brand account the user lost access to must not fail every request. The engine never retries a failed request as another identity by itself (a like or playlist edit would land on the wrong account); it re-checks the accounts list and switches as a whole, with a toast that says why (`AccountDirectory::ChooseStartIdentity`, which falls back to `AccountManager::ChooseFallback` when no account key is known).
+
+### Default account and stable account keys (1.7.4)
+
+```mermaid
+flowchart TD
+    S["Background startup, signed in"] --> W["Warm start (no request):<br/>default key's last-seen identity from accounts.json,<br/>else account.auth_user / page_id;<br/>files named by the cached key"]
+    W --> L["FetchAccountsList: 1 rate-limited request"]
+    L -->|failed, offline| K["Keep the warm start<br/>(cached mapping)"]
+    L -->|ok| U["AccountDirectory.Update<br/>accounts.json: known rows + legacy_owner"]
+    U --> C{"ChooseStartIdentity"}
+    C -->|"default key listed, enabled"| D["the default account<br/>(wherever Google put it)"]
+    C -->|"default missing or unset:<br/>remembered key listed"| R["the remembered account,<br/>re-anchored to its new AuthUser"]
+    C -->|"remembered key gone"| F["owner's account (brand) or the first account<br/>degraded + toast"]
+    C -->|"no key known"| I["1.7.3 index rule<br/>(ChooseFallback)"]
+    D & R & F & I --> X{"identity or file suffix<br/>differs from the warm start?"}
+    X -->|yes| SW["SwitchIdentityLocked<br/>IdentityChanged → bridge persists auth_user/page_id"]
+    X -->|no| DB["DecideBackend"]
+    C -. "default set but not listed" .-> N["Events::DefaultAccountUnavailable<br/>toast: Your default account isn't signed in,<br/>so Unrecorded opened NAME."]
+```
+
+**Why.** Google renumbers `X-Goog-AuthUser` when an account is added to the session (verified live 2026-11-27: the new account became `authuser=0`, the original moved to 1). Before 1.7.4 that had two effects: the remembered start identity silently pointed at another person, and the per-identity files (keyed by index, unsuffixed for AuthUser 0) loaded the previous account's library, queue and listening history for the new one.
+
+**Account key.** `AccountListEntry::AccountKey` is 16 lower-case hex digits, the first 8 bytes of SHA-256 over `gaia=<userId>|pageid=<pageId>` (`AccountDirectory::MakeAccountKey`). The user id comes from the item's `datasyncIdToken` (`<userId>||` for a Google account, `<pageId>||<userId>` for a brand account, which names the owner), else `accountStateToken.obfuscatedGaiaId`. It must be 1 to 64 ASCII digits; otherwise the key stays empty and the item is counted as parser drift (never logged with values). A brand account and its owner get different keys (the page id differs); the same account at another AuthUser keeps its key. The raw ids are never stored, logged or handed to the UI; only the hash is. If a brand item ever came without a `datasyncIdToken`, its key would come from `obfuscatedGaiaId`, which may be the brand's own id: the same channel could then get a second key, which only means a fresh library for it, never another person's.
+
+**`accounts.json`** (data folder, engine-owned, written with `WriteFileAtomic`, hand-editable so every value is validated on load; a broken or oversized file is the same as none):
+
+```json
+{ "version": 1, "legacy_owner": "<key>", "known": [ { "auth_user": 0, "page_id": "", "key": "<key>" } ] }
+```
+
+- `known`: who sat where in the last successful accounts list (startup, `ListAccounts`, `SwitchIdentity`). A list without any key (parser drift) keeps the previous mapping, so file names don't change under the user. Sign-in and sign-out forget the rows (another session's indices mean other people) but keep `legacy_owner`; after a sign-in the engine fetches the list once so the new session's first account opens its own files, not whoever sat at index 0 before.
+- `legacy_owner`: the account that owns the unsuffixed `metadata.json`, `queue.json`, `listening.db`. Set once, from the first list this version sees: the key of AuthUser 0 without a page id, because every earlier version wrote those files as AuthUser 0. **Caveat:** if Google already renumbered before this version first ran, the new AuthUser 0 inherits the old files; nothing on disk can tell. The user can fix it by editing `legacy_owner`.
+- **File suffix** for an identity: key known → `""` for the legacy owner, else `-<key>`; key unknown (offline first run) → the 1.7.3 index suffix. The 1.7.3 index-suffixed files of other accounts (`metadata-<indexhash>.json` …) are left on disk untouched: after a reorder they can't be attributed safely. Those accounts start with an empty library that the account-switch sync fills.
+- `Engine::GetListeningDbPath()` returns the database as opened, so a later list that re-maps keys can't point Liner Notes or MCP at another file mid-session.
+
+**Default account.** `account.default_key` in settings.json (`EngineOptions::DefaultAccountKey`, Engine API v13), written only by `EngineBridge::setDefaultAccount(row)` / `clearDefaultAccount()` (or `ytm-cli accounts --set-default <authuser>[:<pageid>]` / `--clear-default`). It wins over the remembered identity at every start while it is in the session (listed and enabled). If it isn't, the remembered account opens and `Events::DefaultAccountUnavailable{OpenedName}` produces the toast; a user switch during the session is still remembered as before, the default only applies at the next start. The startup check replaces 1.7.3's `VerifyIdentity` and costs one accounts-list request on every signed-in start (1.7.3 skipped it for the first account).
 
 ## Design decisions
 
@@ -133,6 +169,8 @@ A brand account the user lost access to must not fail every request. The engine 
 | Re-auth | InnerTube 401 triggers re-auth (see `INNERTUBE.md`). |
 | Identities | `AccountIdentity` (AuthUser 0..9, page id of 10 to 32 digits) is only built through `Make()`, which validates it; ids come from untrusted responses and a hand-editable settings file (ADR-0130). |
 | Account switcher endpoint | `GET /getAccountSwitcherEndpoint`, what the web client calls, with InnerTube `account/accounts_list` as the fallback (ADR-0131). |
+| Stable account keys | Per-account files and the remembered identity follow a hash of the Google user id + page id, not the AuthUser index, which Google renumbers (ADR-0173). |
+| Default account | `account.default_key`, resolved at startup with the same single accounts-list request (ADR-0174). |
 
 ## At-rest protection (M0-09, ADR-0140)
 

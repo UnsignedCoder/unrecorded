@@ -40,6 +40,7 @@ add_library(ytm_engine STATIC
         Private/Net/HttpClient.cpp
         # --- Auth ---
         Private/Auth/AccountIdentity.cpp
+        Private/Auth/AccountDirectory.cpp
         Private/Auth/CookieJar.cpp
         Private/Auth/SapisidHash.cpp
         Private/Auth/CredentialStore.cpp

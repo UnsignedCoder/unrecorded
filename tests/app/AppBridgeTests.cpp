@@ -41,6 +41,7 @@
 #include "app/Public/Models/RelatedModel.h"
 #include "app/Public/Shell/ExternalUrlGuard.h"
 #include "engine/Public/Core/Logger.h"
+#include "engine/Public/Auth/AccountDirectory.h"
 #include "engine/Public/Core/Settings.h"
 #include "engine/Public/Library/LibraryCache.h"
 #include "engine/Public/Queue/QueueModel.h"
@@ -1877,6 +1878,87 @@ private slots:
         SettingsBridge::ApplyToEngineOptions(Saved, Hostile);
         QVERIFY(Hostile.AuthUser >= 0 && Hostile.AuthUser <= AccountIdentity::MaxAuthUser);
         QVERIFY(Hostile.PageId.empty());
+    }
+
+    // v13: the default account is chosen by row, stored as its account key (a hash) and never
+    // shown to QML; rows without a key can't be the default; a hand-edited bad key is ignored.
+    void DefaultAccountIsSetByRowAndPersistedAsAKey() {
+        QTemporaryDir Dir;
+        const std::filesystem::path File = std::filesystem::path(Dir.path().toStdWString()) / "settings.json";
+        const std::string MainKey = AccountDirectory::MakeAccountKey("200000000000000000001", "");
+        const std::string BrandKey = AccountDirectory::MakeAccountKey("200000000000000000001", "100000000000000000001");
+        AccountListEntry Main;
+        Main.Name = "Main";
+        Main.bSelected = true;
+        Main.AccountKey = MainKey;
+        AccountListEntry Brand;
+        Brand.Identity = *AccountIdentity::Make(0, "100000000000000000001");
+        Brand.Name = "Brand";
+        Brand.AccountKey = BrandKey;
+        AccountListEntry Keyless;
+        Keyless.Identity = *AccountIdentity::Make(2);
+        Keyless.Name = "Keyless";
+        {
+            EngineBridge Bridge(nullptr, nullptr, File);
+            QVERIFY(!Bridge.HasDefaultAccount());
+            Bridge.SetAccountRows({Main, Brand, Keyless});
+            QVERIFY(!Bridge.GetAccounts()[0].toMap().value("isDefault").toBool());
+            QVERIFY(Bridge.GetAccounts()[0].toMap().value("canBeDefault").toBool());
+            QVERIFY(!Bridge.GetAccounts()[2].toMap().value("canBeDefault").toBool());
+
+            QSignalSpy Changed(&Bridge, &EngineBridge::accountsChanged);
+            QSignalSpy Toast(&Bridge, &EngineBridge::toast);
+            Bridge.setDefaultAccount(2);  // no key: ignored
+            Bridge.setDefaultAccount(9);  // out of range: ignored
+            Bridge.setDefaultAccount(-1); // ditto
+            QCOMPARE(Changed.count(), 0);
+            Bridge.setDefaultAccount(1);
+            QCOMPARE(Changed.count(), 1);
+            QCOMPARE(Toast.count(), 1);
+            QVERIFY(Bridge.HasDefaultAccount());
+            QCOMPARE(Bridge.GetDefaultAccountName(), QStringLiteral("Brand"));
+            const QVariantList Rows = Bridge.GetAccounts();
+            QVERIFY(!Rows[0].toMap().value("isDefault").toBool());
+            QVERIFY(Rows[1].toMap().value("isDefault").toBool());
+            for (const QVariant& RowValue : Rows) {
+                for (const QVariant& Value : RowValue.toMap()) {
+                    QVERIFY(!Value.toString().contains(QString::fromStdString(BrandKey))); // keys stay in C++
+                }
+            }
+            Bridge.setDefaultAccount(1); // already the default: nothing
+            QCOMPARE(Changed.count(), 1);
+        }
+        Settings Saved;
+        QVERIFY(Saved.Load(File).has_value());
+        QCOMPARE(Saved.Get<std::string>("account.default_key", ""), BrandKey);
+        EngineOptions Options;
+        SettingsBridge::ApplyToEngineOptions(Saved, Options);
+        QCOMPARE(Options.DefaultAccountKey, BrandKey);
+        {
+            EngineBridge Reloaded(nullptr, nullptr, File); // the default survives a restart
+            QVERIFY(Reloaded.HasDefaultAccount());
+            Reloaded.SetAccountRows({Main, Brand});
+            QVERIFY(Reloaded.GetAccounts()[1].toMap().value("isDefault").toBool());
+            Reloaded.clearDefaultAccount();
+            QVERIFY(!Reloaded.HasDefaultAccount());
+            QVERIFY(!Reloaded.GetAccounts()[1].toMap().value("isDefault").toBool());
+        }
+        QVERIFY(Saved.Load(File).has_value());
+        QCOMPARE(Saved.Get<std::string>("account.default_key", "x"), std::string());
+
+        // Hand-edited garbage is ignored everywhere.
+        QVERIFY(!EngineBridge::PersistDefaultAccount(File, "../../evil"));
+        Saved.Set("account.default_key", std::string("ZZZZ456789abcdef"));
+        QVERIFY(Saved.Save().has_value());
+        EngineOptions Hostile;
+        SettingsBridge::ApplyToEngineOptions(Saved, Hostile);
+        QVERIFY(Hostile.DefaultAccountKey.empty());
+        EngineBridge Ignoring(nullptr, nullptr, File);
+        QVERIFY(!Ignoring.HasDefaultAccount());
+
+        QCOMPARE(EngineBridge::DefaultUnavailableMessage(QStringLiteral("Main")),
+                 QStringLiteral("Your default account isn't signed in, so Unrecorded opened Main."));
+        QVERIFY(!EngineBridge::DefaultUnavailableMessage({}).isEmpty());
     }
 
     // User report 2026-11-26 "everything is laggy": freezes are now logged with the GUI stack.

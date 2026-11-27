@@ -13,6 +13,7 @@
 #include "app/Public/Platform/DiscordFrame.h"
 #include "app/Public/Platform/HotkeyChord.h"
 #include "engine/Public/Audio/Player.h"
+#include "engine/Public/Auth/AccountDirectory.h"
 #include "engine/Public/Core/LogCategories.h"
 #include "engine/Public/Core/Paths.h"
 #include "engine/Public/Jam/JamLink.h"
@@ -198,6 +199,9 @@ void SettingsBridge::ApplyToEngineOptions(const Settings& Store, EngineOptions& 
     Options.AuthUser = std::clamp(Store.Get<int>("account.auth_user", 0), 0, AccountIdentity::MaxAuthUser);
     const std::string PageId = Store.Get<std::string>("account.page_id", "");
     Options.PageId = AccountIdentity::IsValidPageId(PageId) ? PageId : std::string();
+    // v13: the default account (an account key hash, never a raw id). Written by EngineBridge::PersistDefaultAccount.
+    const std::string DefaultKey = Store.Get<std::string>("account.default_key", "");
+    Options.DefaultAccountKey = AccountDirectory::IsValidKey(DefaultKey) ? DefaultKey : std::string();
 }
 
 void SettingsBridge::ApplyLogLevels(const Settings& Store) {

@@ -50,9 +50,38 @@ TEST(EngineApi, StartsSignedOutAndPublishesTheStartupEvents) {
     EXPECT_EQ(E.GetBackendDecision().Choice, BackendChoice::Native); // fallback disabled in this test
     EXPECT_NE(E.GetLibrary(), nullptr);
     EXPECT_TRUE(E.SearchLibrary("anything").empty());
-    EXPECT_EQ(EngineApiVersion, 12);
+    EXPECT_EQ(EngineApiVersion, 13);
     EXPECT_TRUE(E.GetIdentity().IsDefault());
     EXPECT_EQ(E.GetPlaybackPosition(), std::chrono::milliseconds{0}) << "nothing playing";
+}
+
+// v13 (ADR-0173): an offline (here: signed-out) start opens the default account where accounts.json
+// last saw it, with files named by its account key. (Bad keys: AppBridgeTests, AccountDirectoryTests.)
+TEST(EngineApi, WarmStartOpensTheDefaultAccountWhereItWasLastSeen) {
+    ASSERT_TRUE(Paths::Initialise());
+    const std::string OwnerKey = "00112233445566ff";
+    const std::string DefaultKey = "aabbccddeeff0011";
+    const std::filesystem::path File = Paths::GetDataDir() / "accounts.json";
+    {
+        std::ofstream Out(File, std::ios::binary | std::ios::trunc);
+        Out << R"({"version":1,"legacy_owner":")" << OwnerKey << R"(","known":[{"auth_user":0,"page_id":"","key":")" << OwnerKey
+            << R"("},{"auth_user":1,"page_id":"","key":")" << DefaultKey << R"("}]})";
+    }
+    {
+        EngineOptions Options = Headless();
+        Options.DefaultAccountKey = DefaultKey;
+        auto Created = Engine::Create(Options);
+        ASSERT_TRUE(Created) << Created.error().ToString();
+        EXPECT_EQ((*Created)->GetIdentity(), *AccountIdentity::Make(1));
+        EXPECT_EQ((*Created)->GetListeningDbPath().filename().string(), "listening-" + DefaultKey + ".db");
+    }
+    std::error_code Ec;
+    std::filesystem::remove(File, Ec);
+    for (const char* Name : {"listening-", "queue-", "metadata-"}) {
+        for (const char* Ext : {".db", ".db-wal", ".db-shm", ".json"}) {
+            std::filesystem::remove(Paths::GetDataDir() / (Name + DefaultKey + Ext), Ec);
+        }
+    }
 }
 
 // v8 (ADR-0170): signed out, no trigger syncs; a manual sync ends at once with NotSignedIn and

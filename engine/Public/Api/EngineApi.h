@@ -31,7 +31,7 @@ namespace unsignedhx {
     class ThumbnailCache;
 
     /** @brief Engine API level. Bumped on every change to this header or Events.h (ENGINE_API.md changelog). */
-    inline constexpr int EngineApiVersion = 12;
+    inline constexpr int EngineApiVersion = 13;
 
     /** @brief Completion of an async command. Runs on an engine worker thread, never the caller's. */
     template <typename T>
@@ -80,6 +80,14 @@ namespace unsignedhx {
         int AuthUser = 0;
         /** v7: brand account page id (digits) or empty. See AuthUser. */
         std::string PageId;
+        /**
+         * v13: the account to start as whenever it is signed in to the session
+         * (`account.default_key` in settings.json): an AccountListEntry::AccountKey, 16 lower-case
+         * hex digits, or empty for none. It beats AuthUser/PageId; if it isn't in the session the
+         * remembered identity opens and Events::DefaultAccountUnavailable says so. Invalid values
+         * are ignored.
+         */
+        std::string DefaultAccountKey;
         /**
          * v8: minutes between background library syncs (`library.sync_interval_minutes`); 0 =
          * manual only, which also turns off the focus and stale-startup syncs. Sign-in, account
@@ -131,8 +139,10 @@ namespace unsignedhx {
      * - **Secrets never cross this boundary:** no cookies, tokens or stream URLs are handed out
      *   (CONTRIBUTING.md rule 5).
      *
-     * Startup, on a worker: load the stored session, warm-start the library from disk, read the
-     * account, then choose the backend (ChooseBackend, plus the canary when native is possible).
+     * Startup, on a worker: load the stored session, warm-start the library from disk, resolve the
+     * identity against the accounts list (v13: the default account, else the remembered one
+     * followed by its account key), read the account, then choose the backend (ChooseBackend,
+     * plus the canary when native is possible).
      *
      * @see docs/ENGINE_API.md
      */

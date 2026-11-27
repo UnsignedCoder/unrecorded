@@ -5,6 +5,7 @@
 #include <mutex>
 #include <thread>
 
+#include "engine/Public/Auth/AccountDirectory.h"
 #include "engine/Public/Auth/CookieJar.h"
 #include "engine/Public/Auth/CredentialStore.h"
 #include "engine/Public/Auth/LoginWindow.h"
@@ -161,6 +162,14 @@ struct Engine::Impl {
     std::mutex IdentityMutex;
     /** queue.json of the active identity. Guarded by StateMutex. */
     std::filesystem::path QueueFile = Paths::GetDataDir() / "queue.json";
+    /** v13: who sat where in the last accounts list (`accounts.json`), for key-named files. Guarded by DirectoryMutex. */
+    AccountDirectory Directory;
+    /** Guards Directory. */
+    std::mutex DirectoryMutex;
+    /** Storage suffix the active identity's files were opened with. Guarded by StateMutex. */
+    std::string BoundSuffix;
+    /** listening.db of the active identity, as opened (GetListeningDbPath). Guarded by HistoryMutex. */
+    std::filesystem::path ListeningPath = Paths::GetDataDir() / "listening.db";
     /** A stale-identity check is queued or running (at most one). */
     std::atomic<bool> bIdentityCheckRunning{false};
     /** When the last request-triggered identity check started (Unix seconds); at most one per 10 minutes. */
@@ -226,18 +235,43 @@ struct Engine::Impl {
         return History;
     }
 
-    /** A per-identity data file: `<stem><suffix><ext>` in the data folder (the default identity keeps the legacy name). */
-    static std::filesystem::path IdentityFile(const AccountIdentity& Identity, const std::string_view Stem, const std::string_view Extension) {
-        return Paths::GetDataDir() / (std::string(Stem) + Identity.StorageSuffix() + std::string(Extension));
+    /** Where accounts.json lives. */
+    static std::filesystem::path DirectoryFile() { return Paths::GetDataDir() / "accounts.json"; }
+
+    /** The storage suffix of Identity's files: by account key once known, else by index (AccountDirectory::StorageSuffix). */
+    std::string SuffixOf(const AccountIdentity& Identity) {
+        std::scoped_lock Lock(DirectoryMutex);
+        return Directory.StorageSuffix(Identity);
     }
 
-    /** Opens the identity's listening history (a missing or broken one leaves history off, as at startup). */
-    void OpenHistory(const AccountIdentity& Identity) {
+    /** A per-identity data file: `<stem><suffix><ext>` in the data folder (the legacy owner keeps the unsuffixed name). */
+    static std::filesystem::path IdentityFile(const std::string& Suffix, const std::string_view Stem, const std::string_view Extension) {
+        return Paths::GetDataDir() / (std::string(Stem) + Suffix + std::string(Extension));
+    }
+
+    /**
+     * Takes a fresh accounts list into the directory and saves accounts.json if anything changed.
+     * @return The directory as it was before (who was where last time), for ChooseStartIdentity.
+     */
+    AccountDirectory LearnAccounts(const std::vector<AccountListEntry>& List) {
+        std::scoped_lock Lock(DirectoryMutex);
+        AccountDirectory Before = Directory;
+        if (Directory.Update(List)) {
+            if (Result<void> Saved = Directory.Save(DirectoryFile()); !Saved) {
+                YTM_LOG(LogAuth, Warning, "accounts.json not saved: {}", Saved.error().ToString());
+            }
+        }
+        return Before;
+    }
+
+    /** Opens the listening history at File (a missing or broken one leaves history off, as at startup). */
+    void OpenHistory(const std::filesystem::path& File) {
         {
             std::scoped_lock Lock(HistoryMutex);
             History.reset(); // closes the previous identity's database first (its writer thread flushes)
+            ListeningPath = File;
         }
-        auto Opened = HistoryRecorder::Open(IdentityFile(Identity, "listening", ".db"), EngineVersion);
+        auto Opened = HistoryRecorder::Open(File, EngineVersion);
         if (!Opened) {
             YTM_LOG(LogCore, Warning, "Listening history unavailable: {}", Opened.error().ToString());
             return;
@@ -262,25 +296,28 @@ struct Engine::Impl {
         // 2. Requests act as the new identity from here on (the ytcfg is re-read for its AuthUser).
         InnerTube.SetIdentity(Target);
 
-        // 3. Its own library, history and queue. Refreshes queued for the old identity are dropped.
+        // 3. Its own library, history and queue (named by account key once known, v13).
+        //    Refreshes queued for the old identity are dropped.
+        const std::string Suffix = SuffixOf(Target);
         Scheduler->DropPendingRefreshes();
-        Library.Rebind(IdentityFile(Target, "metadata", ".json"));
+        Library.Rebind(IdentityFile(Suffix, "metadata", ".json"));
         if (Result<void> Loaded = Library.LoadFromDisk(); !Loaded && Loaded.error().Code != ErrorCode::NotFound) {
             YTM_LOG(LogLibrary, Warning, "Library warm start skipped after the account switch: {}", Loaded.error().ToString());
         }
         OnLibrary(Library.GetLibrary());
-        OpenHistory(Target);
+        OpenHistory(IdentityFile(Suffix, "listening", ".db"));
         {
             std::scoped_lock Lock(StateMutex);
-            QueueFile = IdentityFile(Target, "queue", ".json");
+            QueueFile = IdentityFile(Suffix, "queue", ".json");
+            BoundSuffix = Suffix;
         }
         Queue.SetQueue({}, 0, QueueContext{});
         LoadQueue();
         const std::uint64_t Revision = Queue.GetRevision();
         LastQueueRevision.store(Revision);
         Bus.Publish(Events::QueueChanged{Revision});
-        YTM_LOG(LogAuth, Info, "Acting as identity {} (AuthUser {}, brand: {})", Target.IsDefault() ? std::string("default") : Target.StorageSuffix().substr(1),
-                Target.AuthUser, Target.IsBrand());
+        YTM_LOG(LogAuth, Info, "Acting as identity {} (AuthUser {}, brand: {})", Suffix.empty() ? std::string("legacy files") : Suffix.substr(1), Target.AuthUser,
+                Target.IsBrand());
     }
 
     /** ApplyIdentity, then the account, the backend decision and IdentityChanged. Caller holds IdentityMutex. */
@@ -342,34 +379,74 @@ struct Engine::Impl {
         return Sent;
     }
 
+    /** Why ResolveIdentity runs. */
+    enum class ResolveCause {
+        /** Background startup: the default account, else the remembered identity (followed by key). */
+        Startup,
+        /** A new session was stored: its first account, with its files named by key. */
+        SignIn,
+        /** A 401/403 as a non-default identity: is it still in the session? */
+        Rejected,
+    };
+
+    /** The default account key from the options (validated in Create; empty = none). */
+    std::string DefaultAccountKey;
+    /** The identity settings.json remembered at Create (the startup basis when there is no default). */
+    AccountIdentity RememberedIdentity;
+
     /**
-     * Checks that the active non-default identity is still in the session's accounts list and
-     * falls back if not: a brand account to its Google account (if listed), anything else to the
-     * default identity. A failed list request (offline, rate-limited) changes nothing.
-     * @return True if it fell back (DecideBackend already ran).
+     * Matches the identity against a fresh accounts list (one rate-limited request), records the
+     * list in accounts.json, and switches as a whole when the chosen identity or its files differ
+     * from what is bound (AccountDirectory::ChooseStartIdentity). A failed list request changes
+     * nothing (offline start keeps the cached mapping).
+     * @return True if it switched (DecideBackend already ran).
      */
-    bool VerifyIdentity(const std::stop_token& Token) {
+    bool ResolveIdentity(const ResolveCause Cause, const std::stop_token& Token) {
         std::scoped_lock Lock(IdentityMutex);
         const AccountIdentity Active = InnerTube.GetIdentity();
-        if (Active.IsDefault() || !InnerTube.HasSession()) {
-            return false;
+        if (!InnerTube.HasSession() || (Cause == ResolveCause::Rejected && Active.IsDefault())) {
+            return false; // a 401/403 as the session's own first account is not a stale identity
         }
         AccountManager Accounts(InnerTube);
         Result<std::vector<AccountListEntry>> List = Accounts.FetchAccountsList(Token);
         if (!List) {
-            YTM_LOG(LogAuth, Warning, "Could not re-check the active account ({}); keeping it", List.error().ToString());
+            YTM_LOG(LogAuth, Warning, "Could not check the active account ({}); keeping it", List.error().ToString());
             return false;
         }
-        const std::optional<AccountIdentity> FallbackIdentity = AccountManager::ChooseFallback(Active, *List);
-        if (!FallbackIdentity) {
-            return false;
+        const AccountDirectory Before = LearnAccounts(*List);
+        const AccountIdentity Basis = Cause == ResolveCause::Startup ? RememberedIdentity : Cause == ResolveCause::SignIn ? AccountIdentity{} : Active;
+        const std::string DefaultKey = Cause == ResolveCause::Startup ? DefaultAccountKey : std::string();
+        const StartIdentityChoice Choice = AccountDirectory::ChooseStartIdentity(DefaultKey, Basis, Before, *List);
+
+        const std::string TargetSuffix = SuffixOf(Choice.Target);
+        std::string Bound;
+        {
+            std::scoped_lock StateLock(StateMutex);
+            Bound = BoundSuffix;
         }
-        const std::string Reason = !Active.IsBrand()           ? "That Google account is no longer signed in; switched to your first account."
-                                   : FallbackIdentity->IsDefault() && Active.AuthUser != 0 ? "The brand account is no longer available; switched to your first account."
-                                                                                            : "The brand account is no longer available; switched to its Google account.";
-        YTM_LOG(LogAuth, Warning, "Active identity is not in the session's accounts list; falling back (brand: {})", Active.IsBrand());
-        SwitchIdentityLocked(*FallbackIdentity, true, Reason, Token);
-        return true;
+        const bool bSwitch = Choice.Target != Active || TargetSuffix != Bound;
+        if (bSwitch) {
+            std::string Reason;
+            if (Choice.bDegraded) {
+                Reason = !Basis.IsBrand()                                     ? "That Google account is no longer signed in; switched to your first account."
+                         : Choice.Target.IsDefault() && Basis.AuthUser != 0 ? "The brand account is no longer available; switched to your first account."
+                                                                              : "The brand account is no longer available; switched to its Google account.";
+                YTM_LOG(LogAuth, Warning, "Remembered identity is not in the session's accounts list; falling back (brand: {})", Basis.IsBrand());
+            } else {
+                YTM_LOG(LogAuth, Info, "Opening the {} (AuthUser {} -> {}, files {})",
+                        Choice.Why == StartIdentityChoice::Rule::Default      ? "default account"
+                        : Choice.Why == StartIdentityChoice::Rule::Reanchored ? "remembered account at its new index"
+                                                                              : "remembered account",
+                        Active.AuthUser, Choice.Target.AuthUser, TargetSuffix == Bound ? "unchanged" : "rebound by account key");
+            }
+            SwitchIdentityLocked(Choice.Target, Choice.bDegraded, std::move(Reason), Token);
+        }
+        if (Cause == ResolveCause::Startup && Choice.bDefaultMissing) {
+            const auto Opened = std::ranges::find_if(*List, [&Choice](const AccountListEntry& E) { return E.Identity == Choice.Target; });
+            YTM_LOG(LogAuth, Info, "The default account is not signed in to this session; opened another");
+            Bus.Publish(Events::DefaultAccountUnavailable{Opened == List->end() ? std::string() : Opened->Name});
+        }
+        return bSwitch;
     }
 
     /** InnerTube saw a 401/403 as a non-default identity: re-check it on the pool (at most once per 10 minutes). */
@@ -380,15 +457,32 @@ struct Engine::Impl {
         }
         LastIdentityCheckUnix.store(Now);
         Pool.Submit([this](std::stop_token Token) {
-            (void)VerifyIdentity(Token);
+            (void)ResolveIdentity(ResolveCause::Rejected, Token);
             bIdentityCheckRunning.store(false);
         });
+    }
+
+    /** Forgets who sat where (a new or no session: its AuthUser indices may mean other people). The legacy owner stays: it describes files on disk. */
+    void ForgetAccounts() {
+        std::scoped_lock Lock(DirectoryMutex);
+        if (Directory.GetKnown().empty()) {
+            return;
+        }
+        Directory.ForgetKnown();
+        if (Result<void> Saved = Directory.Save(DirectoryFile()); !Saved) {
+            YTM_LOG(LogAuth, Warning, "accounts.json not saved: {}", Saved.error().ToString());
+        }
     }
 
     /** Back to the default identity (new session or sign-out): AuthUser indices of another session mean other people. */
     void ResetIdentity(const std::stop_token& Token, const bool bThenDecide) {
         std::scoped_lock Lock(IdentityMutex);
-        if (InnerTube.GetIdentity().IsDefault()) {
+        std::string Bound;
+        {
+            std::scoped_lock StateLock(StateMutex);
+            Bound = BoundSuffix;
+        }
+        if (InnerTube.GetIdentity().IsDefault() && SuffixOf(AccountIdentity{}) == Bound) {
             if (bThenDecide) {
                 DecideBackend(Token);
             }
@@ -586,22 +680,37 @@ Result<std::unique_ptr<Engine>> Engine::Create(const EngineOptions& Options) {
         YTM_LOG(LogAuth, Warning, "Stored session unusable: {}", Jar.error().ToString());
     }
     // v7: the stored identity (settings.json is hand-editable: validate). Startup re-checks it against the session.
-    AccountIdentity StartIdentity;
     if (Result<AccountIdentity> Chosen = AccountIdentity::Make(Options.AuthUser, Options.PageId); Chosen) {
-        StartIdentity = std::move(*Chosen);
+        I.RememberedIdentity = std::move(*Chosen);
     } else {
         YTM_LOG(LogAuth, Warning, "Stored account choice is invalid ({}); using the first account", Chosen.error().Message);
     }
+    // v13: the default account, and who sat where last time (accounts.json, hand-editable: validated).
+    if (AccountDirectory::IsValidKey(Options.DefaultAccountKey)) {
+        I.DefaultAccountKey = Options.DefaultAccountKey;
+    } else if (!Options.DefaultAccountKey.empty()) {
+        YTM_LOG(LogAuth, Warning, "Stored default account is not a valid account key; ignoring it");
+    }
+    I.Directory = AccountDirectory::Load(Impl::DirectoryFile());
+    // Warm start as the default account where it was last seen (offline starts open it too);
+    // the startup resolution corrects this once the accounts list arrives.
+    AccountIdentity StartIdentity = I.RememberedIdentity;
+    if (!I.DefaultAccountKey.empty()) {
+        if (const std::optional<AccountIdentity> Seen = I.Directory.IdentityOf(I.DefaultAccountKey)) {
+            StartIdentity = *Seen;
+        }
+    }
+    I.BoundSuffix = I.Directory.StorageSuffix(StartIdentity);
     I.InnerTube.SetIdentity(StartIdentity);
     I.InnerTube.SetIdentityRejectedCallback([&I](const AccountIdentity&, ErrorCode) { I.OnIdentityRejected(); });
-    I.Library.Rebind(Impl::IdentityFile(StartIdentity, "metadata", ".json"));
-    I.QueueFile = Impl::IdentityFile(StartIdentity, "queue", ".json");
+    I.Library.Rebind(Impl::IdentityFile(I.BoundSuffix, "metadata", ".json"));
+    I.QueueFile = Impl::IdentityFile(I.BoundSuffix, "queue", ".json");
     if (auto Cache = AudioCacheManager::Create(Paths::GetCacheDir() / "audio", Paths::GetDataDir() / "audio_cache_key.bin", Options.AudioCacheBytes); Cache) {
         I.AudioCache = std::move(*Cache);
     } else {
         YTM_LOG(LogCache, Warning, "Audio cache unavailable: {}", Cache.error().ToString());
     }
-    I.OpenHistory(StartIdentity);
+    I.OpenHistory(Impl::IdentityFile(I.BoundSuffix, "listening", ".db"));
     I.LoadQueue();
 
     I.Native = std::make_unique<NativeBackend>(
@@ -678,8 +787,9 @@ Result<std::unique_ptr<Engine>> Engine::Create(const EngineOptions& Options) {
         }
         const std::shared_ptr<const LibrarySnapshot> Warm = I.Library.GetLibrary();
         I.OnLibrary(Warm);
-        const bool bFellBack = I.VerifyIdentity(Token); // a fallback decided the backend and queued its own sync
-        if (!bFellBack) {
+        // One accounts-list request: the default account, else the remembered one (followed by key).
+        const bool bSwitched = I.ResolveIdentity(Impl::ResolveCause::Startup, Token); // a switch decided the backend and queued its own sync
+        if (!bSwitched) {
             I.DecideBackend(Token);
         }
         const std::int64_t NowUnix = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
@@ -722,7 +832,11 @@ void Engine::ListAccounts(Completion<std::vector<AccountListEntry>> Done) {
     Impl& I = *Pimpl;
     I.Run<std::vector<AccountListEntry>>(std::move(Done), [&I](const std::stop_token& Token) {
         AccountManager Accounts(I.InnerTube);
-        return Accounts.FetchAccountsList(Token);
+        Result<std::vector<AccountListEntry>> List = Accounts.FetchAccountsList(Token);
+        if (List) {
+            (void)I.LearnAccounts(*List); // keeps accounts.json fresh for the next (maybe offline) start
+        }
+        return List;
     });
 }
 
@@ -745,6 +859,7 @@ void Engine::SwitchIdentity(const AccountIdentity& Target, Completion<AccountInf
             if (!List) {
                 return std::unexpected(List.error());
             }
+            (void)I.LearnAccounts(*List); // the target's files are named by its account key
             const bool bListed = std::ranges::any_of(*List, [&Valid](const AccountListEntry& E) { return E.Identity == *Valid && !E.bDisabled; });
             if (!bListed) {
                 return MakeError(ErrorCode::NotFound, "that account is not available in this session any more");
@@ -781,7 +896,11 @@ void Engine::SignIn(Completion<AccountInfo> Done) {
         }
         I.InnerTube.SetCookies(std::move(*Jar));
         I.Scheduler->DropPendingRefreshes(); // edits of the previous session are not re-fetched as this one
-        I.ResetIdentity(Token, /*bThenDecide*/ true); // a new session's AuthUser indices may mean other people
+        I.ForgetAccounts();                   // a new session's AuthUser indices may mean other people
+        I.ResetIdentity(Token, /*bThenDecide*/ false);
+        if (!I.ResolveIdentity(Impl::ResolveCause::SignIn, Token)) { // v13: its first account's files, by key (one request)
+            I.DecideBackend(Token);
+        }
         // The library on disk may be empty or another person's: sync it now, in the background (ADR-0170).
         I.Scheduler->RequestFullSync(SyncTrigger::SignIn);
         std::optional<AccountInfo> Account;
@@ -812,6 +931,7 @@ void Engine::SignOut(Completion<void> Done) {
         I.InnerTube.SetCookies(CookieJar{});
         I.Scheduler->DropPendingRefreshes();
         I.Bootstrap.Invalidate();
+        I.ForgetAccounts();
         I.ResetIdentity(Token, /*bThenDecide*/ false); // nothing of another identity outlives the session
 
         // 2. Tear down the fallback player: it has the Google session in its WebView2 profile
@@ -1267,8 +1387,10 @@ void Engine::SetCrossfadeSeconds(const int Seconds) {
 MusicApi& Engine::Music() { return Pimpl->Api; }
 
 std::filesystem::path Engine::GetListeningDbPath() const {
-    // Per identity since 1.7.3 (the MCP branch predates it): the active account's own history.
-    return Impl::IdentityFile(Pimpl->InnerTube.GetIdentity(), "listening", ".db");
+    // Per identity since 1.7.3 (the MCP branch predates it): the active account's own history,
+    // as opened (v13: named by account key, which a later accounts list must not re-point).
+    std::scoped_lock Lock(Pimpl->HistoryMutex);
+    return Pimpl->ListeningPath;
 }
 
 // --- Assistant and Liner Notes (v10 on the assistant branch, plan 13.7, 13.8) ---

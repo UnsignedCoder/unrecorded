@@ -1,5 +1,7 @@
 #include <algorithm>
+#include <cctype>
 #include <chrono>
+#include <optional>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -23,6 +25,7 @@
 #include "engine/Public/Core/LogCategories.h"
 #include "engine/Public/Core/Paths.h"
 #include "engine/Public/Core/ProcessHardening.h"
+#include "engine/Public/Core/Settings.h"
 #include "engine/Public/Core/Version.h"
 #include "engine/Public/DevTools/FixtureScrubber.h"
 #include "engine/Public/History/HistoryBackfill.h"
@@ -156,7 +159,9 @@ namespace {
                     "  login-import <cookies.txt>      import a Netscape cookies.txt export instead\n"
                     "  logout                          delete the stored session and login profile\n"
                     "  whoami [authuser [pageid]]      show the signed-in account and Premium status (as another identity: read only)\n"
-                    "  accounts                        list the session's Google and brand accounts (one request)\n"
+                    "  accounts [--set-default <authuser>[:<pageid>] | --clear-default]\n"
+                    "                                  list the session's Google and brand accounts (one request),\n"
+                    "                                  with their stable key and the default; or set/clear the default\n"
                     "  browse home|explore|charts [CC]|moods|library|history|liked\n"
                     "  browse playlist|album|artist|search|next <id-or-query>\n"
                     "                                  fetch + parse a page, print canonical JSON\n"
@@ -304,15 +309,58 @@ int main(int ArgCount, char** Args) {
         return 0;
     }
     if (Command == "accounts") {
+        // v13: the default account lives in settings.json as an account key (a hash, never a raw id).
+        const bool bClear = Argv.size() >= 3 && Argv[2] == "--clear-default";
+        const bool bSet = Argv.size() >= 4 && Argv[2] == "--set-default";
+        if (Argv.size() >= 3 && !bClear && !bSet) {
+            PrintUsage();
+            return 2;
+        }
+        Settings Store;
+        (void)Store.Load(Paths::GetSettingsFile());
+        if (bClear) {
+            Store.Set("account.default_key", std::string());
+            if (const Result<void> Saved = Store.Save(); !Saved) {
+                return Fail(Saved.error());
+            }
+            std::printf("Default account cleared.\n");
+            return 0;
+        }
+        std::optional<AccountIdentity> Wanted;
+        if (bSet) {
+            const std::string Spec(Argv[3]);
+            const std::size_t Colon = Spec.find(':');
+            const Result<AccountIdentity> As = AccountIdentity::Make(std::atoi(Spec.substr(0, Colon).c_str()), Colon == std::string::npos ? std::string() : Spec.substr(Colon + 1));
+            if (!As || Spec.empty() || !std::isdigit(static_cast<unsigned char>(Spec[0]))) {
+                return Fail(As ? Error{ErrorCode::InvalidArgument, "expected <authuser>[:<pageid>]"} : As.error());
+            }
+            Wanted = *As;
+        }
         AccountManager Accounts(Session.InnerTube);
         const auto List = Accounts.FetchAccountsList();
         if (!List) {
             return Fail(List.error());
         }
-        for (const AccountListEntry& Entry : *List) {
-            std::printf("%s authuser=%d %-6s %s %s%s\n", Entry.bSelected ? "*" : " ", Entry.Identity.AuthUser, Entry.Identity.IsBrand() ? "brand" : "google",
-                        Entry.Name.c_str(), Entry.Handle.c_str(), Entry.Identity.IsBrand() ? (" pageid=" + Entry.Identity.PageId).c_str() : "");
+        if (Wanted) {
+            const auto Row = std::ranges::find_if(*List, [&Wanted](const AccountListEntry& E) { return E.Identity == *Wanted; });
+            if (Row == List->end() || Row->AccountKey.empty()) {
+                return Fail(Error{ErrorCode::NotFound, Row == List->end() ? "that identity is not in the session" : "that account has no stable key"});
+            }
+            Store.Set("account.default_key", Row->AccountKey);
+            if (const Result<void> Saved = Store.Save(); !Saved) {
+                return Fail(Saved.error());
+            }
+            std::printf("Default account: %s (key %s). Takes effect at the next start of the app.\n", Row->Name.c_str(), Row->AccountKey.c_str());
+            return 0;
         }
+        const std::string DefaultKey = Store.Get<std::string>("account.default_key", "");
+        for (const AccountListEntry& Entry : *List) {
+            const bool bDefault = !DefaultKey.empty() && Entry.AccountKey == DefaultKey;
+            std::printf("%s%s authuser=%d %-6s key=%-16s %s %s%s\n", Entry.bSelected ? "*" : " ", bDefault ? "D" : " ", Entry.Identity.AuthUser,
+                        Entry.Identity.IsBrand() ? "brand" : "google", Entry.AccountKey.empty() ? "-" : Entry.AccountKey.c_str(), Entry.Name.c_str(),
+                        Entry.Handle.c_str(), Entry.Identity.IsBrand() ? (" pageid=" + Entry.Identity.PageId).c_str() : "");
+        }
+        std::printf("(* = active, D = default%s)\n", DefaultKey.empty() ? ", none set" : "");
         std::printf("requests: %llu\n", static_cast<unsigned long long>(Session.InnerTube.GetRequestCount()));
         return 0;
     }

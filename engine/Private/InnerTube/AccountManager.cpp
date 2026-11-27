@@ -5,6 +5,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "engine/Public/Auth/AccountDirectory.h"
 #include "engine/Public/Core/LogCategories.h"
 #include "engine/Public/InnerTube/InnerTubeClient.h"
 
@@ -143,11 +144,14 @@ Result<std::vector<AccountListEntry>> AccountManager::ParseAccountsList(const nl
 
     std::vector<AccountListEntry> Out;
     int Dropped = 0;
+    int Keyless = 0;
     const nlohmann::json::json_pointer TokensPtr("/serviceEndpoint/selectActiveIdentityEndpoint/supportedTokens");
     for (const nlohmann::json* Item : Items) {
         std::string SigninUrl;
         std::string PageId;
         std::string DelegatedId;
+        std::string SyncUserId; // the Google user id from datasyncIdToken (never logged, never stored)
+        std::string GaiaId;     // accountStateToken.obfuscatedGaiaId (ditto)
         if (Item->contains(TokensPtr) && (*Item)[TokensPtr].is_array()) {
             for (const auto& Token : (*Item)[TokensPtr]) {
                 if (!Token.is_object()) {
@@ -159,11 +163,17 @@ Result<std::vector<AccountListEntry>> AccountManager::ParseAccountsList(const nl
                 if (const auto Page = Token.find("pageIdToken"); Page != Token.end() && Page->is_object()) {
                     PageId = Page->value("pageId", "");
                 }
+                if (const auto State = Token.find("accountStateToken"); State != Token.end() && State->is_object()) {
+                    GaiaId = State->value("obfuscatedGaiaId", "");
+                }
                 if (const auto Sync = Token.find("datasyncIdToken"); Sync != Token.end() && Sync->is_object()) {
                     // "<pageId>||<userId>" for a brand account, "<userId>||" for the Google account itself.
                     const std::string Value = Sync->value("datasyncIdToken", "");
                     if (const std::size_t Bars = Value.find("||"); Bars != std::string::npos && Bars > 0 && Bars + 2 < Value.size()) {
                         DelegatedId = Value.substr(0, Bars);
+                        SyncUserId = Value.substr(Bars + 2);
+                    } else if (Bars != std::string::npos && Bars > 0 && Bars + 2 == Value.size()) {
+                        SyncUserId = Value.substr(0, Bars);
                     }
                 }
             }
@@ -201,16 +211,28 @@ Result<std::vector<AccountListEntry>> AccountManager::ParseAccountsList(const nl
         Entry.bSelected = BoolOf("isSelected");
         Entry.bHasChannel = BoolOf("hasChannel");
         Entry.bDisabled = BoolOf("isDisabled");
+        // v13: the stable key (who, not where). The datasync id names the owning Google account for
+        // a brand account too, so it is preferred; the page id tells a brand from its owner.
+        Entry.AccountKey = AccountDirectory::MakeAccountKey(SyncUserId.empty() ? GaiaId : SyncUserId, Entry.Identity.PageId);
+        if (Entry.AccountKey.empty()) {
+            ++Keyless; // values deliberately not logged
+        }
 
         const auto Same = std::ranges::find_if(Out, [&Entry](const AccountListEntry& E) { return E.Identity == Entry.Identity; });
         if (Same != Out.end()) {
             Same->bSelected = Same->bSelected || Entry.bSelected;
+            if (Same->AccountKey.empty()) {
+                Same->AccountKey = std::move(Entry.AccountKey);
+            }
             continue;
         }
         Out.push_back(std::move(Entry));
     }
     if (Dropped > 0) {
         YTM_LOG(LogParserDrift, Warning, "accounts_list: dropped {} item(s) without a valid AuthUser index or page id", Dropped);
+    }
+    if (Keyless > 0) {
+        YTM_LOG(LogParserDrift, Warning, "accounts_list: {} item(s) without a valid user id (no stable account key)", Keyless);
     }
     if (Out.empty()) {
         return MakeError(ErrorCode::ParseError, "accounts list had no usable identity");
