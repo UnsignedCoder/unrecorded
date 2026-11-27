@@ -716,7 +716,7 @@ flowchart TB
 ```
 
 - **Full-screen lyrics (UI polish, ADR-0177):** the side panel morphs into a centred acrylic card over the full-screen background, the window goes really full screen, the title bar and player bar hide, and `FullScreenPlayer` (a slim floating bar that fades out while the pointer rests) replaces the player bar. Details and the state diagram in `docs/engine/LYRICS.md` "Full-screen lyrics card". The layer is parented to the window's content item from Now Playing, so `Main.qml` is untouched; TitleBar and PlayerBar read `PlayerUi.lyricsImmersive` themselves; `WindowChrome` answers HTCLIENT in full screen.
-- **Share editor (ADR-0178, ADR-0179):** the mark is a choice (Off / Text / Icon / Both); the editor works from a snapshot taken when it opens; closing it ends the share flow. The selection is one contiguous block (ADR-0180).
+- **Share editor (ADR-0178, ADR-0179):** the mark is a choice (Off / Text / Icon / Both); the editor works from a snapshot taken when it opens; closing it ends the share flow. The selection is one contiguous block (ADR-0183).
 
 - One `LyricsModel` per Now Playing serves the side panel, full screen and the share editor; it fetches only while lyrics are on screen. `LyricsView` and `ShareCard` load through `SkinManager.componentUrl` (skin components).
 - Esc closes, innermost first: the share editor, full screen, then Now Playing (`Main.qml`'s shortcut).

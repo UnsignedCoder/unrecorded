@@ -94,7 +94,7 @@ TestCase {
         const p = row2.mapToItem(view, 20, row2.height / 2)
         mouseClick(view, p.x + list.x, p.y, Qt.LeftButton, Qt.ShiftModifier)
         compare(model_.selectedCount, 3)
-        // Contiguous (ADR-0180): a line away from the block does nothing, and is dimmed.
+        // Contiguous (ADR-0183): a line away from the block does nothing, and is dimmed.
         tryVerify(() => list.itemAtIndex(6) !== null)
         const row6 = list.itemAtIndex(6)
         const p6 = row6.mapToItem(view, 20, row6.height / 2)

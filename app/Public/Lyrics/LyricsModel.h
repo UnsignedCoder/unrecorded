@@ -99,7 +99,7 @@ namespace unsignedhx {
             VerseStartRole,
             WordsRole,
             SelectedRole,
-            /** The row could be picked next without leaving a gap (contiguous selection, ADR-0180). */
+            /** The row could be picked next without leaving a gap (contiguous selection, ADR-0183). */
             SelectableRole,
         };
         Q_ENUM(Role)
@@ -172,7 +172,7 @@ namespace unsignedhx {
         Q_INVOKABLE void showDocument(const QVariantMap& Value);
 
         // --- Share selection (8.5.1) ---
-        // The selection is always one contiguous block of lines (ADR-0180): with nothing selected
+        // The selection is always one contiguous block of lines (ADR-0183): with nothing selected
         // any line or verse starts it; after that it only grows at its ends, shrinks at its ends,
         // and Shift+click fills up to a line. Nothing can leave a gap.
         /**

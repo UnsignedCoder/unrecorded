@@ -16,7 +16,7 @@ Item {
     required property var words
     required property bool verseStart
     required property bool selected
-    /** Share mode: the line can be picked next without leaving a gap (LyricsModel, ADR-0180). */
+    /** Share mode: the line can be picked next without leaving a gap (LyricsModel, ADR-0183). */
     required property bool selectable
 
     /** The LyricsModel (the view sets it). */

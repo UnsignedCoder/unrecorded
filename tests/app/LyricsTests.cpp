@@ -257,7 +257,7 @@ private slots:
         M.clickSelect(2, true); // shift: 0..2
         QCOMPARE(M.GetSelectedCount(), 3);
         QCOMPARE(M.GetSelectedLines(), (QStringList{"aa bbbb cc", "one two", "", "third line"})); // verse break
-        M.clickSelect(1, false); // the middle of the block: no split (ADR-0180)
+        M.clickSelect(1, false); // the middle of the block: no split (ADR-0183)
         QCOMPARE(M.GetSelectedCount(), 3);
         M.clickSelect(0, false); // an end: deselected
         QCOMPARE(M.GetSelectedLines(), (QStringList{"one two", "", "third line"}));
@@ -274,7 +274,7 @@ private slots:
         QCOMPARE(M.GetSelectedCount(), 5); // no line limit
     }
 
-    /** The share selection is always one block of consecutive lines (ADR-0180). */
+    /** The share selection is always one block of consecutive lines (ADR-0183). */
     void SelectionStaysContiguous() {
         FakeBackend F;
         LyricsModel M(F.Make());
