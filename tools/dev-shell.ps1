@@ -45,7 +45,14 @@ else { Write-Warning "Pinned vcpkg not found at $pinnedVcpkg. See docs/BUILD.md"
 
 if (-not $env:QT_ROOT -and (Test-Path 'C:\dev\Qt\6.12.1\msvc2022_64')) { $env:QT_ROOT = 'C:\dev\Qt\6.12.1\msvc2022_64' }
 
+# Node for the Jam server only (server/jam): the pinned LTS (M10-19), ahead of any system Node.
+# Verified install: docs/DEPENDENCIES.md (Node.js). The app and engine never use Node.
+$pinnedNode = 'C:\dev\node-26.13.1'
+if (Test-Path "$pinnedNode\node.exe") { $env:PATH = "$pinnedNode;$env:PATH" }
+else { Write-Warning "Pinned Node 26.13.1 not found at $pinnedNode (only needed for server/jam). See docs/DEPENDENCIES.md" }
+
 Write-Host "MSVC: $(Split-Path (Get-Command cl).Source -Parent)"
 Write-Host "CMake: $((cmake --version | Select-Object -First 1))  Ninja: $(ninja --version)"
 Write-Host "VCPKG_ROOT=$env:VCPKG_ROOT  QT_ROOT=$env:QT_ROOT"
+if (Get-Command node -ErrorAction SilentlyContinue) { Write-Host "Node: $(node --version) ($(Split-Path (Get-Command node).Source -Parent))" }
 $ErrorActionPreference = $callerErrorPreference

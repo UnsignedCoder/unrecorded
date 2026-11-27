@@ -886,11 +886,11 @@
       "milestone": "M10",
       "area": "Runtime",
       "severity": "high",
-      "status": "mitigated",
+      "status": "fixed",
       "kind": "review",
       "title": "End-of-life Node.js runtime",
       "technique": "The installed Node 25.9.0 reached end of life on 2026-06-01 and gets no security fixes",
-      "fix": "The Docker image runs Node 26.13.1 LTS (pinned digest) and its test stage passes the suite there (ADR-0067). Open: move the local toolchain to Node 26 LTS"
+      "fix": "The Docker image runs Node 26.13.1 LTS (pinned digest) and its test stage passes the suite there (ADR-0067). The local toolchain moved to Node 26.13.1 LTS on 2026-11-27 (signature-verified install first on PATH in tools/dev-shell.ps1); npm test passes there (89 pass, 0 fail, 11 skipped without the dev stack)"
     },
     {
       "id": "M10-20",

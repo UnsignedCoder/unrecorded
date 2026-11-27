@@ -647,7 +647,7 @@ flowchart LR
 | ReDoS (M10-16) | Medium | ws ≥ 7.4.6 fix; our patterns anchored, no quantified groups (checked at load); inputs capped first | `protocol.test.ts` |
 | ws Ping flood (M10-17) | High | ws 8.23.0, `maxPendingAutoPongs: 8` | DEPENDENCIES.md |
 | Unverifiable native binaries (M10-18) | High | uWebSockets.js rejected; 5 packages total, exact pins, lockfile, `ignore-scripts`, registry signatures verified | `npm audit signatures` |
-| End-of-life runtime (M10-19) | High | Image on Node 26.13.1 LTS by digest; suite passes there. **Open:** move the local toolchain off EOL Node 25.9.0 | Docker `test` stage |
+| End-of-life runtime (M10-19) | High | Image on Node 26.13.1 LTS by digest; suite passes there. **Fixed 2026-11-27:** the local toolchain is Node 26.13.1 LTS too (signature-verified install, `tools\dev-shell.ps1`; docs/DEPENDENCIES.md); the suite passes there | Docker `test` stage |
 | Trojan Source (M10-20) | Medium | Found in our own code (a tool wrote raw invisible characters for `\u` escapes), re-escaped; a test now fails on any | `source-hygiene.test.ts` |
 | Seq gaps from sender-excluded broadcasts (M10-21) | Medium (resync storm) | Volatile broadcasts don't advance seq (ADR-0066); every test asserts gap-free streams | all integration tests |
 | Kick evasion with a new key (M10-22) | Low | **Accepted:** key denylist plus link rotation | FR-14 tests |
