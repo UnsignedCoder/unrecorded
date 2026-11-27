@@ -36,6 +36,7 @@ add_executable(ytm_engine_tests
         engine/Audio/PlayerTests.cpp
         engine/Audio/RangeFetcherTests.cpp
         engine/Audio/ResamplerTests.cpp
+        engine/Audio/VisualizerTapTests.cpp
         engine/Library/SearchEngineTests.cpp
         engine/Cache/CacheTests.cpp
         engine/Queue/QueueModelTests.cpp

@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "engine/Public/Api/Events.h"
+#include "engine/Public/Audio/SpectrumAnalyzer.h"
 #include "engine/Public/Cache/AudioCacheManager.h"
 #include "engine/Public/Core/EventBus.h"
 #include "engine/Public/Core/Result.h"
@@ -27,7 +28,7 @@ namespace unsignedhx {
     class ThumbnailCache;
 
     /** @brief Engine API level. Bumped on every change to this header or Events.h (ENGINE_API.md changelog). */
-    inline constexpr int EngineApiVersion = 7;
+    inline constexpr int EngineApiVersion = 8;
 
     /** @brief Completion of an async command. Runs on an engine worker thread, never the caller's. */
     template <typename T>
@@ -349,6 +350,29 @@ namespace unsignedhx {
         void SetLoudnessNormalization(bool bEnabled);
         /** @brief Crossfade length in seconds (clamped to 0..12). */
         void SetCrossfadeSeconds(int Seconds);
+
+        // --- Audio visualizer (v8, UI polish 2026-11-27) ---
+        /**
+         * @brief Turns the Player's audio tap on or off (docs/engine/AUDIO_PIPELINE.md "Audio tap").
+         *
+         * Off (the default), the audio callback skips the tap after one relaxed atomic load, so a
+         * hidden, minimised or disabled visualizer costs nothing. The UI turns it on only while a
+         * visualizer is on screen.
+         */
+        void SetAudioSpectrumEnabled(bool bEnabled);
+        /**
+         * @brief The visualizer levels for this display frame: 32 log-spaced bands, RMS, peak and
+         *        a beat pulse, smoothed and normalised to 0..1.
+         *
+         * Computes on the caller's thread (one 2048-point FFT, tens of microseconds), never on the
+         * audio thread: call it once per frame from the UI tick. Lock-free; a second thread calling
+         * at the same time gets the previous result. With no fresh audio (paused, idle, the tap
+         * off) the levels ease to 0. On the WebView2 fallback there is no PCM:
+         * `bPcmAvailable` is false.
+         * @param Out The levels.
+         * @return Out.bLive: true when this frame came from fresh native audio.
+         */
+        bool GetAudioSpectrum(AudioSpectrum& Out);
 
     private:
         Engine();

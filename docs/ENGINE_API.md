@@ -2,7 +2,7 @@
 
 > **When to read this:** adding or changing a command or event that a UI uses, or syncing the `ui/web` branch after an API change.
 
-**Status:** **v1 frozen 2026-11-26, now v7** (`EngineApiVersion = 7`, tag `engine-api-v1`). Headers: `engine/Public/Api/EngineApi.h` and `engine/Public/Api/Events.h`, plus the model, queue and playback types they use. Implementation: `engine/Private/Api/Engine.cpp`.
+**Status:** **v1 frozen 2026-11-26, now v8** (`EngineApiVersion = 8`, tag `engine-api-v1`). Headers: `engine/Public/Api/EngineApi.h` and `engine/Public/Api/Events.h`, plus the model, queue and playback types they use. Implementation: `engine/Private/Api/Engine.cpp`.
 
 ## Contract shape
 
@@ -116,6 +116,17 @@ sequenceDiagram
 
 > **Version numbers on parallel branches:** `phase/13-assistant` (this section) and `phase/13-mcp` both add to the API at the same time. Each bumps the number on its own branch; the numbers are reconciled when they merge.
 
+### v8 (UI polish branch `ui/visualizer`: audio spectrum for the visualizer)
+
+Additions only. `engine/Public/Audio/SpectrumAnalyzer.h` (`AudioSpectrum`, `SpectrumAnalyzer`), `engine/Public/Audio/AudioTap.h`, `engine/Public/Audio/Fft.h`; see `docs/engine/AUDIO_PIPELINE.md` "Audio tap for the visualizer" and ADR-0160. Based on v7; mainline numbering to be reconciled at the merge.
+
+| Addition | What for |
+|---|---|
+| `Engine::SetAudioSpectrumEnabled(bool)` | Turns the Player's audio tap on while a visualizer is on screen. Off by default; off costs the audio callback one relaxed atomic load |
+| `Engine::GetAudioSpectrum(AudioSpectrum&)` → `bool` | Once per display frame from the UI tick: 32 log-spaced bands, RMS, peak and a beat pulse, smoothed, 0..1. Computed on the caller's thread, lock-free. Returns `bLive`; `bPcmAvailable` is false on the WebView2 fallback |
+| `PlaybackController::IsNativeLive()` | Whether the native Player (its clock and tap) belongs to the track on screen |
+| `Player::GetAudioTap()` | The tap itself (engine-internal users, tests) |
+
 ### v7 (Phase 1 accounts branch: AuthUser and brand account switching)
 
 Additions only. `engine/Public/Auth/AccountIdentity.h`, `AccountListEntry` in `engine/Public/InnerTube/AccountManager.h`; see `docs/engine/AUTH.md` "Accounts and brand accounts", ADR-0130 and ADR-0131.
@@ -173,6 +184,7 @@ Additions only (no signature changes), for the settings page and error UX (plan 
 
 | Version | Date | Change |
 |---|---|---|
+| v8 (visualizer branch) | 2026-11-27 | Audio spectrum for the visualizer: `SetAudioSpectrumEnabled`, `GetAudioSpectrum`, `AudioSpectrum`, `PlaybackController::IsNativeLive`. Based on v7; to reconcile on merge |
 | v7 (accounts branch) | 2026-11-27 | Account switching: `GetIdentity`, `ListAccounts`, `SwitchIdentity`, `Events::IdentityChanged`, `EngineOptions::AuthUser/PageId`. Based on v6; to reconcile with the MCP branch's bump on merge |
 | v6 (assistant branch) | 2026-11-26 | One-time YouTube Music history import (`ImportYouTubeHistory`, `GetHistoryImportStatus`, `GetImportedHistory`, `DeleteImportedHistory`). Parallel with the MCP branch's bump: to reconcile on merge |
 | v5 | 2026-11-26 | Update check (`CheckForUpdate`), version stamping, data-folder migration |

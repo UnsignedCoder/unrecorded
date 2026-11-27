@@ -50,9 +50,29 @@ TEST(EngineApi, StartsSignedOutAndPublishesTheStartupEvents) {
     EXPECT_EQ(E.GetBackendDecision().Choice, BackendChoice::Native); // fallback disabled in this test
     EXPECT_NE(E.GetLibrary(), nullptr);
     EXPECT_TRUE(E.SearchLibrary("anything").empty());
-    EXPECT_EQ(EngineApiVersion, 7);
+    EXPECT_EQ(EngineApiVersion, 8);
     EXPECT_TRUE(E.GetIdentity().IsDefault());
     EXPECT_EQ(E.GetPlaybackPosition(), std::chrono::milliseconds{0}) << "nothing playing";
+}
+
+// v8 visualizer: with nothing playing the spectrum is silent and not live, whether or not the tap is on.
+TEST(EngineApi, AudioSpectrumIsSilentAndNotLiveWithNothingPlaying) {
+    auto Created = Engine::Create(Headless());
+    ASSERT_TRUE(Created) << Created.error().ToString();
+    Engine& E = **Created;
+    AudioSpectrum S;
+    EXPECT_FALSE(E.GetAudioSpectrum(S)) << "tap off";
+    EXPECT_FALSE(S.bLive);
+    EXPECT_FALSE(S.bPcmAvailable);
+    E.SetAudioSpectrumEnabled(true);
+    for (int Frame = 0; Frame < 5; ++Frame) {
+        EXPECT_FALSE(E.GetAudioSpectrum(S)) << "tap on, nothing playing";
+    }
+    for (const float Band : S.Bands) {
+        EXPECT_FLOAT_EQ(Band, 0.0f);
+    }
+    EXPECT_FLOAT_EQ(S.Rms, 0.0f);
+    E.SetAudioSpectrumEnabled(false);
 }
 
 TEST(EngineApi, SyncedLyricsComeFromTheCacheWithTheStoredNudge) {

@@ -125,6 +125,13 @@ struct Engine::Impl {
     std::mutex FallbackMutex;
     /** True while SignOut wipes the WebView2 profile: GetFallback returns nullptr. */
     bool bFallbackBlocked = false;
+    // --- Visualizer (v8) ---
+    /** Turns the tap's samples into levels; used by one caller at a time (SpectrumBusy). */
+    SpectrumAnalyzer Analyzer;
+    /** Set while a GetAudioSpectrum call runs (lock-free guard; a concurrent caller gets the last result). */
+    std::atomic_flag SpectrumBusy;
+    /** When GetAudioSpectrum last ran (frame interval for the smoothing). Guarded by SpectrumBusy. */
+    std::chrono::steady_clock::time_point LastSpectrumAt{};
     PlaybackReporter Reporter{[this](const std::string& Url) { return InnerTube.SendStatsPing(Url); }};
 
     // --- State ---
@@ -1179,6 +1186,26 @@ std::chrono::milliseconds Engine::GetPlaybackPosition() const {
 
 void Engine::GetThumbnail(const std::string& Url, const int SizePx, Completion<std::string> Done) {
     Pimpl->Run<std::string>(std::move(Done), [this, Url, SizePx](const std::stop_token& T) { return Pimpl->Thumbnails.Get(Url, SizePx, T); });
+}
+
+void Engine::SetAudioSpectrumEnabled(const bool bEnabled) {
+    Pimpl->Native->GetPlayer().GetAudioTap().SetEnabled(bEnabled);
+}
+
+bool Engine::GetAudioSpectrum(AudioSpectrum& Out) {
+    Impl& I = *Pimpl;
+    if (I.SpectrumBusy.test_and_set(std::memory_order_acquire)) {
+        Out = I.Analyzer.GetCurrent();
+        return false;
+    }
+    const auto Now = std::chrono::steady_clock::now();
+    const float Delta = I.LastSpectrumAt == std::chrono::steady_clock::time_point{} ? 1.0f / 60.0f : std::chrono::duration<float>(Now - I.LastSpectrumAt).count();
+    I.LastSpectrumAt = Now;
+    const AudioTap& Tap = I.Native->GetPlayer().GetAudioTap();
+    Out = Tap.IsEnabled() ? I.Analyzer.Update(Tap, Delta) : I.Analyzer.Decay(Delta);
+    Out.bPcmAvailable = I.Controller && I.Controller->IsNativeLive();
+    I.SpectrumBusy.clear(std::memory_order_release);
+    return Out.bLive;
 }
 
 } // namespace unsignedhx
