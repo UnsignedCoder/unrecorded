@@ -2,6 +2,8 @@
 
 #include <cstdlib>
 
+#include "engine/Public/Core/SafeFs.h"
+
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -97,11 +99,16 @@ Paths::Migration Paths::MigrateLegacyFolder(const std::filesystem::path& Legacy,
     }
 
 #ifdef _WIN32
-    // No MOVEFILE_COPY_ALLOWED: a folder rename on one volume is atomic. Across volumes (folder
-    // redirection) or with files in use it fails, and nothing is half-moved.
-    if (!MoveFileExW(Legacy.c_str(), Current.c_str(), 0)) {
-        const DWORD Error = GetLastError();
-        OutDetail = "Couldn't move " + ToUtf8(Legacy) + " to " + ToUtf8(Current) + " (Windows error " + std::to_string(Error) + "): using the old folder this run, retrying next start";
+    // A rename by handle (never a copy): atomic on one volume; across volumes (folder redirection)
+    // or with files in use it fails, and nothing is half-moved. The folder is opened with
+    // FILE_FLAG_OPEN_REPARSE_POINT and checked through that handle, so a junction swapped in after
+    // the check above is refused too (SafeFs, M0-10).
+    if (Result<void> Moved = SafeFs::Rename(Legacy, Current, false); !Moved) {
+        if (Moved.error().Code == ErrorCode::InvalidState && SafeFs::IsReparsePoint(Legacy)) {
+            OutDetail = "Not migrating " + ToUtf8(Legacy) + ": it is a junction or symlink; using " + ToUtf8(Current);
+            return Migration::SkippedReparsePoint;
+        }
+        OutDetail = "Couldn't move " + ToUtf8(Legacy) + " to " + ToUtf8(Current) + " (" + Moved.error().Message + "): using the old folder this run, retrying next start";
         return Migration::UsingLegacy;
     }
 #else
@@ -163,6 +170,10 @@ Result<void> Paths::Initialise() {
     if (DataDir.empty() || LocalDir.empty()) {
         return MakeError(ErrorCode::IoError, "Paths: could not resolve the user profile folders");
     }
+    // Everything below the two roots must be link-free for SafeFs (M0-10); the roots themselves
+    // and their parents are the user's business (AppData may legitimately be redirected).
+    SafeFs::AddTrustedRoot(DataDir);
+    SafeFs::AddTrustedRoot(LocalDir);
 
     for (const auto& Dir : {DataDir, LocalDir, GetLogsDir(), GetCacheDir(), GetSkinsDir(), GetThemesDir()}) {
         std::error_code Ec;

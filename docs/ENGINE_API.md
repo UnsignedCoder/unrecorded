@@ -2,7 +2,7 @@
 
 > **When to read this:** adding or changing a command or event that a UI uses, or syncing the `ui/web` branch after an API change.
 
-**Status:** **v1 frozen 2026-11-26, now v6** (`EngineApiVersion = 6`, tag `engine-api-v1`). Headers: `engine/Public/Api/EngineApi.h` and `engine/Public/Api/Events.h`, plus the model, queue and playback types they use. Implementation: `engine/Private/Api/Engine.cpp`.
+**Status:** **v1 frozen 2026-11-26, now v8** (`EngineApiVersion = 8`, tag `engine-api-v1`). Headers: `engine/Public/Api/EngineApi.h` and `engine/Public/Api/Events.h`, plus the model, queue and playback types they use. Implementation: `engine/Private/Api/Engine.cpp`.
 
 ## Contract shape
 
@@ -114,9 +114,9 @@ sequenceDiagram
 
 ## Changelog
 
-### v6 (Phase 13, MCP and listening stats)
+### v8 (Phase 13 MCP branch: MCP and listening stats)
 
-Additions only. **Reconcile note:** the Jam client branch (Phase 10) may also have claimed v6; whichever merges second renumbers to v7 and keeps both rows.
+Additions only, on top of v7. **Reconcile note:** numbered after the assistant branch's v6 and the accounts branch's v7; the Jam client branch may claim the same number, so renumber at the final merge.
 
 | Addition | What for |
 |---|---|
@@ -126,6 +126,30 @@ Additions only. **Reconcile note:** the Jam client branch (Phase 10) may also ha
 | `QueueModel::InsertUpcoming(tracks, offset, source, expectedRevision)`, `ReplaceUpcoming(...)`, `RemoveItems(ids)` | Revision-checked, atomic AI writes and their undo (M3). `RemoveItems` never removes the playing item |
 | `engine/Public/Stats/StatsService.h` | Local stats (13.1): summary, top artists/tracks, discovery, streaks, personality, known ids |
 | `engine/Public/Mcp/*` | `ToolRegistry`, `ConsentGate`, `McpSession`, `MusicToolset` + `IMusicToolHost`/`EngineToolHost`, `AiActivityLog`, `OutputSanitizer`, `McpPipeServer`, `McpPairingStore`, `McpService`, `McpClientConfig` (see `docs/ai/AI_AND_MCP.md`) |
+> **Version numbers on parallel branches:** `phase/13-assistant` (this section) and `phase/13-mcp` both add to the API at the same time. Each bumps the number on its own branch; the numbers are reconciled when they merge.
+
+### v7 (Phase 1 accounts branch: AuthUser and brand account switching)
+
+Additions only. `engine/Public/Auth/AccountIdentity.h`, `AccountListEntry` in `engine/Public/InnerTube/AccountManager.h`; see `docs/engine/AUTH.md` "Accounts and brand accounts", ADR-0130 and ADR-0131.
+
+| Addition | What for |
+|---|---|
+| `AccountIdentity` (`AuthUser`, `PageId`, `Make`, `IsDefault`, `IsBrand`, `StorageSuffix`) | Which identity requests act as. Only `Make()` builds a valid one (AuthUser 0..9, page id of 10 to 32 digits) |
+| `Engine::GetIdentity()` | The active identity |
+| `Engine::ListAccounts(done)` | The session's Google and brand accounts (`AccountListEntry`: identity, name, handle, byline, avatar, selected, has channel, disabled). One request, two if the web endpoint fails; NotSignedIn without a session |
+| `Engine::SwitchIdentity(identity, done)` | Re-checks the list, then swaps the queue, library and listening history to the identity's own files and re-reads the account. NotFound if it is no longer listed |
+| `Events::IdentityChanged` (`Identity`, `bDegraded`, `Reason`) | After a switch, a sign-in/sign-out reset, or a fallback because the stored identity is gone (toast `Reason`). UIs rebuild their pages and persist the choice |
+| `EngineOptions::AuthUser`, `EngineOptions::PageId` | The identity to start as (`account.auth_user`, `account.page_id` in settings.json) |
+
+### v6 (Phase 13 assistant branch: history import)
+
+Additions only. `engine/Public/History/HistoryBackfill.h`; see `docs/ai/AI_AND_MCP.md` §1 "Backfill" and ADR-0120.
+
+| Addition | What for |
+|---|---|
+| `HistoryImportStatus`, `Engine::GetHistoryImportStatus(done)` | Where the one-time YouTube Music history import stands (state, pages, rows, page cap hit, finished at). No continuation token crosses the API |
+| `Engine::ImportYouTubeHistory(done)` | Starts (or resumes) the import. User-triggered only; NotSignedIn without a session, InvalidState once done or while running |
+| `Engine::GetImportedHistory(limit, done)`, `Engine::DeleteImportedHistory(done)` | The imported rows (`ImportedHistoryEntry`: id, title, artists, album, section label, order) and their deletion. `ClearListeningHistory` deletes them too |
 
 ### v5 (Phase 9, update check)
 
@@ -161,7 +185,9 @@ Additions only (no signature changes), for the settings page and error UX (plan 
 
 | Version | Date | Change |
 |---|---|---|
-| v6 | 2026-11-26 | MCP and stats (Phase 13): `Music()`, `GetListeningDbPath()`, `SetReportAiPlays`, revision-checked queue writes, `Stats/` and `Mcp/` headers. May collide with the Jam client's v6: reconcile on merge |
+| v8 (MCP branch) | 2026-11-27 | MCP and stats (Phase 13): `Music()`, `GetListeningDbPath()`, `SetReportAiPlays`, revision-checked queue writes, `Stats/` and `Mcp/` headers. May collide with the Jam client's number: reconcile on merge |
+| v7 (accounts branch) | 2026-11-27 | Account switching: `GetIdentity`, `ListAccounts`, `SwitchIdentity`, `Events::IdentityChanged`, `EngineOptions::AuthUser/PageId`. Based on v6; to reconcile with the MCP branch's bump on merge |
+| v6 (assistant branch) | 2026-11-26 | One-time YouTube Music history import (`ImportYouTubeHistory`, `GetHistoryImportStatus`, `GetImportedHistory`, `DeleteImportedHistory`). Parallel with the MCP branch's bump: to reconcile on merge |
 | v5 | 2026-11-26 | Update check (`CheckForUpdate`), version stamping, data-folder migration |
 | v4 | 2026-11-26 | Synced lyrics: `GetSyncedLyrics`, `SetLyricsOffset`, `SetLrclibEnabled`, `GetPlaybackPosition`, `EngineOptions::bLyricsLrclib`; `SetSubscribed` takes the optional subscribe-button `Params` (source compatible) |
 | v3 | 2026-11-26 | Settings/error UX and the Phase 7 pages, see above |

@@ -17,6 +17,19 @@ Window {
     title: "Unrecorded" // the product name is not translated
 
     Router { id: appRouter }
+    // 1.7.3: another identity has its own library, queue and history, so every page is rebuilt
+    // (from the start page; back/forward pointed at the previous identity's pages).
+    Connections {
+        target: EngineBridge
+        function onIdentityChanged(degraded) {
+            const here = appRouter.current.page
+            const start = AppSettings.value("startup.page")
+            // Settings and Themes hold nothing of the account: stay there (switching from Settings).
+            appRouter.reset(here === "settings" || here === "themes" ? here : (start === "library" || start === "explore" ? start : "home"), {})
+            content.active = false
+            Qt.callLater(() => content.active = true)
+        }
+    }
     // Settings > "Start on" (7.12.4): the first page, without a history entry.
     Component.onCompleted: {
         const start = AppSettings.value("startup.page")

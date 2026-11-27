@@ -8,6 +8,7 @@
 
 #include "engine/Public/Core/AtomicFile.h"
 #include "engine/Public/Core/LogCategories.h"
+#include "engine/Public/Core/SafeFs.h"
 #include "engine/Public/Crypto/Hash.h"
 
 namespace unsignedhx {
@@ -16,6 +17,12 @@ ThumbnailCache::ThumbnailCache(std::filesystem::path InDirectory, FetchFn InFetc
     : Directory(std::move(InDirectory)), Fetch(std::move(InFetch)), MaxDiskBytes(InMaxDiskBytes), MaxMemoryBytes(InMaxMemoryBytes) {
     std::error_code Ec;
     std::filesystem::create_directories(Directory, Ec);
+    // The sweep and trim delete by name: never inside a junctioned folder (M0-10). Writes are
+    // refused there too (WriteFileAtomic), so the cache simply stays memory-only.
+    if (Result<void> Links = SafeFs::RefuseLinks(Directory); !Links) {
+        YTM_LOG(LogCache, Warning, "Thumbnail disk cache disabled: {}", Links.error().ToString());
+        return;
+    }
     // Crash leftovers: a `.img.tmp` is never read, so it would sit there forever.
     std::vector<std::filesystem::path> Temps;
     for (const auto& Item : std::filesystem::directory_iterator(Directory, Ec)) {

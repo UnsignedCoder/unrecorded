@@ -12,6 +12,8 @@
 #endif
 #include <windows.h>
 
+#include "engine/Public/Core/SafeFs.h"
+
 namespace unsignedhx {
 
 Result<AtomicFileWriter> AtomicFileWriter::Begin(const std::filesystem::path& Target) {
@@ -19,12 +21,17 @@ Result<AtomicFileWriter> AtomicFileWriter::Begin(const std::filesystem::path& Ta
     Writer.Target = Target;
     Writer.Temp = Target;
     Writer.Temp += ".tmp";
-    // No sharing: nothing else may read a half-written temp file.
-    HANDLE File = CreateFileW(Writer.Temp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (File == INVALID_HANDLE_VALUE) {
-        return MakeError(ErrorCode::IoError, std::format("cannot create temp file (error {})", GetLastError()));
+    // The target itself (or a folder below its data root) must not be a link (M0-10).
+    if (Result<void> Links = SafeFs::RefuseLinks(Target); !Links) {
+        return std::unexpected(Links.error());
     }
-    Writer.Handle = File;
+    // No sharing: nothing else may read a half-written temp file. CreateNewFile unlinks a planted
+    // `.tmp` link or hard link instead of writing through it, and verifies where the file landed.
+    Result<UniqueFileHandle> File = SafeFs::CreateNewFile(Writer.Temp, GENERIC_WRITE, 0);
+    if (!File) {
+        return std::unexpected(File.error());
+    }
+    Writer.Handle = File->Release();
     return Writer;
 }
 
@@ -47,11 +54,14 @@ AtomicFileWriter::~AtomicFileWriter() { Discard(); }
 
 void AtomicFileWriter::Discard() noexcept {
     if (Handle) {
+        if (!bCommitted) {
+            // Delete through the handle (opened with DELETE): exactly our temp file, never a name.
+            FILE_DISPOSITION_INFO Disposition{};
+            Disposition.DeleteFile = TRUE;
+            SetFileInformationByHandle(static_cast<HANDLE>(Handle), FileDispositionInfo, &Disposition, sizeof(Disposition));
+        }
         CloseHandle(static_cast<HANDLE>(Handle));
         Handle = nullptr;
-    }
-    if (!bCommitted && !Temp.empty()) {
-        DeleteFileW(Temp.c_str());
     }
     bCommitted = true;
 }
@@ -76,16 +86,19 @@ Result<void> AtomicFileWriter::Commit() {
         return MakeError(ErrorCode::InvalidState, "atomic writer already closed");
     }
     // Data must be on disk before the rename is, or a power cut could expose an empty file.
-    const bool bFlushed = FlushFileBuffers(static_cast<HANDLE>(Handle)) != 0;
-    CloseHandle(static_cast<HANDLE>(Handle));
-    Handle = nullptr;
-    if (!bFlushed) {
+    if (!FlushFileBuffers(static_cast<HANDLE>(Handle))) {
         return MakeError(ErrorCode::IoError, "temp file flush failed");
     }
-    if (!MoveFileExW(Temp.c_str(), Target.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-        return MakeError(ErrorCode::IoError, std::format("atomic replace failed (error {})", GetLastError()));
+    // Rename through the handle we still hold exclusively: nobody can swap the temp file between
+    // the flush and the rename, and the destination folder is pinned and verified (M0-10).
+    if (Result<void> Renamed = SafeFs::RenameHandle(Handle, Target, true); !Renamed) {
+        return MakeError(ErrorCode::IoError, "atomic replace failed: " + Renamed.error().Message);
     }
     bCommitted = true;
+    // The equivalent of MOVEFILE_WRITE_THROUGH: flush again so the rename's metadata is durable too.
+    FlushFileBuffers(static_cast<HANDLE>(Handle));
+    CloseHandle(static_cast<HANDLE>(Handle));
+    Handle = nullptr;
     return {};
 }
 

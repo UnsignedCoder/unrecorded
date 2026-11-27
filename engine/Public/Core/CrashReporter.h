@@ -64,6 +64,12 @@ namespace unsignedhx {
          * @return The stack, or a one-line reason if it couldn't be captured.
          */
         std::string CaptureThreadStack(unsigned long ThreadId, int MaxFrames = 24);
+
+        /**
+         * @brief Frees the symbol tables CaptureThreadStack loaded (tens of MB for Qt and the GPU
+         *        driver). Call when a report is finished; the next capture loads them again.
+         */
+        void ReleaseSymbols();
     } // namespace CrashReporter
 
 } // namespace unsignedhx

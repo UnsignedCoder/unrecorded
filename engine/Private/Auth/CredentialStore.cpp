@@ -4,10 +4,10 @@
 #include <vector>
 
 #include <windows.h>
-#include <dpapi.h>
 
 #include <nlohmann/json.hpp>
 
+#include "engine/Public/Core/AtomicFile.h"
 #include "engine/Public/Core/Json.h"
 #include "engine/Public/Core/LogCategories.h"
 
@@ -15,12 +15,9 @@ namespace unsignedhx {
 
 namespace {
     // App-specific DPAPI entropy. Not a secret (the source is public); it stops unrelated
-    // apps that blindly call CryptUnprotectData from decrypting our blob.
+    // apps that blindly call CryptUnprotectData from decrypting our blob. Kept at its old
+    // `ytm-desktop` text: changing it would orphan every existing file (ADR-0082).
     constexpr char Entropy[] = "unsignedhx.ytm-desktop.cookies.v1";
-
-    DATA_BLOB EntropyBlob() {
-        return DATA_BLOB{static_cast<DWORD>(sizeof(Entropy) - 1), reinterpret_cast<BYTE*>(const_cast<char*>(Entropy))};
-    }
 
     void Wipe(std::string& Text) {
         if (!Text.empty()) {
@@ -28,9 +25,17 @@ namespace {
         }
         Text.clear();
     }
+
+    void Wipe(std::vector<std::uint8_t>& Bytes) {
+        if (!Bytes.empty()) {
+            SecureZeroMemory(Bytes.data(), Bytes.size());
+        }
+        Bytes.clear();
+    }
 } // namespace
 
-CredentialStore::CredentialStore(std::filesystem::path InFilePath) : FilePath(std::move(InFilePath)) {}
+CredentialStore::CredentialStore(std::filesystem::path InFilePath, SecretProtectorOptions InProtection)
+    : FilePath(std::move(InFilePath)), Protector(Entropy, std::move(InProtection)) {}
 
 bool CredentialStore::Exists() const {
     std::error_code Ec;
@@ -39,31 +44,17 @@ bool CredentialStore::Exists() const {
 
 Result<void> CredentialStore::Save(const CookieJar& Jar) const {
     std::string Plain = Jar.ToJson().dump();
-    DATA_BLOB Input{static_cast<DWORD>(Plain.size()), reinterpret_cast<BYTE*>(Plain.data())};
-    DATA_BLOB Entr = EntropyBlob();
-    DATA_BLOB Output{};
-    const BOOL bOk = CryptProtectData(&Input, L"ytm-desktop session", &Entr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &Output);
+    Result<std::vector<std::uint8_t>> Blob = Protector.Protect(std::span(reinterpret_cast<const std::uint8_t*>(Plain.data()), Plain.size()), L"ytm-desktop session");
     Wipe(Plain);
-    if (!bOk) {
-        return MakeError(ErrorCode::CryptoError, std::format("CryptProtectData failed ({})", GetLastError()));
+    if (!Blob) {
+        return std::unexpected(Blob.error());
     }
-
-    std::filesystem::path TempPath = FilePath;
-    TempPath += ".tmp";
-    {
-        std::ofstream File(TempPath, std::ios::binary | std::ios::trunc);
-        File.write(reinterpret_cast<const char*>(Output.pbData), Output.cbData);
-        LocalFree(Output.pbData);
-        if (!File) {
-            return MakeError(ErrorCode::IoError, "CredentialStore: write failed");
-        }
+    // Durable and link-safe (temp + flush + rename by handle, SafeFs; M0-10).
+    if (Result<void> Written = WriteFileAtomic(FilePath, *Blob); !Written) {
+        return MakeError(ErrorCode::IoError, "CredentialStore: cannot replace credential file: " + Written.error().Message);
     }
-    std::error_code Ec;
-    std::filesystem::rename(TempPath, FilePath, Ec);
-    if (Ec) {
-        return MakeError(ErrorCode::IoError, "CredentialStore: cannot replace credential file: " + Ec.message());
-    }
-    YTM_LOG(LogAuth, Info, "Saved {} session cookies (DPAPI-encrypted)", Jar.Size());
+    const bool bTpm = SecretProtector::DetectFormat(*Blob) == SecretFormat::TpmWrapped;
+    YTM_LOG(LogAuth, Info, "Saved {} session cookies ({})", Jar.Size(), bTpm ? "DPAPI + TPM-wrapped" : "DPAPI-encrypted; no usable TPM");
     return {};
 }
 
@@ -72,27 +63,35 @@ Result<CookieJar> CredentialStore::Load() const {
         return MakeError(ErrorCode::NotSignedIn, "no stored session");
     }
     std::ifstream File(FilePath, std::ios::binary);
-    std::vector<char> Blob((std::istreambuf_iterator<char>(File)), std::istreambuf_iterator<char>());
-    if (Blob.empty() || Blob.size() > 1024 * 1024) {
+    std::vector<std::uint8_t> Blob((std::istreambuf_iterator<char>(File)), std::istreambuf_iterator<char>());
+    File.close();
+    if (Blob.empty() || Blob.size() > 4 * 1024 * 1024) {
         return MakeError(ErrorCode::CryptoError, "credential file is empty or implausibly large");
     }
 
-    DATA_BLOB Input{static_cast<DWORD>(Blob.size()), reinterpret_cast<BYTE*>(Blob.data())};
-    DATA_BLOB Entr = EntropyBlob();
-    DATA_BLOB Output{};
-    if (!CryptUnprotectData(&Input, nullptr, &Entr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &Output)) {
-        return MakeError(ErrorCode::CryptoError, std::format("cannot decrypt stored session ({}): signed in as a different Windows user, or the file was tampered with", GetLastError()));
+    Result<SecretProtector::Unprotected> Opened = Protector.Unprotect(Blob);
+    if (!Opened) {
+        return MakeError(Opened.error().Code, "cannot decrypt stored session: " + Opened.error().Message);
     }
-    std::string Plain(reinterpret_cast<const char*>(Output.pbData), Output.cbData);
-    SecureZeroMemory(Output.pbData, Output.cbData);
-    LocalFree(Output.pbData);
+    std::string Plain(reinterpret_cast<const char*>(Opened->Plain.data()), Opened->Plain.size());
+    Wipe(Opened->Plain);
 
     Result<nlohmann::json> Parsed = ParseJson(Plain, JsonLimits{.MaxDepth = 4, .MaxBytes = 1024 * 1024});
     Wipe(Plain);
     if (!Parsed) {
         return MakeError(ErrorCode::CryptoError, "stored session is corrupt");
     }
-    return CookieJar::FromJson(*Parsed);
+    Result<CookieJar> Jar = CookieJar::FromJson(*Parsed);
+    // Migration (ADR-0140): a pre-TPM DPAPI-only blob is re-protected once a TPM is usable. The
+    // new blob is written before the old one is replaced, so a failure keeps the old file.
+    if (Jar && Opened->Format == SecretFormat::DpapiOnly && Protector.WillUseTpm()) {
+        if (Result<void> Saved = Save(*Jar); Saved) {
+            YTM_LOG(LogAuth, Info, "Stored session migrated to TPM-wrapped protection");
+        } else {
+            YTM_LOG(LogAuth, Warning, "Couldn't migrate the stored session to TPM protection: {}", Saved.error().ToString());
+        }
+    }
+    return Jar;
 }
 
 Result<void> CredentialStore::Clear() const {
@@ -104,5 +103,4 @@ Result<void> CredentialStore::Clear() const {
     YTM_LOG(LogAuth, Info, "Stored session cleared");
     return {};
 }
-
 } // namespace unsignedhx

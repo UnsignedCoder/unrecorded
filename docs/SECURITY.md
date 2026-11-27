@@ -26,10 +26,11 @@
 
 | Asset | Threat | Current/planned control |
 |---|---|---|
-| Google session cookies (`cookies.bin`) | Other local users, offline disk theft, logs, crash dumps. **Not fully defendable:** infostealers running as the same user can call DPAPI themselves (as Discord token stealers do, and Chrome's App-Bound Encryption was bypassed within weeks) | DPAPI (user-bound) defeats other users and offline theft only. Never logged (linear redactor), never passed to UI/skins, excluded from diagnostic bundles. Planned: keep cookies in memory, decrypt only when needed, offer "sign out everywhere" guidance, and investigate DPAPI-NG/TPM-backed protection (Phase 1). Honest stance: a compromised user account means a compromised session |
+| Google session cookies (`cookies.bin`) | Other local users, offline disk theft, logs, crash dumps. **Not fully defendable:** infostealers running as the same user can call DPAPI themselves (as Discord token stealers do, and Chrome's App-Bound Encryption was bypassed within weeks) | DPAPI (user-bound) plus, with a TPM, a TPM-wrapped key layer (machine-bound, ADR-0140): defeats other users, offline theft, and stolen files decrypted elsewhere even with the user's DPAPI master keys. Same-user malware on this PC can still ask DPAPI and the TPM (M0-09, accepted). Never logged (linear redactor), never passed to UI/skins, excluded from diagnostic bundles. Planned: keep cookies in memory, decrypt only when needed, offer "sign out everywhere" guidance. Honest stance: a compromised user account means a compromised session |
 | Session cookies sent on stats pings (4.9) | A tampered `/player` response steering cookie-bearing pings elsewhere | `IsAllowedStatsUrl`: exact https prefixes on three YouTube hosts under `/api/stats/`, no userinfo, backslash, whitespace or CR/LF; nothing sent when signed out |
-| Encrypted audio cache | Casual extraction/redistribution | AES-256-GCM, DPAPI-protected key (intent barrier, see DISCLAIMER) |
-| Engine process | Malicious media files / player JS / BotGuard JS | Up-to-date FFmpeg with a minimal component set; QuickJS with memory/time limits and no host I/O bindings |
+| Encrypted audio cache | Casual extraction/redistribution | AES-256-GCM, key protected by DPAPI + TPM wrap (ADR-0140; intent barrier, see DISCLAIMER) |
+| Files we rename or replace | Junction/symlink/hard-link redirection (the elevated-updater bug class) | SafeFs everywhere: no-follow opens, no links below the data roots, handle path verification, rename by handle (ADR-0141, M0-10) |
+| Engine process | Malicious media files / player JS / BotGuard JS | Media Foundation (in-box MPEG-4 source and AAC decoder only, DXVA and converters off) behind our own MP4 validation gate and AAC-LC/HE-AAC whitelist (ADR-0014, ADR-0142); QuickJS out of process in a capability-less AppContainer (ADR-0010b) |
 | Fallback WebView2 | Navigation to attacker pages, script bridge abuse, a compromised page driving the engine | **Implemented (3.8):** top-level navigation limited to 3 hosts; every request filtered (`WebResourceRequested`, all contexts) to a Google/YouTube allowlist with userinfo/backslash/suffix tricks rejected; inbound messages only from the `https://music.youtube.com/` source, validated against an exact six-key shape (`ParsePageMessage`, 4 KB, depth 2); a fixed outbound command set; popups, downloads, permissions, dialogs, DevTools and host objects off; hosts-only logging. Worst case for a hostile page: false state or position reports, never code or file access in the engine |
 | User skins/themes | Code execution, data exfiltration | **Implemented (6.6/6.7):** themes are data: allowlisted tokens, re-serialised before storage, slug file names, 64 KB cap. Skins are code: per-skin explicit trust before anything runs, only allowlisted slots from the skin's own folder, QML has no network at all (`OfflineQmlNetworkFactory`, tested and live-verified) and no file APIs. Residual: a trusted skin can use bridge commands and `Qt.openUrlExternally` (documented in the consent text) |
 | Updates | Hijacked update channel, malicious payloads, downgrades | **Implemented (9.10.3):** notify only. The app never downloads or runs an update; one pinned HTTPS GET to GitHub's API, no redirects, strict semver tag, page URL rebuilt from the tag and opened in the browser (ADR-0081). Releases carry `SHA256SUMS` and a build provenance attestation |
@@ -281,3 +282,191 @@ flowchart LR
 **Carried over:** M9-08 (`dwmapi.dll` and `dbghelp.dll` aren't KnownDLLs). The per-user install folder is writable by the user, so it is no stronger than the user account; delay-loading those imports is being done with the crash-handling work (9.9).
 
 **Residual risk:** until the installer is signed, a user who downloads from a look-alike site gets no SmartScreen reputation to warn them. Same-user malware can replace files in `%LOCALAPPDATA%\Programs\Unrecorded`, as it could with any per-user app.
+
+### Open findings pass (2026-11-27)
+
+**Scope:** every finding in `docs/security/findings.json` that was not yet `fixed` or `mitigated`: M0-09, M0-10, M6-23, M6-24, M9-06 and M9-47. Branch `security/open-findings`. The design is in ADR-0140 to ADR-0144. No new third-party dependency: everything uses Windows APIs (CNG/NCrypt, WinTrust) or our own code, and `signtool.exe` comes from the Windows SDK that is already on the build machine.
+
+```mermaid
+flowchart LR
+    subgraph Disk["Secrets and files at rest"]
+        C["cookies.bin / cache key"] -->|"M0-09"| TPM["DPAPI + TPM-wrapped key"]
+        F["every rename / replace"] -->|"M0-10"| SF["SafeFs: no-follow,<br/>verified handles"]
+    end
+    subgraph Net["Bytes from the network"]
+        MP4["googlevideo MP4"] -->|"M6-23"| GATE["Mp4ValidatingSource"] --> MF["Media Foundation<br/>(in-box only)"]
+        UPD["update check"] -->|"M6-24"| NOTIFY["notify only"]
+    end
+    subgraph Local["Local peers and releases"]
+        PIPE["discord-ipc-N"] -->|"M9-06"| SIG["server signed by Discord Inc.?"]
+        REL["installer"] -->|"M9-47"| SIGN["SignTool pipeline<br/>(certificate pending)"]
+    end
+```
+
+**M0-09: infostealers abusing DPAPI as the user. Accepted, scope reduced (ADR-0140).**
+
+*How attackers do it:*
+- Infostealers call `CryptUnprotectData` inside the user's session. Or they copy the blob together with the user's DPAPI master-key files and decrypt offline, using the password, a cracked master-key hash (hashcat 15300) or the domain backup key. Tools: [SharpDPAPI](https://github.com/GhostPack/SharpDPAPI), Mimikatz `dpapi::`; see [SpecterOps](https://specterops.io/blog/2018/08/22/operational-guidance-for-offensive-user-dpapi-abuse/).
+- Chrome's elevated App-Bound Encryption (July 2024) was bypassed within weeks by Lumma, Meduza, Whitesnake, StealC and Glove Stealer, through `IElevator` COM abuse, remote debugging and ChromeKatz memory reads ([Elastic](https://www.elastic.co/security-labs/katz-and-mouse-game), [SecurityWeek](https://www.securityweek.com/glove-stealer-malware-bypasses-chromes-app-bound-encryption/), [Kaspersky on VoidStealer](https://www.kaspersky.com/blog/chrome-application-bound-encryption-bypass-voidstealer/55735/)).
+- Signal Desktop moved its plaintext key to Electron `safeStorage` (DPAPI) in 2024 ([BleepingComputer](https://www.bleepingcomputer.com/news/security/signal-downplays-encryption-key-flaw-fixes-it-after-x-drama/), [PR 6849](https://www.github.com/signalapp/Signal-Desktop/pull/6849)). That is where we already were, and [Electron says](https://electronjs.org/docs/latest/api/safe-storage) it doesn't stop same-user apps.
+- Google's answer for Chrome is TPM-bound keys ([DBSC on Windows](https://developer.chrome.com/blog/dbsc-windows-announcement)). It notes that software alone can't prevent exfiltration; the goal is to make what is stolen worthless.
+
+*Options weighed:*
+
+| Option | Why not |
+|---|---|
+| An elevated broker (ABE-style) | Needs an admin-installed service, and is still bypassed |
+| Windows Hello / `KeyCredentialManager` | Needs a user gesture per use; unattended playback can't give one |
+| DPAPI-NG `LOCAL=user` | Same binding as DPAPI |
+| Per-process binding | No Windows API offers it for unpackaged apps |
+
+**Chosen:** a user-scoped, non-exportable RSA key in the Microsoft Platform Crypto Provider (the TPM) wraps a per-blob AES-GCM key, on top of the unchanged DPAPI layer.
+
+| Threat | Before | After | Test |
+|---|---|---|---|
+| Stolen `cookies.bin` or cache key plus the DPAPI master keys or password, decrypted on another machine | decrypts | **blocked**: the wrap key never leaves this TPM | `ABlobIsUselessOnceTheTpmKeyIsGone` |
+| Bulk offline harvesting | cheap | each decryption is a live TPM operation (about 90 ms) on the victim's PC | timing in `docs/PERFORMANCE.md` |
+| Tampered envelope (header, wrapped key, nonce, ciphertext, truncation) or hostile key name | n/a | refused: the GCM AAD covers the header, and key names are a closed charset | `TpmWrappedRoundTripAndTamperDetection`, `HostileHeadersAreRejectedWithoutTouchingTheTpm` |
+| Existing users | n/a | DPAPI-only blobs are migrated in place, atomically, keeping the same cache key bytes | `CredentialStoreMigratesALegacyBlob`, `CacheKeyMigrationKeepsCachedAudioReadable`; also run live with `ytm-cli login-import` in a temp home (`cookies.bin` written as `UNRT`) |
+| No TPM, or a VM without one | n/a | DPAPI-only, as before | `CredentialStoreWithoutTpmStillWorks`, `DpapiOnlyRoundTripKeepsTheLegacyFormat` |
+| Transient TPM failure | n/a | `DeviceError`: nothing is discarded, and the cache is off for that run | review |
+| Tests touching the real key | n/a | under `YTM_DESKTOP_HOME` the key name gets a home hash; TPM tests use per-process names and delete them | `DefaultKeyNameIsolatesOverrideHomes` |
+
+**Still not stopped:** code running as the user on this PC can ask the TPM exactly as we do, or read the cookies from our memory. The status stays **accepted**: this is a mitigation, not a fix. Side effects: if the TPM is cleared, the motherboard is replaced or the profile roams to another PC, the user must sign in again and the audio cache starts empty.
+
+**M0-10: symlink/junction attacks on renames. Fixed (ADR-0141).**
+
+*How attackers do it:*
+- James Forshaw's [symbolic-link testing tools](https://projectzero.google/2018/04/windows-exploitation-tricks-exploiting.html) combine junctions with `\RPC Control` object-manager links to give a standard user symlink behaviour. This turned a privileged "controlled move/rename = arbitrary file write" into SYSTEM in many products:
+  - Mozilla's maintenance service ([bug 1481907](https://bugzilla.mozilla.org/show_bug.cgi?id=1481907));
+  - CVE-2015-2370 ([NetSPI](https://www.netspi.com/blog/technical/exploiting-ms15-076-cve-2015-2370));
+  - ESET CVE-2024-0353 ([ZDI](https://www.zerodayinitiative.com/blog/2024/7/29/breaking-barriers-and-assumptions-techniques-for-privilege-escalation-on-windows-part-1));
+  - [CVE-2023-37250](https://atos.net/en/lp/cybershield/roaming-and-racing-to-get-system-cve-2023-37250);
+  - see also [TROOPERS19, "Abusing privileged file operations"](https://troopers.de/downloads/troopers19/TROOPERS19_AD_Abusing_privileged_file_operations.pdf) and [CyberArk, "Follow the Link"](https://www.cyberark.com/resources/all-blog-posts/follow-the-link-exploiting-symbolic-links-with-ease).
+- Hard links on a fixed `.tmp` name, and `ofstream(trunc)`, are the same class.
+
+*Audit:* every rename, replace and fresh-file write was reviewed.
+
+| Path | Was | Now |
+|---|---|---|
+| `AtomicFileWriter`: audio cache store, the downloader (via `EncryptedFile`), inventory, cache key, queue, lyrics, thumbnails, update state, diagnostic bundle | `CreateFileW(CREATE_ALWAYS)` on `.tmp`, which follows links and truncates hard links; `MoveFileExW` by name | `SafeFs::CreateNewFile`: unlink, then `CREATE_NEW` with `FILE_FLAG_OPEN_REPARSE_POINT`, checked with `GetFinalPathNameByHandleW`. The rename goes **through the exclusive handle** while the destination folder is pinned, with a flush before and after |
+| Settings save and quarantine | `ofstream` + `filesystem::rename` | `WriteFileAtomic`, `SafeFs::Rename` |
+| `cookies.bin`, library metadata, cipher cache, signature timestamp, InnerTube context, history export | `ofstream` (+ rename) | `WriteFileAtomic` |
+| History quarantine, the pre-migration backup (`VACUUM INTO`), `listening.db`/`-wal`/`-shm` | rename by name; SQLite opens files by name | `SafeFs::Rename`; links are refused before SQLite opens anything |
+| Data-folder migration | attribute check, then `MoveFileExW` (a TOCTOU window) | the folder is opened no-follow and renamed by handle |
+| Log rotation and the live log | `filesystem::rename`, `ofstream(trunc)` (it wrote through an empty planted hard link) | `SafeFs::Rename`; the live log is created fresh by handle, then re-opened without DELETE access so readers can share it |
+| Crash reports | `CREATE_ALWAYS` | `CREATE_NEW` + `FILE_FLAG_OPEN_REPARSE_POINT` |
+| WebView2 profile deletion | `remove_all` | `SafeFs::RemoveTree`, which never descends through a link |
+| Cache sweeps (audio, thumbnails, lyrics) | delete by name inside the folder | refused when the folder, or a component below the root, is a link |
+
+The trusted roots are the data and local folders. The roots themselves and their parents may be junctions, so a user who moved AppData keeps working (`ATrustedRootMayItselfBeAJunction`).
+
+Tests in `SafeFsTests.cpp`:
+- `AtomicWriteUnlinksAPlantedHardLinkedTemp` and `AtomicWriteUnlinksAPlantedSymlinkedTemp`
+- `AtomicWriteRefusesAJunctionedFolderBelowARoot`
+- `RenameRefusesALinkedSourceAndNeverMovesItsTarget`
+- `RenameUnlinksAJunctionAtTheDestination`
+- `VerifyHandlePathCatchesAHandleThatLandedElsewhere`
+- `RemoveTreeNeverDescendsThroughAJunction`
+- `LogFileIsCreatedFreshNotThroughAPlantedHardLink`
+
+The existing migration and login-profile tests stay green. **Residual:** single entries are still removed by name with `remove`, which unlinks a link and never follows it.
+
+**M6-23: Media Foundation parsing in the main process. Mitigated (ADR-0142).**
+
+*How attackers do it:*
+- Media Foundation's own MP4 source: CVE-2019-1430, a use-after-free in `mfmp4srcsnk.dll` via QuickTime metadata ([TALOS-2019-0912](https://talosintelligence.com/vulnerability_reports/TALOS-2019-0912)); CVE-2020-0738 ([TALOS-2019-0946](https://talosintelligence.com/vulnerability_reports/TALOS-2019-0946)); CVE-2020-0939 ([TALOS-2020-1012](https://talosintelligence.com/vulnerability_reports/TALOS-2020-1012)).
+- Stagefright's `stsc` overflow, [CVE-2015-1538](https://nvd.nist.gov/vuln/detail/CVE-2015-1538).
+- WhatsApp's MP4 metadata overflow, [CVE-2019-11931](https://nvd.nist.gov/vuln/detail/CVE-2019-11931).
+- FFmpeg's mov demuxer: [CVE-2022-2566](https://nvd.nist.gov/vuln/detail/CVE-2022-2566), CVE-2016-6164.
+- Apple CoreAudio, exploited in the wild: [CVE-2025-31200](https://nvd.nist.gov/vuln/detail/CVE-2025-31200).
+
+The patterns: unchecked sample-table counts, boxes larger than their parent, metadata and descriptor parsers, exotic sub-formats.
+
+*Out of process: evaluated and rejected for now.* It would need:
+- a byte-pull protocol for Media Foundation's random reads (the sandbox has no network and no files);
+- binary PCM streaming: about 353 KB/s per decoder, and two decoders for gapless and crossfade;
+- gapless trims and seeks across the process boundary;
+- respawn mid-track;
+- a second sandbox profile.
+
+That is a new subsystem for an info-severity finding. Revisit if an MF MP4/AAC bug is exploited in the wild, or if peers ever supply media (the Jam).
+
+*Hardening instead:*
+- **`Mp4ValidatingSource` runs in front of every byte Media Foundation sees.**
+  - Box structure: a top-level allowlist with `ftyp` first; every box must fit its parent and the file; size 0 is refused; 64-bit sizes only on mdat/free/skip.
+  - Caps: depth 10, moov 4 MiB, 4096 boxes per header, 2^22 table entries.
+  - Exactly one `soun` track, and every sample-table count must fit its box.
+  - Codec whitelist: `mp4a`/`esds` OTI 0x40 with AAC-LC, or HE-AAC v1 over an LC core (itag 139); mono or stereo; 8 to 96 kHz.
+  - sidx-indexed fragments are validated on first touch, so opening and seeking fetch nothing extra.
+  - Metadata (`udta`/`meta`/`iods`/`uuid`) is bounded and shown to Media Foundation as `free`.
+- The in-box MPEG-4 source and AAC decoder are loaded straight from System32, with no resolver, no sniffing, no COM registry and no third-party MFTs. The decoder module is verified.
+- `MF_SOURCE_READER_DISABLE_DXVA` and `MF_READWRITE_DISABLE_CONVERTERS` are set, and hardware transforms are off.
+- The source must expose exactly one stream: raw AAC, at most 2 channels.
+- Any failure is a sticky `DecodeError`, which falls back to the WebView2 player.
+
+Tests: 18 `Mp4Validator.*` cases with hostile fixtures built in the test.
+- Rejected: bad sizes, bombs, oversized counts, two tracks or a video track, Opus, ac-3, ALAC, the MP3 OTIs, AAC Main/LTP, HE-AAC v2, channel abuse.
+- Truncation at every prefix fails cleanly.
+- Valid files still decode and seek, checked with `ytm-cli play-file`.
+
+**Residual:** a bug in the in-box AAC decoder on a well-formed bitstream still runs in process. **To do:** play one real track (`ytm-cli play`) to confirm YouTube's live container passes the gate. An unknown box would show up as "MP4 rejected: …" in `LogAudio`, and playback would fall back.
+
+**M6-24: update-channel hijack. Fixed by design (ADR-0081, verified).**
+
+A code review on this branch confirms the notify-only claim:
+- `engine/Private/Update/UpdateChecker.cpp` makes exactly one GET to the constant `LatestReleaseUrl`: `MaxRetries = 0`, `bFollowRedirects = false`, 10 s, a 256 KB cap.
+- It reads only `tag_name`, `draft` and `prerelease`. The page URL is rebuilt from the validated tag under `ReleasePagePrefix`; asset URLs, `html_url` and the notes are never read.
+- `app/Private/Bridge/UpdateBridge.cpp` re-checks the prefix, https and `github.com`, then calls `QDesktopServices::openUrl`, which passes through `ExternalUrlGuard`.
+- A repository-wide search of `engine/`, `app/` and `cli/` for `URLDownloadToFile`, `ShellExecute`, `CreateProcess`, `QProcess`, `startDetached` and `msiexec` finds only `JsSandbox` (which launches our own `ytm-jsbox.exe`) and comments.
+
+No code path downloads, stores or runs an update. Tests: `UpdateChecker.*` (7). The "signed releases" half of the original plan is M9-47. If a future updater ever downloads installers, it must pin our signer (the Notepad++ CVE-2025-15556 lesson recorded in M9 part 2).
+
+**M9-06: Discord IPC pipe spoofing. Fixed (ADR-0143).**
+
+*How attackers do it:*
+- Named-pipe squatting: CVE-2020-11492 in Docker Desktop ([NVD](https://nvd.nist.gov/vuln/detail/CVE-2020-11492)); CVE-2022-21893/CVE-2022-24533 on the RDP named pipe ([CyberArk](https://www.cyberark.com/resources/threat-research-blog/that-pipe-is-still-leaking-revisiting-the-rdp-named-pipe-vulnerability)).
+- Discord's IPC authenticates neither side ([Discord community](https://support.discord.com/hc/ko/community/posts/360038666632-IPC-authentication)), and `discord_rpc` had an uncontrolled search path ([ZDI-26-040](https://zerodayinitiative.com/advisories/ZDI-26-040)).
+- Infostealers patch `discord_desktop_core` ([Trend Micro](https://trendmicro.com/en_us/research/23/e/info-stealer-abusing-codespaces-puts-discord-users-at-risk.html), [BleepingComputer](https://www.bleepingcomputer.com/news/security/malicious-pypi-packages-turn-discord-into-password-stealing-malware/)).
+
+*Fix:* before any byte is written, the handshake included:
+- `GetNamedPipeServerProcessId`; the server and its process must be in our session;
+- the image path is checked with `WinVerifyTrust`, using cache-only revocation and no network;
+- the leaf signer's O= must be exactly `Discord Inc.`.
+
+An unverified server is closed without anything written to it, and the refusal is logged once.
+
+Tests:
+- `DiscordServerPolicyTrustsOnlyDiscordSignedServers`, including look-alike names;
+- `DiscordPresenceRefusesAnUnverifiedServer`: a fake pipe server in the unsigned test exe receives **0 bytes** (a mutation check without verification received 48);
+- `DiscordIdentifyServerReadsTheServerProcess`;
+- `DiscordPresenceSpeaksTheIpcProtocol`.
+
+**Residual:** a same-user attacker can run the genuine signed `Discord.exe` with a modified `app.asar`, which the exe signature doesn't cover ([MalwareTips](https://malwaretips.com/blogs/?p=419381)). That is a compromised account, not a squatter. Discord isn't installed on the dev box, so the accept path hasn't been exercised against the real client.
+
+**M9-47: installer not code-signed. Open, pipeline ready (ADR-0144).**
+
+*How attackers do it:*
+- Trojanised installers on look-alike or ad-promoted sites: KeeLoader 2025 ([WithSecure](https://labs.withsecure.com/publications/keepass-trojanised-in-advanced-malware-campaign)), fake Advanced IP Scanner ([ConnectWise](https://connectwise.com/blog/cybersecurity/former-darkside-ransomware-affiliate-distributing-trojanized-installers-via-malvertising), [ThreatDown](https://www.threatdown.com/blog/nitrogen-05-03-2024/)).
+- Signed but trojanised supply chains: 3CX 2023 ([Mandiant](https://cloud.google.com/blog/topics/threat-intelligence/3cx-software-supply-chain-compromise)), the Notepad++ 2025 hosting compromise ([Help Net Security](https://www.helpnetsecurity.com/2026/02/02/2025-notepad-supply-chain-compromise/)).
+- SmartScreen/MotW bypasses: [CVE-2024-21412](https://www.trendmicro.com/en_us/research/24/c/cve-2024-21412--darkgate-operators-exploit-microsoft-windows-sma.html), CVE-2023-36025, [CVE-2024-21351](https://nvd.nist.gov/vuln/detail/CVE-2024-21351).
+- Stolen signing keys: NVIDIA 2022 ([BleepingComputer](https://www.bleepingcomputer.com/news/security/malware-now-using-nvidias-stolen-code-signing-certificates/)), MSI 2023.
+- Since 2023-06-01, signing keys must live on hardware or an HSM ([CA/B Forum](https://cabforum.org/working-groups/code-signing/requirements/)), and EV no longer buys SmartScreen reputation ([Microsoft](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation)).
+
+*Done:*
+- `tools/package.ps1` gains `-Sign`, `-SignMode store|pfx|trusted-signing`, `UNRECORDED_SIGN_*` and `-SignDryRun`. Signing is off by default.
+- `signtool.exe` and the Artifact Signing dlib must be Microsoft-signed.
+- Every unsigned PE in dist is signed with `/fd SHA256 /tr <RFC 3161> /td SHA256`. Microsoft files that are already validly signed are kept, and broken signatures fail the build.
+- The uninstaller and `setup.exe` are signed through Inno's `SignTool=` (`/DSign=1`, via `tools/sign-file.ps1`). No secret appears on ISCC's command line.
+- A verify step fails on any unsigned file or invalid signature. `SHA256SUMS` stays.
+- Tested by `tools/signing-selftest.ps1`:
+  - a throwaway self-signed certificate, exported to a temp PFX and deleted from the store at once, never trusted;
+  - a real ISCC compile;
+  - the verify step's failure cases.
+
+*Needs the user: a certificate* (`docs/PLATFORM_WINDOWS.md`, "Code signing"):
+- Azure Artifact Signing (formerly Trusted Signing): about $9.99/month, identity validation, individuals in the US/Canada only.
+- Otherwise an OV certificate on a hardware token or cloud HSM, roughly €69 to €400+ a year.
+- SignPath Foundation doesn't apply: it needs a public, OSI-licensed repository, and this project is private and PolyForm Noncommercial.
+
+Re-check the prices before buying.

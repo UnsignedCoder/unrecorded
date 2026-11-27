@@ -162,6 +162,11 @@ void SettingsBridge::ApplyToEngineOptions(const Settings& Store, EngineOptions& 
     Options.OutputDeviceId = Device.size() <= 1024 && IsHex(Device) ? S(Device) : std::string();
     const int CacheMb = std::clamp(Store.Get<int>("cache.max_mb", 2048), 256, 102400);
     Options.AudioCacheBytes = static_cast<std::uint64_t>(CacheMb) * 1024 * 1024;
+    // 1.7.3: the remembered identity. Written by EngineBridge::PersistIdentity, never by QML (not in Specs()).
+    // The engine validates both again (AccountIdentity::Make) and re-checks them against the session.
+    Options.AuthUser = std::clamp(Store.Get<int>("account.auth_user", 0), 0, AccountIdentity::MaxAuthUser);
+    const std::string PageId = Store.Get<std::string>("account.page_id", "");
+    Options.PageId = AccountIdentity::IsValidPageId(PageId) ? PageId : std::string();
 }
 
 void SettingsBridge::ApplyLogLevels(const Settings& Store) {

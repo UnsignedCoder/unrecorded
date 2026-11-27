@@ -118,7 +118,7 @@ flowchart LR
 
 | Type | QML | What it does |
 |---|---|---|
-| `EngineBridge` | singleton | `signedIn`, `accountName/Handle/Photo`, `premium`, `backend` + `backendReason` + `showFallbackBanner`, `online`, `syncing` + `syncStatus`, `libraryRevision`; `signIn()`, `signOut()`, `syncLibrary()`, `searchLibrary(q, playlistId)`, `playTracks(tracks, i, title)`, `playRadio(id)`, `rateTrack(id, like/dislike/none)`, `isPlayable(id)`; `toast(message)` signal |
+| `EngineBridge` | singleton | `signedIn`, `accountName/Handle/Photo`, `premium`, `backend` + `backendReason` + `showFallbackBanner`, `online`, `syncing` + `syncStatus`, `libraryRevision`; `signIn()`, `signOut()`, `syncLibrary()`, `searchLibrary(q, playlistId)`, `playTracks(tracks, i, title)`, `playRadio(id)`, `rateTrack(id, like/dislike/none)`, `isPlayable(id)`; `toast(message)` signal. Accounts (1.7.3): `accounts` (rows of name, handle, byline, photo, selected, brand, hasChannel, disabled, authUser; no page ids or emails), `accountsLoading`, `switchingAccount`, `refreshAccounts()`, `switchAccount(row)`, `identityChanged(degraded)` signal |
 | `PlayerBridge` | singleton | `state`, `playing`, `hasTrack`, `track` (map), `position`/`duration` (ms), `source` (native/fallback/cache), `ad`, `lastError`, `volume`; `togglePause/next/previous/seek/stop/setVolume` |
 | `TrackListModel` | element | `kind` (playlist/album/liked) + `sourceId` → rows of tracks, `header` map, `loading`/`error`; `playAt(i)`, `shuffleAll()` |
 | `ShelfPageModel` | element | `browseId` (home, explore, ...) → rows of shelves (title, strapline, moreBrowseId, cards[], tracks[]); `chips`, `topResult`; `search(q, chip)`; continuations via `canFetchMore`/`fetchMore` |
@@ -288,11 +288,30 @@ flowchart LR
 
 ### Settings (7.12)
 
+### Account switching (1.7.3)
+
+```mermaid
+flowchart LR
+    TB["TitleBar account button"] -->|click, signed in| AM["AccountMenu<br/>rows · check on current · Account settings"]
+    SP["Settings › Account › Switch account"] --> EB
+    AM -->|aboutToShow: refreshAccounts()| EB["EngineBridge.accounts<br/>(names only)"]
+    AM -->|switchAccount(row)| EB
+    EB -->|SwitchIdentity| E["Engine"]
+    E -->|IdentityChanged| EB
+    EB -->|PersistIdentity| S["settings.json<br/>account.auth_user · account.page_id"]
+    EB -->|identityChanged| M["Main.qml: Router.reset + page Loader rebuilt"]
+```
+
+- The title-bar button opens `AccountMenu` when signed in (sign-in otherwise). Opening it fetches the list (one rate-limited request); rows show the name and handle with a check on the current identity, brand accounts indented under their Google account.
+- QML never sees an identity: it switches by row index, and the bridge keeps the `AccountIdentity` values. A skin can't make the engine act as an arbitrary page id.
+- On `identityChanged` the shell drops back/forward (those pages belong to the previous identity), stays on Settings or Themes if that is where the switch happened, otherwise opens the start page, and rebuilds the page Loader so every model reloads. A fallback (`degraded`) also shows the engine's reason as a toast.
+- `account.auth_user` and `account.page_id` are written by `EngineBridge::PersistIdentity` (re-read, set, save, like the other writers) and read at startup by `SettingsBridge::ApplyToEngineOptions`, which drops values that fail validation. They are not in `AppSettings`' allowlist, so QML can't write them.
+
 `SettingsPage` (route `settings`, sidebar "Settings") binds every control to an `AppSettings` key:
 
 | Section | Keys / actions | Applied |
 |---|---|---|
-| Account | `EngineBridge.accountName/Photo/premium`, sign in, sign out (confirm dialog) | now |
+| Account | `EngineBridge.accountName/Photo/premium`, sign in, sign out (confirm dialog); **Switch account** (1.7.3): the session's Google accounts and their brand accounts (indented) from `EngineBridge.accounts`, the current one checked, a Switch button on the others, Refresh | now |
 | Playback | `playback.quality` (auto/normal/low), `playback.codec` (auto/aac/opus, stored), `playback.normalize`, `playback.crossfade_seconds` (0..12), `playback.gapless` (stored), `playback.output_device` (from `outputDevices`, enumerated off the GUI thread), `playback.exclusive` | normalise and crossfade live; the rest after a restart |
 | Storage | `cache.max_mb` (256 MB..100 GB), folder (read-only), Clear cache (downloads kept), downloads list with Remove | live |
 | General | `library.sync_interval_minutes` (manual, 15 min..1 day; signed in only), `startup.page` (home/explore/library), Appearance shortcut, `jam.server_url` (https/wss only, stored) | live / next start |

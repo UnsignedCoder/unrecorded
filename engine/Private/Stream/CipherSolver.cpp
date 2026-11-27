@@ -6,6 +6,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "engine/Public/Core/AtomicFile.h"
 #include "engine/Public/Core/Json.h"
 #include "engine/Public/Core/LogCategories.h"
 #include "engine/Public/Crypto/Hash.h"
@@ -124,11 +125,11 @@ Result<void> CipherSolver::PreparePlayer(const std::string& PlayerId, const std:
     if (!CacheFile.empty()) {
         std::error_code Ec;
         std::filesystem::create_directories(CacheDir, Ec);
-        const auto Temp = CacheFile.string() + ".tmp";
-        if (std::ofstream Out(Temp, std::ios::binary | std::ios::trunc); Out) {
-            Out << *Preprocessed;
+        // Durable, link-safe replace (SafeFs rules, M0-10). A failed write only costs a re-prepare.
+        if (Result<void> Written = WriteFileAtomic(CacheFile, std::span(reinterpret_cast<const std::uint8_t*>(Preprocessed->data()), Preprocessed->size()));
+            !Written) {
+            YTM_LOG(LogStream, Warning, "Couldn't cache the prepared player: {}", Written.error().ToString());
         }
-        std::filesystem::rename(Temp, CacheFile, Ec);
     }
     LoadedPlayerId = PlayerId;
     return {};

@@ -120,6 +120,7 @@ qt_add_qml_module(ytm_ui
             qml/pages/SearchPage.qml
             qml/pages/ThemesPage.qml
             qml/pages/TrackListPage.qml
+            qml/shell/AccountMenu.qml
             qml/shell/Banner.qml
             qml/shell/NavItem.qml
             qml/shell/PagePlaceholder.qml
@@ -234,6 +235,9 @@ if (WIN32)
             Private/Platform/Win/GlobalHotkeys.cpp     Public/Platform/Win/GlobalHotkeys.h
             Private/Platform/Win/TaskbarButton.cpp     Public/Platform/Win/TaskbarButton.h
             Private/Platform/Win/DiscordPresence.cpp   Public/Platform/Win/DiscordPresence.h)
+    # M9-06: DiscordPresence checks the pipe server's Authenticode signer (OS libraries,
+    # delay-loaded from System32 through YTM_DELAYLOAD_SYSTEM_DLLS on ytm_engine).
+    target_link_libraries(ytm_ui PRIVATE wintrust crypt32)
     # C++/WinRT headers from the Windows SDK are large; /bigobj for the one file that uses them.
     set_source_files_properties(Private/Platform/Win/SmtcSession.cpp PROPERTIES COMPILE_OPTIONS "/bigobj")
 endif ()
@@ -247,7 +251,15 @@ if (MSVC)
 endif ()
 
 qt_add_executable(ytm-desktop WIN32 Private/Main.cpp)
+# Our own manifest (identity, long paths, segment heap for 9.7.2); Qt skips its template when a
+# target lists a .manifest source.
+if (WIN32)
+    configure_file(resources/Unrecorded.exe.manifest.in ${CMAKE_CURRENT_BINARY_DIR}/Unrecorded.exe.manifest @ONLY)
+    target_sources(ytm-desktop PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/Unrecorded.exe.manifest)
+endif ()
 target_link_libraries(ytm-desktop PRIVATE ytm_ui ytm_uiplugin)
+# The target keeps its working name; the file users see is Unrecorded.exe.
+set_target_properties(ytm-desktop PROPERTIES OUTPUT_NAME Unrecorded)
 
 # --- Brand and version stamping (9.10.5, 9.11.2) ---
 # The icon and VERSIONINFO resource, numbers from project(VERSION). Assets come from
@@ -307,7 +319,7 @@ add_custom_command(TARGET ytm-desktop POST_BUILD
                 --no-translations --no-system-d3d-compiler --no-opengl-sw --no-compiler-runtime ${YTM_DEPLOY_EXCLUDES}
                 $<IF:$<CONFIG:Debug>,--debug,--release>
                 "$<TARGET_FILE:ytm-desktop>"
-        COMMENT "windeployqt: deploying Qt runtime next to ytm-desktop.exe"
+        COMMENT "windeployqt: deploying Qt runtime next to Unrecorded.exe"
         VERBATIM)
 ytm_remove_banned_plugins(ytm-desktop)
 
@@ -422,3 +434,10 @@ if (MSVC)
     # so the engine (which doesn't include Qt) keeps the warning on.
     target_compile_options(ytm-desktop PRIVATE /wd4702)
 endif ()
+
+# Every app test runner keeps away from the real profile when run by hand (tests/common/TestHomeGuard.cpp).
+foreach (TestTarget ytm_app_tests ytm_page_tests ytm_platform_tests ytm_shell_tests ytm_lyrics_tests ytm_qml_tests)
+    if (TARGET ${TestTarget})
+        target_sources(${TestTarget} PRIVATE ${PROJECT_SOURCE_DIR}/tests/common/TestHomeGuard.cpp)
+    endif ()
+endforeach ()

@@ -1,5 +1,6 @@
 #include "engine/Public/Audio/AudioDecoder.h"
 #include "engine/Public/Audio/Mp4EditList.h"
+#include "engine/Public/Audio/Mp4Validator.h"
 
 #include <windows.h>
 #include <mfapi.h>
@@ -13,6 +14,7 @@
 #include <cstring>
 #include <format>
 #include <mutex>
+#include <vector>
 
 #include "engine/Public/Core/LogCategories.h"
 
@@ -29,8 +31,179 @@ namespace {
         return Result;
     }
 
+    /** An HRESULT as hex for messages. */
     std::string HrText(const HRESULT Hr) {
         return std::format("0x{:08x}", static_cast<unsigned>(Hr));
+    }
+
+    /** CLSID of the in-box "MPEG4 Byte Stream Handler" (mfmp4srcsnk.dll); not in the SDK headers. */
+    constexpr GUID ClsidMpeg4ByteStreamHandler = {0x271c3902, 0x6095, 0x4c45, {0xa2, 0x2f, 0x20, 0x09, 0x18, 0x16, 0xee, 0x9e}};
+
+    /** A class factory taken straight from a System32 DLL, and the module it lives in. */
+    struct InboxClass {
+        /** The DLL (loaded once, never freed). */
+        HMODULE Module = nullptr;
+        /** Its factory for the requested CLSID. */
+        ComPtr<IClassFactory> Factory;
+    };
+
+    /**
+     * Loads Dll from System32 only and asks it directly for Clsid's factory. Bypasses the COM
+     * registry and Media Foundation's handler/MFT registrations, so neither a third-party codec
+     * pack nor a per-user CLSID override can put a different parser in front of our bytes (M6-23).
+     */
+    Result<InboxClass> LoadInboxClass(const wchar_t* Dll, const GUID& Clsid) {
+        InboxClass Out;
+        Out.Module = LoadLibraryExW(Dll, nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if (!Out.Module) {
+            return MakeError(ErrorCode::DecodeError, std::format("in-box Media Foundation component missing ({})", GetLastError()));
+        }
+        using GetClassObjectFn = HRESULT(STDAPICALLTYPE*)(REFCLSID, REFIID, LPVOID*);
+        const auto GetClassObject = reinterpret_cast<GetClassObjectFn>(reinterpret_cast<void*>(GetProcAddress(Out.Module, "DllGetClassObject")));
+        if (!GetClassObject) {
+            return MakeError(ErrorCode::DecodeError, "in-box Media Foundation component has no class factory");
+        }
+        if (const HRESULT Hr = GetClassObject(Clsid, IID_PPV_ARGS(&Out.Factory)); FAILED(Hr)) {
+            return MakeError(ErrorCode::DecodeError, "in-box Media Foundation class unavailable " + HrText(Hr));
+        }
+        return Out;
+    }
+
+    /** The in-box MPEG-4 source's factory (System32\mfmp4srcsnk.dll), loaded once. */
+    const Result<InboxClass>& Mpeg4SourceClass() {
+        static const Result<InboxClass> Class = LoadInboxClass(L"mfmp4srcsnk.dll", ClsidMpeg4ByteStreamHandler);
+        return Class;
+    }
+
+    /**
+     * The in-box AAC decoder (System32\MSAudDecMFT.dll), registered once as a process-local MFT.
+     * The source reader enumerates local MFTs first, so it picks this one; the decoder it
+     * actually built is then checked against this module (ObjectIsFromModule).
+     */
+    const Result<InboxClass>& AacDecoderClass() {
+        static const Result<InboxClass> Class = []() -> Result<InboxClass> {
+            Result<InboxClass> Loaded = LoadInboxClass(L"MSAudDecMFT.dll", CLSID_MSAACDecMFT);
+            if (!Loaded) {
+                return Loaded;
+            }
+            MFT_REGISTER_TYPE_INFO Input{MFMediaType_Audio, MFAudioFormat_AAC};
+            MFT_REGISTER_TYPE_INFO Outputs[] = {{MFMediaType_Audio, MFAudioFormat_Float}, {MFMediaType_Audio, MFAudioFormat_PCM}};
+            if (const HRESULT Hr = MFTRegisterLocal(Loaded->Factory.Get(), MFT_CATEGORY_AUDIO_DECODER, L"In-box AAC decoder (Unrecorded)", MFT_ENUM_FLAG_SYNCMFT, 1,
+                                                    &Input, 2, Outputs);
+                FAILED(Hr)) {
+                return MakeError(ErrorCode::DecodeError, "cannot register the in-box AAC decoder " + HrText(Hr));
+            }
+            return Loaded;
+        }();
+        return Class;
+    }
+
+    /** True if the COM object's vtable lives in Module, i.e. the object comes from that DLL. */
+    bool ObjectIsFromModule(IUnknown* Object, const HMODULE Module) {
+        if (!Object || !Module) {
+            return false;
+        }
+        const void* Vtable = *reinterpret_cast<void* const*>(Object);
+        HMODULE Owner = nullptr;
+        if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, static_cast<LPCWSTR>(Vtable), &Owner)) {
+            return false;
+        }
+        return Owner == Module;
+    }
+
+    /** Completion callback that turns IMFByteStreamHandler's asynchronous creation into a blocking call. */
+    class CreateObjectWaiter final : public IMFAsyncCallback {
+    public:
+        /** @param InHandler The handler whose EndCreateObject completes the call. */
+        explicit CreateObjectWaiter(ComPtr<IMFByteStreamHandler> InHandler)
+            : Handler(std::move(InHandler)), Done(CreateEventW(nullptr, TRUE, FALSE, nullptr)) {}
+
+        // --- IUnknown ---
+        HRESULT STDMETHODCALLTYPE QueryInterface(REFIID Riid, void** Object) override {
+            if (!Object) { return E_POINTER; }
+            if (Riid == __uuidof(IUnknown) || Riid == __uuidof(IMFAsyncCallback)) {
+                *Object = static_cast<IMFAsyncCallback*>(this);
+                AddRef();
+                return S_OK;
+            }
+            *Object = nullptr;
+            return E_NOINTERFACE;
+        }
+        ULONG STDMETHODCALLTYPE AddRef() override { return ++RefCount; }
+        ULONG STDMETHODCALLTYPE Release() override {
+            const ULONG Count = --RefCount;
+            if (Count == 0) { delete this; }
+            return Count;
+        }
+
+        // --- IMFAsyncCallback ---
+        HRESULT STDMETHODCALLTYPE GetParameters(DWORD*, DWORD*) override { return E_NOTIMPL; }
+        HRESULT STDMETHODCALLTYPE Invoke(IMFAsyncResult* AsyncResult) override {
+            MF_OBJECT_TYPE Type = MF_OBJECT_INVALID;
+            ComPtr<IUnknown> Created;
+            Status = Handler->EndCreateObject(AsyncResult, &Type, &Created);
+            if (SUCCEEDED(Status) && Type == MF_OBJECT_MEDIASOURCE) {
+                Created.As(&Source);
+            }
+            SetEvent(Done);
+            return S_OK;
+        }
+
+        /** Waits for Invoke; false on timeout. */
+        bool Wait(const DWORD Milliseconds) const { return Done && WaitForSingleObject(Done, Milliseconds) == WAIT_OBJECT_0; }
+
+        /** EndCreateObject's result (valid after Wait). */
+        HRESULT Status = E_PENDING;
+        /** The media source (valid after Wait, if Status succeeded). */
+        ComPtr<IMFMediaSource> Source;
+
+    private:
+        /** Closes the event. */
+        ~CreateObjectWaiter() {
+            if (Done) { CloseHandle(Done); }
+        }
+
+        /** The handler. */
+        ComPtr<IMFByteStreamHandler> Handler;
+        /** Signalled by Invoke. */
+        HANDLE Done = nullptr;
+        /** COM reference count. */
+        std::atomic<ULONG> RefCount{1};
+    };
+
+    /**
+     * Creates the MPEG-4 media source from the in-box handler only. The source resolver would
+     * consult every registered byte-stream handler (third-party ones included) and could fall
+     * back to sniffing other parsers; this goes to mfmp4srcsnk.dll directly.
+     */
+    Result<ComPtr<IMFMediaSource>> CreateMpeg4Source(IMFByteStream* ByteStream) {
+        const Result<InboxClass>& Class = Mpeg4SourceClass();
+        if (!Class) {
+            return std::unexpected(Class.error());
+        }
+        ComPtr<IMFByteStreamHandler> Handler;
+        if (const HRESULT Hr = Class->Factory->CreateInstance(nullptr, IID_PPV_ARGS(&Handler)); FAILED(Hr)) {
+            return MakeError(ErrorCode::DecodeError, "cannot create the MPEG-4 source " + HrText(Hr));
+        }
+        ComPtr<CreateObjectWaiter> Waiter;
+        Waiter.Attach(new CreateObjectWaiter(Handler));
+        ComPtr<IUnknown> Cancel;
+        if (const HRESULT Hr = Handler->BeginCreateObject(ByteStream, L"stream.m4a", MF_RESOLUTION_MEDIASOURCE | MF_RESOLUTION_READ, nullptr, &Cancel, Waiter.Get(), nullptr);
+            FAILED(Hr)) {
+            return MakeError(ErrorCode::DecodeError, "not a decodable MP4/AAC stream " + HrText(Hr));
+        }
+        // The parser reads the header through our byte source (the network, for a fresh stream).
+        constexpr DWORD OpenTimeoutMs = 60'000;
+        if (!Waiter->Wait(OpenTimeoutMs)) {
+            if (Cancel) {
+                Handler->CancelObjectCreation(Cancel.Get());
+            }
+            return MakeError(ErrorCode::Timeout, "MPEG-4 source creation timed out");
+        }
+        if (FAILED(Waiter->Status) || !Waiter->Source) {
+            return MakeError(ErrorCode::DecodeError, "not a decodable MP4/AAC stream " + HrText(Waiter->Status));
+        }
+        return Waiter->Source;
     }
 
     /**
@@ -229,12 +402,25 @@ Result<std::unique_ptr<IAudioDecoder>> CreateMediaFoundationDecoder(std::shared_
         return MakeError(ErrorCode::DecodeError, "MFStartup failed " + HrText(Hr));
     }
 
+    // M6-23: our own bounds-checked validation runs before Media Foundation sees a byte. Only a
+    // single-track AAC-LC / HE-AAC MP4 with consistent box sizes and sample tables gets through;
+    // fragments are checked when first read. Anything else is a clean DecodeError.
+    Result<std::shared_ptr<Mp4ValidatingSource>> Gate = Mp4ValidatingSource::Open(std::move(Source));
+    if (!Gate) {
+        return std::unexpected(Gate.error());
+    }
+
     // Media Foundation returns no samples for fragmented MP4 with an edit list (YouTube Music
-    // art tracks): hide it from the parser and drop the priming ourselves (Mp4EditList).
-    std::shared_ptr<IByteSource> ParserSource = Source;
-    const std::optional<Mp4EditList> Edit = Mp4EditList::Find(*Source);
+    // art tracks): hide it from the parser and drop the priming ourselves (Mp4EditList). The
+    // metadata boxes the gate bounded but did not parse are hidden the same way.
+    std::vector<std::uint64_t> Hidden = (*Gate)->GetHiddenTypeOffsets();
+    const std::optional<Mp4EditList> Edit = Mp4EditList::Find(**Gate);
     if (Edit) {
-        ParserSource = std::make_shared<EditListMaskSource>(Source, Edit->EdtsTypeOffset);
+        Hidden.push_back(Edit->EdtsTypeOffset);
+    }
+    std::shared_ptr<IByteSource> ParserSource = *Gate;
+    if (!Hidden.empty()) {
+        ParserSource = std::make_shared<EditListMaskSource>(ParserSource, std::move(Hidden));
     }
     ComPtr<IStream> Stream;
     Stream.Attach(new ByteSourceStream(ParserSource));
@@ -247,12 +433,51 @@ Result<std::unique_ptr<IAudioDecoder>> CreateMediaFoundationDecoder(std::shared_
         StreamAttributes->SetString(MF_BYTESTREAM_CONTENT_TYPE, L"audio/mp4");
     }
 
+    // The in-box MPEG-4 source, created directly (no resolver, no sniffing, no third-party handler).
+    Result<ComPtr<IMFMediaSource>> MediaSource = CreateMpeg4Source(ByteStream.Get());
+    if (!MediaSource) {
+        return std::unexpected(MediaSource.error());
+    }
+    // Media Foundation must see exactly the one stream the gate admitted.
+    {
+        ComPtr<IMFPresentationDescriptor> Presentation;
+        DWORD Streams = 0;
+        if (FAILED((*MediaSource)->CreatePresentationDescriptor(&Presentation)) || FAILED(Presentation->GetStreamDescriptorCount(&Streams)) || Streams != 1) {
+            (*MediaSource)->Shutdown();
+            return MakeError(ErrorCode::DecodeError, "MPEG-4 source does not expose exactly one stream");
+        }
+    }
+    const Result<InboxClass>& AacDecoder = AacDecoderClass();
+    if (!AacDecoder) {
+        (*MediaSource)->Shutdown();
+        return std::unexpected(AacDecoder.error());
+    }
+
+    // Attack-surface reductions: no DXVA or hardware transforms, and no converter MFTs (the AAC
+    // decoder produces float PCM itself). The source reader owns and shuts down the source.
+    ComPtr<IMFAttributes> ReaderAttributes;
+    MFCreateAttributes(&ReaderAttributes, 2);
+    ReaderAttributes->SetUINT32(MF_SOURCE_READER_DISABLE_DXVA, TRUE);
+    ReaderAttributes->SetUINT32(MF_READWRITE_DISABLE_CONVERTERS, TRUE);
     ComPtr<IMFSourceReader> Reader;
-    if (const HRESULT Hr = MFCreateSourceReaderFromByteStream(ByteStream.Get(), nullptr, &Reader); FAILED(Hr)) {
+    if (const HRESULT Hr = MFCreateSourceReaderFromMediaSource(MediaSource->Get(), ReaderAttributes.Get(), &Reader); FAILED(Hr)) {
+        (*MediaSource)->Shutdown();
         return MakeError(ErrorCode::DecodeError, "not a decodable MP4/AAC stream " + HrText(Hr));
     }
     Reader->SetStreamSelection(static_cast<DWORD>(MF_SOURCE_READER_ALL_STREAMS), FALSE);
     Reader->SetStreamSelection(static_cast<DWORD>(MF_SOURCE_READER_FIRST_AUDIO_STREAM), TRUE);
+
+    // The parser's view must agree with the gate's: raw AAC, mono or stereo.
+    {
+        ComPtr<IMFMediaType> Native;
+        GUID Subtype = GUID_NULL;
+        if (FAILED(Reader->GetNativeMediaType(static_cast<DWORD>(MF_SOURCE_READER_FIRST_AUDIO_STREAM), 0, &Native)) ||
+            FAILED(Native->GetGUID(MF_MT_SUBTYPE, &Subtype)) || Subtype != MFAudioFormat_AAC || MFGetAttributeUINT32(Native.Get(), MF_MT_AAC_PAYLOAD_TYPE, 0) != 0 ||
+            MFGetAttributeUINT32(Native.Get(), MF_MT_AUDIO_NUM_CHANNELS, 0) > 2) {
+            YTM_LOG(LogAudio, Warning, "Media Foundation's view of the stream is not raw AAC; refusing it");
+            return MakeError(ErrorCode::DecodeError, "the stream is not raw AAC");
+        }
+    }
 
     ComPtr<IMFMediaType> Wanted;
     MFCreateMediaType(&Wanted);
@@ -260,6 +485,18 @@ Result<std::unique_ptr<IAudioDecoder>> CreateMediaFoundationDecoder(std::shared_
     Wanted->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_Float);
     if (const HRESULT Hr = Reader->SetCurrentMediaType(static_cast<DWORD>(MF_SOURCE_READER_FIRST_AUDIO_STREAM), nullptr, Wanted.Get()); FAILED(Hr)) {
         return MakeError(ErrorCode::DecodeError, "cannot decode to float PCM " + HrText(Hr));
+    }
+    // The decoder the reader built must be the in-box one we registered.
+    {
+        ComPtr<IMFSourceReaderEx> ReaderEx;
+        GUID Category = GUID_NULL;
+        ComPtr<IMFTransform> Transform;
+        if (FAILED(Reader.As(&ReaderEx)) ||
+            FAILED(ReaderEx->GetTransformForStream(static_cast<DWORD>(MF_SOURCE_READER_FIRST_AUDIO_STREAM), 0, &Category, &Transform)) ||
+            !ObjectIsFromModule(Transform.Get(), AacDecoder->Module)) {
+            YTM_LOG(LogAudio, Warning, "The AAC decoder Media Foundation chose is not the in-box one; refusing it");
+            return MakeError(ErrorCode::DecodeError, "unexpected AAC decoder");
+        }
     }
     ComPtr<IMFMediaType> Actual;
     Reader->GetCurrentMediaType(static_cast<DWORD>(MF_SOURCE_READER_FIRST_AUDIO_STREAM), &Actual);

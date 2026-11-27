@@ -7,12 +7,14 @@
 #include <sqlite3.h>
 #include <nlohmann/json.hpp>
 
+#include "engine/Public/Core/AtomicFile.h"
 #include "engine/Public/Core/LogCategories.h"
+#include "engine/Public/Core/SafeFs.h"
 
 namespace unsignedhx {
 
 namespace {
-    constexpr int SchemaVersion = 1;
+    constexpr int SchemaVersion = 2;
 
     std::int64_t NowUtc() {
         return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
@@ -84,8 +86,39 @@ namespace {
             PRIMARY KEY(day, video_id));
     )sql";
 
+    /**
+     * v2 (plan 5.9.6): the one-time YTM history import lives in its own table, never in `plays`
+     * or `daily_rollups`, so no stat can count it by accident. `meta` holds the import progress.
+     */
+    constexpr const char* SchemaV2 = R"sql(
+        CREATE TABLE IF NOT EXISTS imported_history(
+            id INTEGER PRIMARY KEY, video_id TEXT NOT NULL, title TEXT NOT NULL, artists TEXT NOT NULL,
+            album TEXT NOT NULL, bucket TEXT NOT NULL, ordinal INTEGER NOT NULL, also_recorded INTEGER NOT NULL DEFAULT 0,
+            imported_at INTEGER NOT NULL, UNIQUE(video_id, bucket));
+        CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    )sql";
+
+    /** Key of the import progress row in `meta`. */
+    constexpr const char* BackfillMetaKey = "history_backfill";
+
+    /** Stored name of a BackfillState. */
+    const char* BackfillStateName(const BackfillState State) {
+        switch (State) {
+            case BackfillState::NotStarted: return "not_started";
+            case BackfillState::InProgress: return "in_progress";
+            case BackfillState::Done:       return "done";
+        }
+        return "not_started";
+    }
+
     /** Consistent copy of the database. The path is a bound parameter, so quotes in it can't become SQL. */
     bool VacuumInto(sqlite3* H, const std::filesystem::path& OutFile) {
+        // SQLite opens the file by name and would write through a planted link (M0-10): refuse a
+        // link at the name or in a folder below the data root.
+        if (Result<void> Links = SafeFs::RefuseLinks(OutFile); !Links) {
+            YTM_LOG(LogLibrary, Warning, "Not writing a database copy: {}", Links.error().ToString());
+            return false;
+        }
         Statement Backup(H, "VACUUM INTO ?1;");
         Backup.Bind(1, Utf8Path(OutFile));
         return Backup.Ok() && Backup.Step() == SQLITE_DONE;
@@ -137,6 +170,12 @@ Result<std::unique_ptr<HistoryRecorder>> HistoryRecorder::Open(const std::filesy
     Recorder->DbPath = DbFile;
     std::error_code Ec;
     std::filesystem::create_directories(DbFile.parent_path(), Ec);
+    // SQLite opens these by name; none of them may be a link (M0-10).
+    for (const char* Suffix : {"", "-wal", "-shm"}) {
+        if (Result<void> Links = SafeFs::RefuseLinks(std::filesystem::path(DbFile) += Suffix); !Links) {
+            return std::unexpected(Links.error());
+        }
+    }
 
     const auto OpenDb = [&]() -> bool {
         Recorder->Database = std::make_unique<Db>();
@@ -158,7 +197,9 @@ Result<std::unique_ptr<HistoryRecorder>> HistoryRecorder::Open(const std::filesy
         Recorder->Database.reset();
         std::filesystem::path Quarantine = DbFile;
         Quarantine += ".corrupt";
-        std::filesystem::rename(DbFile, Quarantine, Ec);
+        if (Result<void> Moved = SafeFs::Rename(DbFile, Quarantine, true); !Moved) {
+            YTM_LOG(LogLibrary, Warning, "Couldn't quarantine listening.db: {}", Moved.error().ToString());
+        }
         std::filesystem::remove(std::filesystem::path(DbFile) += "-wal", Ec);
         std::filesystem::remove(std::filesystem::path(DbFile) += "-shm", Ec);
         Recorder->bQuarantinedOnOpen = true;
@@ -170,8 +211,12 @@ Result<std::unique_ptr<HistoryRecorder>> HistoryRecorder::Open(const std::filesy
 
     sqlite3* H = Recorder->Database->Handle;
     Exec(H, "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON; PRAGMA secure_delete=ON;");
-    Statement Version(H, "PRAGMA user_version;");
-    const int Current = (Version.Step() == SQLITE_ROW) ? static_cast<int>(Version.Int(0)) : 0;
+    // Scoped so the statement is finalized before VACUUM INTO: a statement still in progress made
+    // every pre-migration backup fail ("SQL statements in progress"; found by MigratesAVersionOneDatabase).
+    const int Current = [H] {
+        Statement Version(H, "PRAGMA user_version;");
+        return (Version.Step() == SQLITE_ROW) ? static_cast<int>(Version.Int(0)) : 0;
+    }();
     if (Current > SchemaVersion) {
         return MakeError(ErrorCode::InvalidState, "listening.db was written by a newer version; refusing to modify it");
     }
@@ -185,7 +230,10 @@ Result<std::unique_ptr<HistoryRecorder>> HistoryRecorder::Open(const std::filesy
                 YTM_LOG(LogLibrary, Warning, "listening.db pre-migration backup failed: {}", sqlite3_errmsg(H));
             }
         }
-        if (!Exec(H, "BEGIN;") || !Exec(H, SchemaV1) || !Exec(H, std::format("PRAGMA user_version={};", SchemaVersion).c_str()) || !Exec(H, "COMMIT;")) {
+        // Each step is idempotent (IF NOT EXISTS) and the whole migration is one transaction.
+        const bool bMigrated = Exec(H, "BEGIN;") && (Current >= 1 || Exec(H, SchemaV1)) && (Current >= 2 || Exec(H, SchemaV2)) &&
+                               Exec(H, std::format("PRAGMA user_version={};", SchemaVersion).c_str()) && Exec(H, "COMMIT;");
+        if (!bMigrated) {
             Exec(H, "ROLLBACK;");
             return MakeError(ErrorCode::IoError, "listening.db migration failed");
         }
@@ -433,7 +481,10 @@ Result<void> HistoryRecorder::DeleteAll() {
     Post([&] {
         sqlite3* H = Database->Handle;
         Open_.clear();
-        bool bOk = Exec(H, "BEGIN; DELETE FROM plays; DELETE FROM daily_rollups; DELETE FROM track_artists; DELETE FROM tracks; DELETE FROM artists; COMMIT;");
+        // imported_history is history too. `meta` keeps the import's "done" marker, so deleting
+        // everything never makes the import run again by itself.
+        bool bOk = Exec(H, "BEGIN; DELETE FROM plays; DELETE FROM daily_rollups; DELETE FROM track_artists; DELETE FROM tracks; DELETE FROM artists; "
+                           "DELETE FROM imported_history; COMMIT;");
         if (!bOk) {
             Exec(H, "ROLLBACK;");
         }
@@ -496,6 +547,102 @@ std::int64_t HistoryRecorder::GetListenedMs(const std::int64_t FromUtc, const st
     return Future.get();
 }
 
+BackfillProgress HistoryRecorder::GetBackfillProgress() {
+    std::promise<BackfillProgress> Done;
+    auto Future = Done.get_future();
+    Post([&] {
+        BackfillProgress Out;
+        Statement Q(Database->Handle, "SELECT value FROM meta WHERE key=?1;");
+        Q.Bind(1, std::string(BackfillMetaKey));
+        if (Q.Step() == SQLITE_ROW) {
+            // Our own JSON, but parsed without exceptions: a hand-edited row must not throw.
+            const nlohmann::json Row = nlohmann::json::parse(Q.Text(0), nullptr, false);
+            if (Row.is_object()) {
+                const std::string State = Row.value("state", std::string{});
+                Out.State = State == "done" ? BackfillState::Done : State == "in_progress" ? BackfillState::InProgress : BackfillState::NotStarted;
+                Out.PagesFetched = Row.value("pages", 0);
+                Out.RowsImported = Row.value("rows", 0);
+                Out.NextContinuation = Row.value("next", std::string{});
+                Out.LastBucket = Row.value("bucket", std::string{});
+                Out.bHitPageCap = Row.value("capped", false);
+                Out.FinishedAtUtc = Row.value("finished_at", std::int64_t{0});
+            }
+        }
+        Done.set_value(std::move(Out));
+    });
+    return Future.get();
+}
+
+Result<int> HistoryRecorder::StoreImportedPage(const std::vector<ImportedHistoryEntry>& Rows, const BackfillProgress& After) {
+    std::promise<int> Done;
+    auto Future = Done.get_future();
+    Post([&] {
+        sqlite3* H = Database->Handle;
+        if (!Exec(H, "BEGIN;")) {
+            Done.set_value(-1);
+            return;
+        }
+        Statement Insert(H, R"sql(INSERT OR IGNORE INTO imported_history(video_id, title, artists, album, bucket, ordinal, also_recorded, imported_at)
+                                  VALUES(?1,?2,?3,?4,?5,?6,EXISTS(SELECT 1 FROM plays WHERE video_id=?1),?7);)sql");
+        bool bOk = Insert.Ok();
+        int Inserted = 0;
+        const std::int64_t Now = NowUtc();
+        for (const ImportedHistoryEntry& Row : Rows) {
+            if (!bOk) {
+                break;
+            }
+            Insert.Bind(1, Row.VideoId).Bind(2, Row.Title).Bind(3, Row.Artists).Bind(4, Row.Album).Bind(5, Row.Bucket)
+                .Bind(6, static_cast<std::int64_t>(Row.Ordinal)).Bind(7, Now);
+            bOk = Insert.Step() == SQLITE_DONE;
+            Inserted += sqlite3_changes(H);
+            Insert.Reset();
+        }
+        const nlohmann::json Progress = {{"state", BackfillStateName(After.State)}, {"pages", After.PagesFetched},
+                                         {"rows", After.RowsImported + Inserted}, {"next", After.NextContinuation},
+                                         {"bucket", After.LastBucket}, {"capped", After.bHitPageCap}, {"finished_at", After.FinishedAtUtc}};
+        Statement Save(H, "INSERT INTO meta(key, value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value;");
+        Save.Bind(1, std::string(BackfillMetaKey)).Bind(2, Progress.dump());
+        bOk = bOk && Save.Ok() && Save.Step() == SQLITE_DONE;
+        if (!bOk) {
+            Exec(H, "ROLLBACK;");
+            Done.set_value(-1);
+            return;
+        }
+        Done.set_value(Exec(H, "COMMIT;") ? Inserted : -1);
+    });
+    const int Inserted = Future.get();
+    if (Inserted < 0) {
+        return MakeError(ErrorCode::IoError, "storing imported history failed");
+    }
+    return Inserted;
+}
+
+std::vector<ImportedHistoryEntry> HistoryRecorder::GetImportedHistory(const int Limit) {
+    std::promise<std::vector<ImportedHistoryEntry>> Done;
+    auto Future = Done.get_future();
+    Post([&] {
+        std::vector<ImportedHistoryEntry> Out;
+        Statement Q(Database->Handle, R"sql(SELECT video_id, title, artists, album, bucket, ordinal, also_recorded FROM imported_history
+                                            ORDER BY ordinal ASC, id ASC LIMIT ?1;)sql");
+        Q.Bind(1, static_cast<std::int64_t>(std::clamp(Limit, 1, 5000)));
+        while (Q.Step() == SQLITE_ROW) {
+            Out.push_back(ImportedHistoryEntry{Q.Text(0), Q.Text(1), Q.Text(2), Q.Text(3), Q.Text(4), static_cast<int>(Q.Int(5)), Q.Int(6) != 0});
+        }
+        Done.set_value(std::move(Out));
+    });
+    return Future.get();
+}
+
+Result<void> HistoryRecorder::DeleteImportedHistory() {
+    std::promise<bool> Done;
+    auto Future = Done.get_future();
+    Post([&] {
+        const bool bOk = Exec(Database->Handle, "DELETE FROM imported_history;");
+        Done.set_value(PurgeResidue() && bOk);
+    });
+    return Future.get() ? Result<void>{} : MakeError(ErrorCode::IoError, "deleting imported history failed");
+}
+
 Result<void> HistoryRecorder::ExportJson(const std::filesystem::path& OutFile) {
     const std::vector<PlayRecord> Plays = GetRecentPlays(1000);
     nlohmann::json Rows = nlohmann::json::array();
@@ -504,9 +651,12 @@ Result<void> HistoryRecorder::ExportJson(const std::filesystem::path& OutFile) {
                         {"listened_ms", P.ListenedMs}, {"completed", P.bCompleted}, {"skipped", P.bSkipped}, {"sampled", P.bSampled},
                         {"source", P.SourceContext}});
     }
-    std::ofstream File(OutFile, std::ios::binary | std::ios::trunc);
-    File << nlohmann::json({{"format", "ytm-desktop-history-v1"}, {"plays", Rows}}).dump(2);
-    return File ? Result<void>{} : MakeError(ErrorCode::IoError, "export failed");
+    // Link-safe, durable replace (SafeFs rules, M0-10).
+    const std::string Text = nlohmann::json({{"format", "ytm-desktop-history-v1"}, {"plays", Rows}}).dump(2);
+    if (Result<void> Written = WriteFileAtomic(OutFile, std::span(reinterpret_cast<const std::uint8_t*>(Text.data()), Text.size())); !Written) {
+        return MakeError(ErrorCode::IoError, "export failed: " + Written.error().Message);
+    }
+    return {};
 }
 
 } // namespace unsignedhx

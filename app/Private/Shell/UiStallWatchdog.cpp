@@ -98,6 +98,9 @@ void UiStallWatchdog::Watch(const std::stop_token Token) {
             for (std::size_t I = 1; I < Samples.size(); ++I) {
                 YTM_LOG(LogUI, Info, "UI stall sample {} (+{} ms): {}", I + 1, static_cast<long long>(I) * SampleInterval.count(), JoinFrames(Samples[I]));
             }
+#ifdef Q_OS_WIN
+            CrashReporter::ReleaseSymbols(); // the report is written; don't keep DbgHelp's tables (9.7.2)
+#endif
         }
     }
 }

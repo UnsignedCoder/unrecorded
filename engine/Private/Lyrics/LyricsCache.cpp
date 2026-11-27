@@ -12,6 +12,7 @@
 #include "engine/Public/Core/AtomicFile.h"
 #include "engine/Public/Core/Json.h"
 #include "engine/Public/Core/LogCategories.h"
+#include "engine/Public/Core/SafeFs.h"
 #include "engine/Public/Crypto/Hash.h"
 #include "engine/Public/Lyrics/LrcParser.h"
 
@@ -257,7 +258,8 @@ Result<void> LyricsCache::Remove(const std::string& VideoId) {
 std::size_t LyricsCache::Prune(const std::size_t MaxEntries) {
     std::scoped_lock Lock(Mutex);
     std::error_code Ec;
-    if (!std::filesystem::is_directory(Directory, Ec)) {
+    // Deletes by name: never inside a junctioned folder (M0-10).
+    if (!std::filesystem::is_directory(Directory, Ec) || !SafeFs::RefuseLinks(Directory)) {
         return 0;
     }
     struct Item {

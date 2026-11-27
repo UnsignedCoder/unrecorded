@@ -77,3 +77,6 @@ tools/devboard/data.tmp
 
 __pycache__/
 *.pyc
+
+# Diversion workspace metadata (Diversion is the active VCS; git stays local)
+.diversion/

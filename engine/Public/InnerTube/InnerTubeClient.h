@@ -1,6 +1,7 @@
 #pragma once
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <stop_token>
@@ -9,6 +10,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "engine/Public/Auth/AccountIdentity.h"
 #include "engine/Public/Auth/CookieJar.h"
 #include "engine/Public/Core/RateLimiter.h"
 #include "engine/Public/Core/Result.h"
@@ -17,6 +19,7 @@
 
 namespace unsignedhx {
     class HttpClient;
+    struct HttpRequest;
 
     /**
      * @brief Authenticated, rate-limited client for YouTube Music's internal API (`/youtubei/v1/*`).
@@ -24,7 +27,9 @@ namespace unsignedhx {
      * Each call:
      * 1. waits on the account-safety RateLimiter (burst 5, 1 req/s, up to 400ms human-like jitter)
      * 2. gets the current InnerTubeConfig (cached, daily refresh)
-     * 3. builds `context` + headers (SAPISIDHASH, AuthUser, visitor id, client name/version)
+     * 3. builds `context` + headers (SAPISIDHASH, AuthUser, visitor id, client name/version) for the
+ *    active AccountIdentity: `X-Goog-AuthUser` and, for a brand account,
+ *    `context.user.onBehalfOfUser` plus `X-Goog-PageId` (1.7.3)
      * 4. POSTs to `https://music.youtube.com/youtubei/v1/<endpoint>?prettyPrint=false`
      * 5. maps HTTP status to ErrorCode and parses the body with size and depth limits.
      *
@@ -50,6 +55,25 @@ namespace unsignedhx {
         bool HasSession() const;
 
         /**
+         * @brief Selects the identity every following request acts as (1.7.3).
+         *
+         * SAPISIDHASH is unchanged: the SAPISID cookies belong to the browser session, which all
+         * its accounts share. The cached context is re-fetched for the new AuthUser on next use.
+         * @note Requests already in flight finish as the previous identity.
+         */
+        void SetIdentity(const AccountIdentity& Identity);
+
+        /** @brief The identity requests act as now. */
+        AccountIdentity GetIdentity() const;
+
+        /**
+         * @brief Called (on the requesting thread) when a request made as a non-default identity
+         *        fails with 401 (after the refresh retry) or a non-bot 403: the identity may be
+         *        stale. The engine then re-checks the accounts list; it must not block.
+         */
+        void SetIdentityRejectedCallback(std::function<void(const AccountIdentity&, ErrorCode)> Callback);
+
+        /**
          * @brief Calls an InnerTube endpoint.
          * @param Endpoint e.g. "browse", "next", "search", "account/account_menu".
          * @param Body Request-specific fields; `context` is added automatically.
@@ -66,6 +90,16 @@ namespace unsignedhx {
          * profile supports them.
          */
         Result<nlohmann::json> PostAs(const ClientProfile& Profile, std::string_view Endpoint, nlohmann::json Body, const std::stop_token& Token = {});
+
+        /**
+         * @brief Fetches the web client's account switcher, `GET /getAccountSwitcherEndpoint`
+         *        (what music.youtube.com itself calls when "Switch account" opens; recon 2026-11-27).
+         *
+         * Rate-limited like Post and signed like it (cookies, SAPISIDHASH, AuthUser). The fixed
+         * path is the only one this can fetch. The `)]}'` anti-JSON-hijacking prefix is removed.
+         * @return NotSignedIn without a session; the parsed JSON (`{"code":"SUCCESS","data":{...}}`).
+         */
+        Result<nlohmann::json> GetAccountSwitcher(const std::stop_token& Token = {});
 
         /**
          * @brief Sends one playback-stats ping (PlaybackReporter, 4.9) with the account session.
@@ -90,7 +124,14 @@ namespace unsignedhx {
          * @brief Builds the `context` object sent with every call.
          * @note Public and pure for tests.
          */
-        static nlohmann::json BuildContext(const InnerTubeConfig& Config, std::string_view UserAgent);
+        static nlohmann::json BuildContext(const InnerTubeConfig& Config, std::string_view UserAgent, const AccountIdentity& Identity = {});
+
+        /**
+         * @brief Adds the signed-in session headers for Identity: Cookie, Authorization
+         *        (SAPISIDHASH over Origin), `X-Goog-AuthUser` and, for a brand account, `X-Goog-PageId`.
+         * @note Public and pure for tests. Callers check Jar.HasSignedInSession() first.
+         */
+        static void ApplySessionHeaders(HttpRequest& Request, const CookieJar& Jar, std::string_view Origin, const AccountIdentity& Identity, std::int64_t UnixSeconds);
 
         /**
          * @brief Maps an HTTP status (plus body hints) to an ErrorCode, or None for success.
@@ -108,16 +149,21 @@ namespace unsignedhx {
         /** Waits for a RateLimiter slot and counts the request; false if cancelled. */
         bool AcquireSlot(const std::stop_token& Token);
         /** One attempt, no 401 retry. */
-        Result<nlohmann::json> PostOnce(std::string_view Endpoint, const nlohmann::json& Body, const InnerTubeConfig& Config, const std::stop_token& Token);
+        Result<nlohmann::json> PostOnce(std::string_view Endpoint, const nlohmann::json& Body, const InnerTubeConfig& Config, const AccountIdentity& Identity,
+                                        const std::stop_token& Token);
 
         /** Shared HTTP client. */
         HttpClient& Http;
         /** Context source. */
         ContextBootstrap& Bootstrap;
-        /** Guards Cookies. */
+        /** Guards Cookies, Identity and OnIdentityRejected. */
         mutable std::mutex CookieMutex;
         /** Session cookies (secrets; never exposed). */
         CookieJar Cookies;
+        /** Which account of the session requests act as (not a secret). */
+        AccountIdentity Identity;
+        /** Stale-identity hook (SetIdentityRejectedCallback). */
+        std::function<void(const AccountIdentity&, ErrorCode)> OnIdentityRejected;
         /** Account-safety throttle for every InnerTube call (CONTRIBUTING.md rule 6). */
         RateLimiter Limiter{5, 1.0, std::chrono::milliseconds{400}};
         /** Requests that got a limiter slot (GetRequestCount). */

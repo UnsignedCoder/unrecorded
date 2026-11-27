@@ -98,6 +98,14 @@
   }
 
   function renderSummary(d, prev) {
+    const ci = d.ci;
+    const ciNote = $('#ci-note');
+    if (ciNote) {
+      ciNote.textContent = ci
+        ? `Local CI ${ci.status} on ${ci.sha} (${ci.branch})` + (ci.tests ? `: ${ci.tests.passed}/${ci.tests.total} tests` : '') + ` · ${ci.steps.map((s) => `${s.name} ${s.status === 'passed' ? '✓' : '✗'}`).join(' ')}`
+        : 'Local CI: no run yet';
+      ciNote.className = 'note' + (ci && ci.status !== 'passed' ? ' bad' : '');
+    }
     const tests = d.tests || [];
     const pass = tests.filter((t) => t.status === 'passed').length;
     const fail = tests.filter((t) => t.status === 'failed').length;

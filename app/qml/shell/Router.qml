@@ -21,6 +21,15 @@ QtObject {
         forwardStack = []
         current = next
     }
+    /**
+     * Starts over at Page (account switch, 1.7.3): back/forward are dropped because their pages
+     * belong to the previous identity. The shell reloads the page even if it is the same one.
+     */
+    function reset(page, props) {
+        backStack = []
+        forwardStack = []
+        current = { page: page || "home", props: props || {} }
+    }
     function back() {
         if (!canGoBack) return
         forwardStack = forwardStack.concat([current])

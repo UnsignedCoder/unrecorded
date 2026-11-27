@@ -1,0 +1,152 @@
+{
+  "responseContext": { "mainAppWebResponseContext": { "datasyncId": "200000000000000000001||", "loggedOut": false } },
+  "selectText": { "simpleText": "OK" },
+  "actions": [
+    {
+      "getMultiPageMenuAction": {
+        "menu": {
+          "multiPageMenuRenderer": {
+            "header": { "simpleMenuHeaderRenderer": { "title": { "simpleText": "Accounts" } } },
+            "sections": [
+              {
+                "accountSectionListRenderer": {
+                  "header": { "googleAccountHeaderRenderer": { "name": { "simpleText": "Test Owner" }, "email": { "simpleText": "owner@example.invalid" } } },
+                  "contents": [
+                    {
+                      "accountItemSectionRenderer": {
+                        "contents": [
+                          {
+                            "accountItem": {
+                              "accountName": { "simpleText": "Test Listener" },
+                              "accountPhoto": { "thumbnails": [ { "url": "https://yt3.ggpht.com/synthetic-avatar-0=s48", "width": 48, "height": 48 } ] },
+                              "isSelected": true,
+                              "isDisabled": false,
+                              "hasChannel": true,
+                              "serviceEndpoint": {
+                                "selectActiveIdentityEndpoint": {
+                                  "supportedTokens": [
+                                    { "accountStateToken": { "hasChannel": true, "isMerged": true, "obfuscatedGaiaId": "200000000000000000001" } },
+                                    { "offlineCacheKeyToken": { "clientCacheKey": "SYNTHETIC_CACHE_KEY_0" } },
+                                    { "accountSigninToken": { "signinUrl": "/signin?action_handle_signin=true&authuser=0&next=https%3A%2F%2Fmusic.youtube.com%2F%3Fauthuser%3D7&feature=__FEATURE__&skip_identity_prompt=true" } },
+                                    { "datasyncIdToken": { "datasyncIdToken": "200000000000000000001||" } }
+                                  ]
+                                }
+                              },
+                              "accountByline": { "simpleText": "No subscribers" },
+                              "channelHandle": { "simpleText": "@test_listener" }
+                            }
+                          },
+                          {
+                            "accountItem": {
+                              "accountName": { "simpleText": "Test Brand Channel" },
+                              "accountPhoto": { "thumbnails": [ { "url": "https://yt3.ggpht.com/synthetic-avatar-b1=s36", "width": 36, "height": 36 }, { "url": "https://yt3.ggpht.com/synthetic-avatar-b1=s88", "width": 88, "height": 88 } ] },
+                              "isSelected": false,
+                              "isDisabled": false,
+                              "hasChannel": true,
+                              "serviceEndpoint": {
+                                "selectActiveIdentityEndpoint": {
+                                  "supportedTokens": [
+                                    { "pageIdToken": { "pageId": "100000000000000000001" } },
+                                    { "accountSigninToken": { "signinUrl": "/signin?action_handle_signin=true&authuser=0&pageid=100000000000000000001&next=https%3A%2F%2Fmusic.youtube.com%2F" } },
+                                    { "datasyncIdToken": { "datasyncIdToken": "100000000000000000001||200000000000000000001" } }
+                                  ]
+                                }
+                              },
+                              "accountByline": { "simpleText": "2 subscribers" },
+                              "channelHandle": { "simpleText": "@test_brand" }
+                            }
+                          },
+                          {
+                            "accountItem": {
+                              "accountName": { "simpleText": "Second\u0007 Brand\nChannel" },
+                              "accountPhoto": { "thumbnails": [ { "url": "http://insecure.example.invalid/avatar.jpg", "width": 36, "height": 36 } ] },
+                              "isSelected": false,
+                              "hasChannel": true,
+                              "serviceEndpoint": {
+                                "selectActiveIdentityEndpoint": {
+                                  "supportedTokens": [
+                                    { "accountSigninToken": { "signinUrl": "/signin?action_handle_signin=true&authuser=0&next=https%3A%2F%2Fmusic.youtube.com%2F" } },
+                                    { "datasyncIdToken": { "datasyncIdToken": "100000000000000000002||200000000000000000001" } }
+                                  ]
+                                }
+                              }
+                            }
+                          },
+                          {
+                            "compactLinkRenderer": { "title": { "simpleText": "View all channels" } }
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "accountSectionListRenderer": {
+                  "header": { "accountsDialogHeaderRenderer": { "text": { "runs": [ { "text": "Other accounts", "bold": true } ] } } },
+                  "contents": [
+                    {
+                      "accountItemSectionRenderer": {
+                        "contents": [
+                          {
+                            "accountItem": {
+                              "accountName": { "simpleText": "Test Other" },
+                              "accountPhoto": { "thumbnails": [ { "url": "https://yt3.ggpht.com/synthetic-avatar-1=s36", "width": 36, "height": 36 } ] },
+                              "isSelected": false,
+                              "isDisabled": false,
+                              "hasChannel": false,
+                              "serviceEndpoint": {
+                                "selectActiveIdentityEndpoint": {
+                                  "supportedTokens": [
+                                    { "accountStateToken": { "hasChannel": false, "isMerged": true, "obfuscatedGaiaId": "200000000000000000002" } },
+                                    { "accountSigninToken": { "signinUrl": "/signin?action_handle_signin=true&authuser=1&next=https%3A%2F%2Fmusic.youtube.com%2F&feature=__FEATURE__" } },
+                                    { "datasyncIdToken": { "datasyncIdToken": "200000000000000000002||" } }
+                                  ]
+                                }
+                              },
+                              "accountByline": { "simpleText": "No channel" }
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "accountSectionListRenderer": {
+                  "contents": [
+                    {
+                      "accountItemSectionRenderer": {
+                        "contents": [
+                          {
+                            "accountItem": {
+                              "accountName": { "simpleText": "Out of range index" },
+                              "serviceEndpoint": { "selectActiveIdentityEndpoint": { "supportedTokens": [ { "accountSigninToken": { "signinUrl": "/signin?authuser=12" } } ] } }
+                            }
+                          },
+                          {
+                            "accountItem": {
+                              "accountName": { "simpleText": "Bad page id" },
+                              "serviceEndpoint": { "selectActiveIdentityEndpoint": { "supportedTokens": [ { "pageIdToken": { "pageId": "../../etc" } }, { "accountSigninToken": { "signinUrl": "/signin?authuser=2" } } ] } }
+                            }
+                          },
+                          {
+                            "accountItem": {
+                              "accountName": { "simpleText": "No index at all" },
+                              "serviceEndpoint": { "selectActiveIdentityEndpoint": { "supportedTokens": [ { "datasyncIdToken": { "datasyncIdToken": "200000000000000000003||" } } ] } }
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  ]
+}
