@@ -131,7 +131,8 @@ Additions only. `engine/Public/Audio/SpectrumAnalyzer.h` (`AudioSpectrum`, `Spec
 | `PlaybackController::IsNativeLive()` | Whether the native Player (its clock and tap) belongs to the track on screen |
 | `Player::GetAudioTap()` | The tap itself (engine-internal users, tests) |
 
-### v10 (Phase 13 assistant branch: built-in assistant and Liner Notes)
+
+### v11 (Phase 13 assistant branch: built-in assistant and Liner Notes)
 
 Additions only. `engine/Public/Assistant/*` and `engine/Public/LinerNotes/LinerNotes.h`; see `docs/ai/AI_AND_MCP.md` §3 and §4, ADR-0121 to ADR-0126. The MCP branch's additions (listed under "MCP branch" below) are numbered when it merges.
 
@@ -142,6 +143,24 @@ Additions only. `engine/Public/Assistant/*` and `engine/Public/LinerNotes/LinerN
 | `SafeMarkdown::Render` (`SafeRendering`) | Model text to an escaped StyledText subset plus a `link:N` table (only allowlisted https hosts). The UI must render with `Text.StyledText` from this, never the raw text |
 | `Engine::GetLinerNotes(year, done)` (`LinerNotesStory`) | The year's story cards from StatsService, computed locally (no network) |
 | `Engine::NarrateLinerNotes(year, done)` | Optional AI paragraph through the assistant (same consent and caps); plain text |
+
+
+### v10 (`feat/auto-sync`: automatic library sync and mutation consistency)
+
+Additions only, plus one behaviour change (`SyncLibrary` is coalesced). Based on v7; mainline is v7, to reconcile on merge. See `docs/engine/LIBRARY_AND_SEARCH.md` "Sync triggers", ADR-0170 to ADR-0172.
+
+| Addition | What for |
+|---|---|
+| `SyncTrigger` (`engine/Public/Library/LibrarySyncScheduler.h`), `ToString`, `IsUserFacing` | Why a sync runs: Manual, SignIn, AccountSwitch, FirstStart, Startup, Periodic, FocusRegained |
+| `Events::LibrarySyncProgress::Trigger` | UIs show automatic syncs quietly and toast failures only for user-facing ones |
+| `EngineOptions::LibrarySyncIntervalMinutes`, `Engine::SetLibrarySyncInterval(minutes)` | The periodic sync (`library.sync_interval_minutes`, default 60, 0 = manual) now lives in the engine |
+| `Engine::SetAppActive(bool)` | The window went to the background or came back; back after 5+ minutes away syncs (debounced, gapped) |
+| `Engine::IsLibrarySyncing()` | Initial state for a sync indicator created mid-sync |
+| `Engine::RatePlaylist(id, rating, done, albumBrowseId)` | Save or remove an album (its `OLAK5uy_` audio playlist) or a playlist; the library follows |
+| `LibraryCacheManager::Update`, `LibraryEdits`, `SyncService::RefreshTarget`, `LibraryTarget`, `ILibrarySource::GetPlaylistHead` | Engine internals behind the mutation consistency (not needed by UIs) |
+
+Behaviour: `SyncLibrary(done)` joins a running sync or the waiting one instead of starting a second; signed out it ends at once with `NotSignedIn` (and a finished event). Every mutation (`EditPlaylist`, `CreatePlaylist`, `DeletePlaylist`, `RateTrack`, `RatePlaylist`, `SetSubscribed`) now publishes `LibraryUpdated` with the local edit before its completion runs, and again if the debounced refresh finds the server disagrees.
+
 
 ### v9 (Phase 13 MCP branch: MCP and listening stats)
 
@@ -155,6 +174,7 @@ Additions only, on top of v8 (the Jam client). **Reconcile note:** numbered afte
 | `QueueModel::InsertUpcoming(tracks, offset, source, expectedRevision)`, `ReplaceUpcoming(...)`, `RemoveItems(ids)` | Revision-checked, atomic AI writes and their undo (M3). `RemoveItems` never removes the playing item |
 | `engine/Public/Stats/StatsService.h` | Local stats (13.1): summary, top artists/tracks, discovery, streaks, personality, known ids |
 | `engine/Public/Mcp/*` | `ToolRegistry`, `ConsentGate`, `McpSession`, `MusicToolset` + `IMusicToolHost`/`EngineToolHost`, `AiActivityLog`, `OutputSanitizer`, `McpPipeServer`, `McpPairingStore`, `McpService`, `McpClientConfig` (see `docs/ai/AI_AND_MCP.md`) |
+
 ### v8 (Phase 10, the Jam client)
 
 Additions only, plus three additive playback members. Types: `engine/Public/Jam/` (`JamTypes.h`, `JamClient.h`, `JamFollower.h`); behaviour: `docs/jam/JAM_CLIENT_SYNC.md`. 
@@ -178,21 +198,6 @@ flowchart LR
 | `PlaybackController::SupportsRateControl()` | False on the fallback backend (hard-seek-only, 10.6.7) |
 | `IPlaybackBackend::SetPlaybackRate(double)` (default no-op), `NativeBackend` override | Rate reaches the Player's resampler (4.7) |
 
-### v8 (`feat/auto-sync`: automatic library sync and mutation consistency)
-
-Additions only, plus one behaviour change (`SyncLibrary` is coalesced). Based on v7; mainline is v7, to reconcile on merge. See `docs/engine/LIBRARY_AND_SEARCH.md` "Sync triggers", ADR-0170 to ADR-0172.
-
-| Addition | What for |
-|---|---|
-| `SyncTrigger` (`engine/Public/Library/LibrarySyncScheduler.h`), `ToString`, `IsUserFacing` | Why a sync runs: Manual, SignIn, AccountSwitch, FirstStart, Startup, Periodic, FocusRegained |
-| `Events::LibrarySyncProgress::Trigger` | UIs show automatic syncs quietly and toast failures only for user-facing ones |
-| `EngineOptions::LibrarySyncIntervalMinutes`, `Engine::SetLibrarySyncInterval(minutes)` | The periodic sync (`library.sync_interval_minutes`, default 60, 0 = manual) now lives in the engine |
-| `Engine::SetAppActive(bool)` | The window went to the background or came back; back after 5+ minutes away syncs (debounced, gapped) |
-| `Engine::IsLibrarySyncing()` | Initial state for a sync indicator created mid-sync |
-| `Engine::RatePlaylist(id, rating, done, albumBrowseId)` | Save or remove an album (its `OLAK5uy_` audio playlist) or a playlist; the library follows |
-| `LibraryCacheManager::Update`, `LibraryEdits`, `SyncService::RefreshTarget`, `LibraryTarget`, `ILibrarySource::GetPlaylistHead` | Engine internals behind the mutation consistency (not needed by UIs) |
-
-Behaviour: `SyncLibrary(done)` joins a running sync or the waiting one instead of starting a second; signed out it ends at once with `NotSignedIn` (and a finished event). Every mutation (`EditPlaylist`, `CreatePlaylist`, `DeletePlaylist`, `RateTrack`, `RatePlaylist`, `SetSubscribed`) now publishes `LibraryUpdated` with the local edit before its completion runs, and again if the debounced refresh finds the server disagrees.
 
 ### v7 (Phase 1 accounts branch: AuthUser and brand account switching)
 
