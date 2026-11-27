@@ -17,6 +17,7 @@ class QJSEngine;
 
 namespace unsignedhx {
     class Engine;
+    struct LibrarySnapshot;
 
     /**
      * @brief The actions behind every track and card context menu (plan 7.11), as a QML singleton (`Actions`).
@@ -87,6 +88,16 @@ namespace unsignedhx {
         // --- Playlists ---
         /** @brief Adds videos to a playlist the user owns. Toasts "Added to <title>" or the error. */
         Q_INVOKABLE void addToPlaylist(const QString& PlaylistId, const QString& PlaylistTitle, const QStringList& VideoIds);
+        /**
+         * @brief Which of VideoIds the local library already has in that playlist (the picker asks
+         *        before adding a duplicate). Answers from the synced copy, so no request is made.
+         * @note A playlist whose tracks aren't all synced yet can miss a duplicate; it never
+         *       reports one that isn't there.
+         * @return The ids already present, in VideoIds order, each once.
+         */
+        Q_INVOKABLE QStringList playlistDuplicates(const QString& PlaylistId, const QStringList& VideoIds) const;
+        /** @brief The pure part of playlistDuplicates (public for tests). */
+        static QStringList FindDuplicates(const LibrarySnapshot& Library, const QString& PlaylistId, const QStringList& VideoIds);
         /** @brief Creates a private playlist and adds the videos to it. */
         Q_INVOKABLE void createPlaylistWith(const QString& Title, const QStringList& VideoIds);
 

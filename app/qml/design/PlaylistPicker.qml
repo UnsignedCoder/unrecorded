@@ -8,12 +8,32 @@ Dialog {
     id: picker
     property var videoIds: []
     property string itemTitle: ""
+    /** The "already in this playlist" dialog (MenuHost sets it; it lives outside this popup). */
+    property var duplicatePrompt: null
 
     function openFor(ids, title) {
         videoIds = ids
         itemTitle = title || ""
         newName.text = ""
         open()
+    }
+
+    /**
+     * A playlist row was picked: add straight away, or ask first when some of the songs are
+     * already in it (checked against the synced library, no request).
+     */
+    function choose(playlist) {
+        const ids = picker.videoIds.slice()
+        const duplicates = Actions.playlistDuplicates(playlist.playlistId, ids)
+        picker.close()
+        if (duplicates.length === 0) {
+            Actions.addToPlaylist(playlist.playlistId, playlist.title, ids)
+            return
+        }
+        if (picker.duplicatePrompt)
+            picker.duplicatePrompt.ask(playlist, ids, duplicates, picker.itemTitle)
+        else
+            Actions.addToPlaylist(playlist.playlistId, playlist.title, ids) // no host to ask through (tests)
     }
 
     title: itemTitle !== "" ? qsTr("Add “%1” to a playlist").arg(itemTitle) : qsTr("Add to a playlist")
@@ -56,10 +76,7 @@ Dialog {
                 implicitHeight: 52
                 hoverEnabled: true
                 Accessible.name: modelData.title
-                onClicked: {
-                    Actions.addToPlaylist(modelData.playlistId, modelData.title, picker.videoIds)
-                    picker.close()
-                }
+                onClicked: picker.choose(modelData)
                 background: Rectangle {
                     radius: Theme.radius.s
                     color: row.hovered ? Theme.hover : "transparent"

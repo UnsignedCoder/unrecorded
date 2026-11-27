@@ -1,8 +1,11 @@
 #include "app/Public/Bridge/ActionBridge.h"
 
+#include <algorithm>
+
 #include <QClipboard>
 #include <QGuiApplication>
 #include <QQmlEngine>
+#include <QSet>
 
 #include "app/Public/Bridge/BridgeSupport.h"
 #include "engine/Public/Library/LibraryCache.h"
@@ -171,6 +174,37 @@ void ActionBridge::addToPlaylist(const QString& PlaylistId, const QString& Playl
         }
         PostToGui(Self, [this, Code = static_cast<int>(R.error().Code), M = Q(R.error().Message)] { ToastError(tr("add to the playlist"), Code, M); });
     });
+}
+
+QStringList ActionBridge::playlistDuplicates(const QString& PlaylistId, const QStringList& VideoIds) const {
+    QStringList Out;
+    if (!EngineRef || !IsValidPlaylistId(PlaylistId)) {
+        return Out;
+    }
+    const std::shared_ptr<const LibrarySnapshot> Library = EngineRef->GetLibrary();
+    return Library ? FindDuplicates(*Library, PlaylistId, VideoIds) : Out;
+}
+
+QStringList ActionBridge::FindDuplicates(const LibrarySnapshot& Library, const QString& PlaylistId, const QStringList& VideoIds) {
+    QStringList Out;
+    if (!IsValidPlaylistId(PlaylistId)) {
+        return Out;
+    }
+    const std::string Wanted = S(PlaylistId);
+    const auto Found = std::ranges::find_if(Library.Playlists, [&Wanted](const Playlist& P) { return P.Id == Wanted; });
+    if (Found == Library.Playlists.end()) {
+        return Out;
+    }
+    QSet<QString> Present;
+    for (const Track& T : Found->Tracks) {
+        Present.insert(Q(T.VideoId));
+    }
+    for (const QString& Id : ValidVideoIds(VideoIds)) {
+        if (Present.contains(Id) && !Out.contains(Id)) {
+            Out.push_back(Id);
+        }
+    }
+    return Out;
 }
 
 void ActionBridge::createPlaylistWith(const QString& Title, const QStringList& VideoIds) {

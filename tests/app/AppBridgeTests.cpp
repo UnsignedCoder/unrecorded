@@ -1588,6 +1588,26 @@ private slots:
         QVERIFY(ActionBridge::IsValidPlaylistId(QStringLiteral("LM")));
     }
 
+    void PlaylistDuplicatesComeFromTheSyncedCopy() {
+        LibrarySnapshot Library;
+        Playlist Mine;
+        Mine.Id = "PLmine123";
+        for (const char* Id : {"aaaaaaaaaaa", "bbbbbbbbbbb", "aaaaaaaaaaa"}) { // a duplicate already inside
+            Track T;
+            T.VideoId = Id;
+            Mine.Tracks.push_back(T);
+        }
+        Library.Playlists.push_back(Mine);
+        // Present ones come back once each, in the order asked; new and invalid ids don't.
+        QCOMPARE(ActionBridge::FindDuplicates(Library, "PLmine123", {"ccccccccccc", "aaaaaaaaaaa", "bbbbbbbbbbb", "aaaaaaaaaaa", "bad"}),
+                 (QStringList{"aaaaaaaaaaa", "bbbbbbbbbbb"}));
+        QVERIFY(ActionBridge::FindDuplicates(Library, "PLmine123", {"ccccccccccc"}).isEmpty());
+        QVERIFY(ActionBridge::FindDuplicates(Library, "PLother456", {"aaaaaaaaaaa"}).isEmpty()); // not synced: no claim
+        QVERIFY(ActionBridge::FindDuplicates(Library, "bad id!", {"aaaaaaaaaaa"}).isEmpty());
+        ActionBridge Actions(nullptr);
+        QVERIFY(Actions.playlistDuplicates("PLmine123", {"aaaaaaaaaaa"}).isEmpty()); // no engine, no library
+    }
+
     void ActionsWithoutAnEngineValidateAndToast() {
         ActionBridge Actions(nullptr);
         QSignalSpy Toasts(&Actions, &ActionBridge::toast);

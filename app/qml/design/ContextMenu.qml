@@ -20,8 +20,9 @@ T.Menu {
         clip: true
         currentIndex: control.currentIndex
     }
-    // Layered material (ADR-0151): translucent raised surface, hairline edge, soft shadow.
-    background: Surface { radius: Theme.radius.l; elevated: true }
+    // Layered material (ADR-0151): the dark acrylic tint (as tooltips, 2026-11-27: the lighter
+    // raised grey read as a flat box over the player bar), hairline edge, soft shadow.
+    background: Surface { radius: Theme.radius.l; elevated: true; color: Theme.tooltip }
     // Opens quickly from 96 % (transform origin: where it was opened), closes with a plain fade.
     transformOrigin: T.Popup.TopLeft
     enter: Transition {

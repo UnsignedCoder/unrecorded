@@ -137,6 +137,15 @@ Rectangle {
                 toolTip: PlayerBridge.like === "like" ? qsTr("Remove like") : qsTr("Like")
                 onClicked: PlayerBridge.toggleLike()
             }
+            // Save the playing song to a playlist without going through the queue (2026-11-27).
+            IconButton {
+                objectName: "playerAddToPlaylist"
+                iconName: "playlist-add"
+                iconSize: 20
+                enabled: (PlayerBridge.track.videoId || "") !== ""
+                toolTip: qsTr("Add to playlist")
+                onClicked: ItemMenus.addToPlaylist([PlayerBridge.track.videoId], PlayerBridge.track.title || "")
+            }
         }
     }
 
@@ -229,6 +238,7 @@ Rectangle {
                 required property var modelData
                 text: modelData.id === "" ? qsTr("System default (follows Windows)") : modelData.name
                 iconName: bar.outputDevice === modelData.id ? "check" : ""
+                reserveIcon: true
                 onTriggered: {
                     const why = AppSettings.setValue("playback.output_device", modelData.id)
                     if (why !== "") PlayerBridge.toast(why)

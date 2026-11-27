@@ -8,6 +8,8 @@ T.MenuItem {
     property string iconName: ""
     /** Short accent tag after the text (empty = none). Plain text. */
     property string badge: ""
+    /** Keep the icon's space when there is no icon, so a checklist's labels line up (device picker). */
+    property bool reserveIcon: false
     implicitWidth: 240
     implicitHeight: 36
     // Hidden entries collapse, so menus can show items conditionally (TrackMenu, CardMenu).
@@ -22,7 +24,7 @@ T.MenuItem {
         spacing: Theme.spacing.m
         Icon {
             name: control.iconName
-            visible: control.iconName !== ""
+            visible: control.iconName !== "" || control.reserveIcon
             size: 18
             color: control.enabled ? Theme.textPrimary : Theme.textDisabled
             anchors.verticalCenter: parent.verticalCenter

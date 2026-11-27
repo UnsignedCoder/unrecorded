@@ -40,4 +40,12 @@ QtObject {
         host.openCard(card, item, x, y)
         return true
     }
+
+    /** The "Add to playlist" dialog for these video ids (the player bar, Now Playing, skins). */
+    function addToPlaylist(videoIds, title) {
+        if (!host || !videoIds || videoIds.length === 0)
+            return false
+        host.openPlaylistPicker(videoIds, title || "")
+        return true
+    }
 }

@@ -546,6 +546,7 @@ For each page, first check the matching YTM page in the browser for **informatio
   - "i" buttons (`InfoButton`) explain the settings that aren't self-explanatory: click to show at once, hover to show after the delay, keyboard too.
   - Middle-button autoscroll over any scrolling page or list (`AutoScroll`): drag to scroll while held, or click for sticky scrolling until the next click or Esc.
   - Tests: `tst_polish.qml` (9).
+- [x] **Playlists and menus** (2026-11-27): an Add to playlist button in the player bar (`ItemMenus.addToPlaylist`); adding asks first when a song is already in that playlist (checked against the synced library, no request): Add anyway, Add only the new ones, or Cancel (`ActionBridge::FindDuplicates`, test `PlaylistDuplicatesComeFromTheSyncedCopy`); menus use the dark acrylic tint like tooltips; the output-device menu keeps its labels aligned.
 
 **Exit M9:** clean-VM install, sign in, play, uninstall (**pending, for the user**). Release `v1.0.0` drafted (bump `project(VERSION)` and push the tag when ready).
 
