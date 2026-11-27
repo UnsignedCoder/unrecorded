@@ -1,0 +1,31 @@
+# Diversion ignore rules. Diversion also honours .gitignore; these repeat the parts that must never
+# reach Diversion's cloud (secrets, account captures, builds) so they hold even if .gitignore
+# support is turned off, plus the git metadata Diversion doesn't need.
+
+# Git's own repository (history stays local in git)
+.git/
+
+# Agent and assistant files (worktrees, local instructions)
+.claude/
+CLAUDE.md
+CLAUDE.local.md
+
+# Secrets and account data
+cookies.bin
+cookies.txt
+install_salt.bin
+*.ytmc
+.env
+.env.*
+
+# Raw captures, local runtimes, screenshots (account data lives here)
+local/
+
+# Builds, packages, caches, dependencies
+build/
+out/
+/cache/
+node_modules/
+__pycache__/
+*.pyc
+tools/devboard/data.js
