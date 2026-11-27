@@ -330,7 +330,7 @@ flowchart LR
 | Account | `EngineBridge.accountName/Photo/premium`, sign in, sign out (confirm dialog); **Switch account** (1.7.3): the session's Google accounts and their brand accounts (indented) from `EngineBridge.accounts`, the current one checked, a Switch button on the others, Refresh; **Default** badge, **Set as default** and **Clear default** (1.7.4, `account.default_key`) | now (default: next start) |
 | Playback | `playback.quality` (auto/normal/low), `playback.codec` (auto/aac/opus, stored), `playback.normalize`, `playback.crossfade_seconds` (0..12), `playback.gapless` (stored), `playback.output_device` (from `outputDevices`, enumerated off the GUI thread), `playback.exclusive` | normalise and crossfade live; the rest after a restart |
 | Storage | `cache.max_mb` (256 MB..100 GB), folder (read-only), Clear cache (downloads kept), downloads list with Remove | live |
-| General | `library.sync_interval_minutes` (manual, 15 min..1 day; signed in only; the engine runs it, plus the focus sync, ADR-0170), `startup.page` (home/explore/library), Appearance shortcut, `jam.server_url` (https/wss only, stored) | live / next start |
+| General | `library.sync_interval_minutes` (manual, 15 min..1 day; signed in only; the engine runs it, plus the focus sync, ADR-0170), `startup.page` (home/explore/library), Appearance shortcut, `jam.server` (`auto` = the faster of the two built-in servers, `eu-1`, `us-1`, or `custom`; ADR-0186) with `jam.server_url` for Custom (https/wss only, stored) | live / next start |
 | Windows (9.1 to 9.6) | `windows.close_to_tray`, `windows.autostart`, `windows.prevent_sleep`, `windows.track_toasts`, `windows.link_protocol` (+ Remove), `hotkeys.<action>` (click, press a chord; `Desktop.hotkeyStatus` shows conflicts), `discord.enabled`, `discord.client_id` (17 to 20 digits). See `docs/PLATFORM_WINDOWS.md` | live (through the `Desktop` singleton) |
 | About + updates (9.10.3) | Version (`AppSettings.appVersion`: `x.y.z-dev+<sha>` in dev builds), copyright, `updates.check` (daily, default on), "Check now", status and "View release" (the `Updates` singleton; the banner in `Main.qml` shows a newer release). Notify only, see `docs/PLATFORM_WINDOWS.md` | live |
 | Shortcuts | the current key map (display) | |
@@ -802,7 +802,7 @@ flowchart TB
   - anyone: `start`, `join`, `leave`, `addTracks`, `sendChat`, `react`, `copyLink`
   - host only: `play`, `pause`, `skip`, `removeItem`, `kick`, `transferHost`, `rotateLink`
 - **Signals:** `changed`, `chatChanged`, `reaction(emoji, count)`, `toast(message)`.
-- **Engine and server:** it reads the server from `jam.server_url` at each start or join.
+- **Engine and server:** it resolves the server from `jam.server` at each start or join: Auto measures both built-in servers' `/meta` once and uses the faster, a join tries every built-in server (a link doesn't say which one holds the room), and Custom uses `jam.server_url` (ADR-0186).
 - **Helper:** `validateJoinInput` validates the join field live.
 
 **Rules:**
