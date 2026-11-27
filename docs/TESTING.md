@@ -152,6 +152,30 @@ sequenceDiagram
 1. Once, elevated: `Enable-WindowsOptionalFeature -Online -FeatureName Containers-DisposableClientVM -All`, then restart.
 2. `tools\package.ps1` (builds `out\Unrecorded-<v>-setup.exe` and `SHA256SUMS`).
 3. `tools\sandbox\m9-clean-vm.ps1`. The sandbox installs and launches the app by itself; sign in and play there, then run the desktop shortcut for the uninstall check. Results are in `local\m9-sandbox\` (gitignored). Clipboard redirection is off so nothing from the sandbox session reaches the host.
+## Local CI/CD (0.6.2)
+
+The project no longer runs on GitHub, so CI runs on this machine. It isn't tied to one version control system.
+
+```mermaid
+flowchart LR
+    G["git HEAD<br/>(local history)"] --> A
+    D["Diversion commit id<br/>(active VCS)"] --> A
+    H["git post-commit hook<br/>(optional, main copy only)"] --> R
+    A["tools/ci/ci-agent.ps1<br/>watches every 60 s"] --> R["tools/ci/run-ci.ps1"]
+    R --> C["checkout<br/>detached worktree local/ci/work"] --> Y["hygiene<br/>secrets, account data, bytecode,<br/>findings.json, duplicate ADRs"]
+    Y --> F["configure"] --> B["build<br/>engine + CLI + app + tests"] --> T["test<br/>ctest (no live tests)"]
+    T -. "-Package" .-> P["package (CD)<br/>Release, dist checks, installer"]
+    T & P --> O["local/ci/runs/&lt;time&gt;-&lt;sha&gt;/<br/>step logs, result.json, artifacts"]
+    O --> DB["dev board: Local CI line"]
+```
+
+- **Run once:** `tools\ci\run-ci.ps1` (HEAD; `-Ref <branch>`, `-Clean` for a from-scratch build, `-Package` to also build the installer as an artifact).
+- **Runner:** `tools\ci\ci-agent.ps1` watches git HEAD and the Diversion commit id and runs the pipeline when either moves (`-Once` for a single check, `-Package` for CD). Optionally `tools\ci\install-hook.ps1` adds a git post-commit trigger (main working copy only, so agent worktrees don't queue builds).
+- **Isolation:** the pipeline builds a detached worktree at the commit, never your working copy; one run at a time (a lock file); `YTM_DESKTOP_HOME` points at `local/ci/home`.
+- **Account-data check:** set `YTM_CI_ACCOUNT_NAMES` (semicolon-separated) to names that must never appear in `tests/fixtures`; the names stay in your environment, never in the repo.
+- **First run (2026-11-27):** checkout 1 s, hygiene 2 s, configure 90 s, build 208 s, test 73 s, 354/354 green. Incremental runs take about 2 minutes.
+- `.github/workflows/ci.yml` and `release.yml` stay in the tree for the day the project returns to GitHub; nothing runs them now.
+
 ## Dev board
 
 `tools/devboard/index.html` is a local dashboard of tests, security findings, roadmap progress, commits and dependency audits. Double-click it to open it in a browser; it reads `tools/devboard/data.js` from disk and makes no network requests.

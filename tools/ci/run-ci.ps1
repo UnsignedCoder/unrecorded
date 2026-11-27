@@ -7,6 +7,8 @@
 #   2. configure cmake --preset win-debug (vcpkg binary cache shared with the dev build)
 #   3. build     cmake --build --preset win-debug (engine, CLI, app, tests)
 #   4. test      ctest --preset win-debug (unit tests; live tests are never run by CI)
+#   5. package   (-Package, the CD stage) tools\package.ps1: Release build, dist checks, installer;
+#                the installer, portable zip and SHA256SUMS are kept as the run's artifacts
 # Results: local\ci\runs\<time>-<sha>\ (one log per step + result.json), local\ci\latest.json.
 # The dev board shows the latest run. Exit code 0 = green.
 #
@@ -16,7 +18,8 @@
 # -Clean wipes the CI build folder first (a from-scratch build, like a fresh runner).
 param(
     [string]$Ref = 'HEAD',
-    [switch]$Clean
+    [switch]$Clean,
+    [switch]$Package
 )
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
@@ -43,6 +46,8 @@ function Invoke-Step([string]$Name, [scriptblock]$Body) {
     $Watch = [Diagnostics.Stopwatch]::StartNew()
     $Status = 'passed'
     $global:LASTEXITCODE = 0
+    # Native tools write progress to stderr; a step fails on its exit code, not on stderr text.
+    $ErrorActionPreference = 'Continue'
     try {
         & $Body *>&1 | Out-File $Log -Encoding utf8
         if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { $Status = 'failed' }
@@ -81,9 +86,10 @@ try {
             $Tracked = git ls-files
             $Banned = $Tracked | Where-Object { $_ -match '(^|/)(cookies\.(bin|txt)|install_salt\.bin)$|\.ytmc$|(^|/)__pycache__/|\.pyc$|(^|/)CLAUDE(\.local)?\.md$|^\.claude/|^local/' }
             if ($Banned) { $Problems += "Tracked files that must never be committed: $($Banned -join ', ')" }
-            # Secrets and account data by shape (cookie values, OAuth tokens, SAPISID hashes).
+            # Secrets and account data by shape (cookie values, OAuth tokens, SAPISID hashes). Test sources
+            # are skipped (redaction tests feed fake secrets on purpose); recorded fixtures are scanned.
             $Pattern = 'SAPISID=[A-Za-z0-9_/\-]{10,}|__Secure-3PAPISID=[A-Za-z0-9_/\-]{10,}|SAPISIDHASH [0-9]{10}_[0-9a-f]{40}|ya29\.[A-Za-z0-9_\-]{20,}|1//0[A-Za-z0-9_\-]{30,}|-----BEGIN (RSA |EC )?PRIVATE KEY-----'
-            $Hits = git grep -I -n -E $Pattern -- . ':!tools/ci/run-ci.ps1' 2>$null
+            $Hits = git grep -I -n -E $Pattern -- . ':!tools/ci/run-ci.ps1' ':!tests/engine' ':!tests/app' 2>$null
             if ($Hits) { $Problems += "Possible secrets:`n$($Hits -join "`n")" }
             # The scrubbed fixtures must not carry the real account (names come from the env, never this file).
             foreach ($Needle in @($env:YTM_CI_ACCOUNT_NAMES -split ';' | Where-Object { $_ })) {
@@ -109,6 +115,14 @@ try {
         if ($Summary) {
             $g = $Summary.Matches[0].Groups
             $Result.tests = [ordered]@{ total = [int]$g[3].Value; failed = [int]$g[2].Value; passed = [int]$g[3].Value - [int]$g[2].Value }
+        }
+    }
+    if ($ok -and $Package) {
+        $ok = Invoke-Step 'package' { powershell -NoProfile -ExecutionPolicy Bypass -Command "$Shell .\tools\package.ps1; exit $LASTEXITCODE" }
+        if ($ok) {
+            $Artifacts = New-Item -ItemType Directory -Force (Join-Path $RunDir 'artifacts')
+            Get-ChildItem (Join-Path $Work 'out') -File | Where-Object { $_.Name -match 'setup\.exe$|portable\.zip$|^SHA256SUMS$' } | Copy-Item -Destination $Artifacts
+            $Result.artifacts = @(Get-ChildItem $Artifacts -File | ForEach-Object Name)
         }
     }
     $Result.status = if ($ok) { 'passed' } else { 'failed' }

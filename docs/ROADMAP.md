@@ -164,9 +164,9 @@ ytm-desktop/
   - [x] 0.5.6 `Settings`, a JSON-backed store with schema version and migrations.
   - [x] 0.5.7 `RateLimiter` (token bucket).
   - [x] 0.5.8 `SchemaValidator` (valijson, doc §4.8).
-- [ ] 0.6 **Tests/CI:**
+- [x] 0.6 **Tests/CI:**
   - [x] 0.6.1 GoogleTest target and a `ctest` preset.
-  - [ ] 0.6.2 GitHub Actions `windows-latest` workflow: vcpkg binary cache, build and test (the app target is skipped in CI because Qt is source-built locally). **The workflow is written but hasn't run, because nothing has been pushed. Pushing to GitHub is the user's decision.**
+  - [x] 0.6.2 ~~GitHub Actions `windows-latest` workflow~~ Local CI/CD instead (the project left GitHub, 2026-11-27): `tools/ci/run-ci.ps1` (checkout into a detached worktree, hygiene, configure, build with the app, ctest, optional package stage) driven by `tools/ci/ci-agent.ps1`, which watches git HEAD and the Diversion commit id; results on the dev board. First run 354/354 green. See TESTING.md.
  **(workflow written; not yet run: needs a push to GitHub, which is the user's decision)**
   - [x] 0.6.3 Live tests (anything needing the account) marked `LIVE_` and skipped in CI.
 - [x] 0.7 **Hello Qt:** an `app` window with a QML label showing the engine version through `EngineBridge`. This proves the CMake + Qt + engine linkage.
