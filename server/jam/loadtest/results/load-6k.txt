@@ -1,0 +1,43 @@
+﻿load test: 120 rooms x 50 clients = 6000 sockets, ramp 72 s, steady 180 s, 8 workers, http://haproxy:8080
+created 120 rooms
+{
+ "joined": 6000,
+ "join_failures": 0,
+ "unexpected_closes": 0,
+ "reconnects": 0,
+ "clients_with_gap": 0,
+ "gaps": 0,
+ "transitions": 13137,
+ "transitions_on_time": 13137,
+ "commands_sent": 113621,
+ "acks": 14841,
+ "errors": {
+  "rate_limited": 20
+ },
+ "frames_in": 3945291,
+ "frames_in_per_s": 15656,
+ "commands_per_s": 451,
+ "samples": {
+  "snapshot_ms": 6000,
+  "pulse_ms": 1254883,
+  "chat_ms": 505891,
+  "ack_ms": 14841,
+  "reconnect_ms": 0,
+  "transition_margin_ms": 13137,
+  "drift_ms": 1254883
+ },
+ "drift_reports": 4080,
+ "drift_report_failures": 0
+}
+
+SLO                                                        target        measured   result
+S1   Late-join snapshot (hello to state_snapshot), p99       < 1000 ms     8 ms       PASS
+S2   Host pulse to guests, end to end, p95                   < 150 ms      5 ms       PASS
+S3   Host pulse to guests, end to end, p99                   < 300 ms      9 ms       PASS
+S4   Chat fan-out, end to end, p95                           < 250 ms      7 ms       PASS
+S5   Command ack (chat, queue_add), p99                      < 250 ms      13 ms      PASS
+S6   Track transitions delivered before their scheduled start >= 0.99900    1.00000    PASS
+S7   Clients joined successfully                             >= 0.99900    1.00000    PASS
+S8   Unexpected disconnects per client                       < 0.00100     0.00000    PASS
+S9   Clients that saw a seq gap (forced resync)              < 0.00100     0.00000    PASS
+S10  Commands answered with internal errors                  < 0.00100     0.00000    PASS

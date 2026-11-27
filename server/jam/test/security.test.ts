@@ -6,7 +6,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { connect } from 'node:net';
 import WebSocket from 'ws';
-import { startServer, teardown, roomWith, createRoom, rest, TestClient, eventually, track } from './helpers.ts';
+import { startServer, teardown, roomWith, createRoom, rest, TestClient, eventually, track, SPLIT } from './helpers.ts';
+
+/** Edge-socket tests the split run's in-test proxy would distort (the edge code is the same in every role). */
+const EDGE_ONLY = { skip: SPLIT ? 'single-process only: the test proxy sits in front of the edge' : false };
 
 /** Sends a raw HTTP request and returns the status line. */
 function rawRequest(port: number, text: string, timeoutMs = 3000): Promise<string> {
@@ -138,7 +141,7 @@ test('M10-09 malformed frames: binary frames close (4002); invalid JSON after th
   await teardown(server, [host, ...guests]);
 });
 
-test('M10-10 slowloris: a request whose headers never finish is cut off', async () => {
+test('M10-10 slowloris: a request whose headers never finish is cut off', EDGE_ONLY, async () => {
   // Production: 10 s for headers, 15 s per request. Shortened here; the mechanism is Node's.
   const server = await startServer({ headersTimeoutMs: 300, requestTimeoutMs: 500 });
   let started = Date.now();
@@ -159,7 +162,7 @@ test('M10-11 oversized headers are refused (431)', async () => {
   await teardown(server, []);
 });
 
-test('M10-12 connection floods: one address is capped', async () => {
+test('M10-12 connection floods: one address is capped', EDGE_ONLY, async () => {
   const server = await startServer({ maxConnectionsPerIp: 3, restBucket: [100, 100] });
   const room = await createRoom(server);
   const clients = [];
@@ -201,7 +204,7 @@ test('M10-14 identity spoofing: display names lose bidi and control tricks; avat
   await teardown(server, [a, b, c, d, blank]);
 });
 
-test('M10-15 slow readers: a socket that stops reading is dropped before it eats memory', async () => {
+test('M10-15 slow readers: a socket that stops reading is dropped before it eats memory', EDGE_ONLY, async () => {
   const server = await startServer({ maxBufferedBytes: 64 * 1024, chatBucket: [100000, 100000], frameBucket: [100000, 100000] });
   const { room, host, guests } = await roomWith(server, 1);
   // The guest's TCP socket stops reading; the host keeps the room busy.

@@ -9,7 +9,7 @@
 # with (room tokens live in memory), and configuration is JAM_* environment variables.
 ARG NODE_IMAGE=node:26.13.1-alpine3.23@sha256:39d8c143e60e99ae98f014bebea1e72fc96d3c9bdf9504bc3a27af5c05bfa39f
 
-# ---- production dependencies (ws only), from the lockfile, no install scripts ----
+# ---- production dependencies (ws, prom-client, postgres), from the lockfile, no install scripts ----
 FROM ${NODE_IMAGE} AS deps
 WORKDIR /app/server/jam
 COPY server/jam/package.json server/jam/package-lock.json server/jam/.npmrc ./
@@ -24,6 +24,7 @@ COPY protocol/jam /app/protocol/jam
 COPY server/jam/tsconfig.json ./
 COPY server/jam/src ./src
 COPY server/jam/test ./test
+COPY server/jam/db ./db
 RUN npm run typecheck && npm test
 
 # ---- runtime ----
@@ -42,11 +43,14 @@ WORKDIR /app/server/jam
 COPY --from=deps /app/server/jam/node_modules ./node_modules
 COPY server/jam/package.json ./
 COPY server/jam/src ./src
+COPY server/jam/db/migrations ./db/migrations
 COPY protocol/jam/package.json /app/protocol/jam/package.json
 COPY protocol/jam/schemas /app/protocol/jam/schemas
 USER node
 EXPOSE 8787
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
-  CMD ["node", "-e", "fetch('http://127.0.0.1:8787/healthz').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+  CMD ["node", "-e", "fetch('http://127.0.0.1:'+(process.env.JAM_PORT||8787)+'/healthz').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
 STOPSIGNAL SIGTERM
+# One image, four roles (11.1): src/main.ts (single process), src/gateway-main.ts,
+# src/orchestrator-main.ts, src/persist-main.ts; compose and the manifests pick one with command.
 CMD ["node", "src/main.ts"]

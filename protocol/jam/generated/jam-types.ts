@@ -403,6 +403,23 @@ export interface TransferHostResponse {
   host_id: ParticipantId;
 }
 
+/** POST /v1/rooms/{session_id}/drift (11.6.4), participant_token or host_token. Optional telemetry: a guest reports how far its playhead was from the host's and how late it applied scheduled starts. Feeds metrics only; nothing is stored per participant. At most one request per 5 s per participant (burst 3). */
+export interface DriftReportRequest {
+  samples: Array<DriftSample>;
+}
+
+/** One measurement. drift_ms is the guest position minus the host position extrapolated to the same server time (positive = ahead). applied_skew_ms, when present, is when a scheduled start was applied minus playback.at_server_ms. */
+export interface DriftSample {
+  item_id: ItemId;
+  drift_ms: number;
+  applied_skew_ms?: number;
+  sampled_at_server_ms: ServerTimeMs;
+}
+
+export interface DriftReportResponse {
+  accepted: number;
+}
+
 /** GET /meta (FR-15): what this server speaks and enforces. No authentication, no room data. */
 export interface MetaResponse {
   service: "unrecorded-jam";

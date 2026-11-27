@@ -168,6 +168,7 @@ JSON over HTTPS, bodies at most 16 KiB, `Content-Type: application/json`, `Autho
 | `POST /v1/rooms/{id}/queue` (AddToQueue, FR-04) | participant or host token | `{track}` → `{item}` | 201 / 409 queue_full |
 | `POST /v1/rooms/{id}/skip` (FR-05) | host token | `{from_item_id?}` → `{now_playing, playback}` | 200 / 403 |
 | `POST /v1/rooms/{id}/transfer-host` | host token | `{to_participant_id}` → `{host_id}` | 200 / 404 |
+| `POST /v1/rooms/{id}/drift` (11.6.4, optional, added 2026-11-27) | participant or host token, 3 burst / 1 per 5 s | `DriftReportRequest {samples: [{item_id, drift_ms, applied_skew_ms?, sampled_at_server_ms}]}` (1 to 20) → `{accepted}` (samples about the current track) | 202 / 401 / 429 |
 | `GET /meta` (FR-15) | none | → `{service, server_version, protocol_versions, server_time_ms, limits, reactions}` | 200 |
 | `GET /healthz` | none | → `{ok: true}` | 200 |
 

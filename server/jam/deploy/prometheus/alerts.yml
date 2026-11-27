@@ -1,0 +1,137 @@
+# Jam alert rules (11.6.3). severity=page wakes someone; severity=warning goes to the dashboard
+# and a chat channel. Thresholds follow the SLO table in JAM_OPERATIONS.md; every alert has a
+# runbook row there (annotations.runbook is the row's anchor).
+groups:
+  - name: jam-pages
+    rules:
+      - alert: JamGatewaysDown
+        expr: sum(up{service="jam-gateway"}) == 0
+        for: 1m
+        labels: { severity: page }
+        annotations:
+          summary: "No Jam gateway is up: nobody can connect."
+          runbook: JAM_OPERATIONS.md#jamgatewaysdown
+      - alert: JamOrchestratorsDown
+        expr: sum(up{service="jam-orchestrator"}) == 0
+        for: 1m
+        labels: { severity: page }
+        annotations:
+          summary: "No orchestrator is up: commands and REST fail."
+          runbook: JAM_OPERATIONS.md#jamorchestratorsdown
+      - alert: JamRedisDown
+        expr: max by (instance) (jam_redis_up{conn="cmd"}) == 0
+        for: 1m
+        labels: { severity: page }
+        annotations:
+          summary: "{{ $labels.instance }} has lost Redis for a minute (write-ahead buffers are filling)."
+          runbook: JAM_OPERATIONS.md#jamredisdown
+      - alert: JamSnapshotSlow
+        expr: histogram_quantile(0.99, sum by (le) (rate(jam_snapshot_seconds_bucket[5m]))) > 1
+        for: 5m
+        labels: { severity: page }
+        annotations:
+          summary: "Late-join snapshots p99 {{ $value | humanizeDuration }} (SLO: under 1 s, FR-11)."
+          runbook: JAM_OPERATIONS.md#jamsnapshotslow
+      - alert: JamFanoutSlow
+        expr: histogram_quantile(0.99, sum by (le) (rate(jam_fanout_seconds_bucket{kind="volatile"}[5m]))) > 0.3
+        for: 5m
+        labels: { severity: page }
+        annotations:
+          summary: "Playhead fan-out p99 {{ $value | humanizeDuration }} (SLO: under 300 ms)."
+          runbook: JAM_OPERATIONS.md#jamfanoutslow
+      - alert: JamCommandErrors
+        expr: sum(rate(jam_commands_total{result="internal"}[5m])) / clamp_min(sum(rate(jam_commands_total[5m])), 1e-9) > 0.01
+        for: 5m
+        labels: { severity: page }
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of commands fail with internal errors (budget 1%)."
+          runbook: JAM_OPERATIONS.md#jamcommanderrors
+      - alert: JamDriftHigh
+        expr: histogram_quantile(0.95, sum by (le) (rate(jam_playhead_drift_ms_bucket[10m]))) > 300
+        for: 10m
+        labels: { severity: page }
+        annotations:
+          summary: "Client-reported drift p95 {{ $value }} ms (SLO: under 300 ms)."
+          runbook: JAM_OPERATIONS.md#jamdrifthigh
+      - alert: JamBufferDropping
+        expr: sum(increase(jam_wab_dropped_total[5m])) > 0
+        labels: { severity: page }
+        annotations:
+          summary: "Write-ahead buffers are dropping entries; rooms are losing state."
+          runbook: JAM_OPERATIONS.md#jambufferdropping
+
+  - name: jam-warnings
+    rules:
+      - alert: JamFanoutP95
+        expr: histogram_quantile(0.95, sum by (le) (rate(jam_fanout_seconds_bucket[10m]))) > 0.15
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Fan-out p95 {{ $value | humanizeDuration }} (target under 150 ms)."
+          runbook: JAM_OPERATIONS.md#jamfanoutp95
+      - alert: JamCommandSlow
+        expr: histogram_quantile(0.99, sum by (le) (rate(jam_command_seconds_bucket[10m]))) > 0.25
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Command p99 {{ $value | humanizeDuration }} (target under 250 ms)."
+          runbook: JAM_OPERATIONS.md#jamcommandslow
+      - alert: JamFailoverSlow
+        expr: histogram_quantile(0.95, sum by (le) (rate(jam_failover_seconds_bucket[30m]))) > 7
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: "Failover p95 {{ $value }} s (target: grace + 2 s)."
+          runbook: JAM_OPERATIONS.md#jamfailoverslow
+      - alert: JamBufferBacklog
+        expr: max(jam_wab_depth) > 0
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: "Writes have been waiting for Redis for 2 minutes."
+          runbook: JAM_OPERATIONS.md#jambufferbacklog
+      - alert: JamDegradedReads
+        expr: sum(increase(jam_stale_reads_total[5m])) + sum(increase(jam_lock_degraded_total[5m])) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "Rooms were served from local copies or locked locally (Redis unreachable)."
+          runbook: JAM_OPERATIONS.md#jamdegradedreads
+      - alert: JamReconstructions
+        expr: sum(increase(jam_reconstructions_total[15m])) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "Rooms were rebuilt after Redis lost them."
+          runbook: JAM_OPERATIONS.md#jamreconstructions
+      - alert: JamGatewayNearCapacity
+        expr: max(jam_ws_connections) > 4000
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "A gateway holds {{ $value }} sockets (cap 5,000): add a gateway."
+          runbook: JAM_OPERATIONS.md#jamgatewaynearcapacity
+      - alert: JamEventLoopLag
+        expr: max(jam_process_nodejs_eventloop_lag_p99_seconds) > 0.1
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Event loop p99 lag {{ $value | humanizeDuration }}: a process is saturated."
+          runbook: JAM_OPERATIONS.md#jameventlooplag
+      - alert: JamCommandsUndelivered
+        expr: sum(increase(jam_bus_undelivered_total{topic="jam.orchestrator"}[5m])) > 10
+        labels: { severity: warning }
+        annotations:
+          summary: "Commands reached no orchestrator (owner churn or none alive)."
+          runbook: JAM_OPERATIONS.md#jamcommandsundelivered
+      - alert: JamPersistLag
+        expr: max(jam_persist_lag_seconds) > 300
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Room summaries are more than 5 minutes behind (Postgres or the worker)."
+          runbook: JAM_OPERATIONS.md#jampersistlag
+      - alert: JamGatewaysReaped
+        expr: sum(increase(jam_gateways_reaped_total[15m])) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "A gateway died without draining."
+          runbook: JAM_OPERATIONS.md#jamgatewaysreaped

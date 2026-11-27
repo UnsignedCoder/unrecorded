@@ -91,6 +91,40 @@
         "host_id": { "$ref": "common.schema.json#/definitions/ParticipantId" }
       }
     },
+    "DriftReportRequest": {
+      "description": "POST /v1/rooms/{session_id}/drift (11.6.4), participant_token or host_token. Optional telemetry: a guest reports how far its playhead was from the host's and how late it applied scheduled starts. Feeds metrics only; nothing is stored per participant. At most one request per 5 s per participant (burst 3).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["samples"],
+      "properties": {
+        "samples": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 20,
+          "items": { "$ref": "#/definitions/DriftSample" }
+        }
+      }
+    },
+    "DriftSample": {
+      "description": "One measurement. drift_ms is the guest position minus the host position extrapolated to the same server time (positive = ahead). applied_skew_ms, when present, is when a scheduled start was applied minus playback.at_server_ms.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["item_id", "drift_ms", "sampled_at_server_ms"],
+      "properties": {
+        "item_id": { "$ref": "common.schema.json#/definitions/ItemId" },
+        "drift_ms": { "type": "integer", "minimum": -600000, "maximum": 600000 },
+        "applied_skew_ms": { "type": "integer", "minimum": -600000, "maximum": 600000 },
+        "sampled_at_server_ms": { "$ref": "common.schema.json#/definitions/ServerTimeMs" }
+      }
+    },
+    "DriftReportResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["accepted"],
+      "properties": {
+        "accepted": { "type": "integer", "minimum": 0, "maximum": 20 }
+      }
+    },
     "MetaResponse": {
       "description": "GET /meta (FR-15): what this server speaks and enforces. No authentication, no room data.",
       "type": "object",

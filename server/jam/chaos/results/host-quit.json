@@ -1,0 +1,34 @@
+{
+  "scenario": "host-quit",
+  "at": "2026-11-27T17:21:05.356Z",
+  "pass": true,
+  "checks": [
+    {
+      "what": "others see the host leave at once (TCP reset)",
+      "pass": true,
+      "value": "2 ms"
+    },
+    {
+      "what": "failover within grace (5 s) + 2 s",
+      "pass": true,
+      "value": "5007 ms"
+    },
+    {
+      "what": "the earliest guest is the new host and is told so",
+      "pass": true,
+      "value": "earliest guest, \"You're the DJ now\""
+    },
+    {
+      "what": "the new host has authority",
+      "pass": true,
+      "value": "ack"
+    }
+  ],
+  "data": {
+    "left_after_ms": 2,
+    "failover_after_ms": 5007,
+    "new_host": "earliest guest",
+    "message": "You're the DJ now",
+    "new_host_command": "ack"
+  }
+}

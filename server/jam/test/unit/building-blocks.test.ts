@@ -11,7 +11,7 @@ import { KeyedLock } from '../../src/util/KeyedLock.ts';
 import { InProcessBus } from '../../src/bus/InProcessBus.ts';
 import { TOPIC_GATEWAY, type ToGateway } from '../../src/bus/Bus.ts';
 import { InMemoryStateStore } from '../../src/store/InMemoryStateStore.ts';
-import type { RoomRecord } from '../../src/store/StateStore.ts';
+import { emptyStats, type RoomRecord } from '../../src/store/StateStore.ts';
 import { verifyEd25519, helloSigningInput, participantIdFor, hashEquals, hashSecret } from '../../src/util/crypto.ts';
 import { serverNow } from '../../src/clock.ts';
 
@@ -96,10 +96,10 @@ test('InProcessBus delivers in publish order, never inside Publish', async () =>
   const seen: string[] = [];
   bus.Subscribe(TOPIC_GATEWAY, (m: ToGateway) => {
     seen.push(m.kind === 'close' ? m.reason : m.kind);
-    if (m.kind === 'close' && m.reason === 'first') bus.Publish(TOPIC_GATEWAY, { kind: 'close', connId: 'x', code: 1000, reason: 'nested' });
+    if (m.kind === 'close' && m.reason === 'first') bus.Publish(TOPIC_GATEWAY, { kind: 'close', sessionId: 's', connId: 'x', code: 1000, reason: 'nested' });
   });
-  bus.Publish(TOPIC_GATEWAY, { kind: 'close', connId: 'x', code: 1000, reason: 'first' });
-  bus.Publish(TOPIC_GATEWAY, { kind: 'close', connId: 'x', code: 1000, reason: 'second' });
+  bus.Publish(TOPIC_GATEWAY, { kind: 'close', sessionId: 's', connId: 'x', code: 1000, reason: 'first' });
+  bus.Publish(TOPIC_GATEWAY, { kind: 'close', sessionId: 's', connId: 'x', code: 1000, reason: 'second' });
   assert.deepEqual(seen, [], 'nothing delivered synchronously');
   await bus.Drain();
   assert.deepEqual(seen, ['first', 'second', 'nested']);
@@ -112,6 +112,7 @@ test('InMemoryStateStore returns copies and keeps the join-token index in step',
     sessionId: 's'.repeat(22), joinToken: 'j'.repeat(22), name: 'r', createdAtMs: now, lastActivityMs: now, hostId: null, bHostClaimed: false,
     hostTokenHash: 'h', participants: [], firstJoined: [], queue: [], nowPlaying: null,
     playback: { status: 'stopped', item_id: null, pos_ms: 0, at_server_ms: now }, chat: [], denylist: [], nextItem: 1, nextMessage: 1,
+    seq: 0, stats: emptyStats(), hostLostAtMs: null,
   };
   await store.PutRoom(room);
   const copy = (await store.GetRoom(room.sessionId))!;

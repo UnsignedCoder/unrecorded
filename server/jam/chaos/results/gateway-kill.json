@@ -1,0 +1,76 @@
+{
+  "scenario": "gateway-kill",
+  "at": "2026-11-27T17:20:46.271Z",
+  "pass": true,
+  "checks": [
+    {
+      "what": "the kill hit a real share of the clients",
+      "pass": true,
+      "value": "600 of 2000 clients dropped (600 closes incl. failed retries)"
+    },
+    {
+      "what": "every dropped client got back in (snapshot after reconnect)",
+      "pass": true,
+      "value": "600 of 600"
+    },
+    {
+      "what": "everyone was connected at the end",
+      "pass": true,
+      "value": "2000 of 2000"
+    },
+    {
+      "what": "reconnect p99 inside the 10 s open-loop window",
+      "pass": true,
+      "value": "512 ms"
+    },
+    {
+      "what": "commands kept working (internal errors under 1%)",
+      "pass": true,
+      "value": "0.000 %"
+    },
+    {
+      "what": "late-join snapshot p99 stayed under 1 s",
+      "pass": true,
+      "value": "37 ms"
+    }
+  ],
+  "data": {
+    "killed": "jam-gateway-1-1",
+    "killed_at": "2026-11-27T17:19:46.797Z",
+    "sockets": 2000,
+    "joined": 2000,
+    "unexpected_closes": 600,
+    "reconnects": 600,
+    "reconnect_ms": {
+      "p50": 333,
+      "p95": 500,
+      "p99": 512,
+      "max_bucket": 521
+    },
+    "reconnected": 600,
+    "pulse_ms_p99": 6,
+    "snapshot_ms_p99": 37,
+    "internal_error_ratio": 0,
+    "errors": {
+      "rate_limited": 7
+    },
+    "harness_log_tail": [
+      " \"drift_reports\": 538,",
+      " \"drift_report_failures\": 0",
+      "}",
+      "",
+      "SLO                                                        target        measured   result",
+      "S1   Late-join snapshot (hello to state_snapshot), p99       < 1000 ms     37 ms      PASS",
+      "S2   Host pulse to guests, end to end, p95                   < 150 ms      4 ms       PASS",
+      "S3   Host pulse to guests, end to end, p99                   < 300 ms      6 ms       PASS",
+      "S4   Chat fan-out, end to end, p95                           < 250 ms      4 ms       PASS",
+      "S5   Command ack (chat, queue_add), p99                      < 250 ms      6 ms       PASS",
+      "S6   Track transitions delivered before their scheduled start >= 0.99900    1.00000    PASS",
+      "S7   Clients joined successfully                             >= 0.99900    1.00000    PASS",
+      "S8   Unexpected disconnects per client                       < 0.00100     0.30000    FAIL",
+      "S9   Clients that saw a seq gap (forced resync)              < 0.00100     0.00000    PASS",
+      "S10  Commands answered with internal errors                  < 0.00100     0.00000    PASS",
+      ""
+    ]
+  }
+}

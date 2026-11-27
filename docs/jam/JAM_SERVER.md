@@ -2,7 +2,9 @@
 
 > **When to read this:** working in `server/jam` (orchestrator, gateway, Bus, StateStore), its FR integration tests, or the Redis/Postgres scale-out.
 
-**Status:** Phase 10 single node implemented (10.2, 10.4, server side of 10.5; 2026-11-26). Scale-out to the full doc architecture is Phase 11. Wire format: [JAM_PROTOCOL.md](JAM_PROTOCOL.md). Deploying: [JAM_OPERATIONS.md](JAM_OPERATIONS.md).
+**Status:** Phase 10 single node (2026-11-26) and **Phase 11 scale-out implemented (2026-11-27)**: separate `jam-gateway`, `jam-orchestrator` and `jam-persist` deployables on Redis (Sentinel) and Postgres, behind HAProxy; the single process still runs unchanged. Wire format: [JAM_PROTOCOL.md](JAM_PROTOCOL.md) (unchanged, plus the optional `POST /v1/rooms/{id}/drift`). Deploying, load and chaos results: [JAM_OPERATIONS.md](JAM_OPERATIONS.md).
+
+![Animated: a command goes client, HAProxy, gateway, Redis, owner orchestrator; its events come back through Redis to every gateway with a socket in the room](../diagrams/jam-scale-out.svg)
 
 ## Modules
 
@@ -25,15 +27,46 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-    C["clients"] --> LB["load balancer<br/>consistent hash on session_id"]
-    LB --> GW1["jam-gateway"] & GW2["jam-gateway"]
-    GW1 & GW2 <--> RB[("Redis Bus<br/>Pub/Sub per room")]
-    RB <--> OR["jam-orchestrator<br/>stateless"]
-    OR --> RS[("Redis state<br/>meta, queue, participants,<br/>playhead")]
-    OR --> PW["persistence worker"] --> PG[("Postgres<br/>room summaries")]
+    C["clients"] --> LB["HAProxy<br/>balance uri depth 3,<br/>hash-type consistent"]
+    LB -- "/v1/rooms/{id}/ws" --> GW1["jam-gateway"] & GW2["jam-gateway"]
+    LB -- "REST, /meta" --> OR1["jam-orchestrator"] & OR2["jam-orchestrator"]
+    GW1 & GW2 -- "jam:orch:{owner}<br/>(rendezvous hash)" --> RB[("Redis Pub/Sub")]
+    RB -- "jam:room:{id}" --> GW1 & GW2
+    OR1 & OR2 <--> RB
+    OR1 & OR2 --> RS[("Redis state<br/>meta, queue, participants,<br/>join-ts, playhead, timers, lease")]
+    OR1 & OR2 -- "XADD jam:summaries" --> RS
+    PW["jam-persist"] -- "XREADGROUP" --> RS
+    PW --> PG[("Postgres<br/>monthly partitions")]
+    SEN["3 Sentinels"] -. "primary address" .-> GW1 & OR1 & PW
 ```
 
-The second diagram is Phase 11. Business logic doesn't change: only the `Bus` and `StateStore` implementations are swapped (ADR-0067).
+The second diagram is Phase 11 (ADR-0090 to ADR-0096). Business logic didn't change: the orchestrator runs the same rules over a `RedisBus`, a `RedisStateStore`, a Redis room lease and shared timers instead of the in-process ones.
+
+## Phase 11 command path
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant C as Client
+    participant GW as Gateway (any)
+    participant R as Redis
+    participant OR as Owner orchestrator
+    participant GW2 as Other gateways in the room
+    C->>GW: frame (validated)
+    GW->>R: PUBLISH jam:orch:{owner} (rendezvous over live orchestrators)
+    R-->>OR: command
+    OR->>R: SET jam:{id}:lock NX PX 2000
+    OR->>R: HGET meta ver (local copy if unchanged)
+    OR->>OR: rules, outbox, seq + 1 per state event
+    OR->>R: MULTI ... EXEC (only changed parts)
+    OR->>R: PUBLISH jam:room:{id} (outbox, in order)
+    OR->>R: release lease
+    R-->>GW: events for the room
+    R-->>GW2: same events
+    GW-->>C: ack + events (seq from the orchestrator)
+```
+
+If Redis fails mid-way, the write lands in the write-ahead buffer, the room keeps working from the local copy, and buffered writes and events replay in order on reconnect (ADR-0093).
 
 ## Layout
 
@@ -49,7 +82,15 @@ The second diagram is Phase 11. Business logic doesn't change: only the `Bus` an
 | `src/gateway/` | `Gateway` (sockets, handshake, seq, fan-out) |
 | `src/protocol/` | `Protocol` (loads the schemas), `validator.ts` (our JSON Schema subset, ADR-0065) |
 | `src/util/` | token buckets, per-room lock, crypto helpers, log |
-| `test/` | `unit/`, `fr/` (one file per FR group), `security.test.ts`, `helpers.ts` |
+| `test/` | `unit/`, `fr/` (one file per FR group), `security.test.ts`, `phase11-single.test.ts`, `split/` (topology, Redis and Postgres tests, `run.ts`), `helpers.ts` |
+| `src/roles.ts`, `src/gateway-main.ts`, `src/orchestrator-main.ts`, `src/persist-main.ts` | Phase 11 deployables (same image, different command) |
+| `src/http/Edge.ts` | the HTTP edge every role runs; the internal `/metrics` listener |
+| `src/redis/` | our RESP2 client (ADR-0092), the write-ahead buffer |
+| `src/bus/RedisBus.ts`, `src/store/RedisStateStore.ts` | Phase 11 `Bus` and `StateStore` |
+| `src/cluster/` | membership and rendezvous hashing, room lease, shared timers, gateway reaper, flag source, summary sink |
+| `src/persist/` | summaries, Postgres writer, migration runner, stream worker; `db/` holds migrations and the role init script |
+| `src/metrics/`, `src/flags/` | prom-client registry (11.6), kill switches (11.7.1) |
+| `deploy/`, `loadtest/`, `chaos/` | compose stacks and configs, the load harness, the chaos scenarios |
 
 ## How a command flows
 
@@ -71,7 +112,7 @@ sequenceDiagram
     OR->>SS: PutRoom (write)
     OR->>B: broadcast / private (then broadcast)
     B->>GW: deliver in order
-    GW->>GW: seq + 1 for state broadcasts
+    GW->>GW: frame with the seq the orchestrator stamped (ADR-0090)
     GW-->>C: ack + events
 ```
 
@@ -102,17 +143,77 @@ sequenceDiagram
 
 Other limits (see `config.ts`): 16 KiB frames and bodies, 50 participants per room, 1,000 rooms, 20 sockets per IP, 5,000 sockets total, 1 MiB unsent buffer per socket, heartbeat every 15 s, 10 s handshake, 10 s headers / 15 s request timeouts.
 
+Phase 11 adds:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `JAM_REDIS_HOST` / `JAM_REDIS_PORT` / `JAM_REDIS_DB` | 127.0.0.1 / 6379 / 0 | Redis without Sentinel |
+| `JAM_REDIS_SENTINELS`, `JAM_REDIS_MASTER_NAME` | none, `jam` | `host:port,...`; overrides host/port |
+| `JAM_REDIS_USERNAME`, `JAM_REDIS_PASSWORD` or `_FILE` | none | ACL user (`jam` in the stacks) |
+| `JAM_REDIS_SENTINEL_USERNAME`, `JAM_REDIS_SENTINEL_PASSWORD` or `_FILE` | none | Sentinel's own ACL user |
+| `JAM_REDIS_COMMAND_TIMEOUT_MS` | 500 | fail-fast timeout (ADR-0093) |
+| `JAM_PG_HOST` / `PORT` / `DATABASE` / `SSL` | 127.0.0.1 / 5432 / jam / verify-full | persistence worker and migrations; `SSL=off` only on one host |
+| `JAM_PG_<ROLE>_PASSWORD` or `_FILE` | none | `MIGRATOR`, `WRITER`, `READER` |
+| `JAM_METRICS_HOST`, `JAM_METRICS_PORT` | 127.0.0.1, off | internal `/metrics` listener (9100 in the stacks) |
+| `JAM_REGION`, `JAM_ENABLED`, `JAM_REGION_ENABLED` | local, 1, 1 | flags (ADR-0095); `jam:flags` overrides at runtime |
+| `JAM_DRAIN_WINDOW_MS` | 20000 | gateway drain on SIGTERM |
+| `JAM_MAX_CONNECTIONS_PER_IP`, `JAM_MAX_CONNECTIONS`, `JAM_MAX_ROOMS`, `JAM_REST_BUCKET`, `JAM_CREATE_ROOM_BUCKET` | as above | capacity knobs, raised only for the load test |
+
 ## Redis layout (Phase 11, doc §12.1)
+
+Room keys carry the room id as a Cluster hash tag (`{id}`), so one room's keys share a slot and its MULTI stays legal on a cluster.
 
 | Key | Type | Notes |
 |---|---|---|
-| `jam:{id}:meta` | hash | TTL refreshed on every mutation |
-| `jam:{id}:queue` | sorted set | |
-| `jam:{id}:participants` | set + join-ts hash | earliest joiner for failover |
-| playhead | string | 2 s TTL |
-| per-room channel | Pub/Sub | fan-out between gateways |
+| `jam:{id}:meta` | hash | scalar fields as JSON plus `ver` (random per write); TTL (idle TTL + 1 h) refreshed on every mutation (11.2.1) |
+| `jam:{id}:queue` | sorted set | queue items, score = position (11.2.2) |
+| `jam:{id}:participants` + `:pdata` + `:joined` | set + hash + hash | ids; records (with order); first-join server time per id, the failover order (11.2.3) |
+| `jam:{id}:playhead` | string | last host pulse, **PX 2000** (11.2.4) |
+| `jam:{id}:rx` | hash | reaction rollup, `minute|emoji` → count (HINCRBY) |
+| `jam:{id}:lock` | string | room lease, PX 2000 (ADR-0091) |
+| `jam:{id}:closed` | string | tombstone for an hour: never rebuild a room closed on purpose |
+| `jam:join:{token}`, `jam:rooms` | string, sorted set | join-link index; rooms by last activity (sweeper) |
+| `jam:timers`, `jam:orchestrators`, `jam:gateways`, `jam:gw:{id}:rooms` | sorted sets, set | shared grace timers, membership, a gateway's rooms (reaper) |
+| `jam:flags`, `jam:summaries`, `jam:epoch` | hash, stream, string | kill switches, end-of-room summaries, data-loss detector |
+| `jam:room:{id}`, `jam:orch:{instance}` | Pub/Sub channels | per-room fan-out (11.2.5); commands to the owner orchestrator |
 
-Queue changes and host transfer are **write-then-broadcast**.
+Queue changes, host transfer and every other mutation are **write-then-broadcast** through the orchestrator's outbox (11.2.6, ADR-0090).
+
+## Postgres (11.3)
+
+```mermaid
+erDiagram
+    room_summary ||--o{ track_play : "session_id"
+    room_summary ||--o{ reaction_rollup : "session_id"
+    room_summary {
+        text session_id PK
+        timestamptz closed_at PK "partition key, monthly"
+        timestamptz created_at
+        text close_reason
+        int peak_participants
+        int distinct_participants
+        int queue_adds
+        int chat_messages
+        int host_changes
+        int failovers
+        int tracks_played
+        int reactions_total
+    }
+    track_play {
+        text session_id PK
+        timestamptz played_at PK "partition key, monthly"
+        int position PK
+        text video_id
+    }
+    reaction_rollup {
+        text session_id PK
+        timestamptz minute PK "partition key, monthly"
+        text emoji PK
+        int count
+    }
+```
+
+Written once per room, when it expires, by `jam-persist` (ADR-0094). Each table has a DEFAULT partition; `jam.ensure_partitions()` creates last month to three months ahead (the migration and the worker call it), `jam.drop_partitions_before(n)` is the retention job (run by the owner). Roles: `jam_migrator` owns, `jam_writer` inserts, `jam_reader` reads. `npm run migrate` applies `db/migrations/*.sql` (checksummed, under an advisory lock).
 
 ## Tasks (from the plan)
 
@@ -120,10 +221,10 @@ Queue changes and host transfer are **write-then-broadcast**.
 - [x] 10.2.2 `StateStore` in-memory
 - [x] 10.2.3 Single process runs both
 - [x] 10.4.1–10.4.9 FR-01…FR-15 with integration tests (server side; the client half lands with 10.6/10.7)
-- [ ] 11.1 Split into deployables, Redis Bus
-- [ ] 11.2 Redis keys (table above)
-- [ ] 11.3 Postgres: doc §8 schema, monthly partitions, rollup reactions, persistence worker, node-pg-migrate
-- [ ] 11.4 Resilience: fail-fast writes + local write-ahead buffer replayed in order, stale-but-served snapshots (≤3s), minimal state reconstruction on shard loss
+- [x] 11.1 Split into deployables, Redis Bus (2026-11-27; ADR-0090, ADR-0091; the FR suite passes on 2 gateways + 2 orchestrators)
+- [x] 11.2 Redis keys (table above)
+- [x] 11.3 Postgres: schema of our own (doc §8 is not in the repo), monthly partitions, rollup reactions, persistence worker; own migration runner instead of node-pg-migrate (ADR-0094)
+- [x] 11.4 Resilience: fail-fast writes + write-ahead buffer replayed in order, stale-but-served reads (≤3 s), reconstruction from a local copy or a roll call (ADR-0093)
 
 ## FR coverage
 
@@ -149,6 +250,8 @@ FR numbering follows the roadmap's grouping; the design doc with the original FR
 
 ## Open questions
 
-- Write-ahead buffer size and replay ordering guarantees (Phase 11).
-- Where the timers go in Phase 11 (Redis key-expiry notifications vs a leader).
-- Whether `/meta` should report load (rooms, sockets) once there is an operator view; today it reports nothing about rooms on purpose.
+- ~~Write-ahead buffer size and replay ordering~~: 20,000 rooms / 60 s for state (coalesced per room), 50,000 messages / 15 s for the Bus, both in order (ADR-0093).
+- ~~Where the timers go~~: a claimable sorted set, not key-expiry notifications (those are fire-and-forget and lost while a subscriber is down) and not a leader (ADR-0091).
+- Whether `/meta` should report load (rooms, sockets) once there is an operator view; today it reports nothing about rooms on purpose (operators have `/metrics`).
+- Token buckets stay per orchestrator (soft state kept on one instance by rendezvous ownership). Revisit if abuse shows up across ownership changes.
+- TLS in our Redis client, before Redis ever runs on another host (M11-26).

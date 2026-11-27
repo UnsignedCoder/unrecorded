@@ -1,0 +1,111 @@
+# Production overlay for one host (11.7.2): `docker compose -f deploy/compose.yaml -f deploy/prod/compose.prod.yaml up -d`.
+# Not deployed anywhere yet: the user still has to choose hosting (JAM_OPERATIONS.md, decision point).
+#
+# What changes from dev:
+# - HAProxy terminates TLS on 80/443 (the only public ports); the dev 127.0.0.1 edge port is gone.
+# - Prometheus and Grafana publish nothing: reach them over SSH (`ssh -L 3000:127.0.0.1:3000`) after
+#   binding them to the host's loopback below, or put them behind your own authenticated proxy.
+# - Images come from your registry by digest (JAM_IMAGE), never built on the host.
+# - Secrets are files the host's secret store writes to /etc/unrecorded-jam/secrets (mode 0400,
+#   root-owned), never this repository. Generate them once with deploy/make-secrets.ts on a trusted
+#   machine or with your secret manager.
+# - Log rotation on every service; the default kill switches come from the environment.
+# - A canary gateway slot (profile canary) runs the new image at weight 0 until you raise it.
+# - Postgres TLS: off is acceptable only because Postgres and its clients share this host's
+#   internal network. On more than one host, set JAM_PG_SSL=verify-full and give Postgres a certificate.
+
+x-prod-node: &prod-node
+  image: ${JAM_IMAGE:?set JAM_IMAGE to registry/unrecorded-jam@sha256:...}
+  build: !reset null
+  logging: { driver: json-file, options: { max-size: 20m, max-file: "5" } }
+
+services:
+  orchestrator-1:
+    <<: *prod-node
+    environment:
+      JAM_REGION: ${JAM_REGION:?set JAM_REGION}
+      JAM_ENABLED: ${JAM_ENABLED:-1}
+      JAM_REGION_ENABLED: ${JAM_REGION_ENABLED:-1}
+      JAM_MAX_CONNECTIONS_PER_IP: "20"
+      JAM_MAX_CONNECTIONS: "5000"
+      JAM_REST_BUCKET: "30,5"
+      JAM_CREATE_ROOM_BUCKET: "5,0.0167"
+      JAM_LOG_LEVEL: warn
+  orchestrator-2:
+    <<: *prod-node
+    environment:
+      JAM_REGION: ${JAM_REGION:?set JAM_REGION}
+      JAM_ENABLED: ${JAM_ENABLED:-1}
+      JAM_REGION_ENABLED: ${JAM_REGION_ENABLED:-1}
+      JAM_LOG_LEVEL: warn
+  gateway-1:
+    <<: *prod-node
+    environment:
+      JAM_REGION: ${JAM_REGION:?set JAM_REGION}
+      JAM_DRAIN_WINDOW_MS: "20000"
+      JAM_LOG_LEVEL: warn
+  gateway-2:
+    <<: *prod-node
+    environment:
+      JAM_REGION: ${JAM_REGION:?set JAM_REGION}
+      JAM_DRAIN_WINDOW_MS: "20000"
+      JAM_LOG_LEVEL: warn
+  gateway-canary:
+    <<: *prod-node
+    image: ${JAM_CANARY_IMAGE:-unset}
+    profiles: [canary]
+    hostname: gateway-canary
+    command: ["node", "src/gateway-main.ts"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 200
+    mem_limit: 512m
+    init: true
+    restart: unless-stopped
+    secrets: [redis_app_password, redis_sentinel_password]
+    environment:
+      JAM_REDIS_SENTINELS: sentinel-1:26379,sentinel-2:26379,sentinel-3:26379
+      JAM_REDIS_MASTER_NAME: jam
+      JAM_REDIS_USERNAME: jam
+      JAM_REDIS_PASSWORD_FILE: /run/secrets/redis_app_password
+      JAM_REDIS_SENTINEL_USERNAME: jam-client
+      JAM_REDIS_SENTINEL_PASSWORD_FILE: /run/secrets/redis_sentinel_password
+      JAM_TRUST_PROXY: "1"
+      JAM_METRICS_HOST: 0.0.0.0
+      JAM_METRICS_PORT: "9100"
+      JAM_REGION: ${JAM_REGION:?set JAM_REGION}
+    networks: [backend, edge, observability]
+  persist:
+    <<: *prod-node
+  migrate:
+    <<: *prod-node
+
+  haproxy:
+    logging: { driver: json-file, options: { max-size: 20m, max-file: "5" } }
+    volumes: !override ["./prod/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro"]
+    # HAProxy runs as a non-root user, so it listens on 8080/8443 and Docker maps 80/443 to them.
+    ports: !override ["80:8080", "443:8443"]
+    secrets: [jam_tls]
+
+  prometheus:
+    ports: !override ["127.0.0.1:9090:9090"]
+    logging: { driver: json-file, options: { max-size: 20m, max-file: "3" } }
+  grafana:
+    ports: !override ["127.0.0.1:3000:3000"]
+    environment:
+      GF_SERVER_ROOT_URL: http://127.0.0.1:3000/
+      GF_SECURITY_COOKIE_SECURE: "true"
+      GF_SECURITY_DISABLE_GRAVATAR: "true"
+    logging: { driver: json-file, options: { max-size: 20m, max-file: "3" } }
+
+secrets:
+  redis_app_password: { file: /etc/unrecorded-jam/secrets/redis_app_password }
+  redis_replica_password: { file: /etc/unrecorded-jam/secrets/redis_replica_password }
+  redis_sentinel_password: { file: /etc/unrecorded-jam/secrets/redis_sentinel_password }
+  pg_superuser_password: { file: /etc/unrecorded-jam/secrets/pg_superuser_password }
+  pg_migrator_password: { file: /etc/unrecorded-jam/secrets/pg_migrator_password }
+  pg_writer_password: { file: /etc/unrecorded-jam/secrets/pg_writer_password }
+  pg_reader_password: { file: /etc/unrecorded-jam/secrets/pg_reader_password }
+  grafana_admin_password: { file: /etc/unrecorded-jam/secrets/grafana_admin_password }
+  jam_tls: { file: /etc/unrecorded-jam/secrets/jam_tls.pem }

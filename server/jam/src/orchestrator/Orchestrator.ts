@@ -3,20 +3,34 @@
  * what, applies queue and playback rules, owns the failover and expiry timers, and publishes
  * events to the gateway over the Bus. It never touches a socket.
  *
- * Every room mutation runs under that room's lock and is write-then-broadcast: the record is
- * saved to the StateStore before the events leave.
+ * Every room mutation runs under that room's lock and is write-then-broadcast: events produced
+ * while handling a command go to an outbox and are published only after the record is saved to
+ * the StateStore (11.2.6). The orchestrator also stamps each event with the room's seq (ADR-0090),
+ * so a room split across gateways still sees one gap-free counter.
+ *
+ * Phase 11 keeps it stateless: room state lives in the StateStore, the lock and the timers are
+ * pluggable (Redis lease and sorted set in the split deployment), and what stays in memory
+ * (reaction windows, token buckets) is per-room soft state that is safe to lose (ADR-0091).
  */
-import type { Bus, OutEvent, ToOrchestrator, VerifiedHello } from '../bus/Bus.ts';
-import { TOPIC_GATEWAY, TOPIC_ORCHESTRATOR } from '../bus/Bus.ts';
+import type { Bus, OutEvent, RollCallMember, ToGateway, ToOrchestrator, VerifiedHello } from '../bus/Bus.ts';
+import { TOPIC_GATEWAY, TOPIC_ORCHESTRATOR, VOLATILE_EVENTS } from '../bus/Bus.ts';
 import type { ParticipantRecord, RoomRecord, StateStore } from '../store/StateStore.ts';
+import { emptyStats, STATS_PLAYS_MAX, STATS_REACTION_BUCKETS_MAX } from '../store/StateStore.ts';
 import type { JamConfig } from '../config.ts';
 import type {
   ClientMessage, ErrorCode, Limits, Playback, QueueItem, RoomState, Track, ReactionEmoji,
   CreateRoomResponse, ResolveJoinResponse, AddToQueueResponse, SkipResponse, TransferHostResponse, MetaResponse,
+  DriftReportRequest, DriftReportResponse,
 } from '../../../../protocol/jam/generated/jam-types.ts';
 import { serverNow } from '../clock.ts';
 import { BucketMap } from '../util/TokenBucket.ts';
 import { KeyedLock } from '../util/KeyedLock.ts';
+import type { RoomLock } from '../util/RoomLock.ts';
+import { LocalTimers, type DueTimer, type TimerService } from './Timers.ts';
+import type { SummarySink } from '../persist/Summary.ts';
+import { summarise } from '../persist/Summary.ts';
+import type { JamMetrics } from '../metrics/Metrics.ts';
+import type { Flags } from '../flags/Flags.ts';
 import { hashEquals, hashSecret, participantIdFor, randomId, randomSecret } from '../util/crypto.ts';
 import { allowChannelId, allowImageUrl, cleanText } from './identity.ts';
 import { log } from '../util/log.ts';
@@ -32,7 +46,14 @@ export const CLOSE_REPLACED = 4005;
 /** The fixed reaction set (must match common.schema.json ReactionEmoji). */
 export const REACTIONS: ReactionEmoji[] = ['🔥', '❤️', '😂', '👏', '🎉', '😮', '😢', '🙌', '💃', '🤘', '👍', '🎶'];
 
+/**
+ * How far a rebuilt room's seq jumps ahead (11.4.3). Any client that saw the old counter sees a
+ * gap on the next message (a playhead pulse at the latest) and resyncs to the rebuilt state.
+ */
+export const RESYNC_SEQ_JUMP = 1000;
+
 const DJ_MESSAGE = "You're the DJ now";
+const GRACE = 'grace';
 
 /** A failed operation, mapped to an error event (WS) or an HTTP status (REST). */
 export interface Failure {
@@ -40,6 +61,8 @@ export interface Failure {
   code: ErrorCode;
   message: string;
   retryAfterMs?: number;
+  /** HTTP status when it differs from the code's usual one (503 for capacity and flags). */
+  status?: number;
 }
 
 /** Success with a value. */
@@ -51,8 +74,11 @@ export interface Success<T> {
 /** Result of an orchestrator operation. */
 export type Outcome<T> = Success<T> | Failure;
 
-function fail(code: ErrorCode, message: string, retryAfterMs?: number): Failure {
-  return retryAfterMs === undefined ? { ok: false, code, message } : { ok: false, code, message, retryAfterMs };
+function fail(code: ErrorCode, message: string, retryAfterMs?: number, status?: number): Failure {
+  const f: Failure = { ok: false, code, message };
+  if (retryAfterMs !== undefined) f.retryAfterMs = retryAfterMs;
+  if (status !== undefined) f.status = status;
+  return f;
 }
 
 function ok<T>(value: T): Success<T> {
@@ -71,45 +97,93 @@ interface ReactionWindow {
   counts: Map<string, { count: number; from: Set<string> }>;
 }
 
+/** Roll-call replies being collected for one rebuild. */
+interface RollCall {
+  members: Map<string, RollCallMember>;
+  maxSeq: number;
+}
+
+/** Optional collaborators; the defaults are the Phase 10 single-process ones. */
+export interface OrchestratorDeps {
+  lock?: RoomLock;
+  timers?: TimerService;
+  summaries?: SummarySink;
+  metrics?: JamMetrics;
+  flags?: Flags;
+  /** This instance's id; roll-call replies are addressed to it. */
+  instanceId?: string;
+  /** How long a rebuild waits for gateways to answer the roll call. */
+  rollCallWaitMs?: number;
+}
+
 /** The authority half of the server. */
 export class Orchestrator {
+  readonly InstanceId: string;
   private readonly Config: JamConfig;
   private readonly BusRef: Bus;
   private readonly Store: StateStore;
-  private readonly Locks = new KeyedLock();
-  private readonly GraceTimers = new Map<string, NodeJS.Timeout>();
+  private readonly Locks: RoomLock;
+  private readonly Timers: TimerService;
+  private readonly Summaries: SummarySink | null;
+  private readonly Metrics: JamMetrics | null;
+  private readonly FlagsRef: Flags | null;
+  private readonly RollCallWaitMs: number;
   private readonly Reactions = new Map<string, ReactionWindow>();
   private readonly ReactionBuckets: BucketMap;
   private readonly ChatBuckets: BucketMap;
   private readonly QueueBuckets: BucketMap;
   private readonly PlayheadBuckets: BucketMap;
+  private readonly DriftBuckets: BucketMap;
+  /** Events produced while a room is being handled, published after its write. */
+  private readonly Outboxes = new WeakMap<RoomRecord, ToGateway[]>();
+  private readonly RollCalls = new Map<string, RollCall>();
+  /** Last seq this instance published per room (the volatile fast path's seq). */
+  private readonly PublishedSeq = new Map<string, number>();
   private Sweeper: NodeJS.Timeout | null = null;
+  private Gauges: NodeJS.Timeout | null = null;
   private Unsubscribe: (() => void) | null = null;
 
-  constructor(config: JamConfig, bus: Bus, store: StateStore) {
+  constructor(config: JamConfig, bus: Bus, store: StateStore, deps: OrchestratorDeps = {}) {
     this.Config = config;
     this.BusRef = bus;
     this.Store = store;
+    this.Locks = deps.lock ?? new KeyedLock();
+    this.Timers = deps.timers ?? new LocalTimers();
+    this.Summaries = deps.summaries ?? null;
+    this.Metrics = deps.metrics ?? null;
+    this.FlagsRef = deps.flags ?? null;
+    this.InstanceId = deps.instanceId ?? 'orch-local';
+    this.RollCallWaitMs = deps.rollCallWaitMs ?? 400;
     this.ReactionBuckets = new BucketMap(config.reactionBucket);
     this.ChatBuckets = new BucketMap(config.chatBucket);
     this.QueueBuckets = new BucketMap(config.queueBucket);
     this.PlayheadBuckets = new BucketMap(config.playheadBucket);
+    this.DriftBuckets = new BucketMap([3, 0.2]);
   }
 
-  /** Subscribes to the Bus and starts the idle sweeper. */
+  /** Subscribes to the Bus and starts the idle sweeper and the timers. */
   Start(): void {
     this.Unsubscribe = this.BusRef.Subscribe(TOPIC_ORCHESTRATOR, (m) => this.OnMessage(m));
-    this.Sweeper = setInterval(() => void this.SweepIdle(), this.Config.sweepIntervalMs);
+    this.Timers.Start((t) => this.OnTimer(t));
+    this.Store.OnDataLoss?.((ids) => void this.RebuildFromLocal(ids));
+    this.Sweeper = setInterval(() => void this.SweepIdle().catch((e: unknown) => log('warn', 'room.sweep_failed', { err: String(e).slice(0, 120) })), this.Config.sweepIntervalMs);
     this.Sweeper.unref();
+    if (this.Metrics) {
+      const metrics = this.Metrics;
+      this.Gauges = setInterval(() => {
+        this.Store.CountRooms().then((n) => metrics.RoomsActive.set(n), () => undefined);
+      }, 5000);
+      this.Gauges.unref();
+    }
   }
 
   /** Stops timers and the subscription. */
   Stop(): void {
     this.Unsubscribe?.();
     if (this.Sweeper) clearInterval(this.Sweeper);
-    for (const t of this.GraceTimers.values()) clearTimeout(t);
+    if (this.Gauges) clearInterval(this.Gauges);
+    this.Timers.Stop();
     for (const w of this.Reactions.values()) clearTimeout(w.timer);
-    this.GraceTimers.clear();
     this.Reactions.clear();
   }
 
@@ -148,9 +222,16 @@ export class Orchestrator {
     };
   }
 
-  /** POST /v1/rooms (FR-01). */
+  /** POST /v1/rooms (FR-01). Refused while jam_enabled or jam_region_enabled is off (11.7.1). */
   async CreateRoom(roomName: string | undefined): Promise<Outcome<CreateRoomResponse>> {
-    if ((await this.Store.CountRooms()) >= this.Config.maxRooms) return fail('rate_limited', 'server is at room capacity');
+    if (this.FlagsRef) {
+      const f = await this.FlagsRef.Check();
+      if (!f.ok) {
+        this.Metrics?.FlagRefusals.inc({ where: 'create_room' });
+        return fail('rate_limited', 'the Jam is switched off here for now', 60000, 503);
+      }
+    }
+    if ((await this.Store.CountRooms()) >= this.Config.maxRooms) return fail('rate_limited', 'server is at room capacity', undefined, 503);
     const now = serverNow();
     const hostToken = randomSecret();
     const room: RoomRecord = {
@@ -171,8 +252,12 @@ export class Orchestrator {
       denylist: [],
       nextItem: 1,
       nextMessage: 1,
+      seq: 0,
+      stats: emptyStats(),
+      hostLostAtMs: null,
     };
     await this.Store.PutRoom(room);
+    this.Metrics?.RoomsCreated.inc();
     log('info', 'room.created', { session: room.sessionId });
     return ok({
       session_id: room.sessionId,
@@ -188,7 +273,7 @@ export class Orchestrator {
   async ResolveJoin(joinToken: string): Promise<Outcome<ResolveJoinResponse>> {
     const id = await this.Store.FindRoomByJoinToken(joinToken);
     const room = id ? await this.Store.GetRoom(id) : null;
-    if (!room) return fail('not_found', 'no such room');
+    if (!room || room.joinToken !== joinToken) return fail('not_found', 'no such room');
     return ok({
       session_id: room.sessionId,
       room_name: room.name,
@@ -228,6 +313,35 @@ export class Orchestrator {
     });
   }
 
+  /**
+   * POST /v1/rooms/{id}/drift (11.6.4): a participant's drift and applied-timestamp samples. Feeds
+   * the drift histograms only; read-only on the room, so it takes no lock.
+   */
+  async DriftReportRest(sessionId: string, bearer: string, body: DriftReportRequest): Promise<Outcome<DriftReportResponse>> {
+    const room = await this.Store.GetRoom(sessionId);
+    if (!room) return fail('not_found', 'no such room');
+    const actor = this.ActorFromBearer(room, bearer, false);
+    if (!actor.ok) {
+      this.Metrics?.DriftReports.inc({ result: actor.code });
+      return actor;
+    }
+    const limited = this.Limit(this.DriftBuckets, room, actor.value, 'drift reports');
+    if (limited) {
+      this.Metrics?.DriftReports.inc({ result: 'rate_limited' });
+      return limited;
+    }
+    let accepted = 0;
+    for (const s of body.samples) {
+      // Only samples about the current track count: anything else is stale or made up.
+      if (room.nowPlaying?.item_id !== s.item_id) continue;
+      this.Metrics?.DriftMs.observe(Math.abs(s.drift_ms));
+      if (s.applied_skew_ms !== undefined) this.Metrics?.TransitionSkewMs.observe(Math.abs(s.applied_skew_ms));
+      accepted++;
+    }
+    this.Metrics?.DriftReports.inc({ result: 'ok' });
+    return ok({ accepted });
+  }
+
   private ActorFromBearer(room: RoomRecord, bearer: string, bHostOnly: boolean): Outcome<Actor> {
     if (!/^[A-Za-z0-9_-]{43}$/.test(bearer)) return fail('unauthorized', 'missing or malformed token');
     const h = hashSecret(bearer);
@@ -246,51 +360,140 @@ export class Orchestrator {
     switch (m.kind) {
       case 'join':
         await this.InRoom(m.sessionId, (room) => this.Join(room, m.connId, m.hello, m.reSeq), () => {
-          this.Private(m.connId, { type: 'error', payload: { code: 'not_found', message: 'no such room', re_seq: m.reSeq } });
-          this.Close(m.connId, CLOSE_ROOM_CLOSED, 'no such room');
-        });
+          this.Publish({ kind: 'private', sessionId: m.sessionId, connId: m.connId, event: { type: 'error', payload: { code: 'not_found', message: 'no such room', re_seq: m.reSeq } } });
+          this.Publish({ kind: 'close', sessionId: m.sessionId, connId: m.connId, code: CLOSE_ROOM_CLOSED, reason: 'no such room' });
+        }, true).catch((e: unknown) => this.Failed(m.sessionId, m.connId, m.reSeq, 'join', e));
         return;
       case 'command':
-        await this.InRoom(m.sessionId, (room) => this.Command(room, m.connId, m.participantId, m.message));
+        if (this.Store.Peek && (m.message.type === 'playhead' || m.message.type === 'reaction')) {
+          const bDone = await this.FastVolatile(m).catch(() => false);
+          if (bDone) return;
+        }
+        await this.InRoom(m.sessionId, (room) => this.Command(room, m.connId, m.participantId, m.message, m.receivedAtMs), undefined, true)
+          .catch((e: unknown) => this.Failed(m.sessionId, m.connId, m.message.seq, m.message.type, e));
         return;
       case 'disconnect':
-        await this.InRoom(m.sessionId, (room) => this.Disconnect(room, m.connId, m.participantId));
+        await this.InRoom(m.sessionId, (room) => this.Disconnect(room, m.connId, m.participantId)).catch((e: unknown) => this.Failed(m.sessionId, null, 0, 'disconnect', e));
         return;
+      case 'rollcall_reply': {
+        const rc = this.RollCalls.get(m.requestId);
+        if (!rc) return;
+        rc.maxSeq = Math.max(rc.maxSeq, m.seq);
+        for (const member of m.members.slice(0, this.Config.participantsMax * 2)) {
+          const prev = rc.members.get(member.participantId);
+          if (!prev || prev.attachedAtMs < member.attachedAtMs) rc.members.set(member.participantId, member);
+        }
+        return;
+      }
     }
   }
 
+  /** A command the store or the Bus couldn't complete: tell the client to retry. */
+  private Failed(sessionId: string, connId: string | null, reSeq: number, what: string, e: unknown): void {
+    log('warn', 'orchestrator.failed', { session: sessionId, what, err: String(e).slice(0, 160) });
+    this.Metrics?.Commands.inc({ type: what, result: 'internal' });
+    if (connId) this.Publish({ kind: 'private', sessionId, connId, event: { type: 'error', payload: { code: 'internal', message: 'try again', re_seq: reSeq, retry_after_ms: 1000 } } });
+  }
+
   /**
-   * Loads the room under its lock, runs fn, saves the room unless fn deleted it.
-   * Returns not_found (after onMissing) if the room doesn't exist.
+   * Loads the room under its lock, runs fn, saves the room, then publishes what fn produced
+   * (write-then-broadcast). If the room is missing and the store can lose data, a gateway-driven
+   * call (bRebuild) tries the minimal reconstruction first (11.4.3).
    */
-  private InRoom<T>(sessionId: string, fn: (room: RoomRecord) => Promise<Outcome<T>> | Outcome<T> | Promise<void> | void, onMissing?: () => void): Promise<Outcome<T>> {
+  private InRoom<T>(sessionId: string, fn: (room: RoomRecord) => Promise<Outcome<T>> | Outcome<T> | Promise<void> | void, onMissing?: () => void, bRebuild = false): Promise<Outcome<T>> {
     return this.Locks.Run(sessionId, async () => {
-      const room = await this.Store.GetRoom(sessionId);
+      let room = await this.Store.GetRoom(sessionId);
+      const box: ToGateway[] = [];
+      if (!room && bRebuild && this.Store.bCanLoseData) room = await this.Rebuild(sessionId, box);
       if (!room) {
         onMissing?.();
         return fail('not_found', 'no such room');
       }
-      const out = await fn(room);
-      if (await this.Store.GetRoom(sessionId)) await this.Store.PutRoom(room);
+      this.Outboxes.set(room, box);
+      let out: Outcome<T> | void;
+      try {
+        out = await fn(room);
+        await this.Store.PutRoom(room);
+      } catch (e) {
+        this.Store.Invalidate?.(sessionId);
+        throw e;
+      } finally {
+        this.Outboxes.delete(room);
+      }
+      for (const m of box) this.Publish(m);
+      this.PublishedSeq.set(sessionId, room.seq);
+      if (this.PublishedSeq.size > 20000) this.PublishedSeq.clear();
       return (out ?? ok(undefined as T)) as Outcome<T>;
     });
   }
 
-  private Broadcast(sessionId: string, event: OutEvent, exceptConnId?: string): void {
-    this.BusRef.Publish(TOPIC_GATEWAY, exceptConnId === undefined ? { kind: 'broadcast', sessionId, event } : { kind: 'broadcast', sessionId, event, exceptConnId });
+  private Publish(m: ToGateway): void {
+    if (m.kind === 'broadcast') m.sentAtMs = serverNow();
+    this.BusRef.Publish(TOPIC_GATEWAY, m);
   }
 
-  private Private(connId: string, event: OutEvent): void {
-    this.BusRef.Publish(TOPIC_GATEWAY, { kind: 'private', connId, event });
+  /** Queues a message for after the room's write, or publishes now outside InRoom. */
+  private Emit(room: RoomRecord, m: ToGateway): void {
+    const box = this.Outboxes.get(room);
+    if (box) box.push(m);
+    else this.Publish(m);
   }
 
-  private Close(connId: string, code: number, reason: string): void {
-    this.BusRef.Publish(TOPIC_GATEWAY, { kind: 'close', connId, code, reason });
+  /**
+   * The seq a message that doesn't advance it should carry. Inside an outbox it is the room's
+   * current value (it is published after the state events before it). Outside (the volatile fast
+   * path) it is the last value this instance published: the room object may be in the middle of a
+   * locked change whose events have not left yet, and a higher seq would look like a gap.
+   */
+  private CurrentSeq(room: RoomRecord): number {
+    if (this.Outboxes.has(room)) return room.seq;
+    return Math.min(room.seq, this.PublishedSeq.get(room.sessionId) ?? room.seq);
   }
 
-  private Reject(connId: string, code: ErrorCode, message: string, reSeq: number, closeCode: number): void {
-    this.Private(connId, { type: 'error', payload: { code, message, re_seq: reSeq } });
-    this.Close(connId, closeCode, code);
+  private Broadcast(room: RoomRecord, event: OutEvent, exceptConnId?: string): void {
+    const bVolatile = VOLATILE_EVENTS.has(event.type);
+    if (!bVolatile) room.seq++;
+    const m: ToGateway = { kind: 'broadcast', sessionId: room.sessionId, seq: bVolatile ? this.CurrentSeq(room) : room.seq, event };
+    if (exceptConnId !== undefined) m.exceptConnId = exceptConnId;
+    this.Emit(room, m);
+  }
+
+  private Private(room: RoomRecord, connId: string, event: OutEvent): void {
+    this.Emit(room, { kind: 'private', sessionId: room.sessionId, connId, seq: this.CurrentSeq(room), event });
+  }
+
+  /**
+   * Host pulses and reactions on a store that can Peek (Redis): no lease, no write. They change no
+   * durable state (the reaction rollup is a HINCRBY outside the record), so they are authorised
+   * against a local copy at most 2 s old and published directly. A pulse that would refresh the
+   * room's activity (older than 10 s) takes the locked path, as does a room this instance lacks.
+   * In the load test these were three quarters of all commands (ADR-0091).
+   */
+  private async FastVolatile(m: Extract<ToOrchestrator, { kind: 'command' }>): Promise<boolean> {
+    const room = this.Store.Peek!(m.sessionId, 2000) ?? (await this.Store.GetRoom(m.sessionId));
+    if (!room) return false;
+    if (m.message.type === 'playhead' && serverNow() - room.lastActivityMs > 10000) return false;
+    const p = room.participants.find((x) => x.id === m.participantId);
+    if (!p || p.connId !== m.connId) return true; // stale connection
+    const actor: Actor = { participantId: p.id, connId: m.connId };
+    const r = m.message.type === 'reaction' ? this.Reaction(room, actor, m.message.payload.emoji) : m.message.type === 'playhead' ? this.Playhead(room, actor, m.message.payload) : null;
+    if (!r) return false;
+    this.Observe(m.message.type, r.ok ? 'ok' : r.code, m.receivedAtMs);
+    if (!r.ok) {
+      const payload = { code: r.code, message: r.message, re_seq: m.message.seq } as { code: ErrorCode; message: string; re_seq: number; retry_after_ms?: number };
+      if (r.retryAfterMs !== undefined) payload.retry_after_ms = r.retryAfterMs;
+      this.Private(room, m.connId, { type: 'error', payload });
+    }
+    return true;
+  }
+
+  private Close(room: RoomRecord, connId: string, code: number, reason: string): void {
+    this.Emit(room, { kind: 'close', sessionId: room.sessionId, connId, code, reason });
+  }
+
+  private Reject(room: RoomRecord, connId: string, code: ErrorCode, message: string, reSeq: number, closeCode: number): void {
+    this.Private(room, connId, { type: 'error', payload: { code, message, re_seq: reSeq } });
+    this.Close(room, connId, closeCode, code);
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -299,22 +502,22 @@ export class Orchestrator {
 
   private Join(room: RoomRecord, connId: string, hello: VerifiedHello, reSeq: number): void {
     if (!hashEquals(hashSecret(hello.joinToken), hashSecret(room.joinToken))) {
-      this.Reject(connId, 'not_found', 'no such room', reSeq, CLOSE_ROOM_CLOSED);
+      this.Reject(room, connId, 'not_found', 'no such room', reSeq, CLOSE_ROOM_CLOSED);
       return;
     }
     if (room.denylist.includes(hello.publicKey)) {
-      this.Reject(connId, 'denied', 'you were removed from this room', reSeq, CLOSE_KICKED);
+      this.Reject(room, connId, 'denied', 'you were removed from this room', reSeq, CLOSE_KICKED);
       return;
     }
     const displayName = cleanText(hello.displayName, 64);
     if (displayName === '') {
-      this.Reject(connId, 'bad_request', 'display name is empty', reSeq, CLOSE_HANDSHAKE_FAILED);
+      this.Reject(room, connId, 'bad_request', 'display name is empty', reSeq, CLOSE_HANDSHAKE_FAILED);
       return;
     }
     const pid = participantIdFor(room.sessionId, hello.publicKey);
     const existing = room.participants.find((p) => p.id === pid);
     if (!existing && room.participants.length >= this.Config.participantsMax) {
-      this.Reject(connId, 'room_full', 'room is full', reSeq, CLOSE_HANDSHAKE_FAILED);
+      this.Reject(room, connId, 'room_full', 'room is full', reSeq, CLOSE_HANDSHAKE_FAILED);
       return;
     }
 
@@ -322,11 +525,11 @@ export class Orchestrator {
     let bClaim = false;
     if (hello.hostToken !== undefined) {
       if (!hashEquals(hashSecret(hello.hostToken), room.hostTokenHash)) {
-        this.Reject(connId, 'unauthorized', 'bad host token', reSeq, CLOSE_HANDSHAKE_FAILED);
+        this.Reject(room, connId, 'unauthorized', 'bad host token', reSeq, CLOSE_HANDSHAKE_FAILED);
         return;
       }
       if (room.bHostClaimed && room.hostId !== pid) {
-        this.Reject(connId, 'forbidden', 'host token is bound to another key', reSeq, CLOSE_HANDSHAKE_FAILED);
+        this.Reject(room, connId, 'forbidden', 'host token is bound to another key', reSeq, CLOSE_HANDSHAKE_FAILED);
         return;
       }
       if (!room.bHostClaimed) bClaim = true;
@@ -355,12 +558,13 @@ export class Orchestrator {
 
     if (existing) {
       // Same key on a new connection: take over seamlessly, no presence events.
-      this.Close(existing.connId, CLOSE_REPLACED, 'replaced by a newer connection');
+      if (existing.connId !== connId) this.Close(room, existing.connId, CLOSE_REPLACED, 'replaced by a newer connection');
       room.participants[room.participants.indexOf(existing)] = rec;
     } else {
       room.participants.push(rec);
     }
     room.lastActivityMs = now;
+    room.stats.peakParticipants = Math.max(room.stats.peakParticipants, room.participants.length);
 
     // Becoming host: creator claim, a hostless room, or the host back within its grace period.
     let hostReason: 'claimed' | null = null;
@@ -371,10 +575,10 @@ export class Orchestrator {
       room.hostId = pid;
       hostReason = 'claimed';
     }
-    if (room.hostId === pid) this.CancelGrace(room.sessionId);
+    if (room.hostId === pid) this.CancelGrace(room);
 
-    this.BusRef.Publish(TOPIC_GATEWAY, { kind: 'attach', connId, sessionId: room.sessionId, participantId: pid });
-    this.Private(connId, {
+    this.Emit(room, { kind: 'attach', connId, sessionId: room.sessionId, participantId: pid });
+    this.Private(room, connId, {
       type: 'welcome',
       payload: {
         session_id: room.sessionId,
@@ -385,13 +589,14 @@ export class Orchestrator {
         limits: this.Limits(),
       },
     });
-    if (!existing) this.Broadcast(room.sessionId, { type: 'participant_joined', payload: { participant: this.PublicParticipant(rec) } }, connId);
+    if (!existing) this.Broadcast(room, { type: 'participant_joined', payload: { participant: this.PublicParticipant(rec) } }, connId);
     if (hostReason) {
       const token = this.RotateHostToken(room);
-      this.Broadcast(room.sessionId, { type: 'host_changed', payload: { host_id: pid, previous_host_id: null, reason: 'claimed' } });
-      this.Private(connId, { type: 'host_granted', payload: { host_token: token, reason: 'failover', message: DJ_MESSAGE } });
+      this.CountHostChange(room, 'claimed');
+      this.Broadcast(room, { type: 'host_changed', payload: { host_id: pid, previous_host_id: null, reason: 'claimed' } });
+      this.Private(room, connId, { type: 'host_granted', payload: { host_token: token, reason: 'failover', message: DJ_MESSAGE } });
     }
-    this.Private(connId, { type: 'state_snapshot', payload: { room: this.Snapshot(room) } });
+    this.Private(room, connId, { type: 'state_snapshot', payload: { room: this.Snapshot(room) } });
     log('info', 'room.joined', { session: room.sessionId, pid, rejoin: existing !== undefined, participants: room.participants.length });
   }
 
@@ -399,7 +604,20 @@ export class Orchestrator {
     const p = room.participants.find((x) => x.id === pid);
     if (!p || p.connId !== connId) return; // replaced, kicked or left already
     this.RemoveParticipant(room, p, 'disconnected');
-    if (room.hostId === pid) this.StartGrace(room.sessionId, pid);
+    if (room.hostId === pid) this.StartGrace(room);
+  }
+
+  /**
+   * A gateway died without saying goodbye (cluster/Reaper.ts): everyone it served is
+   * disconnected, and a host among them gets the usual grace period to come back elsewhere.
+   */
+  async ReapGateway(sessionId: string, gatewayId: string): Promise<void> {
+    await this.InRoom(sessionId, (room) => {
+      for (const p of room.participants.filter((x) => x.connId.startsWith(`${gatewayId}.`))) {
+        this.RemoveParticipant(room, p, 'disconnected');
+        if (room.hostId === p.id) this.StartGrace(room);
+      }
+    });
   }
 
   private RemoveParticipant(room: RoomRecord, p: ParticipantRecord, reason: 'left' | 'disconnected' | 'kicked'): void {
@@ -409,26 +627,26 @@ export class Orchestrator {
     this.ChatBuckets.Delete(key);
     this.QueueBuckets.Delete(key);
     this.PlayheadBuckets.Delete(key);
-    this.Broadcast(room.sessionId, { type: 'participant_left', payload: { participant_id: p.id, reason } });
+    this.Broadcast(room, { type: 'participant_left', payload: { participant_id: p.id, reason } });
   }
 
-  private StartGrace(sessionId: string, hostId: string): void {
-    this.CancelGrace(sessionId);
-    const t = setTimeout(() => {
-      this.GraceTimers.delete(sessionId);
-      void this.InRoom(sessionId, (room) => {
-        if (room.hostId !== hostId || room.participants.some((p) => p.id === hostId)) return;
-        this.Failover(room, 'failover');
-      });
-    }, this.Config.failoverGraceMs);
-    t.unref();
-    this.GraceTimers.set(sessionId, t);
+  private StartGrace(room: RoomRecord): void {
+    room.hostLostAtMs = serverNow();
+    this.Timers.Schedule(GRACE, room.sessionId, this.Config.failoverGraceMs);
   }
 
-  private CancelGrace(sessionId: string): void {
-    const t = this.GraceTimers.get(sessionId);
-    if (t) clearTimeout(t);
-    this.GraceTimers.delete(sessionId);
+  private CancelGrace(room: RoomRecord): void {
+    room.hostLostAtMs = null;
+    this.Timers.Cancel(GRACE, room.sessionId);
+  }
+
+  private OnTimer(t: DueTimer): void {
+    if (t.kind !== GRACE) return;
+    void this.InRoom(t.sessionId, (room) => {
+      // The host may have come back, left (handing over) or been replaced meanwhile.
+      if (room.hostId === null || room.participants.some((p) => p.id === room.hostId)) return;
+      this.Failover(room, 'failover');
+    }).catch((e: unknown) => log('warn', 'room.failover_failed', { session: t.sessionId, err: String(e).slice(0, 120) }));
   }
 
   /** FR-09: the earliest joiner still connected becomes host; nobody left means no host. */
@@ -437,9 +655,20 @@ export class Orchestrator {
     const next = [...room.participants].filter((p) => p.id !== previous).sort((a, b) => a.joinedAtMs - b.joinedAtMs)[0];
     room.hostId = next ? next.id : null;
     const token = this.RotateHostToken(room);
-    this.Broadcast(room.sessionId, { type: 'host_changed', payload: { host_id: room.hostId, previous_host_id: previous, reason } });
-    if (next) this.Private(next.connId, { type: 'host_granted', payload: { host_token: token, reason, message: DJ_MESSAGE } });
+    if (reason === 'failover') {
+      room.stats.failovers++;
+      if (room.hostLostAtMs !== null) this.Metrics?.FailoverSeconds.observe((serverNow() - room.hostLostAtMs) / 1000);
+    }
+    room.hostLostAtMs = null;
+    this.CountHostChange(room, reason);
+    this.Broadcast(room, { type: 'host_changed', payload: { host_id: room.hostId, previous_host_id: previous, reason } });
+    if (next) this.Private(room, next.connId, { type: 'host_granted', payload: { host_token: token, reason, message: DJ_MESSAGE } });
     log('info', 'room.host_failover', { session: room.sessionId, reason, has_host: next !== undefined });
+  }
+
+  private CountHostChange(room: RoomRecord, reason: string): void {
+    room.stats.hostChanges++;
+    this.Metrics?.HostChanges.inc({ reason });
   }
 
   private RotateHostToken(room: RoomRecord): string {
@@ -452,7 +681,7 @@ export class Orchestrator {
   // Commands
   // ---------------------------------------------------------------------------------------------
 
-  private Command(room: RoomRecord, connId: string, pid: string, message: ClientMessage): void {
+  private Command(room: RoomRecord, connId: string, pid: string, message: ClientMessage, receivedAtMs?: number): void {
     const p = room.participants.find((x) => x.id === pid);
     if (!p || p.connId !== connId) return; // stale connection
     const actor: Actor = { participantId: pid, connId };
@@ -461,7 +690,8 @@ export class Orchestrator {
     let bAck = true;
     switch (message.type) {
       case 'resync':
-        this.Private(connId, { type: 'state_snapshot', payload: { room: this.Snapshot(room) } });
+        this.Private(room, connId, { type: 'state_snapshot', payload: { room: this.Snapshot(room) } });
+        this.Observe(message.type, 'ok', receivedAtMs);
         return;
       case 'queue_add': r = this.QueueAdd(room, actor, message.payload.track); break;
       case 'queue_remove': r = this.QueueRemove(room, actor, message.payload.item_id); break;
@@ -473,19 +703,26 @@ export class Orchestrator {
       case 'transfer_host': r = this.TransferHost(room, actor, message.payload.to_participant_id); break;
       case 'kick': r = this.Kick(room, actor, message.payload.participant_id); break;
       case 'rotate_join_token': r = this.RotateJoinToken(room, actor); break;
-      case 'leave': this.Leave(room, p); return;
+      case 'leave': this.Leave(room, p); this.Observe(message.type, 'ok', receivedAtMs); return;
       case 'hello':
       case 'ping':
         return; // handled by the gateway
     }
+    this.Observe(message.type, r.ok ? 'ok' : r.code, receivedAtMs);
     if (!r.ok) {
       const payload = { code: r.code, message: r.message, re_seq: reSeq } as { code: ErrorCode; message: string; re_seq: number; retry_after_ms?: number };
       if (r.retryAfterMs !== undefined) payload.retry_after_ms = r.retryAfterMs;
-      this.Private(connId, { type: 'error', payload });
+      this.Private(room, connId, { type: 'error', payload });
       return;
     }
     room.lastActivityMs = serverNow();
-    if (bAck) this.Private(connId, { type: 'ack', payload: { re_seq: reSeq } });
+    if (bAck) this.Private(room, connId, { type: 'ack', payload: { re_seq: reSeq } });
+  }
+
+  private Observe(type: string, result: string, receivedAtMs?: number): void {
+    if (!this.Metrics) return;
+    this.Metrics.Commands.inc({ type, result });
+    if (receivedAtMs !== undefined) this.Metrics.CommandSeconds.observe({ type }, Math.max(0, serverNow() - receivedAtMs) / 1000);
   }
 
   private RequireHost(room: RoomRecord, actor: Actor): Failure | null {
@@ -494,7 +731,9 @@ export class Orchestrator {
 
   private Limit(buckets: BucketMap, room: RoomRecord, actor: Actor, what: string): Failure | null {
     const wait = buckets.Take(`${room.sessionId}:${actor.participantId}`);
-    return wait === 0 ? null : fail('rate_limited', `too many ${what}`, wait);
+    if (wait === 0) return null;
+    this.Metrics?.RateLimited.inc({ what: what.replace(/ /g, '_') });
+    return fail('rate_limited', `too many ${what}`, wait);
   }
 
   /** FR-04 and FR-13. */
@@ -512,7 +751,8 @@ export class Orchestrator {
     const item: QueueItem = { item_id: `q${room.nextItem++}`, track: clean, added_by: actor.participantId, added_at_ms: now };
     room.queue.push(item);
     room.lastActivityMs = now;
-    this.Broadcast(room.sessionId, { type: 'state_delta', payload: { op: 'queue_add', item, index: room.queue.length - 1 } });
+    room.stats.queueAdds++;
+    this.Broadcast(room, { type: 'state_delta', payload: { op: 'queue_add', item, index: room.queue.length - 1 } });
     return ok(item);
   }
 
@@ -523,7 +763,7 @@ export class Orchestrator {
     const i = room.queue.findIndex((q) => q.item_id === itemId);
     if (i < 0) return fail('not_found', 'no such queue item');
     room.queue.splice(i, 1);
-    this.Broadcast(room.sessionId, { type: 'state_delta', payload: { op: 'queue_remove', item_id: itemId } });
+    this.Broadcast(room, { type: 'state_delta', payload: { op: 'queue_remove', item_id: itemId } });
     return ok(null);
   }
 
@@ -536,7 +776,7 @@ export class Orchestrator {
     const [item] = room.queue.splice(i, 1);
     const to = Math.min(toIndex, room.queue.length);
     room.queue.splice(to, 0, item!);
-    this.Broadcast(room.sessionId, { type: 'state_delta', payload: { op: 'queue_move', item_id: itemId, to_index: to } });
+    this.Broadcast(room, { type: 'state_delta', payload: { op: 'queue_move', item_id: itemId, to_index: to } });
     return ok(null);
   }
 
@@ -580,19 +820,23 @@ export class Orchestrator {
         break;
     }
     room.playback = next;
-    this.Broadcast(room.sessionId, { type: 'state_delta', payload: { op: 'playback', playback: next } });
+    this.Broadcast(room, { type: 'state_delta', payload: { op: 'playback', playback: next } });
     return ok(null);
   }
 
   /** Moves the queue head to now playing, starting at `start`; an empty queue stops. */
   private Advance(room: RoomRecord, start: number): void {
     const head = room.queue.shift() ?? null;
-    if (head) this.Broadcast(room.sessionId, { type: 'state_delta', payload: { op: 'queue_remove', item_id: head.item_id } });
+    if (head) {
+      this.Broadcast(room, { type: 'state_delta', payload: { op: 'queue_remove', item_id: head.item_id } });
+      room.stats.plays.push({ videoId: head.track.video_id, atMs: start });
+      if (room.stats.plays.length > STATS_PLAYS_MAX) room.stats.plays.shift();
+    }
     room.nowPlaying = head;
     room.playback = head
       ? { status: 'playing', item_id: head.item_id, pos_ms: 0, at_server_ms: start }
       : { status: 'stopped', item_id: null, pos_ms: 0, at_server_ms: serverNow() };
-    this.Broadcast(room.sessionId, { type: 'state_delta', payload: { op: 'now_playing', now_playing: head, playback: room.playback } });
+    this.Broadcast(room, { type: 'state_delta', payload: { op: 'now_playing', now_playing: head, playback: room.playback } });
   }
 
   /** Host pulse (FR-06), fanned out to everyone but the host. */
@@ -603,9 +847,9 @@ export class Orchestrator {
     if (limited) return limited;
     if (room.nowPlaying?.item_id !== ph.item_id) return ok(null); // stale pulse from before a skip
     const received = serverNow();
-    void this.Store.SetPlayhead(room.sessionId, { itemId: ph.item_id, posMs: ph.pos_ms, sampledAtServerMs: ph.sampled_at_server_ms, receivedMs: received, bPlaying: ph.playing });
+    void this.Store.SetPlayhead(room.sessionId, { itemId: ph.item_id, posMs: ph.pos_ms, sampledAtServerMs: ph.sampled_at_server_ms, receivedMs: received, bPlaying: ph.playing }).catch(() => undefined);
     this.Broadcast(
-      room.sessionId,
+      room,
       { type: 'playhead', payload: { item_id: ph.item_id, pos_ms: ph.pos_ms, sampled_at_server_ms: ph.sampled_at_server_ms, server_received_ms: received, playing: ph.playing } },
       actor.connId ?? undefined,
     );
@@ -619,7 +863,16 @@ export class Orchestrator {
     let w = this.Reactions.get(room.sessionId);
     if (!w) {
       const sessionId = room.sessionId;
-      const timer = setTimeout(() => void this.Locks.Run(sessionId, async () => this.FlushReactions(sessionId)), this.Config.reactionWindowMs);
+      const timer = setTimeout(() => {
+        if (this.Store.Peek) {
+          // Fast path: a volatile broadcast needs the room's seq, not its lock.
+          const peeked = this.Store.Peek(sessionId, 2000);
+          const load = peeked ? Promise.resolve(peeked) : this.Store.GetRoom(sessionId);
+          void load.then((r) => (r ? this.FlushReactions(r) : this.Reactions.delete(sessionId)), () => this.Reactions.delete(sessionId));
+          return;
+        }
+        void this.InRoom(sessionId, (r) => this.FlushReactions(r)).catch(() => this.Reactions.delete(sessionId));
+      }, this.Config.reactionWindowMs);
       timer.unref();
       w = { timer, counts: new Map() };
       this.Reactions.set(sessionId, w);
@@ -628,15 +881,26 @@ export class Orchestrator {
     e.count++;
     if (e.from.size < 10) e.from.add(actor.participantId);
     w.counts.set(emoji, e);
+    // The Postgres rollup: one counter per minute and emoji (in Redis, a hash outside the record).
+    const minuteMs = Math.floor(serverNow() / 60000) * 60000;
+    if (this.Store.AddReaction) {
+      this.Store.AddReaction(room.sessionId, minuteMs, emoji).catch(() => undefined);
+      return ok(null);
+    }
+    const rs = room.stats.reactions;
+    let bucket: { minuteMs: number; emoji: string; count: number } | undefined;
+    for (let i = rs.length - 1; i >= 0 && rs[i]!.minuteMs === minuteMs; i--) if (rs[i]!.emoji === emoji) bucket = rs[i];
+    if (bucket) bucket.count++;
+    else if (rs.length < STATS_REACTION_BUCKETS_MAX) rs.push({ minuteMs, emoji, count: 1 });
     return ok(null);
   }
 
-  private FlushReactions(sessionId: string): void {
-    const w = this.Reactions.get(sessionId);
-    this.Reactions.delete(sessionId);
+  private FlushReactions(room: RoomRecord): void {
+    const w = this.Reactions.get(room.sessionId);
+    this.Reactions.delete(room.sessionId);
     if (!w || w.counts.size === 0) return;
     const reactions = [...w.counts.entries()].map(([emoji, v]) => ({ emoji: emoji as ReactionEmoji, count: v.count, from: [...v.from] }));
-    this.Broadcast(sessionId, { type: 'reaction_burst', payload: { window_ms: this.Config.reactionWindowMs, reactions } });
+    this.Broadcast(room, { type: 'reaction_burst', payload: { window_ms: this.Config.reactionWindowMs, reactions } });
   }
 
   /** FR-08: rate-limited, cleaned, kept in a 50-message ring for the join backfill. */
@@ -648,7 +912,8 @@ export class Orchestrator {
     const message = { message_id: `m${room.nextMessage++}`, participant_id: p.id, display_name: p.displayName, text: clean, sent_at_ms: serverNow() };
     room.chat.push(message);
     while (room.chat.length > this.Config.chatBackfill) room.chat.shift();
-    this.Broadcast(room.sessionId, { type: 'chat_message', payload: { message } });
+    room.stats.chatMessages++;
+    this.Broadcast(room, { type: 'chat_message', payload: { message } });
     return ok(null);
   }
 
@@ -661,8 +926,9 @@ export class Orchestrator {
     const previous = room.hostId;
     room.hostId = to;
     const token = this.RotateHostToken(room);
-    this.Broadcast(room.sessionId, { type: 'host_changed', payload: { host_id: to, previous_host_id: previous, reason: 'transfer' } });
-    this.Private(target.connId, { type: 'host_granted', payload: { host_token: token, reason: 'transfer', message: DJ_MESSAGE } });
+    this.CountHostChange(room, 'transfer');
+    this.Broadcast(room, { type: 'host_changed', payload: { host_id: to, previous_host_id: previous, reason: 'transfer' } });
+    this.Private(room, target.connId, { type: 'host_granted', payload: { host_token: token, reason: 'transfer', message: DJ_MESSAGE } });
     return ok(null);
   }
 
@@ -676,7 +942,7 @@ export class Orchestrator {
     if (!room.denylist.includes(p.publicKey)) room.denylist.push(p.publicKey);
     if (room.denylist.length > 1000) room.denylist.shift();
     this.RemoveParticipant(room, p, 'kicked');
-    this.Reject(p.connId, 'denied', 'you were removed from this room', 0, CLOSE_KICKED);
+    this.Reject(room, p.connId, 'denied', 'you were removed from this room', 0, CLOSE_KICKED);
     log('info', 'room.kicked', { session: room.sessionId, pid: p.id });
     return ok(null);
   }
@@ -685,7 +951,7 @@ export class Orchestrator {
     const denied = this.RequireHost(room, actor);
     if (denied) return denied;
     room.joinToken = randomId();
-    if (actor.connId) this.Private(actor.connId, { type: 'join_token_rotated', payload: { join_token: room.joinToken } });
+    if (actor.connId) this.Private(room, actor.connId, { type: 'join_token_rotated', payload: { join_token: room.joinToken } });
     return ok(null);
   }
 
@@ -694,10 +960,105 @@ export class Orchestrator {
     this.RemoveParticipant(room, p, 'left');
     room.lastActivityMs = serverNow();
     if (room.hostId === p.id) {
-      this.CancelGrace(room.sessionId);
+      this.CancelGrace(room);
       this.Failover(room, 'host_left');
     }
-    this.Close(p.connId, CLOSE_NORMAL, 'left');
+    this.Close(room, p.connId, CLOSE_NORMAL, 'left');
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Minimal reconstruction after a lost shard (11.4.3)
+  // ---------------------------------------------------------------------------------------------
+
+  /** The store reported lost rooms: put back the local copies this process still holds. */
+  private async RebuildFromLocal(ids: string[]): Promise<void> {
+    for (const id of ids) {
+      await this.Locks.Run(id, async () => {
+        if (await this.Store.GetRoom(id)) return;
+        if (await this.Store.WasClosed?.(id)) return;
+        const copy = this.Store.LocalCopy?.(id);
+        if (!copy) return;
+        copy.seq += RESYNC_SEQ_JUMP;
+        await this.Store.PutRoom(copy);
+        // The next volatile message carries the jumped seq, so every client sees the gap and resyncs.
+        this.PublishedSeq.set(id, copy.seq);
+        this.Metrics?.Reconstructions.inc({ source: 'local_copy' });
+        log('warn', 'room.rebuilt', { session: id, source: 'local_copy' });
+      }).catch((e: unknown) => log('warn', 'room.rebuild_failed', { session: id, err: String(e).slice(0, 120) }));
+    }
+  }
+
+  /**
+   * A gateway spoke for a room the store doesn't have. If it wasn't closed on purpose, rebuild it:
+   * from this process's local copy if there is one, otherwise from a roll call of the gateways
+   * (participants and a host only: queue, chat and playback are gone, the join link is rotated).
+   */
+  private async Rebuild(sessionId: string, box: ToGateway[]): Promise<RoomRecord | null> {
+    if (await this.Store.WasClosed?.(sessionId)) return null;
+    const copy = this.Store.LocalCopy?.(sessionId);
+    if (copy) {
+      copy.seq += RESYNC_SEQ_JUMP;
+      this.Metrics?.Reconstructions.inc({ source: 'local_copy' });
+      log('warn', 'room.rebuilt', { session: sessionId, source: 'local_copy' });
+      return copy;
+    }
+    const requestId = randomId();
+    const rc: RollCall = { members: new Map(), maxSeq: 0 };
+    this.RollCalls.set(requestId, rc);
+    try {
+      this.Publish({ kind: 'rollcall', sessionId, requestId, replyTo: this.InstanceId });
+      await new Promise((r) => setTimeout(r, this.RollCallWaitMs));
+    } finally {
+      this.RollCalls.delete(requestId);
+    }
+    if (rc.members.size === 0) return null;
+    const now = serverNow();
+    const members = [...rc.members.values()].sort((a, b) => a.attachedAtMs - b.attachedAtMs).slice(0, this.Config.participantsMax);
+    const participants: ParticipantRecord[] = [];
+    for (const m of members) {
+      const pid = participantIdFor(sessionId, m.hello.publicKey);
+      if (pid !== m.participantId) continue; // a gateway can't vouch for an id the key doesn't give
+      const rec: ParticipantRecord = { id: pid, publicKey: m.hello.publicKey, displayName: cleanText(m.hello.displayName, 64) || 'Guest', joinedAtMs: m.attachedAtMs, connId: m.connId, tokenHash: hashSecret(randomSecret()) };
+      const avatar = allowImageUrl(m.hello.avatarUrl);
+      if (avatar) rec.avatarUrl = avatar;
+      const channel = allowChannelId(m.hello.channelId);
+      if (channel) rec.channelId = channel;
+      participants.push(rec);
+    }
+    const host = participants[0];
+    if (!host) return null;
+    const hostToken = randomSecret();
+    const room: RoomRecord = {
+      sessionId,
+      joinToken: randomId(),
+      name: 'Jam',
+      createdAtMs: now,
+      lastActivityMs: now,
+      hostId: host.id,
+      bHostClaimed: true,
+      hostTokenHash: hashSecret(hostToken),
+      participants,
+      firstJoined: participants.map((p) => ({ id: p.id, atMs: p.joinedAtMs })),
+      queue: [],
+      nowPlaying: null,
+      playback: { status: 'stopped', item_id: null, pos_ms: 0, at_server_ms: now },
+      chat: [],
+      denylist: [],
+      nextItem: 1,
+      nextMessage: 1,
+      seq: rc.maxSeq + RESYNC_SEQ_JUMP,
+      stats: emptyStats(),
+      hostLostAtMs: null,
+    };
+    room.stats.peakParticipants = participants.length;
+    // The seq jump makes every client resync; the host gets its new token and share link.
+    room.seq++;
+    box.push({ kind: 'broadcast', sessionId, seq: room.seq, event: { type: 'host_changed', payload: { host_id: host.id, previous_host_id: null, reason: 'failover' } } });
+    box.push({ kind: 'private', sessionId, connId: host.connId, seq: room.seq, event: { type: 'host_granted', payload: { host_token: hostToken, reason: 'failover', message: DJ_MESSAGE } } });
+    box.push({ kind: 'private', sessionId, connId: host.connId, seq: room.seq, event: { type: 'join_token_rotated', payload: { join_token: room.joinToken } } });
+    this.Metrics?.Reconstructions.inc({ source: 'rollcall' });
+    log('warn', 'room.rebuilt', { session: sessionId, source: 'rollcall', participants: participants.length });
+    return room;
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -726,24 +1087,37 @@ export class Orchestrator {
     };
   }
 
-  /** FR-10: closes rooms idle for longer than the TTL. */
+  /** FR-10: closes rooms idle for longer than the TTL; their summary goes to the sink (11.3). */
   async SweepIdle(): Promise<number> {
     let closed = 0;
-    const cutoff = serverNow() - this.Config.idleTtlMs;
-    for (const id of await this.Store.ListRoomIds()) {
+    const now = serverNow();
+    const cutoff = now - this.Config.idleTtlMs;
+    const ids = this.Store.ListIdleRoomIds ? await this.Store.ListIdleRoomIds(cutoff) : await this.Store.ListRoomIds();
+    for (const id of ids) {
+      // One room that can't be closed right now (lock busy, store hiccup) must not hold up the rest.
       await this.Locks.Run(id, async () => {
         const room = await this.Store.GetRoom(id);
         if (!room || room.lastActivityMs > cutoff) return;
-        this.Broadcast(id, { type: 'room_closed', payload: { reason: 'expired' } });
-        this.BusRef.Publish(TOPIC_GATEWAY, { kind: 'close_room', sessionId: id, code: CLOSE_ROOM_CLOSED, reason: 'room expired' });
-        this.CancelGrace(id);
+        if (this.Store.ReadReactions) room.stats.reactions = await this.Store.ReadReactions(id).catch(() => room.stats.reactions);
+        await this.Store.DeleteRoom(id);
+        this.Timers.Cancel(GRACE, id);
         const w = this.Reactions.get(id);
         if (w) clearTimeout(w.timer);
         this.Reactions.delete(id);
-        await this.Store.DeleteRoom(id);
+        this.Broadcast(room, { type: 'room_closed', payload: { reason: 'expired' } });
+        this.Publish({ kind: 'close_room', sessionId: id, code: CLOSE_ROOM_CLOSED, reason: 'room expired' });
         closed++;
+        this.Metrics?.RoomsClosed.inc({ reason: 'expired' });
         log('info', 'room.expired', { session: id });
-      });
+        if (this.Summaries) {
+          try {
+            await this.Summaries.Emit(summarise(room, now, 'expired'));
+            this.Metrics?.SummariesEmitted.inc({ result: 'ok' });
+          } catch {
+            this.Metrics?.SummariesEmitted.inc({ result: 'failed' });
+          }
+        }
+      }).catch((e: unknown) => log('warn', 'room.expire_failed', { session: id, err: String(e).slice(0, 120) }));
     }
     return closed;
   }

@@ -36,6 +36,17 @@ test('no invisible or bidi-control characters in our sources', () => {
   }
 });
 
+test('SQL only through tagged templates: unsafe() appears only in the migration runner (M11)', () => {
+  for (const f of walk(join(serverRoot, 'src')).filter((p) => p.endsWith('.ts'))) {
+    const code = readFileSync(f, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+    const rel = relative(serverRoot, f).replace(/\\/g, '/');
+    if (rel === 'src/persist/migrate.ts') continue;
+    assert.ok(!/\.unsafe\s*\(/.test(code), `${rel} calls unsafe()`);
+    // A query built with + or a non-tagged template call (sql(`...${x}`)) would bypass binding.
+    assert.ok(!/\b(sql|tx|sp)\s*\(\s*`/.test(code), `${rel} passes a template string to sql() instead of tagging it`);
+  }
+});
+
 test('no eval, new Function, string timers, computed require or dynamic import in src', () => {
   const banned: Array<[RegExp, string]> = [
     [/\beval\s*\(/, 'eval('],
