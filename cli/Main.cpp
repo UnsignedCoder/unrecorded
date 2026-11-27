@@ -135,7 +135,7 @@ namespace {
         std::printf("usage: ytm-cli <command> [args]\n"
                     "  version                         print the engine version\n"
                     "  paths                           resolve and create the data/cache/log folders\n"
-                    "  login                           sign in with Google in a secure window\n"
+                    "  login [--add-account]           sign in with Google in a secure window (--add-account: add another Google account)\n"
                     "  login-import <cookies.txt>      import a Netscape cookies.txt export instead\n"
                     "  logout                          delete the stored session and login profile\n"
                     "  whoami [authuser [pageid]]      show the signed-in account and Premium status (as another identity: read only)\n"
@@ -240,7 +240,11 @@ int main(int ArgCount, char** Args) {
     CliSession Session;
 
     if (Command == "login") {
-        Result<CookieJar> Jar = RunInteractiveLogin(LoginOptions{.ProfileDirectory = Paths::GetLocalDir() / "webview2-login"});
+        // `login --add-account` adds another Google account to the signed-in profile (1.7.3).
+        const bool bAdd = Argv.size() > 2 && Argv[2] == "--add-account";
+        Result<CookieJar> Jar = RunInteractiveLogin(LoginOptions{.ProfileDirectory = Paths::GetLocalDir() / "webview2-login",
+                                                                 .Title = bAdd ? L"Add a Google account" : L"Sign in to YouTube Music",
+                                                                 .bAddAccount = bAdd});
         if (!Jar) {
             return Fail(Jar.error());
         }
