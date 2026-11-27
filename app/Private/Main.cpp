@@ -19,6 +19,9 @@
 #include "engine/Public/Core/Version.h"
 
 #include <QIcon>
+#include <QTimer>
+#include <memory>
+#include <optional>
 #include <QQuickWindow>
 
 #ifdef Q_OS_WIN
@@ -134,7 +137,11 @@ int main(int ArgCount, char* Args[]) {
     qInstallMessageHandler(&RouteQtMessages);
     QGuiApplication App(QtArgCount, QtArgs);
     // Logs the GUI thread's stack whenever it stops processing events for > 250 ms.
-    const UiStallWatchdog StallWatchdog;
+    // YTM_NO_STALL_WATCHDOG=1 turns it off (memory and startup measurements, 9.7).
+    std::optional<UiStallWatchdog> StallWatchdog;
+    if (qEnvironmentVariableIntValue("YTM_NO_STALL_WATCHDOG") != 1) {
+        StallWatchdog.emplace();
+    }
     QGuiApplication::setApplicationName("Unrecorded");
     QGuiApplication::setApplicationVersion(QString::fromUtf8(BuildVersion));
     {
@@ -203,6 +210,40 @@ int main(int ArgCount, char* Args[]) {
         // Phase 9: SMTC, tray, taskbar, hotkeys, links, Discord, all on the main window.
         auto* Desktop = Qml.singletonInstance<WindowsIntegration*>("YtmDesktop", "Desktop");
         auto* MainWindow = Qml.rootObjects().isEmpty() ? nullptr : qobject_cast<QQuickWindow*>(Qml.rootObjects().first());
+#ifdef Q_OS_WIN
+        // 9.7.1: time from process creation to the first frame on screen (the window takes input
+        // from then on). Logged once; docs/PERFORMANCE.md reads it from the log.
+        if (MainWindow) {
+            auto bLogged = std::make_shared<bool>(false);
+            QObject::connect(MainWindow, &QQuickWindow::frameSwapped, MainWindow, [bLogged] {
+                if (*bLogged) {
+                    return;
+                }
+                *bLogged = true;
+                FILETIME Created{}, Exited{}, Kernel{}, User{}, Now{};
+                if (!GetProcessTimes(GetCurrentProcess(), &Created, &Exited, &Kernel, &User)) {
+                    return;
+                }
+                GetSystemTimePreciseAsFileTime(&Now);
+                const auto Ticks = [](const FILETIME& T) { return (static_cast<unsigned long long>(T.dwHighDateTime) << 32) | T.dwLowDateTime; };
+                YTM_LOG(LogUI, Info, "First frame {} ms after process start", (Ticks(Now) - Ticks(Created)) / 10'000);
+            }, Qt::DirectConnection);
+        }
+#endif
+#ifdef Q_OS_WIN
+        // 9.7.2: minimised or hidden in the tray nothing is drawn, so drop the scene graph's
+        // caches (glyphs, textures, unused pipelines) and hand the idle pages back to Windows.
+        // Playback runs on its own threads and is unaffected; restoring pages things back in.
+        if (MainWindow) {
+            QObject::connect(MainWindow, &QWindow::visibilityChanged, MainWindow, [MainWindow](const QWindow::Visibility State) {
+                if (State != QWindow::Minimized && State != QWindow::Hidden) {
+                    return;
+                }
+                MainWindow->releaseResources();
+                QTimer::singleShot(1500, MainWindow, [] { SetProcessWorkingSetSize(GetCurrentProcess(), static_cast<SIZE_T>(-1), static_cast<SIZE_T>(-1)); });
+            });
+        }
+#endif
         if (Desktop && MainWindow) {
             Desktop->Attach(MainWindow);
 #ifdef Q_OS_WIN

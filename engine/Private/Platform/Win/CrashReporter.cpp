@@ -21,6 +21,11 @@
 namespace unsignedhx::CrashReporter {
 
 namespace {
+    /** Serialises DbgHelp, which is single-threaded (CaptureThreadStack, ReleaseSymbols). */
+    std::mutex SymbolsMutex;
+    /** DbgHelp is initialised for CaptureThreadStack (guarded by SymbolsMutex). */
+    bool bSymbolsLoaded = false;
+
     /** Where reports go; fixed at Install() so the handler doesn't touch std::filesystem. */
     std::array<wchar_t, MAX_PATH> ReportDirectory{};
 
@@ -120,12 +125,10 @@ std::string CaptureThreadStack(const unsigned long ThreadId, const int MaxFrames
     // (seen live 2026-11-26: the first UI stall froze the app for good). So DbgHelp is set up
     // first, frames go into a fixed array, and the walk uses RtlVirtualUnwind, which unwinds
     // from the image's unwind data without touching the heap (StackWalk64 can allocate).
+    // DbgHelp is only needed to name the frames, after the resume. Its symbol tables for Qt and
+    // the GPU driver are large, so the caller frees them with ReleaseSymbols() once a report is
+    // done (measured 2026-11-27: +96 MB private for the whole session otherwise, 9.7.2).
     const HANDLE Process = GetCurrentProcess();
-    static std::once_flag SymbolsReady;
-    std::call_once(SymbolsReady, [Process] {
-        SymSetOptions(SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS | SYMOPT_LOAD_LINES);
-        SymInitialize(Process, nullptr, TRUE);
-    });
     std::array<DWORD64, 128> Frames{};
     std::size_t FrameCount = 0;
     const std::size_t Limit = std::min<std::size_t>(Frames.size(), static_cast<std::size_t>(std::max(0, MaxFrames)));
@@ -156,6 +159,11 @@ std::string CaptureThreadStack(const unsigned long ThreadId, const int MaxFrames
     }
     ResumeThread(Thread);
     CloseHandle(Thread);
+    const std::scoped_lock SymbolsLock(SymbolsMutex);
+    if (!bSymbolsLoaded) {
+        SymSetOptions(SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS | SYMOPT_LOAD_LINES);
+        bSymbolsLoaded = SymInitialize(Process, nullptr, TRUE) != FALSE;
+    }
     alignas(SYMBOL_INFO) std::byte SymbolBuffer[sizeof(SYMBOL_INFO) + MAX_SYM_NAME];
     for (std::size_t Index = 0; Index < FrameCount; ++Index) {
         const DWORD64 Address = Frames[Index];
@@ -181,6 +189,21 @@ std::string CaptureThreadStack(const unsigned long ThreadId, const int MaxFrames
         Out += Line + "\n";
     }
     return Out.empty() ? std::string("no frames") : Out;
+}
+
+void ReleaseSymbols() {
+    const std::scoped_lock SymbolsLock(SymbolsMutex);
+    if (!bSymbolsLoaded) {
+        return;
+    }
+    SymCleanup(GetCurrentProcess());
+    bSymbolsLoaded = false;
+    // Hand the freed symbol tables back to Windows instead of keeping them as free heap.
+    std::array<HANDLE, 64> Heaps{};
+    const DWORD HeapCount = std::min<DWORD>(GetProcessHeaps(static_cast<DWORD>(Heaps.size()), Heaps.data()), static_cast<DWORD>(Heaps.size()));
+    for (DWORD Index = 0; Index < HeapCount; ++Index) {
+        HeapCompact(Heaps[Index], 0);
+    }
 }
 
 std::string_view DescribeCode(const unsigned long Code) {

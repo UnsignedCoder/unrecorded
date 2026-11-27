@@ -20,10 +20,10 @@ flowchart LR
 
 | # | Budget | Target | How to measure |
 |---|---|---|---|
-| 9.7.1 | Warm start to interactive library | < 800ms | |
-| 9.7.2 | RAM while playing | < 150MB | |
-| 9.7.3 | CPU while playing, window minimised | < 1% | |
-| 9.7.4 | Installer size, excluding Qt runtime | < 30MB | |
+| 9.7.1 | Warm start to interactive library | < 800ms | `First frame N ms after process start` in the log (process creation to the first swapped frame; the window takes input from then on) |
+| 9.7.2 | RAM while playing | < 150MB | Working set and private bytes of `ytm-desktop.exe` 15 s into native playback, window visible and minimised |
+| 9.7.3 | CPU while playing, window minimised | < 1% | Process CPU time over 30 s while minimised, as a share of the machine |
+| 9.7.4 | Installer size, excluding Qt runtime | < 30MB | Size of `Unrecorded-<ver>-setup.exe` |
 
 Related targets from other phases:
 
@@ -49,6 +49,7 @@ Related targets from other phases:
 | 2026-11-25 | Phase 0 | RelWithDebInfo | dev box (Win 11) | n/a | 66 MB working set / 81 MB private (Hello-Qt window, idle, nothing playing) | n/a | n/a | Baseline: Qt Quick window + engine core only. Every later feature is measured against this. |
 | 2026-11-26 | phase/05 | RelWithDebInfo | dev box (Win 11) | n/a | n/a | n/a | n/a | **SearchEngine: 0.29 ms/query over 50k tracks** (budget 5 ms; debug 6.95 ms). First version was 83 ms (debug): per-candidate hash-map vectors replaced by flat score arrays + partial sort |
 | 2026-11-26 | phase/08 (lyrics UI) | Debug | dev box (Win 11, 60 Hz) | n/a | n/a | n/a | n/a | **Lyrics view:** `LyricsModel::tick` 1.35 µs per frame; full-screen view while playing 60 fps (mean frame 16.6 ms, max 27 to 35 ms, no frame over 35 ms in 4 s); 66-line document to first frame 154 ms. See "Lyrics view" below |
+| 2026-11-27 | phase/09-windows (f797c30+) | Release | dev box (Win 11, i7 16 threads, RTX 3050 Ti + Intel UHD, 60 Hz) | **618–636 ms** to first frame (3 warm starts; cold 636–1131 ms) | **visible: 165–170 MB** working set and private in steady state (rose ~5 MB over 90 s); **minimised: 14 MB** working set right after minimising, 38 MB after 30 s of playback; idle with Home shown 141–149 MB | **0.17 %** of the machine (2.7 % of one core) | **26.4 MB including Qt** | 9.7 pass, signed-in Premium profile in a throwaway `YTM_DESKTOP_HOME`, native backend, itag 141. Before the fixes below: 238 MB working set / 244 MB private while playing. |
 | 2026-11-26 | phase/07 | Release + Debug | dev box (Win 11, loaded) | n/a | n/a | n/a | n/a | **UI responsiveness:** Play → bar 1296 → 162 ms (release), next 385 → 83 ms; 0 GUI stalls in release before and after. See "UI responsiveness" above |
 
 ## UI responsiveness (2026-11-26, ADR-0039)
@@ -94,9 +95,29 @@ flowchart LR
 - [ ] 9.7.1–9.7.4 Measure and record each budget
 - [ ] 9.7.5 Profile with ETW/WPA and the QML profiler
 
+## 9.7 pass (2026-11-27)
+
+```mermaid
+flowchart LR
+    A["238 MB playing<br/>(before)"] -->|"DbgHelp symbols freed after<br/>every stall report"| B["~165 MB"]
+    B -->|"HeapCompact after SymCleanup"| C["~160 MB visible"]
+    C -->|"minimised: releaseResources()<br/>+ working set trimmed"| D["14 to 38 MB minimised"]
+```
+
+**Method.** Release build, a throwaway `YTM_DESKTOP_HOME` signed in to the Premium account (never the real profile), playback started through the link handler (`--url https://music.youtube.com/watch?v=...`), samples from the process counters. Memory regions were broken down with a `VirtualQueryEx` walk; the UI stall watchdog's own stacks located the startup stall.
+
+**Findings and fixes.**
+- **96 MB of DbgHelp symbol tables kept for the whole session.** The UI stall watchdog resolves symbols with DbgHelp; every launch has a ~550 ms stall while Qt creates the window (below), so the watchdog loaded symbols for Qt, the GPU driver and every module, and never let go. `CaptureThreadStack` now initialises DbgHelp only to name the frames, calls `SymCleanup` and `HeapCompact` afterwards. Idle private bytes went from 237 MB to 149 MB (watchdog off entirely: 142 MB). `YTM_NO_STALL_WATCHDOG=1` turns the watchdog off for measurements.
+- **Minimised, nothing is drawn.** On minimise or hide, the window calls `QQuickWindow::releaseResources()` and the working set is trimmed (`SetProcessWorkingSetSize(-1, -1)`) 1.5 s later. Playback runs on its own threads and was not disturbed (no underruns in the log).
+- **The ~550 ms startup stall is the NVIDIA driver**, verifying its own signature (`imagehlp`) while Qt's Windows plugin opens the adapter through Direct3D 9 inside `QWindowPrivate::create`. It is inside the 618 ms first-frame figure, not after it. `QSG_RHI_BACKEND=d3d11`, `QT_OPENGL=software|desktop` made no difference. Not fixable on our side; machines without the NVIDIA hybrid driver don't pay it.
+
+**Still over:** visible playback is 165–170 MB, about 10–13 % over the 150 MB budget, and rose by ~5 MB over 90 s (to watch for a slow leak). Idle with Home shown is 141–149 MB. A region diff idle → playing shows +15 MB: one heap segment +9.7 MB (the RangeFetcher keeps up to 13 chunks of 512 KB = 6.5 MB per stream, plus the gapless next-track preload and decode buffers) and Media Foundation (~13 MB of DLLs, mostly shared). Next candidates: `KeepBehindChunks` 8 → 2 (backward seeks refetch one 512 KB chunk), stream prefetch straight to the encrypted cache instead of a whole-file vector, and decode Home artwork at the card's display size.
+
+**Profiling tools.** The pass used the in-process stall watchdog (stack samples), `VirtualQueryEx` region walks and process counters. ETW/WPA (Windows Performance Toolkit, part of the ADK) and the QML profiler (needs `qmltooling`, deliberately not shipped) were not used; WPR is present in Windows but WPA is not installed and would have to pass the dependency gate first.
+
 ## Open questions / to fill in during implementation
 
-- Exact definition of "interactive" for warm start (first frame with library rows? input accepted?).
+- ~~Exact definition of "interactive" for warm start~~: the first swapped frame of the main window (input is accepted from then on), logged as `First frame N ms after process start`.
 - Reference machine spec for measurements.
 - Which ETW providers and WPA profiles to standardise on.
 - Whether measurements run in CI or only by hand before a release.

@@ -495,12 +495,12 @@ For each page, first check the matching YTM page in the browser for **informatio
 - [x] 9.4 **Taskbar:** thumbnail toolbar (prev/play/next) and progress on the taskbar button. Partial verification: not yet seen with real playback (the dev run had no signed-in session).
 - [x] 9.5 **Single instance**, plus a `music.youtube.com` link handler (paste or protocol `ytmdesktop://`) and a jam link handler. The protocol is `unrecorded://` (the app was renamed), HKCU only and opt-in; strict `LinkRouter` allowlist; closed command-line grammar; Jam links show "Jam arrives in Phase 10". ADR-0048.
 - [x] 9.6 Autostart option; prevent sleep while playing; optional Discord Rich Presence; optional track-change toast notifications. Toasts are tray balloons (ADR-0047). Discord needs the user's own application id (ADR-0050) and is tested against a stand-in pipe, not yet against the real Discord client.
-- [ ] 9.7 **Performance budget**, measured and recorded in `docs/PERFORMANCE.md`:
-  - [ ] 9.7.1 Warm start to an interactive library in under 800ms.
-  - [ ] 9.7.2 Under 150MB RAM while playing.
-  - [ ] 9.7.3 Under 1% CPU while playing with the window minimised.
-  - [ ] 9.7.4 Under 30MB installer excluding Qt runtime.
-  - [ ] 9.7.5 Profile with ETW/WPA and the QML profiler.
+- [ ] 9.7 **Performance budget**, measured and recorded in `docs/PERFORMANCE.md`: (pass 2026-11-27, Release, signed-in Premium profile; 3 of 5 met; RAM visible-while-playing 10–13 % over; ETW/WPA not available)
+  - [x] 9.7.1 Warm start to an interactive library in under 800ms. (618–636 ms to the first frame, logged at startup)
+  - [ ] 9.7.2 Under 150MB RAM while playing. (minimised 14–38 MB working set; **visible 165–170 MB, over**; was 238 MB before freeing the watchdog's DbgHelp symbols. Follow-ups in PERFORMANCE.md)
+  - [x] 9.7.3 Under 1% CPU while playing with the window minimised. (0.17 % of the machine)
+  - [x] 9.7.4 Under 30MB installer excluding Qt runtime. (26.4 MB including Qt)
+  - [ ] 9.7.5 Profile with ETW/WPA and the QML profiler. (profiled with the stall watchdog, VirtualQueryEx walks and process counters instead; WPA isn't installed (ADK, dependency gate) and qmltooling isn't shipped)
 - [x] 9.8 **Accessibility:** full keyboard navigation, focus rings, `Accessible.name`. ADR-0057: one Tab stop per list with arrow keys inside, Enter/Space/Esc everywhere, F6 between regions, Menu/Shift+F10 menus, queue reordering by keyboard, rings only for keyboard input, Windows "Animation effects" and contrast themes applied through Theme. Verified with a UI Automation dump of the running app (0 unnamed focusable elements on Home and Settings) and `tst_accessibility.qml`; screenshots in `local/a11y/`. Not covered: Narrator walked by hand, and song shelves still have a Tab stop per row.
 - [x] 9.9 **Crash handling:** minidumps plus a "copy diagnostic bundle" button (logs redacted). No minidumps, deliberately (ADR-0054): stack memory holds cookie and SAPISIDHASH headers, so crash reports stay text (code, meaning, symbolized frames, file names only); abort, terminate, pure virtual calls and invalid CRT parameters now reach the same writer, tested by crashing a child process four ways. Settings > Logs > "Save diagnostic bundle" writes a stored zip (own ZipWriter) into a folder the user picks and puts its path on the clipboard: versions, settings summary, the last 2 MB of each log and the ten newest crash reports, redacted again by BundleRedactor (ADR-0055).
 - [x] 9.10 **Packaging** (2026-11-26, branch `phase/09-package-brand`; ADR-0080, ADR-0081, ADR-0083, ADR-0086; M9 part 2 pass in `docs/SECURITY.md`):
