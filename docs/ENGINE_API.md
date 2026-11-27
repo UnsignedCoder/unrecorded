@@ -2,7 +2,7 @@
 
 > **When to read this:** adding or changing a command or event that a UI uses, or syncing the `ui/web` branch after an API change.
 
-**Status:** **v1 frozen 2026-11-26, now v9 on `phase/13-assistant`** (`EngineApiVersion = 9`, tag `engine-api-v1`). Headers: `engine/Public/Api/EngineApi.h` and `engine/Public/Api/Events.h`, plus the model, queue and playback types they use. Implementation: `engine/Private/Api/Engine.cpp`.
+**Status:** **v1 frozen 2026-11-26, now v10 on `phase/13-assistant`** (`EngineApiVersion = 10`, tag `engine-api-v1`). Headers: `engine/Public/Api/EngineApi.h` and `engine/Public/Api/Events.h`, plus the model, queue and playback types they use. Implementation: `engine/Private/Api/Engine.cpp`.
 
 ## Contract shape
 
@@ -62,7 +62,7 @@ sequenceDiagram
 ## Rules
 
 - Public headers live in `engine/Public/Api/` (`EngineApi.h`, `Events.h`), next to `engine/Public/Model/Models.h`. The repo uses `Public/`/`Private/` feature folders, not `include/ytm/`. **No Qt types**, so the same contract serves Qt and `ui/web`.
-- Commands never block the caller. **Results come back through a `Completion<T>` callback** (`std::function<void(Result<T>)>`), called on an engine worker thread. Ongoing state comes as events. This is the answer to the old open question: a callback maps one-to-one to a JSON-RPC response (request id â†’ completion), and the Qt bridge queues it to the GUI thread.
+- Commands never block the caller. **Results come back through a `Completion<T>` callback** (`std::function<void(Result<T>)>`), called on an engine worker thread. Ongoing state comes as events. This is the answer to the old open question: a callback maps one-to-one to a JSON-RPC response (request id → completion), and the Qt bridge queues it to the GUI thread.
 - `PlaybackController` commands (`Play`, `Seek`, ...) are fire-and-forget. Their effect shows up as `PlaybackChanged`.
 - Models extend the doc's track schema (`video_id, title, artists[], album{}, duration_seconds, duration_label, explicit, thumbnail_url, set_video_id`) with `like_status, is_available, feedback_tokens`.
 - Secrets (cookies, tokens) never cross this boundary.
@@ -99,8 +99,8 @@ sequenceDiagram
 | `NetworkChanged` | bOnline | NetworkMonitor flips |
 | `LibraryUpdated` | snapshot | warm start, then each sync that changed something (`library-updated`) |
 | `LibrarySyncProgress` | stage, done, total, finished, error | during SyncLibrary |
-| `PlaybackInstance`/Started | instance_id, item (track + source), backend source, media_ms | A new play instance begins (each replay or repeat-one gets a new id). **Implemented for v1** (AI_AND_MCP Â§5) |
-| `PlaybackInstanceProgress` | instance_id, rendered_media_ms_delta | Media time actually rendered to the device (crossfade overlap counted per track; Â±2% rate = media time) |
+| `PlaybackInstance`/Started | instance_id, item (track + source), backend source, media_ms | A new play instance begins (each replay or repeat-one gets a new id). **Implemented for v1** (AI_AND_MCP §5) |
+| `PlaybackInstanceProgress` | instance_id, rendered_media_ms_delta | Media time actually rendered to the device (crossfade overlap counted per track; ±2% rate = media time) |
 | `PlaybackInstancePaused` / `Resumed` | instance_id, reason (user, device_lost, suspend) | Counting stops or resumes |
 | `PlaybackInstanceSeeked` | instance_id, from_ms, to_ms, by_user | Jam hard seeks have by_user = false |
 | `PlaybackInstanceEnded` | instance_id, reason (completed, skipped, replaced, stopped, error) | The instance closes |
@@ -118,6 +118,32 @@ sequenceDiagram
 
 ## Changelog
 
+> **Version numbers on parallel branches:** `phase/13-assistant` adds v10 on top of mainline v9; the numbers are reconciled when branches merge.
+
+### v10 (Phase 13 assistant branch: built-in assistant and Liner Notes)
+
+Additions only. `engine/Public/Assistant/*` and `engine/Public/LinerNotes/LinerNotes.h`; see `docs/ai/AI_AND_MCP.md` §3 and §4, ADR-0121 to ADR-0126. The MCP branch's additions (listed under "MCP branch" below) are numbered when it merges.
+
+| Addition | What for |
+|---|---|
+| `Engine::Assistant()` → `AssistantService` | Settings (`GetState`, `SetEnabled`, `SetLocalOnly`, `SelectProvider`, `SetProviderEndpoint`, `SetSpendCaps`), keys (`SaveKey`, `RemoveKey`; no getter: a key never leaves the engine), per-provider consent (`GetDisclosure`, `SetConsent`), the conversation (`Send`, `Cancel`, `ResetConversation`) and `Narrate`. Runs on its own one-thread pool and HttpClient |
+| `AssistantState`, `AssistantProviderView`, `AssistantTurnEvent`, `AssistantTurnOutcome` | What the panel shows; no secrets |
+| `SafeMarkdown::Render` (`SafeRendering`) | Model text to an escaped StyledText subset plus a `link:N` table (only allowlisted https hosts). The UI must render with `Text.StyledText` from this, never the raw text |
+| `Engine::GetLinerNotes(year, done)` (`LinerNotesStory`) | The year's story cards from StatsService, computed locally (no network) |
+| `Engine::NarrateLinerNotes(year, done)` | Optional AI paragraph through the assistant (same consent and caps); plain text |
+
+### v9 (Phase 13 MCP branch: MCP and listening stats)
+
+Additions only, on top of v8 (the Jam client). **Reconcile note:** numbered after the assistant branch's v6, the accounts branch's v7 and the Jam client's v8; renumber at the final merge if another branch took v9.
+
+| Addition | What for |
+|---|---|
+| `Engine::Music()` | Blocking `MusicApi&` for in-engine services on TaskPool workers with their own stop tokens (the MCP tool host, so `notifications/cancelled` aborts the InnerTube request). Still behind the account RateLimiter. Not for UI adapters |
+| `Engine::GetListeningDbPath()` | Where `listening.db` is, for `StatsService`'s own read-only connection |
+| `PlaybackController::SetReportAiPlays(bool)` | "AI sessions don't train my recommendations" (M12): off by default, plays of `ai:*` queue items send no playback/watchtime pings (native path; the WebView2 fallback reports for itself) |
+| `QueueModel::InsertUpcoming(tracks, offset, source, expectedRevision)`, `ReplaceUpcoming(...)`, `RemoveItems(ids)` | Revision-checked, atomic AI writes and their undo (M3). `RemoveItems` never removes the playing item |
+| `engine/Public/Stats/StatsService.h` | Local stats (13.1): summary, top artists/tracks, discovery, streaks, personality, known ids |
+| `engine/Public/Mcp/*` | `ToolRegistry`, `ConsentGate`, `McpSession`, `MusicToolset` + `IMusicToolHost`/`EngineToolHost`, `AiActivityLog`, `OutputSanitizer`, `McpPipeServer`, `McpPairingStore`, `McpService`, `McpClientConfig` (see `docs/ai/AI_AND_MCP.md`) |
 ### v8 (Phase 10, the Jam client)
 
 Additions only, plus three additive playback members. Types: `engine/Public/Jam/` (`JamTypes.h`, `JamClient.h`, `JamFollower.h`); behaviour: `docs/jam/JAM_CLIENT_SYNC.md`. 
@@ -140,31 +166,6 @@ flowchart LR
 | `PlaybackController::SetAutoAdvance(bool)` | Off during a Jam: a track that ends doesn't advance the local queue |
 | `PlaybackController::SupportsRateControl()` | False on the fallback backend (hard-seek-only, 10.6.7) |
 | `IPlaybackBackend::SetPlaybackRate(double)` (default no-op), `NativeBackend` override | Rate reaches the Player's resampler (4.7) |
-> **Version numbers on parallel branches:** `phase/13-assistant` (this section) and `phase/13-mcp` both add to the API at the same time. Each bumps the number on its own branch; the numbers are reconciled when they merge.
-
-### v9 (Phase 13 assistant branch: built-in assistant and Liner Notes)
-
-Additions only. `engine/Public/Assistant/*` and `engine/Public/LinerNotes/LinerNotes.h`; see `docs/ai/AI_AND_MCP.md` §3 and §4, ADR-0121 to ADR-0126. The MCP branch's additions (listed under "MCP branch" below) are numbered when it merges.
-
-| Addition | What for |
-|---|---|
-| `Engine::Assistant()` → `AssistantService` | Settings (`GetState`, `SetEnabled`, `SetLocalOnly`, `SelectProvider`, `SetProviderEndpoint`, `SetSpendCaps`), keys (`SaveKey`, `RemoveKey`; no getter: a key never leaves the engine), per-provider consent (`GetDisclosure`, `SetConsent`), the conversation (`Send`, `Cancel`, `ResetConversation`) and `Narrate`. Runs on its own one-thread pool and HttpClient |
-| `AssistantState`, `AssistantProviderView`, `AssistantTurnEvent`, `AssistantTurnOutcome` | What the panel shows; no secrets |
-| `SafeMarkdown::Render` (`SafeRendering`) | Model text to an escaped StyledText subset plus a `link:N` table (only allowlisted https hosts). The UI must render with `Text.StyledText` from this, never the raw text |
-| `Engine::GetLinerNotes(year, done)` (`LinerNotesStory`) | The year's story cards from StatsService, computed locally (no network) |
-| `Engine::NarrateLinerNotes(year, done)` | Optional AI paragraph through the assistant (same consent and caps); plain text |
-### v8 (Phase 13 MCP branch: MCP and listening stats)
-
-Additions only, on top of v7. **Reconcile note:** numbered after the assistant branch's v6 and the accounts branch's v7; the Jam client branch may claim the same number, so renumber at the final merge.
-
-| Addition | What for |
-|---|---|
-| `Engine::Music()` | Blocking `MusicApi&` for in-engine services on TaskPool workers with their own stop tokens (the MCP tool host, so `notifications/cancelled` aborts the InnerTube request). Still behind the account RateLimiter. Not for UI adapters |
-| `Engine::GetListeningDbPath()` | Where `listening.db` is, for `StatsService`'s own read-only connection |
-| `PlaybackController::SetReportAiPlays(bool)` | "AI sessions don't train my recommendations" (M12): off by default, plays of `ai:*` queue items send no playback/watchtime pings (native path; the WebView2 fallback reports for itself) |
-| `QueueModel::InsertUpcoming(tracks, offset, source, expectedRevision)`, `ReplaceUpcoming(...)`, `RemoveItems(ids)` | Revision-checked, atomic AI writes and their undo (M3). `RemoveItems` never removes the playing item |
-| `engine/Public/Stats/StatsService.h` | Local stats (13.1): summary, top artists/tracks, discovery, streaks, personality, known ids |
-| `engine/Public/Mcp/*` | `ToolRegistry`, `ConsentGate`, `McpSession`, `MusicToolset` + `IMusicToolHost`/`EngineToolHost`, `AiActivityLog`, `OutputSanitizer`, `McpPipeServer`, `McpPairingStore`, `McpService`, `McpClientConfig` (see `docs/ai/AI_AND_MCP.md`) |
 
 ### v7 (Phase 1 accounts branch: AuthUser and brand account switching)
 
@@ -205,10 +206,10 @@ Additions only. The lyrics types live in `engine/Public/Lyrics/Lyrics.h` (`Docum
 
 | Addition | What for |
 |---|---|
-| `Engine::GetSyncedLyrics(videoId, Completion<std::optional<Lyrics::Document>>)` | The best lyrics: cache, else one `next` plus YTM timed â†’ LRCLIB â†’ YTM plain (rate-limited). nullopt = no provider has any (remembered a day); an error = every provider failed (not cached). `OffsetMs` carries the stored nudge |
-| `Engine::SetLyricsOffset(videoId, offsetMs)` | Persist the user's nudge (50 ms steps, Â±10 s, positive = lyrics later) on a worker. The UI also sets `Document::OffsetMs` on the copy it holds |
+| `Engine::GetSyncedLyrics(videoId, Completion<std::optional<Lyrics::Document>>)` | The best lyrics: cache, else one `next` plus YTM timed → LRCLIB → YTM plain (rate-limited). nullopt = no provider has any (remembered a day); an error = every provider failed (not cached). `OffsetMs` carries the stored nudge |
+| `Engine::SetLyricsOffset(videoId, offsetMs)` | Persist the user's nudge (50 ms steps, ±10 s, positive = lyrics later) on a worker. The UI also sets `Document::OffsetMs` on the copy it holds |
 | `Engine::SetLrclibEnabled(bool)` + `EngineOptions::bLyricsLrclib` | The `lyrics.lrclib` setting (default on). Off: nothing is sent to lrclib.net |
-| `Engine::GetPlaybackPosition()` â†’ `PlaybackController::GetLivePosition()` | Lock-free position from the native Player's sample clock (atomics), cheap enough for every display frame; the last published position on the fallback or while loading. The ~1 Hz snapshot tick is unchanged |
+| `Engine::GetPlaybackPosition()` → `PlaybackController::GetLivePosition()` | Lock-free position from the native Player's sample clock (atomics), cheap enough for every display frame; the last published position on the fallback or while loading. The ~1 Hz snapshot tick is unchanged |
 | `MusicApi::GetTimedLyrics(browseId, durationMs)`, `ClientProfiles::AndroidMusic()` | Timed lyrics as the ANDROID_MUSIC client, no cookies (ADR-0041) |
 | `HttpRequest::bFollowRedirects` | Per-request redirect switch (off for host-pinned LRCLIB) |
 
@@ -223,8 +224,8 @@ Additions only (no signature changes), for the settings page and error UX (plan 
 
 | Version | Date | Change |
 |---|---|---|
-| v9 (assistant branch) | 2026-11-27 | Built-in assistant (`Assistant()`) and Liner Notes (`GetLinerNotes`, `NarrateLinerNotes`). On top of mainline v8 (Jam); the MCP branch also wrote v8: reconcile the numbers on merge |
-| v8 (MCP branch) | 2026-11-27 | MCP and stats (Phase 13): `Music()`, `GetListeningDbPath()`, `SetReportAiPlays`, revision-checked queue writes, `Stats/` and `Mcp/` headers. May collide with the Jam client's number: reconcile on merge |
+| v10 (assistant branch) | 2026-11-27 | Built-in assistant (`Assistant()`) and Liner Notes (`GetLinerNotes`, `NarrateLinerNotes`). On top of mainline v9 (MCP); reconcile with other branches on merge |
+| v9 (MCP branch) | 2026-11-27 | MCP and stats (Phase 13): `Music()`, `GetListeningDbPath()`, `SetReportAiPlays`, revision-checked queue writes, `Stats/` and `Mcp/` headers. Numbered after the Jam client's v8 |
 | v8 | 2026-11-27 | The Jam client: `Engine::Jam()`, `JamAddTrack`, the four `Jam*` events; `PlaybackController::LoadCurrent`, `SetPaused`, `SetPlaybackRate`, `SetAutoAdvance`, `SupportsRateControl`; `IPlaybackBackend::SetPlaybackRate` |
 | v7 (accounts branch) | 2026-11-27 | Account switching: `GetIdentity`, `ListAccounts`, `SwitchIdentity`, `Events::IdentityChanged`, `EngineOptions::AuthUser/PageId`. Based on v6; to reconcile with the MCP branch's bump on merge |
 | v6 (assistant branch) | 2026-11-26 | One-time YouTube Music history import (`ImportYouTubeHistory`, `GetHistoryImportStatus`, `GetImportedHistory`, `DeleteImportedHistory`). Parallel with the MCP branch's bump: to reconcile on merge |
@@ -253,7 +254,7 @@ flowchart LR
 | `DownloadTracks(ids)`, `RemoveDownloads(ids, done)`, `IsDownloadPending(id)` | Offline downloads through `OfflineDownloader` (`engine/Public/Cache/OfflineDownloader.h`): sequential, pins tracks that are already cached instead of re-fetching, needs a signed-in session (ADR-0017). Unpinning keeps the file as evictable cache |
 | `Events::DownloadProgressChanged{DownloadProgress}` | Done / total / failed per batch, `bFinished` when the queue drains |
 | `AudioCacheManager::IsPinned(id)` | Fast pinned check for row badges |
-| `Shelf::MoreBrowseParams` | "See all" on artist shelves needs browse params (discography `MPADâ€¦`, live performances) |
+| `Shelf::MoreBrowseParams` | "See all" on artist shelves needs browse params (discography `MPAD…`, live performances) |
 | `Playlist::AuthorId`, `Year`, `DurationLabel` | Playlist header; editorial playlists name their curator in a facepile, which is now read when `straplineTextOne` is missing |
 | `Album::MoreShelves` | Carousels under the track list ("Releases for you", other versions) |
 | `Artist::MonthlyListenersText` | "635M monthly audience" in the artist header |
@@ -277,7 +278,7 @@ Additions only. The output device id is the same one `EngineOptions::OutputDevic
 | Addition | What for |
 |---|---|
 | `Engine::ListOutputDevices(done)` | Device enumeration on a worker (WASAPI does COM calls) |
-| `Engine::SetOutputDevice(id)` â†’ `PlaybackController::SetOutputDevice` â†’ `IPlaybackBackend::SetOutputDevice` â†’ `Player::SetOutputDevice` | Switch the output mid-track: the device is reopened with the same format, the ring, decoder and clock are untouched. Empty id = system default (follows Windows). The fallback ignores it |
+| `Engine::SetOutputDevice(id)` → `PlaybackController::SetOutputDevice` → `IPlaybackBackend::SetOutputDevice` → `Player::SetOutputDevice` | Switch the output mid-track: the device is reopened with the same format, the ring, decoder and clock are untouched. Empty id = system default (follows Windows). The fallback ignores it |
 | `PlaybackSnapshot::BufferedRanges` + `IPlaybackBackend::GetBufferedRanges()` | Seek bar buffered indicator: merged `[start, end)` fractions of the track. Native maps the `RangeFetcher`'s fetched byte ranges linearly; cached plays report `[0, 1]`; the fallback reports nothing |
 | `Engine::GetRelated(videoId, done)` | Now Playing "Related": watch-next's related browse id, then that shelf page (two rate-limited requests; an empty page if the track has none) |
 | `Engine::CreatePlaylist(title, description, privacy, videoIds, done)` | "Save queue as playlist" in one request (MusicApi already took the ids) |

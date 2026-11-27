@@ -30,7 +30,7 @@ namespace unsignedhx {
     class ThumbnailCache;
 
     /** @brief Engine API level. Bumped on every change to this header or Events.h (ENGINE_API.md changelog). */
-    inline constexpr int EngineApiVersion = 9;
+    inline constexpr int EngineApiVersion = 10;
 
     /** @brief Completion of an async command. Runs on an engine worker thread, never the caller's. */
     template <typename T>
@@ -353,7 +353,7 @@ namespace unsignedhx {
         /** @brief Crossfade length in seconds (clamped to 0..12). */
         void SetCrossfadeSeconds(int Seconds);
 
-        // --- Assistant and Liner Notes (v9 on the assistant branch, plan 13.7, 13.8) ---
+        // --- Assistant and Liner Notes (v10 on the assistant branch, plan 13.7, 13.8) ---
         /**
          * @brief The built-in assistant: settings, consent, keys (write-only), the conversation.
          *        Off by default; nothing is sent until the user enables it, picks a provider and
@@ -373,7 +373,7 @@ namespace unsignedhx {
          */
         void NarrateLinerNotes(int Year, Completion<std::string> Done);
 
-        // --- In-engine services (v6, Phase 13) ---
+        // --- In-engine services (v9, Phase 13 MCP) ---
         /**
          * @brief The InnerTube music API, for in-engine services that run on TaskPool workers with
          *        their own stop tokens (the MCP tool host, so `notifications/cancelled` aborts the
@@ -382,7 +382,7 @@ namespace unsignedhx {
          *          Completion commands above.
          */
         MusicApi& Music();
-        /** @brief Where `listening.db` lives (StatsService opens its own read-only connection to it). v6. */
+        /** @brief Where `listening.db` lives (StatsService opens its own read-only connection to it). v9. */
         std::filesystem::path GetListeningDbPath() const;
         // --- The Jam (v8, plan 10.6) ---
         /**

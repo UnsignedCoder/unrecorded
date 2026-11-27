@@ -635,6 +635,23 @@ Sidebar entries **Liner Notes** (`linerNotes`) and **Assistant** (`assistant`).
 **Liner Notes page.** A horizontal, snapping `ListView` of `LinerNotesCard`s for one year (arrows change the year). The current card is full size and plays its entrance (content slides and fades in, list items stagger, a groove ring turns); neighbours are scaled to 92 %. Everything respects `A11y.reducedMotion`. **Save image**, **Copy image** and **Share…** hand the current card to `ShareCardRenderer` (3× grab: 1080 × 1920). **Add a few words from the assistant** appears only when the assistant is on and adds a plain-text narrative card before the outro. All card text is `Text.PlainText`.
 
 **Tests.** `ytm_assistant_ui_tests`: the bridge against a real `AssistantService` and a fake provider on 127.0.0.1 (no key in what QML sees, escaped user text, no `<img>`, `link:N` resolution, `openLink` refusals), the Liner Notes model, and the card layout measured from item sizes without rendering (the dev box is often locked, so no window is exposed). The 3× export renders only when a window can be exposed and skips otherwise.
+## AI and MCP (13.5, 13.6, 13.9, ADR-0113)
+
+```mermaid
+flowchart LR
+    G["ConsentGate / McpService<br/>(engine, worker threads)"] -->|"presenter → PostToGui"| AI["AiBridge (QML: Ai)"]
+    AI --> CD["ConsentDialog.qml<br/>Deny focused, Allow after 700 ms"]
+    AI --> PD["PairingDialog.qml<br/>verified program + signer"]
+    AI --> PAGE["AiPage.qml (route 'ai')<br/>switches, clients, activity + undo,<br/>grants, setup snippets"]
+    AI -->|attentionNeeded| D["Desktop.showNotice<br/>(tray, no action)"]
+    S["Settings > AI → Open"] --> PAGE
+```
+
+- **`Ai` singleton** (`app/*/Bridge/AiBridge`): owns the ToolRegistry, ConsentGate, AiActivityLog, MusicToolset (over `EngineToolHost`), StatsService (reopened on `IdentityChanged`) and McpService on its own 2-thread TaskPool. `AiBridge::Shared()` gives the built-in assistant the same registry, gate and log.
+- **Dialogs** (`app/qml/ai/`): `ConsentDialog` binds `Ai.consent` (client, summary, tracks, before/after, replace and Jam warnings, grant offer) and `PairingDialog` binds `Ai.pairing` (display name, full image path, signer). Both open and close imperatively, put focus on Deny, map Enter and Esc to Deny, and enable Allow only when `Ai.allowUnlocked`. All text is `Label`/PlainText.
+- **AI page** (`AiPage.qml`, route `ai`, linked from Settings): master switch `ai.mcp_enabled` (default off), "AI sessions don't train my recommendations" (`ai.no_training`, default on), "leave AI plays out of my stats" and "share playlist names" (both off), security alert banner, paired apps with an Allow switch and Forget, session grants, activity (newest first, Undo on undoable rows), "Disconnect all AI", and the three setup snippets with Copy.
+- **Background requests:** `Ai.attentionNeeded` → Main.qml shows a tray notice when the window isn't active; clicking the tray brings the window up. A notice never approves.
+- **Tests:** `ytm_ai_tests` (QtTest) drives the dialogs through the bridge: the app-computed fields, the 700 ms lock, Deny, grants, the replace-never-grantable rule, the activity list and the snippets (the dev display may be asleep, so the QML isn't rendered there).
 ## The Jam (10.7, ADR-0076)
 
 ```mermaid
@@ -697,20 +714,3 @@ flowchart TB
 - Route the player bar's transport to the room when `Jam.isHost`.
 - Reorder the room queue by drag (`MoveInQueue` exists in the engine).
 - Show a key fingerprint beside names, the JAM_PROTOCOL.md open question.
-## AI and MCP (13.5, 13.6, 13.9, ADR-0113)
-
-```mermaid
-flowchart LR
-    G["ConsentGate / McpService<br/>(engine, worker threads)"] -->|"presenter → PostToGui"| AI["AiBridge (QML: Ai)"]
-    AI --> CD["ConsentDialog.qml<br/>Deny focused, Allow after 700 ms"]
-    AI --> PD["PairingDialog.qml<br/>verified program + signer"]
-    AI --> PAGE["AiPage.qml (route 'ai')<br/>switches, clients, activity + undo,<br/>grants, setup snippets"]
-    AI -->|attentionNeeded| D["Desktop.showNotice<br/>(tray, no action)"]
-    S["Settings > AI → Open"] --> PAGE
-```
-
-- **`Ai` singleton** (`app/*/Bridge/AiBridge`): owns the ToolRegistry, ConsentGate, AiActivityLog, MusicToolset (over `EngineToolHost`), StatsService (reopened on `IdentityChanged`) and McpService on its own 2-thread TaskPool. `AiBridge::Shared()` gives the built-in assistant the same registry, gate and log.
-- **Dialogs** (`app/qml/ai/`): `ConsentDialog` binds `Ai.consent` (client, summary, tracks, before/after, replace and Jam warnings, grant offer) and `PairingDialog` binds `Ai.pairing` (display name, full image path, signer). Both open and close imperatively, put focus on Deny, map Enter and Esc to Deny, and enable Allow only when `Ai.allowUnlocked`. All text is `Label`/PlainText.
-- **AI page** (`AiPage.qml`, route `ai`, linked from Settings): master switch `ai.mcp_enabled` (default off), "AI sessions don't train my recommendations" (`ai.no_training`, default on), "leave AI plays out of my stats" and "share playlist names" (both off), security alert banner, paired apps with an Allow switch and Forget, session grants, activity (newest first, Undo on undoable rows), "Disconnect all AI", and the three setup snippets with Copy.
-- **Background requests:** `Ai.attentionNeeded` → Main.qml shows a tray notice when the window isn't active; clicking the tray brings the window up. A notice never approves.
-- **Tests:** `ytm_ai_tests` (QtTest) drives the dialogs through the bridge: the app-computed fields, the 700 ms lock, Deny, grants, the replace-never-grantable rule, the activity list and the snippets (the dev display may be asleep, so the QML isn't rendered there).

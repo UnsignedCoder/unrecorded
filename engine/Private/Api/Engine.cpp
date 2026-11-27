@@ -1114,7 +1114,7 @@ std::filesystem::path Engine::GetListeningDbPath() const {
     return Impl::IdentityFile(Pimpl->InnerTube.GetIdentity(), "listening", ".db");
 }
 
-// --- Assistant and Liner Notes (v9 on the assistant branch, plan 13.7, 13.8) ---
+// --- Assistant and Liner Notes (v10 on the assistant branch, plan 13.7, 13.8) ---
 
 AssistantService& Engine::Assistant() { return Pimpl->AssistantSvc; }
 

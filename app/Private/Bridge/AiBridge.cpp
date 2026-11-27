@@ -30,12 +30,22 @@ namespace unsignedhx {
 namespace {
     AiBridge* Live = nullptr;
 
-    /** Until the Jam client exists (Phase 10), the app is never in a Jam. */
-    class NoJam final : public IJamRoleSource {
+    /**
+     * The Jam role for the ConsentGate, from Events::JamChanged (so checking it never creates the
+     * Jam client or its key). Connecting or reconnecting counts as in the Jam: a guest stays a guest
+     * while the socket is down, and an unknown seat is treated as a guest (refused), never as host.
+     */
+    class EventJamRole final : public IJamRoleSource {
     public:
-        JamRole GetJamRole() const override { return JamRole::None; }
+        JamRole GetJamRole() const override { return Role.load(); }
+        void Update(const JamClientSnapshot& S) {
+            const bool bInJam = S.Connection == JamConnectionState::Connecting || S.Connection == JamConnectionState::Connected ||
+                                S.Connection == JamConnectionState::Reconnecting;
+            Role.store(!bInJam ? JamRole::None : (S.bHasRoom && S.bIsHost) ? JamRole::Host : JamRole::Guest);
+        }
+        std::atomic<JamRole> Role{JamRole::None};
     };
-    const NoJam NotInAJam;
+    EventJamRole JamRoleFromEvents;
 
     QVariantList TrackRows(const std::vector<ConsentTrack>& Tracks) {
         QVariantList Out;
@@ -101,7 +111,7 @@ AiBridge::AiBridge(Engine* InEngine, QObject* Parent) : QObject(Parent), EngineR
     ShimPath = QDir::toNativeSeparators(QCoreApplication::applicationDirPath() + QStringLiteral("/unrecorded-mcp.exe"));
     Pool = std::make_unique<TaskPool>(2);
     Registry = std::make_unique<ToolRegistry>();
-    Gate = std::make_unique<ConsentGate>(ConsentGateConfig{}, &NotInAJam);
+    Gate = std::make_unique<ConsentGate>(ConsentGateConfig{}, &JamRoleFromEvents);
     Activity = std::make_unique<AiActivityLog>();
     PresenterImpl = std::make_unique<Presenter>(this);
     Gate->SetPresenter(PresenterImpl.get());
@@ -136,6 +146,8 @@ AiBridge::AiBridge(Engine* InEngine, QObject* Parent) : QObject(Parent), EngineR
     Subscriptions.push_back(EngineRef->Events().Subscribe<Events::IdentityChanged>([this, Self = QPointer<QObject>(this)](const Events::IdentityChanged&) {
         PostToGui(Self, [this] { ReopenStats(); });
     }));
+    // Jam rules for AI writes (M3): the role is updated on the event thread (an atomic, no GUI hop).
+    Subscriptions.push_back(EngineRef->Events().Subscribe<Events::JamChanged>([](const Events::JamChanged& E) { JamRoleFromEvents.Update(E.Snapshot); }));
 }
 
 AiBridge::~AiBridge() {

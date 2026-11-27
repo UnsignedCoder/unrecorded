@@ -69,7 +69,7 @@ namespace unsignedhx {
         /** @brief Removes everything except the current item. */
         void ClearUpcoming();
 
-        // --- Revision-checked writes for AI tools (AI_AND_MCP M3, API v6) ---
+        // --- Revision-checked writes for AI tools (AI_AND_MCP M3, API v9) ---
 
         /**
          * @brief Inserts Tracks among the upcoming items, atomically checking the revision first,

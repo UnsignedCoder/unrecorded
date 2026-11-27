@@ -181,7 +181,7 @@ namespace unsignedhx {
         /** @brief Output device of the native backend (empty = system default); switches mid-track. v3. */
         void SetOutputDevice(std::string DeviceId);
         /**
-         * @brief "AI sessions don't train my recommendations" (AI_AND_MCP M12, plan 13.6). v6.
+         * @brief "AI sessions don't train my recommendations" (AI_AND_MCP M12, plan 13.6). v9.
          *
          * Off (the default): plays of queue items whose Source starts with `ai:` are not reported
          * to YouTube Music (no playback/watchtime pings), so they don't feed recommendations. They
