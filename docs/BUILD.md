@@ -53,6 +53,19 @@ ctest --preset win-debug
 - The app target is skipped with a message if Qt 6.12+ isn't found, so engine, CLI and test work never needs Qt.
 - Build output goes to `build/<preset>/` (gitignored).
 
+### Where the builds are
+
+There is one build of each kind, always in the same place at the project root. Nothing else in the repo is a build to run.
+
+| What | Where | Run |
+|---|---|---|
+| **The current dev build** (Debug) | `build/win-debug/` | `build\win-debug\app\Unrecorded.exe`, `build\win-debug\cli\ytm-cli.exe` |
+| Release build (what packaging uses) | `build/win-release/` | `build\win-release\app\Unrecorded.exe` |
+| Installer, portable zip, symbols | `out/` (`tools\package.ps1`) | `out\Unrecorded-<version>-setup.exe` |
+| Local CI's own checkout and build | `local/ci/work/` (`tools\ci\run-ci.ps1`) | not for running; results in `local/ci/latest.json` |
+
+Subagents build inside their git worktree under `.claude/worktrees/`. Each worktree is a full copy with its own 4 to 8 GB build. A worktree is removed as soon as its branch is merged; the branch stays. Unlink the `WebView2Runtime` junctions first (warning above), then run `git worktree remove --force <path>`. `git worktree list` should show only the main checkout and `local/ci/work`.
+
 ## Packaging and release
 
 ```mermaid
