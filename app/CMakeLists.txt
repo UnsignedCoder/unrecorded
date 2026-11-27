@@ -145,6 +145,8 @@ qt_add_qml_module(ytm_ui
             qml/design/icons/image.svg
             qml/design/icons/remove.svg
             qml/design/icons/select.svg
+            qml/design/icons/sidebar.svg
+            qml/design/icons/palette.svg
             qml/design/icons/text-size.svg
             qml/design/icons/album.svg
             qml/design/icons/arrow-back.svg
