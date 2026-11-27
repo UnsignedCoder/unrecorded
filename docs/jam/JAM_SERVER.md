@@ -30,7 +30,7 @@ flowchart LR
     C["clients"] --> LB["HAProxy<br/>balance uri depth 3,<br/>hash-type consistent"]
     LB -- "/v1/rooms/{id}/ws" --> GW1["jam-gateway"] & GW2["jam-gateway"]
     LB -- "REST, /meta" --> OR1["jam-orchestrator"] & OR2["jam-orchestrator"]
-    GW1 & GW2 -- "jam:orch:{owner}<br/>(rendezvous hash)" --> RB[("Redis Pub/Sub")]
+    GW1 & GW2 -- "jam:orch:{owner}<br/>(rendezvous hash)" --> RB[("Redis Pub/Sub<br/>(mutual TLS, ADR-0176)")]
     RB -- "jam:room:{id}" --> GW1 & GW2
     OR1 & OR2 <--> RB
     OR1 & OR2 --> RS[("Redis state<br/>meta, queue, participants,<br/>join-ts, playhead, timers, lease")]
@@ -85,7 +85,7 @@ If Redis fails mid-way, the write lands in the write-ahead buffer, the room keep
 | `test/` | `unit/`, `fr/` (one file per FR group), `security.test.ts`, `phase11-single.test.ts`, `split/` (topology, Redis and Postgres tests, `run.ts`), `helpers.ts` |
 | `src/roles.ts`, `src/gateway-main.ts`, `src/orchestrator-main.ts`, `src/persist-main.ts` | Phase 11 deployables (same image, different command) |
 | `src/http/Edge.ts` | the HTTP edge every role runs; the internal `/metrics` listener |
-| `src/redis/` | our RESP2 client (ADR-0092), the write-ahead buffer |
+| `src/redis/` | our RESP2 client (ADR-0092; TLS: ADR-0176), the write-ahead buffer |
 | `src/bus/RedisBus.ts`, `src/store/RedisStateStore.ts` | Phase 11 `Bus` and `StateStore` |
 | `src/cluster/` | membership and rendezvous hashing, room lease, shared timers, gateway reaper, flag source, summary sink |
 | `src/persist/` | summaries, Postgres writer, migration runner, stream worker; `db/` holds migrations and the role init script |
@@ -153,6 +153,7 @@ Phase 11 adds:
 | `JAM_REDIS_USERNAME`, `JAM_REDIS_PASSWORD` or `_FILE` | none | ACL user (`jam` in the stacks) |
 | `JAM_REDIS_SENTINEL_USERNAME`, `JAM_REDIS_SENTINEL_PASSWORD` or `_FILE` | none | Sentinel's own ACL user |
 | `JAM_REDIS_COMMAND_TIMEOUT_MS` | 500 | fail-fast timeout (ADR-0093) |
+| `JAM_REDIS_TLS`, `JAM_REDIS_SENTINEL_TLS`, `JAM_REDIS_TLS_CA_FILE`, `_CERT_FILE`, `_KEY_FILE`, `_SERVERNAME` | on in production, off locally | TLS (and mTLS) to Redis and the Sentinels, M11-26, ADR-0176; full table in JAM_OPERATIONS.md, "Redis TLS" |
 | `JAM_PG_HOST` / `PORT` / `DATABASE` / `SSL` | 127.0.0.1 / 5432 / jam / verify-full | persistence worker and migrations; `SSL=off` only on one host |
 | `JAM_PG_<ROLE>_PASSWORD` or `_FILE` | none | `MIGRATOR`, `WRITER`, `READER` |
 | `JAM_METRICS_HOST`, `JAM_METRICS_PORT` | 127.0.0.1, off | internal `/metrics` listener (9100 in the stacks) |
@@ -255,4 +256,4 @@ FR numbering follows the roadmap's grouping; the design doc with the original FR
 - ~~Where the timers go~~: a claimable sorted set, not key-expiry notifications (those are fire-and-forget and lost while a subscriber is down) and not a leader (ADR-0091).
 - Whether `/meta` should report load (rooms, sockets) once there is an operator view; today it reports nothing about rooms on purpose (operators have `/metrics`).
 - Token buckets stay per orchestrator (soft state kept on one instance by rendezvous ownership). Revisit if abuse shows up across ownership changes.
-- TLS in our Redis client, before Redis ever runs on another host (M11-26).
+- ~~TLS in our Redis client~~: node:tls with CA and name checks and client certificates, Redis and Sentinel TLS-only in the stacks (M11-26, ADR-0176).

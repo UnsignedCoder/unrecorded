@@ -105,7 +105,7 @@ flowchart LR
 Flags are checked at CreateRoom and at the handshake (11.7.1, ADR-0095); running rooms are never cut off. Flip them at runtime without a deploy:
 
 ```powershell
-docker exec jam-redis-primary-1 sh -c 'redis-cli --no-auth-warning --user jam --pass "$(cat /run/secrets/redis_app_password)" HSET jam:flags jam_region_enabled:eu-1 0'
+docker exec jam-redis-primary-1 sh -c 'redis-cli --tls --cacert /run/secrets/redis_tls_ca --cert /run/secrets/redis_tls_server_cert --key /run/secrets/redis_tls_server_key --no-auth-warning --user jam --pass "$(cat /run/secrets/redis_app_password)" HSET jam:flags jam_region_enabled:eu-1 0'
 # back on: HSET ... 1, or DEL jam:flags to fall back to JAM_ENABLED / JAM_REGION_ENABLED
 ```
 
@@ -155,6 +155,39 @@ docker exec jam-haproxy-1 sh -c 'echo "set server gateways/gw-canary weight 11" 
 ```
 
 (The HAProxy image has no socat: use `docker run --rm -v jam_haproxy_sock:...` with a pinned socat image, or edit the weight in `haproxy.cfg` and `docker kill -s HUP jam-haproxy-1`, which reloads without cutting tunnels.) Watch the Grafana board filtered to `instance=~"gateway-canary.*"` for 30 minutes. Then upgrade the regular gateways one at a time with `docker compose up -d gateway-1` (SIGTERM drains), which is the 25% step at four gateways and the 50% step at two. Orchestrators and the persist worker are stateless: roll them one at a time after the gateways. Migrations run first (`migrate` service) and must be backwards compatible with the previous image.
+
+## Redis TLS (M11-26)
+
+```mermaid
+flowchart LR
+    subgraph APP["gateways, orchestrators, persist"]
+        C["our RESP client<br/>node:tls, TLS 1.2+<br/>CA check + name check,<br/>client certificate"]
+    end
+    C -- "1 TLS: SENTINEL get-master-addr-by-name" --> S["Sentinels :26379<br/>tls-port only, tls-auth-clients yes"]
+    S -- "172.30.99.10:6379" --> C
+    C -- "2 TLS: AUTH (ACL user), ROLE = master" --> R[("Redis primary :6379<br/>tls-port only")]
+    R -- "TLS replication" --> RR[("replica")]
+    S -- "TLS monitoring" --> R & RR
+    CA["CA (dev: make-tls.ts,<br/>prod: your PKI)"] -. "issues" .-> C & S & R
+```
+
+Redis and the Sentinels listen on TLS only (`port 0`, `tls-port`), demand a client certificate from the stack's CA (`tls-auth-clients yes`) and use TLS for replication and Sentinel monitoring too (`tls-replication yes`). The app roles verify the server certificate against `JAM_REDIS_TLS_CA_FILE` and the address they dial: Sentinel hands out IP addresses, so the server certificate carries the nodes' IP SANs as well as their names (or set `JAM_REDIS_TLS_SERVERNAME` to the one name your certificate carries). ADR-0176 has the reasoning.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `JAM_REDIS_TLS` | `1` with `NODE_ENV=production` (the image), else `0` | `1` = TLS to Redis; `0` = plain TCP (unit tests, one private network; logged as a warning in production) |
+| `JAM_REDIS_SENTINEL_TLS` | same as `JAM_REDIS_TLS` | TLS to the Sentinels (same CA and client certificate) |
+| `JAM_REDIS_TLS_CA_FILE` | Node's public roots | PEM CA bundle the server certificate must chain to (the stack's private CA) |
+| `JAM_REDIS_TLS_CERT_FILE`, `JAM_REDIS_TLS_KEY_FILE` | none | client certificate and key (mTLS); both or neither, checked to match |
+| `JAM_REDIS_TLS_SERVERNAME`, `JAM_REDIS_SENTINEL_TLS_SERVERNAME` | the dialled host | name the certificate must carry, also sent as SNI |
+| `JAM_REDIS_TLS_INSECURE_SKIP_VERIFY` | `0` | development only: accept any certificate. **Refused at startup with `NODE_ENV=production`** |
+| `JAM_REDIS_USERNAME`, `JAM_REDIS_PASSWORD` or `_FILE` | none | ACL user and password (AUTH). The password is **required** with `NODE_ENV=production` |
+
+Every setting is validated at startup: unreadable or non-PEM files, a certificate without its key or with someone else's key, a CA file without a certificate, a TLS file while TLS is off, or a servername that isn't a DNS name stop the process with a message. Certificate or handshake failures at runtime are logged as `redis.tls_failed` (first attempt, then every 20th) while the client keeps retrying.
+
+**Dev stack:** `node deploy/make-secrets.ts` also runs `deploy/make-tls.ts`, which writes a fresh CA, one server certificate (serverAuth + clientAuth, every Redis and Sentinel name and static address) and one client certificate for the app roles into `deploy/secrets/tls/` (gitignored, mode 0600, 30 days, renewed a week before expiry). The CA's private key is never written, so nobody can issue more certificates from those files; a renewal is a new CA, so restart the whole stack after one. `redis-cli` inside the containers needs `--tls --cacert /run/secrets/redis_tls_ca --cert /run/secrets/redis_tls_server_cert --key /run/secrets/redis_tls_server_key` (the chaos script does this).
+
+**Production:** put your own CA and certificates in `/etc/unrecorded-jam/secrets/redis_tls/` under the same file names (`ca.crt`, `redis-server.crt`/`.key` naming every Redis and Sentinel address the clients dial, `jam-client.crt`/`.key` with clientAuth). Don't reuse the dev CA. Rotate by issuing new leaves from the same CA and restarting the roles one at a time; rotating the CA needs a bundle with both CAs in `ca.crt` during the switch.
 
 ## Observability (11.6)
 
@@ -212,6 +245,8 @@ Measured 2026-11-27 on the dev stack (`--profile scale`: 4 gateways, 4 orchestra
 
 **Verdict:** every SLO holds at **8,000 clients**. At the full **10,000** the system stays correct (everyone joins, nobody is dropped, no seq gaps, no lost state) but the latency SLOs miss because the laptop runs out of CPU: during the 10k steady state the harness used ~6.3 cores, HAProxy ~4.4 and each of the four gateways a full core, on a 16-vCPU VM that also hosts Redis, the orchestrators, Prometheus and Grafana. The orchestrators sat at ~25 % each, Redis at ~45 %. **To run the full size honestly,** put the harness on a second machine (`JAM_LT_URL=http://<stack-host>:8788`, publish the edge on the LAN) or give the stack its own host; with the harness off the box, the server side used about 8 cores at 10k, so a 12 to 16-core host should hold the SLOs with headroom. Add gateways before anything else: they are the first role to saturate (one core each at ~2,500 sockets with this traffic mix).
 
+**After Redis TLS (M11-26, 2026-11-27):** a 2,000-client check (40 rooms, 40 s ramp, 60 s steady, 2 + 2 roles) with Redis and the Sentinels on mutual TLS met every SLO: snapshot p99 5 ms, pulse p95 4 ms / p99 7 ms, chat p95 4 ms, ack p99 9 ms, 0 disconnects, 0 seq gaps, 0 internal errors. The 6k to 10k runs above predate TLS and were not repeated.
+
 **What the load test found and fixed** (each re-measured): orchestrators re-serialising and cloning the whole room for every command (now signature-based change detection, no clone on cache hits, skipped writes when only activity moves, reactions in a HINCRBY hash); HAProxy at 16 threads contending (8 now); a Redis command timeout misfiring under event-loop lag and dropping healthy connections (verdict deferred past the poll phase; 1.5 s in the stacks); membership heartbeats lapsing under load and reaping a live gateway (10 s TTL); a Redis AOF rewrite plus RDB snapshot stalling Redis 2 s on the Docker Desktop volume, with `/healthz` then pulling every gateway at once (no RDB, no fsync during rewrites, 10 s Redis grace for health); host pulses and reactions taking the full locked path (lock-free fast path: orchestrator CPU from a full core to ~25 % at 10k). Progression at 10k: run 1 every SLO failed (8,050 joined), run 4 (4 + 4 roles, before the fast path) joined everyone but every client resynced, final run as above.
 
 ## Chaos (11.9)
@@ -221,7 +256,7 @@ Run 2026-11-27 against the same stack, from the host (`node chaos/run.ts`). Resu
 | Scenario | What happens | Measured | Result |
 |---|---|---|---|
 | 11.9.1 Network blackhole during a transition | a guest's link (through Toxiproxy) stalls for 2 s in both directions exactly when the host skips | the steady guest gets the next track 815 ms before its scheduled start; the stalled guest gets it the moment the link heals (1,183 ms after the start, so the client hard-seeks), keeps its socket, converges to the same track; no host change | **PASS** |
-| 11.9.2 Redis primary kill | `docker kill` of whichever Redis Sentinel calls primary, with a chat every 500 ms | Sentinel promoted the replica in 3.8 s (6.3 s on the first run); commands answered again after 7.4 s; **0 of 13 acknowledged messages lost**; 10 commands got `internal` (retry) and 4 no answer during the outage; no disconnects, no host change | **PASS** |
+| 11.9.2 Redis primary kill | `docker kill` of whichever Redis Sentinel calls primary, with a chat every 500 ms | Sentinel promoted the replica in 3.8 s (6.3 s on the first run); commands answered again after 7.4 s; **0 of 13 acknowledged messages lost**; 10 commands got `internal` (retry) and 4 no answer during the outage; no disconnects, no host change. **Re-run with Redis and Sentinel on mutual TLS (M11-26):** promotion 4.5 s, longest gap between acks 5.0 s, 0 of 17 acknowledged messages lost, nobody lost the host (`chaos/results/redis-kill.json`) | **PASS** |
 | 11.9.3 Host force-quit | the host's TCP connection is cut without a leave | others see the host leave in 2 ms; failover after 5,007 ms (grace 5 s); the earliest guest becomes host with "You're the DJ now" and its host-only command is acknowledged | **PASS** |
 | 11.9.4 Gateway kill under load | `docker kill` of the busiest of four gateways 25 s into a 2,000-client run, restarted 20 s later | 600 clients dropped, **600 of 600 back in**, reconnect p50 333 ms, p99 512 ms, all 2,000 connected at the end, 0 internal errors, snapshot p99 37 ms | **PASS** |
 

@@ -47,6 +47,18 @@ test('SQL only through tagged templates: unsafe() appears only in the migration 
   }
 });
 
+test('TLS verification is never switched off in code: one rejectUnauthorized, tied to the dev flag (M11-26)', () => {
+  const uses: string[] = [];
+  for (const f of walk(join(serverRoot, 'src')).filter((p) => p.endsWith('.ts'))) {
+    const code = readFileSync(f, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+    const rel = relative(serverRoot, f).replace(/\\/g, '/');
+    assert.ok(!/rejectUnauthorized\s*:\s*(false|0)\b/.test(code), `${rel} disables certificate checks`);
+    assert.ok(!/NODE_TLS_REJECT_UNAUTHORIZED|checkServerIdentity/.test(code), `${rel} weakens certificate checks`);
+    for (const m of code.matchAll(/rejectUnauthorized\s*:[^,}]*/g)) uses.push(`${rel}: ${m[0].trim()}`);
+  }
+  assert.deepEqual(uses, ['src/redis/RedisClient.ts: rejectUnauthorized: t.bInsecureSkipVerify !== true']);
+});
+
 test('no eval, new Function, string timers, computed require or dynamic import in src', () => {
   const banned: Array<[RegExp, string]> = [
     [/\beval\s*\(/, 'eval('],

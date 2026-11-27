@@ -25,6 +25,8 @@ COPY server/jam/tsconfig.json ./
 COPY server/jam/src ./src
 COPY server/jam/test ./test
 COPY server/jam/db ./db
+# The dev PKI generator: the TLS unit tests use it (it never reaches the runtime stage).
+COPY server/jam/deploy/make-tls.ts ./deploy/make-tls.ts
 RUN npm run typecheck && npm test
 
 # ---- runtime ----

@@ -718,7 +718,7 @@ flowchart LR
 | Internet-facing Redis without auth: `CONFIG SET dir` + `dbfilename` to drop SSH keys or cron jobs, rogue-master `SLAVEOF` + `MODULE LOAD` (P2PInfect, HeadCrab, Redigo) | Redis is never published and lives on a network with no egress; the default user is off; each client has an allowlist ACL with none of CONFIG, MODULE, SLAVEOF/REPLICAOF, DEBUG, KEYS, FLUSH\*, RESTORE; module and debug commands are disabled at startup | M11-01 |
 | Lua sandbox escapes: RediShell (CVE-2025-49844, CVSS 10), CVE-2022-0543 | Redis 8.10.3 includes both fixes; only the app user may `EVAL`, and it sends a single fixed script | M11-02 |
 | SSRF into Redis through gopher:// or CRLF-smuggled HTTP | The server fetches no client-supplied URL; Redis needs ACL auth and is unreachable from outside | M11-03 |
-| CVE-2026-25243 (RESTORE, exploited), CVE-2026-81934 (TLS use-after-free) | Fixed in the pinned release; RESTORE is not allowed; Redis TLS is off | M11-05, M11-06 |
+| CVE-2026-25243 (RESTORE, exploited), CVE-2026-81934 (TLS use-after-free) | Fixed in the pinned release; RESTORE is not allowed; Redis TLS is now on (M11-26), so the 8.10.3+ pin matters | M11-05, M11-06 |
 | Exposed Postgres brute-forced, then `COPY ... FROM PROGRAM` (Kinsing, PG-Miner) | Not published; scram-sha-256; 32-byte per-role secrets; app roles are not superusers and lack `pg_execute_server_program` | M11-07 |
 | SECURITY DEFINER `search_path` hijack (CVE-2018-1058) | The one definer function pins `search_path`, quotes identifiers with `format('%I')` and is executable by the writer only; CREATE is revoked from PUBLIC | M11-08 |
 | The 52-CVE Postgres release of 2026-11-12 | Pinned 18.7 | M11-09 |
@@ -730,6 +730,13 @@ flowchart LR
 
 **Review findings:** the per-IP socket cap multiplied with the number of gateways and is now enforced at HAProxy (M11-04); Toxiproxy's open API exists only in the chaos profile on loopback (M11-15); our RESP parser is bounded against a hostile endpoint (M11-17); every credential is a secret file and dev secrets are gitignored (M11-18); Redis holds token hashes only and Postgres holds counts and public video ids only, both asserted in tests (M11-19); app containers are read-only, capability-free and have no route out (M11-20); the drift endpoint is capped, authenticated and rate limited (M11-22); the dormant `tdigest` package's 2026 republish was diffed (M11-24).
 
-**Accepted or planned:** Redis is inside the trust boundary (M11-16); roll-call reconstruction trusts gateways, which only vouch for verified hellos (M11-21); flags keep their last value while Redis is down (M11-23); Postgres TLS is off only on one host (M11-25); Redis traffic is unencrypted until the client gets TLS (M11-26).
+**Accepted or planned:** Redis is inside the trust boundary (M11-16); roll-call reconstruction trusts gateways, which only vouch for verified hellos (M11-21); flags keep their last value while Redis is down (M11-23); Postgres TLS is off only on one host (M11-25).
+
+**Fixed since the pass (2026-11-27):**
+
+| Threat | Exposure | Fix / status | Test |
+|---|---|---|---|
+| Redis and Sentinel traffic in clear: Bus messages, room records, ACL passwords readable or alterable by anyone on the network path (M11-26) | Low (one private network until now) | **Fixed (ADR-0176):** our RESP client dials with node:tls (TLS 1.2+, CA verification always on, SNI and name or IP-SAN check, optional client certificate), for Redis and the Sentinels. On by default with `NODE_ENV=production`; plain TCP only when selected (local tests). Verification can be skipped only by `JAM_REDIS_TLS_INSECURE_SKIP_VERIFY=1`, which refuses to start in production; a production start also needs a Redis password. The stacks run Redis and the Sentinels TLS-only with client certificates and TLS replication; dev certificates come from our own generator (`deploy/make-tls.ts`), gitignored, with the CA key never written | `M11-26 config: *` (4), `M11-26 dial options: *`, `M11-26 dev PKI: *`, `M11-26 handshake: *` (unit, `test/unit/redis-tls.test.ts`); `TLS verification is never switched off in code` (source hygiene); `M11-26: our client speaks mutual TLS to a real Redis…`, `M11-26: a real TLS Redis refuses plain TCP, a missing client certificate, a foreign CA and a wrong name`, `M11-26: the split deployment … runs a room over TLS Redis` (`test/split/redis-tls.test.ts`, real Redis 8.10.3); dev stack: chaos `redis-kill` PASS and a 2,000-client load check over TLS |
+| Rotating the link strands existing guests (M10-46) | Low (availability) | Fixed server side (ADR-0175); see the M10 (client) table | M10-46 tests |
 
 **Not yet done:** `/security-review` and an independent code review of the Phase 11 diff, and the CVE re-check of every pin, at the M11 merge.

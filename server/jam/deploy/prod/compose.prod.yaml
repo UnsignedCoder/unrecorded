@@ -11,6 +11,8 @@
 #   machine or with your secret manager.
 # - Log rotation on every service; the default kill switches come from the environment.
 # - A canary gateway slot (profile canary) runs the new image at weight 0 until you raise it.
+# - Redis and Sentinel speak TLS only, with client certificates (M11-26): the certificates come from
+#   your PKI in /etc/unrecorded-jam/secrets/redis_tls/ (same file names as deploy/make-tls.ts writes).
 # - Postgres TLS: off is acceptable only because Postgres and its clients share this host's
 #   internal network. On more than one host, set JAM_PG_SSL=verify-full and give Postgres a certificate.
 
@@ -63,9 +65,13 @@ services:
     mem_limit: 512m
     init: true
     restart: unless-stopped
-    secrets: [redis_app_password, redis_sentinel_password]
+    secrets: [redis_app_password, redis_sentinel_password, redis_tls_ca, redis_tls_client_cert, redis_tls_client_key]
     environment:
       JAM_REDIS_SENTINELS: sentinel-1:26379,sentinel-2:26379,sentinel-3:26379
+      JAM_REDIS_TLS: "1"
+      JAM_REDIS_TLS_CA_FILE: /run/secrets/redis_tls_ca
+      JAM_REDIS_TLS_CERT_FILE: /run/secrets/redis_tls_client_cert
+      JAM_REDIS_TLS_KEY_FILE: /run/secrets/redis_tls_client_key
       JAM_REDIS_MASTER_NAME: jam
       JAM_REDIS_USERNAME: jam
       JAM_REDIS_PASSWORD_FILE: /run/secrets/redis_app_password
@@ -109,3 +115,10 @@ secrets:
   pg_reader_password: { file: /etc/unrecorded-jam/secrets/pg_reader_password }
   grafana_admin_password: { file: /etc/unrecorded-jam/secrets/grafana_admin_password }
   jam_tls: { file: /etc/unrecorded-jam/secrets/jam_tls.pem }
+  # Redis and Sentinel TLS (M11-26): from your own PKI, never deploy/make-tls.ts's dev CA. The server
+  # certificate must name every Redis and Sentinel address the clients dial (JAM_OPERATIONS.md, "Redis TLS").
+  redis_tls_ca: { file: /etc/unrecorded-jam/secrets/redis_tls/ca.crt }
+  redis_tls_server_cert: { file: /etc/unrecorded-jam/secrets/redis_tls/redis-server.crt }
+  redis_tls_server_key: { file: /etc/unrecorded-jam/secrets/redis_tls/redis-server.key }
+  redis_tls_client_cert: { file: /etc/unrecorded-jam/secrets/redis_tls/jam-client.crt }
+  redis_tls_client_key: { file: /etc/unrecorded-jam/secrets/redis_tls/jam-client.key }

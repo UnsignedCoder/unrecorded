@@ -1433,7 +1433,7 @@
       "kind": "research",
       "title": "Redis TLS use-after-free",
       "technique": "CVE-2026-81934 (TLS pending-data use-after-free, unauthenticated, fixed 8.10.1 / 8.2.9)",
-      "fix": "Pinned 8.10.3; Redis TLS is not enabled (private network only, ADR-0092)"
+      "fix": "Pinned 8.10.3; Redis TLS is enabled since M11-26 (ADR-0176), so this fix is load-bearing: never pin below 8.10.1 / 8.2.9"
     },
     {
       "id": "M11-07",
@@ -1649,11 +1649,12 @@
       "milestone": "M11",
       "area": "Redis",
       "severity": "low",
-      "status": "planned",
+      "status": "fixed",
       "kind": "review",
       "title": "Redis traffic is not encrypted",
-      "technique": "Our RESP client has no TLS (ADR-0092)",
-      "fix": "Internal network only; add TLS to the client before Redis runs on another host"
+      "technique": "Our RESP client had no TLS (ADR-0092): Bus messages, room records and ACL passwords crossed the network in clear",
+      "fix": "ADR-0176: node:tls in our RESP client for Redis and Sentinel (TLS 1.2+, CA verification always on, SNI + name/IP-SAN check, optional client certificate); on by default in production; skip-verify only via a dev flag that refuses to start in production; production needs a Redis password; stacks run Redis and Sentinel TLS-only with mTLS and TLS replication; dev certificates from deploy/make-tls.ts (gitignored, CA key never written)",
+      "evidence": "server/jam/test/unit/redis-tls.test.ts (config validation, dial options, dev PKI, handshakes), test/unit/source-hygiene.test.ts (one rejectUnauthorized, tied to the dev flag), test/split/redis-tls.test.ts (real Redis 8.10.3 TLS-only with tls-auth-clients yes: mTLS round trip, refusals, split deployment over TLS); dev stack 2026-11-27: replication and Sentinel over TLS, plain TCP and certificate-less clients refused, chaos redis-kill PASS, 2,000-client load check every SLO met"
     }
   ]
 }
