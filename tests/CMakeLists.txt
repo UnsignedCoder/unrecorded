@@ -50,6 +50,7 @@ add_executable(ytm_engine_tests
         engine/Stats/StatsServiceTests.cpp
         engine/Mcp/McpCoreTests.cpp
         engine/Mcp/MusicToolsTests.cpp
+        engine/Mcp/McpTransportTests.cpp
         engine/Cache/ThumbnailTests.cpp
         engine/Stream/StreamSpikeTests.cpp
         engine/Stream/JsSandboxTests.cpp
@@ -100,4 +101,10 @@ if (YTM_BUILD_FUZZERS AND MSVC)
     target_compile_options(ytm_fuzz_sse PRIVATE /fsanitize=fuzzer /fsanitize=address /Zi /utf-8 /permissive-)
     target_compile_definitions(ytm_fuzz_sse PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
     set_target_properties(ytm_fuzz_sse PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/fuzz)
+endif ()
+
+# MCP transport tests start the real shim (13.3).
+if (TARGET unrecorded-mcp)
+    add_dependencies(ytm_engine_tests unrecorded-mcp)
+    target_compile_definitions(ytm_engine_tests PRIVATE "YTM_SHIM_PATH_W=L\"$<TARGET_FILE:unrecorded-mcp>\"")
 endif ()

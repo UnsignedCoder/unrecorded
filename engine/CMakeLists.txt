@@ -71,6 +71,8 @@ add_library(ytm_engine STATIC
         Private/Mcp/AiActivityLog.cpp
         Private/Mcp/MusicTools.cpp
         Private/Mcp/EngineToolHost.cpp
+        Private/Mcp/McpPairingStore.cpp
+        Private/Mcp/McpService.cpp
         # --- Queue ---
         Private/Queue/QueueModel.cpp
         # --- Library ---
@@ -110,7 +112,8 @@ add_library(ytm_engine STATIC
 )
 
 if (WIN32)
-    target_sources(ytm_engine PRIVATE Private/Platform/Win/LoginWindow.cpp Private/Platform/Win/MfDecoder.cpp Private/Platform/Win/NetworkMonitor.cpp Private/Platform/Win/JsSandbox.cpp Private/Platform/Win/FallbackBackend.cpp Private/Platform/Win/WebView2Runtime.cpp Private/Platform/Win/CrashReporter.cpp)
+    target_sources(ytm_engine PRIVATE Private/Platform/Win/LoginWindow.cpp Private/Platform/Win/MfDecoder.cpp Private/Platform/Win/NetworkMonitor.cpp Private/Platform/Win/JsSandbox.cpp Private/Platform/Win/FallbackBackend.cpp Private/Platform/Win/WebView2Runtime.cpp Private/Platform/Win/CrashReporter.cpp
+            Private/Platform/Win/ProcessIdentity.cpp Private/Platform/Win/McpPipeServer.cpp)
     target_link_libraries(ytm_engine PRIVATE mfplat mfreadwrite mfuuid propsys)
     find_package(unofficial-webview2 CONFIG REQUIRED)
     target_link_libraries(ytm_engine PRIVATE unofficial::webview2::webview2)

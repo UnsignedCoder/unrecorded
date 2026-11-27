@@ -271,7 +271,7 @@ namespace unsignedhx {
         void GetSyncedLyrics(const std::string& VideoId, Completion<std::optional<Lyrics::Document>> Done);
         /**
          * @brief Saves the user's lyrics nudge for a track (8.2.3, v4), on a worker. Rounded to
-         *        50 ms and clamped to ±10 s; 0 removes it. Positive = lyrics later. The UI applies
+         *        50 ms and clamped to Â±10 s; 0 removes it. Positive = lyrics later. The UI applies
          *        the same value to the Document it holds (OffsetMs); the next GetSyncedLyrics returns it.
          */
         void SetLyricsOffset(const std::string& VideoId, std::int64_t OffsetMs);

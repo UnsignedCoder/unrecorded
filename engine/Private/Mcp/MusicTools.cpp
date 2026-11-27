@@ -634,7 +634,8 @@ Result<void> MusicToolset::RegisterAll(ToolRegistry& Registry) {
                  }
                  WriteProposal Proposal;
                  Proposal.ToolName = Name;
-                 Proposal.Summary = bReplace ? std::format("Replace {} with {}", Plural(Upcoming, "upcoming song", "upcoming songs"), Plural(Tracks.size(), "song", "songs"))
+                 Proposal.Summary = BeforeList.empty() ? std::format("Add {} to the empty queue", Plural(Tracks.size(), "song", "songs"))
+                                    : bReplace ? std::format("Replace {} with {}", Plural(Upcoming, "upcoming song", "upcoming songs"), Plural(Tracks.size(), "song", "songs"))
                                     : Position == 0 ? std::format("Add {} to play next", Plural(Tracks.size(), "song", "songs"))
                                     : Position == Upcoming ? std::format("Add {} to the end of the queue", Plural(Tracks.size(), "song", "songs"))
                                                            : std::format("Add {} after {}", Plural(Tracks.size(), "song", "songs"), Plural(Position, "upcoming song", "upcoming songs"));

@@ -2,7 +2,7 @@
 
 > **When to read this:** adding or changing a command or event that a UI uses, or syncing the `ui/web` branch after an API change.
 
-**Status:** **v1 frozen 2026-11-26, now v8 on `phase/13-assistant`** (`EngineApiVersion = 8`, tag `engine-api-v1`). Headers: `engine/Public/Api/EngineApi.h` and `engine/Public/Api/Events.h`, plus the model, queue and playback types they use. Implementation: `engine/Private/Api/Engine.cpp`.
+**Status:** **v1 frozen 2026-11-26, now v8** (`EngineApiVersion = 8`, tag `engine-api-v1`). Headers: `engine/Public/Api/EngineApi.h` and `engine/Public/Api/Events.h`, plus the model, queue and playback types they use. Implementation: `engine/Private/Api/Engine.cpp`.
 
 ## Contract shape
 
@@ -127,6 +127,18 @@ Additions only. `engine/Public/Assistant/*` and `engine/Public/LinerNotes/LinerN
 | `SafeMarkdown::Render` (`SafeRendering`) | Model text to an escaped StyledText subset plus a `link:N` table (only allowlisted https hosts). The UI must render with `Text.StyledText` from this, never the raw text |
 | `Engine::GetLinerNotes(year, done)` (`LinerNotesStory`) | The year's story cards from StatsService, computed locally (no network) |
 | `Engine::NarrateLinerNotes(year, done)` | Optional AI paragraph through the assistant (same consent and caps); plain text |
+### v8 (Phase 13 MCP branch: MCP and listening stats)
+
+Additions only, on top of v7. **Reconcile note:** numbered after the assistant branch's v6 and the accounts branch's v7; the Jam client branch may claim the same number, so renumber at the final merge.
+
+| Addition | What for |
+|---|---|
+| `Engine::Music()` | Blocking `MusicApi&` for in-engine services on TaskPool workers with their own stop tokens (the MCP tool host, so `notifications/cancelled` aborts the InnerTube request). Still behind the account RateLimiter. Not for UI adapters |
+| `Engine::GetListeningDbPath()` | Where `listening.db` is, for `StatsService`'s own read-only connection |
+| `PlaybackController::SetReportAiPlays(bool)` | "AI sessions don't train my recommendations" (M12): off by default, plays of `ai:*` queue items send no playback/watchtime pings (native path; the WebView2 fallback reports for itself) |
+| `QueueModel::InsertUpcoming(tracks, offset, source, expectedRevision)`, `ReplaceUpcoming(...)`, `RemoveItems(ids)` | Revision-checked, atomic AI writes and their undo (M3). `RemoveItems` never removes the playing item |
+| `engine/Public/Stats/StatsService.h` | Local stats (13.1): summary, top artists/tracks, discovery, streaks, personality, known ids |
+| `engine/Public/Mcp/*` | `ToolRegistry`, `ConsentGate`, `McpSession`, `MusicToolset` + `IMusicToolHost`/`EngineToolHost`, `AiActivityLog`, `OutputSanitizer`, `McpPipeServer`, `McpPairingStore`, `McpService`, `McpClientConfig` (see `docs/ai/AI_AND_MCP.md`) |
 
 ### v7 (Phase 1 accounts branch: AuthUser and brand account switching)
 
@@ -150,19 +162,6 @@ Additions only. `engine/Public/History/HistoryBackfill.h`; see `docs/ai/AI_AND_M
 | `HistoryImportStatus`, `Engine::GetHistoryImportStatus(done)` | Where the one-time YouTube Music history import stands (state, pages, rows, page cap hit, finished at). No continuation token crosses the API |
 | `Engine::ImportYouTubeHistory(done)` | Starts (or resumes) the import. User-triggered only; NotSignedIn without a session, InvalidState once done or while running |
 | `Engine::GetImportedHistory(limit, done)`, `Engine::DeleteImportedHistory(done)` | The imported rows (`ImportedHistoryEntry`: id, title, artists, album, section label, order) and their deletion. `ClearListeningHistory` deletes them too |
-
-### MCP branch (Phase 13, MCP and listening stats; numbered when `phase/13-mcp` merges)
-
-Additions only. **Reconcile note:** written as v6 on `phase/13-mcp`; mainline took v6 (history import) and v7 (accounts), so it gets the next free number on merge.
-
-| Addition | What for |
-|---|---|
-| `Engine::Music()` | Blocking `MusicApi&` for in-engine services on TaskPool workers with their own stop tokens (the MCP tool host, so `notifications/cancelled` aborts the InnerTube request). Still behind the account RateLimiter. Not for UI adapters |
-| `Engine::GetListeningDbPath()` | Where `listening.db` is, for `StatsService`'s own read-only connection |
-| `PlaybackController::SetReportAiPlays(bool)` | "AI sessions don't train my recommendations" (M12): off by default, plays of `ai:*` queue items send no playback/watchtime pings (native path; the WebView2 fallback reports for itself) |
-| `QueueModel::InsertUpcoming(tracks, offset, source, expectedRevision)`, `ReplaceUpcoming(...)`, `RemoveItems(ids)` | Revision-checked, atomic AI writes and their undo (M3). `RemoveItems` never removes the playing item |
-| `engine/Public/Stats/StatsService.h` | Local stats (13.1): summary, top artists/tracks, discovery, streaks, personality, known ids |
-| `engine/Public/Mcp/*` | `ToolRegistry`, `ConsentGate`, `McpSession`, `MusicToolset` + `IMusicToolHost`/`EngineToolHost`, `AiActivityLog`, `OutputSanitizer`, `McpPipeServer`, `McpPairingStore`, `McpService`, `McpClientConfig` (see `docs/ai/AI_AND_MCP.md`) |
 
 ### v5 (Phase 9, update check)
 
@@ -199,7 +198,7 @@ Additions only (no signature changes), for the settings page and error UX (plan 
 | Version | Date | Change |
 |---|---|---|
 | v8 (assistant branch) | 2026-11-27 | Built-in assistant (`Assistant()`) and Liner Notes (`GetLinerNotes`, `NarrateLinerNotes`). On top of mainline v7; the MCP branch's additions (row below) still need their number: reconcile on merge |
-| MCP branch | 2026-11-26 | MCP and stats (Phase 13): `Music()`, `GetListeningDbPath()`, `SetReportAiPlays`, revision-checked queue writes, `Stats/` and `Mcp/` headers. Written as v6 there; renumber on merge |
+| v8 (MCP branch) | 2026-11-27 | MCP and stats (Phase 13): `Music()`, `GetListeningDbPath()`, `SetReportAiPlays`, revision-checked queue writes, `Stats/` and `Mcp/` headers. May collide with the Jam client's number: reconcile on merge |
 | v7 (accounts branch) | 2026-11-27 | Account switching: `GetIdentity`, `ListAccounts`, `SwitchIdentity`, `Events::IdentityChanged`, `EngineOptions::AuthUser/PageId`. Based on v6; to reconcile with the MCP branch's bump on merge |
 | v6 (assistant branch) | 2026-11-26 | One-time YouTube Music history import (`ImportYouTubeHistory`, `GetHistoryImportStatus`, `GetImportedHistory`, `DeleteImportedHistory`). Parallel with the MCP branch's bump: to reconcile on merge |
 | v5 | 2026-11-26 | Update check (`CheckForUpdate`), version stamping, data-folder migration |
