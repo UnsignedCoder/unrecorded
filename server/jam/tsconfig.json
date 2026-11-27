@@ -17,5 +17,5 @@
     "skipLibCheck": true,
     "rootDir": "../.."
   },
-  "include": ["src/**/*.ts", "test/**/*.ts", "../../protocol/jam/tools/*.ts", "../../protocol/jam/generated/*.ts"]
+  "include": ["src/**/*.ts", "test/**/*.ts", "deploy/**/*.ts", "loadtest/**/*.ts", "chaos/**/*.ts", "../../protocol/jam/tools/*.ts", "../../protocol/jam/generated/*.ts"]
 }

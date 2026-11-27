@@ -1,0 +1,250 @@
+# The Jam scale-out stack for development (11.7.2). From server/jam:
+#
+#   node deploy/make-secrets.ts                     # once: random secrets in deploy/secrets/
+#   docker compose -f deploy/compose.yaml up -d --build
+#   curl http://127.0.0.1:8788/meta                 # the app talks to http://127.0.0.1:8788 (JAM_EDGE_PORT)
+#   docker compose -f deploy/compose.yaml --profile chaos up -d toxiproxy
+#
+# Only three ports are published, all on 127.0.0.1: the edge (8788, JAM_EDGE_PORT), Grafana (3000) and
+# Prometheus (9090). Redis, Sentinel and Postgres sit on an internal network with no route out
+# and no published port; every client authenticates (ACL users, per-role Postgres logins).
+# Images are pinned by digest (DEPENDENCIES.md, "Phase 11 images").
+name: jam
+
+x-node: &node
+  image: unrecorded-jam:0.2.0
+  build:
+    context: ../../..
+    dockerfile: server/jam/Dockerfile
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  pids_limit: 200
+  mem_limit: 512m
+  restart: unless-stopped
+  init: true
+  stop_grace_period: 30s
+  secrets: [redis_app_password, redis_sentinel_password]
+  environment: &node-env
+    JAM_REDIS_SENTINELS: sentinel-1:26379,sentinel-2:26379,sentinel-3:26379
+    JAM_REDIS_MASTER_NAME: jam
+    JAM_REDIS_USERNAME: jam
+    JAM_REDIS_PASSWORD_FILE: /run/secrets/redis_app_password
+    JAM_REDIS_SENTINEL_USERNAME: jam-client
+    JAM_REDIS_SENTINEL_PASSWORD_FILE: /run/secrets/redis_sentinel_password
+    JAM_TRUST_PROXY: "1"
+    JAM_METRICS_HOST: 0.0.0.0
+    JAM_METRICS_PORT: "9100"
+    JAM_REGION: dev
+    JAM_LOG_LEVEL: ${JAM_LOG_LEVEL:-info}
+    JAM_DRAIN_WINDOW_MS: "10000"
+    # Load-test headroom (one harness address opens thousands of sockets); defaults otherwise.
+    JAM_MAX_CONNECTIONS_PER_IP: ${JAM_MAX_CONNECTIONS_PER_IP:-20}
+    JAM_MAX_CONNECTIONS: ${JAM_MAX_CONNECTIONS:-5000}
+    JAM_REST_BUCKET: ${JAM_REST_BUCKET:-30,5}
+    JAM_CREATE_ROOM_BUCKET: ${JAM_CREATE_ROOM_BUCKET:-5,0.0167}
+  depends_on:
+    sentinel-1: { condition: service_started }
+    sentinel-2: { condition: service_started }
+    sentinel-3: { condition: service_started }
+
+x-redis: &redis
+  image: redis:8.10.3-alpine@sha256:7958cfbb9d152f87dadfbc89f1b0b15938f0b81ff8982feb327476f4911935c3
+  user: "999:1000"
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  pids_limit: 100
+  mem_limit: 384m
+  restart: unless-stopped
+  tmpfs: ["/tmp:mode=0700,uid=999"]
+  volumes: ["./redis/start.sh:/start.sh:ro"]
+  secrets: [redis_app_password, redis_replica_password, redis_sentinel_password]
+  networks: [backend]
+
+services:
+  redis-primary:
+    <<: *redis
+    hostname: redis-primary
+    command: ["sh", "/start.sh", "primary"]
+    volumes: ["./redis/start.sh:/start.sh:ro", "redis-primary:/data"]
+  redis-replica:
+    <<: *redis
+    hostname: redis-replica
+    command: ["sh", "/start.sh", "replica"]
+    volumes: ["./redis/start.sh:/start.sh:ro", "redis-replica:/data"]
+    depends_on: [redis-primary]
+  sentinel-1: &sentinel
+    <<: *redis
+    hostname: sentinel-1
+    command: ["sh", "/start.sh", "sentinel"]
+    mem_limit: 64m
+    depends_on: [redis-primary, redis-replica]
+  sentinel-2: { <<: *sentinel, hostname: sentinel-2 }
+  sentinel-3: { <<: *sentinel, hostname: sentinel-3 }
+
+  postgres:
+    image: postgres:18.7-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71
+    hostname: postgres
+    restart: unless-stopped
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 200
+    mem_limit: 512m
+    shm_size: 128m
+    environment:
+      POSTGRES_DB: jam
+      POSTGRES_PASSWORD_FILE: /run/secrets/pg_superuser_password
+      JAM_PG_MIGRATOR_PASSWORD_FILE: /run/secrets/pg_migrator_password
+      JAM_PG_WRITER_PASSWORD_FILE: /run/secrets/pg_writer_password
+      JAM_PG_READER_PASSWORD_FILE: /run/secrets/pg_reader_password
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256 --auth-local=scram-sha-256
+    secrets: [pg_superuser_password, pg_migrator_password, pg_writer_password, pg_reader_password]
+    volumes: ["../db/init:/docker-entrypoint-initdb.d:ro", "postgres:/var/lib/postgresql"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "jam", "-h", "127.0.0.1"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+    networks: [backend]
+
+  migrate:
+    <<: *node
+    command: ["node", "src/persist/migrate-main.ts"]
+    restart: "no"
+    secrets: [pg_migrator_password]
+    environment:
+      JAM_PG_HOST: postgres
+      JAM_PG_SSL: "off"   # private dev network only; production requires verify-full
+      JAM_PG_MIGRATOR_PASSWORD_FILE: /run/secrets/pg_migrator_password
+    healthcheck: { disable: true }
+    depends_on: { postgres: { condition: service_healthy } }
+    networks: [backend]
+
+  orchestrator-1: &orchestrator
+    <<: *node
+    hostname: orchestrator-1
+    command: ["node", "src/orchestrator-main.ts"]
+    networks: [backend, edge, observability]
+  orchestrator-2: { <<: *orchestrator, hostname: orchestrator-2 }
+
+  gateway-1: &gateway
+    <<: *node
+    hostname: gateway-1
+    command: ["node", "src/gateway-main.ts"]
+    networks: [backend, edge, observability]
+  gateway-2: { <<: *gateway, hostname: gateway-2 }
+
+  persist:
+    <<: *node
+    hostname: persist
+    command: ["node", "src/persist-main.ts"]
+    secrets: [redis_app_password, redis_sentinel_password, pg_writer_password]
+    environment:
+      <<: *node-env
+      JAM_PG_HOST: postgres
+      JAM_PG_SSL: "off"
+      JAM_PG_WRITER_PASSWORD_FILE: /run/secrets/pg_writer_password
+    healthcheck: { disable: true }
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      sentinel-1: { condition: service_started }
+    networks: [backend, observability]
+
+  haproxy:
+    image: haproxy:3.2.27-alpine@sha256:7816a9801a6846b912bc37e48529808e2fa87c3c47992441940f68e393ebcfeb
+    hostname: haproxy
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 100
+    mem_limit: 256m
+    tmpfs: ["/var/run/haproxy:mode=0700,uid=99"]
+    environment:
+      JAM_LB_MAX_CONN_PER_IP: ${JAM_LB_MAX_CONN_PER_IP:-40}
+      JAM_LB_MAX_REQ_PER_10S: ${JAM_LB_MAX_REQ_PER_10S:-300}
+    volumes: ["./haproxy/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro"]
+    ports: ["127.0.0.1:${JAM_EDGE_PORT:-8788}:8080"]
+    depends_on: [gateway-1, gateway-2, orchestrator-1, orchestrator-2]
+    networks: [edge, public]
+
+  prometheus:
+    image: prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 512m
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.path=/prometheus", "--storage.tsdb.retention.time=7d"]
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus:/prometheus
+    ports: ["127.0.0.1:9090:9090"]
+    networks: [observability, observability-out]
+
+  grafana:
+    image: grafana/grafana:13.2.7@sha256:9fd7619deb8923fc422f2183c3f82fc8dc2f668fd2b54b087336f597cfd92b0d
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 512m
+    tmpfs: ["/tmp"]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_admin_password
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+    secrets: [grafana_admin_password]
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana:/var/lib/grafana
+    ports: ["127.0.0.1:3000:3000"]
+    networks: [observability, observability-out]
+
+  # Chaos (11.9): sits between clients and the edge. Its API (8474) is unauthenticated by design,
+  # so it is published on loopback only and exists only in the chaos profile.
+  toxiproxy:
+    image: ghcr.io/shopify/toxiproxy:2.13.0@sha256:5d3dae09bc185dcc5ff6cf43abf6062a4a720aff0c4306a471e773acdcd107aa
+    profiles: [chaos]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    ports: ["127.0.0.1:8474:8474", "127.0.0.1:18080:18080"]
+    networks: [public]
+
+networks:
+  # Redis, Sentinel, Postgres and the app's backend side: no route to the outside world.
+  backend: { internal: true }
+  # HAProxy to gateways and orchestrators: internal, so the app containers have no route out.
+  edge: { internal: true }
+  # HAProxy's published port (and the chaos proxy, and the load-test harness) live here.
+  public: {}
+  # Prometheus scrapes the roles here; internal.
+  observability: { internal: true }
+  # Lets the published Prometheus and Grafana ports work (internal networks can't publish).
+  observability-out: {}
+
+volumes:
+  redis-primary: {}
+  redis-replica: {}
+  postgres: {}
+  prometheus: {}
+  grafana: {}
+
+secrets:
+  redis_app_password: { file: ./secrets/redis_app_password.txt }
+  redis_replica_password: { file: ./secrets/redis_replica_password.txt }
+  redis_sentinel_password: { file: ./secrets/redis_sentinel_password.txt }
+  pg_superuser_password: { file: ./secrets/pg_superuser_password.txt }
+  pg_migrator_password: { file: ./secrets/pg_migrator_password.txt }
+  pg_writer_password: { file: ./secrets/pg_writer_password.txt }
+  pg_reader_password: { file: ./secrets/pg_reader_password.txt }
+  grafana_admin_password: { file: ./secrets/grafana_admin_password.txt }

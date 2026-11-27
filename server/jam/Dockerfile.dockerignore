@@ -7,5 +7,7 @@
 !server/jam/tsconfig.json
 !server/jam/src/**
 !server/jam/test/**
+!server/jam/db/**
+!server/jam/loadtest/**
 !protocol/jam/**
 **/node_modules

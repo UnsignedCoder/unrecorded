@@ -303,7 +303,7 @@ export class RedisConnection extends EventEmitter {
     this.Sock = null;
     s?.destroy();
     if (wasReady) {
-      log('warn', 'redis.down', { conn: this.Options.name, err: err.message });
+      if (!this.bClosed) log('warn', 'redis.down', { conn: this.Options.name, err: err.message });
       this.emit('down');
     }
     if (!this.bClosed && s) this.ScheduleReconnect(err.message);
@@ -350,6 +350,8 @@ export async function redisOptionsFromEnv(name: string): Promise<RedisOptions> {
   if (sentinels) {
     o.sentinels = parseHostList(sentinels);
     o.masterName = process.env['JAM_REDIS_MASTER_NAME'] || 'jam';
+    const su = process.env['JAM_REDIS_SENTINEL_USERNAME'];
+    if (su) o.sentinelUsername = su;
     const sp = await secretFromEnv('JAM_REDIS_SENTINEL_PASSWORD');
     if (sp !== undefined) o.sentinelPassword = sp;
   }
