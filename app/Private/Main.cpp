@@ -20,6 +20,7 @@
 
 #include <QIcon>
 #include <QTimer>
+#include <future>
 #include <memory>
 #include <optional>
 #include <QQuickWindow>
@@ -135,6 +136,22 @@ int main(int ArgCount, char* Args[]) {
     int QtArgCount = 1;
     char* QtArgs[] = {Args[0], nullptr};
     qInstallMessageHandler(&RouteQtMessages);
+
+    // The engine is Qt-free, so it starts on a worker thread while Qt initialises: opening the
+    // TPM-wrapped secrets (cookies.bin, the cache key; ~90 ms each, ADR-0140) and the rest of
+    // Engine::Create overlap QGuiApplication and the window setup instead of delaying the first
+    // frame (9.7.1). It starts its network work (account, backend choice) in the background.
+    // Settings page values that only apply at startup (quality, device, exclusive, cache size),
+    // plus per-category log levels (7.12). A corrupt file is quarantined by Load: defaults then.
+    EngineOptions Options;
+    {
+        Settings Store;
+        (void)Store.Load(Paths::GetSettingsFile());
+        SettingsBridge::ApplyToEngineOptions(Store, Options);
+        SettingsBridge::ApplyLogLevels(Store);
+    }
+    std::future<Result<std::unique_ptr<Engine>>> EngineStart = std::async(std::launch::async, [Options] { return Engine::Create(Options); });
+
     QGuiApplication App(QtArgCount, QtArgs);
     // Logs the GUI thread's stack whenever it stops processing events for > 250 ms.
     // YTM_NO_STALL_WATCHDOG=1 turns it off (memory and startup measurements, 9.7).
@@ -155,25 +172,9 @@ int main(int ArgCount, char* Args[]) {
     }
     QGuiApplication::setOrganizationName("unsignedhx");
 
-    // The engine first: QML's singletons and models read it through AppContext. It starts its
-    // network work (account, backend choice) in the background, so this returns quickly.
-    // Settings page values that only apply at startup (quality, device, exclusive, cache size),
-    // plus per-category log levels (7.12). A corrupt file is quarantined by Load: defaults then.
-    EngineOptions Options;
-    {
-        Settings Store;
-        (void)Store.Load(Paths::GetSettingsFile());
-        SettingsBridge::ApplyToEngineOptions(Store, Options);
-        SettingsBridge::ApplyLogLevels(Store);
-    }
-    Result<std::unique_ptr<Engine>> Core = Engine::Create(Options);
-    if (!Core) {
-        YTM_LOG(LogCore, Critical, "Engine failed to start: {}", Core.error().ToString());
-        return 1;
-    }
-    AppContext::SetEngine(Core->get());
-
     int ExitCode = 0;
+    // Owns the engine; filled when the worker joins (inside the scope) and outlives every QML object.
+    std::unique_ptr<Engine> EngineHolder;
     {
         const QString AppDir = QCoreApplication::applicationDirPath();
         const QString SkinsDir = QString::fromStdWString(Paths::GetSkinsDir().wstring());
@@ -201,6 +202,16 @@ int main(int ArgCount, char* Args[]) {
         // ...and no file: loads outside the app folder and the *active* skin's folder, never UNC (NTLM leak).
         static SafeUrlInterceptor SafeUrls({AppDir}, SkinsDir);
         Qml.addUrlInterceptor(&SafeUrls);
+        // Join the engine (started on a worker before QGuiApplication) as late as possible: the URL
+        // guard and the QML engine setup above overlap its TPM unwraps. Everything from here on
+        // (managers, image provider, QML singletons and models) reads it through AppContext.
+        Result<std::unique_ptr<Engine>> Core = EngineStart.get();
+        if (!Core) {
+            YTM_LOG(LogCore, Critical, "Engine failed to start: {}", Core.error().ToString());
+            return 1;
+        }
+        EngineHolder = std::move(*Core);
+        AppContext::SetEngine(EngineHolder.get());
         ThemeManager::create(&Qml, nullptr); // restores the saved theme before the first frame
         SkinManager* Skins = SkinManager::create(&Qml, nullptr);
         Skins->SetUrlInterceptor(&SafeUrls);
@@ -262,7 +273,7 @@ int main(int ArgCount, char* Args[]) {
 #endif
     }
     AppContext::SetEngine(nullptr);
-    Core->reset();
+    EngineHolder.reset();
     YTM_LOG(LogCore, Info, "Unrecorded exiting with code {}", ExitCode);
     return ExitCode;
 }

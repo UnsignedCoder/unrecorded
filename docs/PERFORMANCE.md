@@ -117,6 +117,10 @@ flowchart LR
 
 **Profiling tools.** The pass used the in-process stall watchdog (stack samples), `VirtualQueryEx` region walks and process counters. ETW/WPA (Windows Performance Toolkit, part of the ADK) and the QML profiler (needs `qmltooling`, deliberately not shipped) were not used; WPR is present in Windows but WPA is not installed and would have to pass the dependency gate first.
 
+## Startup after the TPM layer (2026-11-27)
+
+The open-findings pass wrapped cookies.bin and the cache key with a TPM key (ADR-0140): two unwraps of ~85-90 ms each on the startup path pushed the warm first frame from 618-636 ms to 773-894 ms, over the 800 ms budget. `Engine::Create` (Qt-free) now runs on a worker thread started before `QGuiApplication`, and the GUI thread joins it only when the theme and skin managers need it, so the unwraps overlap Qt start-up, the URL guard and the QML engine setup. Warm first frame: **638-656 ms** (cold 663 ms), same Release build and signed-in throwaway profile.
+
 ## Open questions / to fill in during implementation
 
 - ~~Exact definition of "interactive" for warm start~~: the first swapped frame of the main window (input is accepted from then on), logged as `First frame N ms after process start`.
