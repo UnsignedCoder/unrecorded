@@ -39,6 +39,9 @@ SystemAccessibilitySettings QuerySystemAccessibility() {
             {QStringLiteral("hover"), Sys(COLOR_HIGHLIGHT, 64)},        {QStringLiteral("pressed"), Sys(COLOR_HIGHLIGHT, 128)},
             {QStringLiteral("focus"), Sys(COLOR_HOTLIGHT)},             {QStringLiteral("danger"), Sys(COLOR_HOTLIGHT)},
             {QStringLiteral("success"), Sys(COLOR_HOTLIGHT)},
+            // Layered surfaces become opaque system surfaces: translucency costs contrast (ADR-0151).
+            {QStringLiteral("acrylic"), Sys(COLOR_WINDOW)},             {QStringLiteral("acrylicRaised"), Sys(COLOR_BTNFACE)},
+            {QStringLiteral("hairline"), Sys(COLOR_WINDOWTEXT)},        {QStringLiteral("shadow"), Sys(COLOR_WINDOW, 0)},
         };
     }
 #endif

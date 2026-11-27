@@ -1,7 +1,7 @@
 import QtQuick
 import YtmDesktop
 
-// Loading placeholder with a soft shimmer. Honours "reduce motion" via Theme.motion (0 = static).
+// Loading placeholder with a soft shimmer (Theme.motion.shimmer per sweep; 0 = static, ADR-0150).
 Rectangle {
     id: root
     color: Theme.surfaceRaised
@@ -13,7 +13,7 @@ Rectangle {
         id: shine
         width: parent.width * 0.6
         height: parent.height
-        visible: Theme.motion.slow > 0
+        visible: Theme.motion.shimmer > 0
         gradient: Gradient {
             orientation: Gradient.Horizontal
             GradientStop { position: 0.0; color: "transparent" }
@@ -23,9 +23,9 @@ Rectangle {
         NumberAnimation on x {
             from: -shine.width
             to: root.width
-            duration: Math.max(1, Theme.motion.slow * 4)
+            duration: Math.max(1, Theme.motion.shimmer)
             loops: Animation.Infinite
-            running: root.visible && Theme.motion.slow > 0
+            running: root.visible && Theme.motion.shimmer > 0
         }
     }
 }

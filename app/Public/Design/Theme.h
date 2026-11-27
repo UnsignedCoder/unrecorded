@@ -22,7 +22,7 @@ namespace unsignedhx {
      * range, the font family must be a plain name. Anything else is rejected and reported,
      * and the token keeps its previous value. No URLs, file paths or expressions are accepted.
      *
-     * QML: `Theme.background`, `Theme.spacing.m`, `Theme.font.body`, `Theme.motion.normal`, ...
+     * QML: `Theme.background`, `Theme.spacing.m`, `Theme.font.body`, `Theme.motion.normal`, `Theme.material.blur`, ...
      *
      * @see ThemeManager (6.6) for built-ins, import and the editor.
      */
@@ -47,12 +47,31 @@ namespace unsignedhx {
         Q_PROPERTY(QColor focus READ GetFocus NOTIFY changed)
         Q_PROPERTY(QColor danger READ GetDanger NOTIFY changed)
         Q_PROPERTY(QColor success READ GetSuccess NOTIFY changed)
+        // --- Layered surfaces (ADR-0151): translucent "acrylic" layers, hairlines and shadows ---
+        /** The translucent layer over a moving backdrop (visualizer, art): sidebar, player bar, panels. */
+        Q_PROPERTY(QColor acrylic READ GetAcrylic NOTIFY changed)
+        /** Floating translucent surfaces (menus, toasts, tooltips, dialogs). */
+        Q_PROPERTY(QColor acrylicRaised READ GetAcrylicRaised NOTIFY changed)
+        /** The 1 px edge highlight that separates layered surfaces (instead of heavy borders). */
+        Q_PROPERTY(QColor hairline READ GetHairline NOTIFY changed)
+        /** Soft drop-shadow colour for floating surfaces. */
+        Q_PROPERTY(QColor shadow READ GetShadow NOTIFY changed)
         // --- Typography / spacing / radii / motion (maps of numbers, see Defaults()) ---
         Q_PROPERTY(QString fontFamily READ GetFontFamily NOTIFY changed)
         Q_PROPERTY(QVariantMap font READ GetFont NOTIFY changed)
         Q_PROPERTY(QVariantMap spacing READ GetSpacing NOTIFY changed)
         Q_PROPERTY(QVariantMap radius READ GetRadius NOTIFY changed)
+        /**
+         * Durations in ms (ADR-0150): the theme's values times the user's speed setting, all 0 when
+         * animation is off (Settings) or Windows "Animation effects" is off. QML reads only these.
+         */
         Q_PROPERTY(QVariantMap motion READ GetMotion NOTIFY changed)
+        /** Surface material numbers: `blur` (px), `saturation` (0..1), `elevation` (shadow px), ADR-0151. */
+        Q_PROPERTY(QVariantMap material READ GetMaterial NOTIFY changed)
+        /** The user's animation speed multiplier (Fast 0.6, Normal 1, Relaxed 1.5). */
+        Q_PROPERTY(double motionScale READ GetMotionScale NOTIFY changed)
+        /** False when the user turned animation off or Windows "Animation effects" is off. */
+        Q_PROPERTY(bool animationsEnabled READ IsAnimationsEnabled NOTIFY changed)
         /** Name of the loaded theme. */
         Q_PROPERTY(QString name READ GetName NOTIFY changed)
 
@@ -91,6 +110,16 @@ namespace unsignedhx {
          */
         void SetSystemOverrides(bool bReducedMotion, QMap<QString, QColor> HighContrastColours);
 
+        /**
+         * @brief The user's motion preference (Settings > Appearance, ADR-0150), layered like the
+         *        system overrides: loads, resets and exports keep the theme's own durations.
+         * @param Scale Multiplier for every `motion.*` token, clamped to [0.25, 3].
+         * @param bEnabled False turns every animation off (all tokens 0).
+         */
+        void SetUserMotion(double Scale, bool bEnabled);
+        /** @brief The multiplier for a speed setting: "fast" 0.6, "relaxed" 1.5, anything else 1. */
+        static double SpeedScale(const QString& Speed);
+
         QColor GetBackground() const { return Colour("background"); }
         QColor GetSurface() const { return Colour("surface"); }
         QColor GetSurfaceRaised() const { return Colour("surfaceRaised"); }
@@ -106,11 +135,18 @@ namespace unsignedhx {
         QColor GetFocus() const { return Colour("focus"); }
         QColor GetDanger() const { return Colour("danger"); }
         QColor GetSuccess() const { return Colour("success"); }
+        QColor GetAcrylic() const { return Colour("acrylic"); }
+        QColor GetAcrylicRaised() const { return Colour("acrylicRaised"); }
+        QColor GetHairline() const { return Colour("hairline"); }
+        QColor GetShadow() const { return Colour("shadow"); }
         QString GetFontFamily() const { return FontFamily; }
         QVariantMap GetFont() const { return Font; }
         QVariantMap GetSpacing() const { return Spacing; }
         QVariantMap GetRadius() const { return Radius; }
         QVariantMap GetMotion() const;
+        QVariantMap GetMaterial() const { return Material; }
+        double GetMotionScale() const { return MotionScale; }
+        bool IsAnimationsEnabled() const { return bUserMotionEnabled && !bSystemReducedMotion; }
         QString GetName() const { return Name; }
 
     signals:
@@ -126,6 +162,10 @@ namespace unsignedhx {
 
         /** Windows "Animation effects" off: GetMotion() returns zeros. */
         bool bSystemReducedMotion = false;
+        /** The user's speed multiplier (SetUserMotion). */
+        double MotionScale = 1.0;
+        /** The user's "Animations" switch (SetUserMotion). */
+        bool bUserMotionEnabled = true;
         /** High-contrast colours from the system (empty when no contrast theme is on). */
         QMap<QString, QColor> SystemColours;
         QString Name;
@@ -135,5 +175,6 @@ namespace unsignedhx {
         QVariantMap Spacing;
         QVariantMap Radius;
         QVariantMap Motion;
+        QVariantMap Material;
     };
 } // namespace unsignedhx

@@ -43,9 +43,9 @@ Item {
         RotationAnimator on rotation {
             from: 0
             to: 360
-            duration: 900
+            duration: Math.max(1, Theme.motion.spinner)
             loops: Animation.Infinite
-            running: root.running && Theme.motion.slow > 0
+            running: root.running && Theme.motion.spinner > 0
         }
     }
 }

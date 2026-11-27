@@ -813,6 +813,97 @@ private slots:
         QVERIFY(T.GetMotion().value("normal").toInt() > 0);
     }
 
+    // ADR-0150: the user's speed scales every motion token; "off" (or Windows' setting) zeroes them all.
+    void ThemeMotionScalesWithTheSpeedSettingAndTurnsOff() {
+        const auto Owner = Theme::MakeStandalone();
+        Theme& T = *Owner;
+        const QVariantMap Normal = T.GetMotion();
+        for (const char* Key : {"fast", "normal", "slow", "page", "panel", "list", "shimmer", "spinner", "ambient", "splash"}) {
+            QVERIFY2(Normal.value(Key).toInt() > 0, Key);
+        }
+        QCOMPARE(Normal.value("normal").toInt(), 200);
+        T.SetUserMotion(Theme::SpeedScale("fast"), true);
+        QCOMPARE(T.GetMotion().value("normal").toInt(), 120);
+        QCOMPARE(T.GetMotion().value("panel").toInt(), 156);
+        T.SetUserMotion(Theme::SpeedScale("relaxed"), true);
+        QCOMPARE(T.GetMotion().value("normal").toInt(), 300);
+        QCOMPARE(T.GetMotionScale(), 1.5);
+        QVERIFY(T.IsAnimationsEnabled());
+        T.SetUserMotion(Theme::SpeedScale("relaxed"), false);
+        QVERIFY(!T.IsAnimationsEnabled());
+        const QVariantMap Off = T.GetMotion();
+        for (auto It = Off.begin(); It != Off.end(); ++It) {
+            QVERIFY2(It.value().toInt() == 0, qPrintable(It.key()));
+        }
+        QCOMPARE(T.ToJson().value("motion").toObject().value("normal").toInt(), 200); // exports keep the theme's values
+        T.SetUserMotion(1.0, true);
+        T.SetSystemOverrides(true, {});
+        QVERIFY(!T.IsAnimationsEnabled()); // Windows "Animation effects" off wins over the user's "on"
+        QCOMPARE(T.GetMotion().value("page").toInt(), 0);
+        T.SetSystemOverrides(false, {});
+        QCOMPARE(T.GetMotion().value("page").toInt(), 220);
+        QCOMPARE(Theme::SpeedScale("bogus"), 1.0);
+        T.SetUserMotion(99.0, true); // clamped
+        QCOMPARE(T.GetMotionScale(), 3.0);
+    }
+
+    // ADR-0151: the surface tokens are allowlisted like every other token, with ranges.
+    void ThemeSurfaceTokensAreAllowlistedAndValidated() {
+        const auto Owner = Theme::MakeStandalone();
+        Theme& T = *Owner;
+        QVERIFY(T.GetAcrylic().alpha() < 255); // translucent by default
+        QVERIFY(Theme::ColourTokens().contains("acrylic") && Theme::ColourTokens().contains("hairline"));
+        const QStringList Problems = T.Load(QJsonDocument::fromJson(QByteArray(
+            "{ \"colors\": {\"acrylic\": \"#80000000\", \"shadow\": \"black\"}, \"material\": {\"blur\": 20, \"saturation\": 5, \"glow\": 1}, \"motion\": {\"panel\": 300, \"list\": -1} }")).object());
+        QCOMPARE(T.GetAcrylic(), QColor::fromRgba(0x80000000));
+        QCOMPARE(T.GetMaterial().value("blur").toInt(), 20);
+        QCOMPARE(T.GetMaterial().value("saturation").toDouble(), 0.35); // out of range: default kept
+        QCOMPARE(T.GetMotion().value("panel").toInt(), 300);
+        QCOMPARE(T.GetMotion().value("list").toInt(), 180);
+        QCOMPARE(Problems.size(), 4); // shadow, saturation, glow, list
+        QCOMPARE(T.ToJson().value("material").toObject().value("blur").toInt(), 20);
+        // Every built-in theme defines the new tokens (and loads without a single problem).
+        for (const char* File : {":/qt/qml/YtmDesktop/resources/themes/amoled.json", ":/qt/qml/YtmDesktop/resources/themes/nord.json",
+                                 ":/qt/qml/YtmDesktop/resources/themes/catppuccin_mocha.json"}) {
+            QFile F(QString::fromLatin1(File));
+            QVERIFY2(F.open(QIODevice::ReadOnly), File);
+            const QJsonObject Doc = QJsonDocument::fromJson(F.readAll()).object();
+            for (const char* Token : {"acrylic", "acrylicRaised", "hairline", "shadow"}) {
+                QVERIFY2(Doc.value("colors").toObject().contains(Token), File);
+            }
+            QVERIFY2(Doc.value("motion").toObject().size() == 10, File);
+            const auto Built = Theme::MakeStandalone();
+            QCOMPARE(Built->Load(Doc), QStringList());
+        }
+    }
+
+    // ADR-0150 / ADR-0152: the motion and sidebar keys are allowlisted, validated and applied live.
+    void SettingsMotionAndSidebarKeysApplyLive() {
+        QTemporaryDir Dir;
+        SettingsBridge Bridge(Dir.filePath("settings.json").toStdWString(), nullptr);
+        QCOMPARE(Bridge.value("ui.sidebar.compact").toBool(), true); // compact is the default
+        QCOMPARE(Bridge.value("ui.motion.speed").toString(), QStringLiteral("normal"));
+        QVERIFY(!Bridge.setValue("ui.motion.speed", QStringLiteral("ludicrous")).isEmpty());
+        QVERIFY(!Bridge.setValue("ui.sidebar.compact", QStringLiteral("yes")).isEmpty());
+        QCOMPARE(Bridge.setValue("ui.motion.speed", QStringLiteral("fast")), QString());
+        QCOMPARE(Theme::Instance().GetMotion().value("normal").toInt(), 120);
+        QCOMPARE(Bridge.setValue("ui.motion.enabled", false), QString());
+        QCOMPARE(Theme::Instance().GetMotion().value("normal").toInt(), 0);
+        QCOMPARE(Bridge.setValue("ui.sidebar.compact", false), QString());
+        // Persisted, and read back at the next start (ApplyToTheme).
+        Settings Store;
+        QVERIFY(Store.Load(Dir.filePath("settings.json").toStdWString()));
+        QCOMPARE(Store.Get<bool>("ui.sidebar.compact", true), false);
+        const auto Fresh = Theme::MakeStandalone();
+        SettingsBridge::ApplyToTheme(Store, *Fresh);
+        QVERIFY(!Fresh->IsAnimationsEnabled());
+        QCOMPARE(Fresh->GetMotionScale(), 0.6);
+        // Back to defaults for the other tests (Theme::Instance() is process-wide).
+        QCOMPARE(Bridge.setValue("ui.motion.enabled", true), QString());
+        QCOMPARE(Bridge.setValue("ui.motion.speed", QStringLiteral("normal")), QString());
+        QCOMPARE(Theme::Instance().GetMotion().value("normal").toInt(), 200);
+    }
+
     void ThemeManagerBuiltinsApplyAndPersist() {
         QTemporaryDir Dir;
         const std::filesystem::path Themes = Dir.filePath("themes").toStdWString();
@@ -1009,6 +1100,30 @@ private slots:
             ++Files;
         }
         QVERIFY(Files > 20);
+    }
+
+    // ADR-0150: every animation reads a Theme.motion token, so the speed setting and "off"
+    // reach it. A literal duration (`duration: 300`, `duration: 4 * 100`) fails this.
+    void EveryQmlAnimationDurationIsAThemeToken() {
+        QDirIterator It(QStringLiteral(YTM_APP_QML_DIR), {QStringLiteral("*.qml")}, QDir::Files, QDirIterator::Subdirectories);
+        const QRegularExpression Literal(QStringLiteral("\\bduration:\\s*[0-9(]"));
+        const QRegularExpression Duration(QStringLiteral("\\bduration:\\s*([^;\\n}]*)"));
+        int Durations = 0;
+        while (It.hasNext()) {
+            const QString Path = It.next();
+            QFile F(Path);
+            QVERIFY(F.open(QIODevice::ReadOnly));
+            const QString Source = QString::fromUtf8(F.readAll());
+            QVERIFY2(!Literal.match(Source).hasMatch(), qPrintable(Path + QStringLiteral(": a literal animation duration")));
+            for (auto M = Duration.globalMatch(Source); M.hasNext();) {
+                const QString Expr = M.next().captured(1);
+                // A token, or a property that is itself bound to one (checked where it's declared).
+                QVERIFY2(Expr.contains(QStringLiteral("Theme.motion")) || Expr.contains(QStringLiteral("root.")) || Expr.contains(QStringLiteral("control.")),
+                         qPrintable(Path + QStringLiteral(": duration not from Theme.motion: ") + Expr));
+                ++Durations;
+            }
+        }
+        QVERIFY(Durations > 30);
     }
 
     void UrlInterceptorBlocksUncRemoteAndOutsideFiles() {

@@ -6,6 +6,7 @@
 #include "app/Public/Bridge/BridgeSupport.h"
 #include "app/Public/Bridge/SettingsBridge.h"
 #include "app/Public/Design/SkinManager.h"
+#include "app/Public/Design/Theme.h"
 #include "app/Public/Design/ThemeManager.h"
 #include "app/Public/Platform/LaunchArguments.h"
 #include "app/Public/Platform/WindowsIntegration.h"
@@ -213,6 +214,13 @@ int main(int ArgCount, char* Args[]) {
         EngineHolder = std::move(*Core);
         AppContext::SetEngine(EngineHolder.get());
         ThemeManager::create(&Qml, nullptr); // restores the saved theme before the first frame
+        {
+            // The animation speed and switch (ADR-0150) also before the first frame: the startup
+            // animation isn't created at all when animation is off.
+            Settings UiStore;
+            (void)UiStore.Load(Paths::GetSettingsFile());
+            SettingsBridge::ApplyToTheme(UiStore, Theme::Instance());
+        }
         SkinManager* Skins = SkinManager::create(&Qml, nullptr);
         Skins->SetUrlInterceptor(&SafeUrls);
         Skins->RestoreSaved(); // only skins the user trusted, with unchanged content

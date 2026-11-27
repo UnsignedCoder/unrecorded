@@ -395,7 +395,7 @@ Window {
         id: startupSplash
         anchors.fill: parent
         z: 10000
-        active: !Startup.reduceMotion && !Desktop.startHidden
+        active: !Startup.reduceMotion && Theme.motion.splash > 0 && !Desktop.startHidden
         sourceComponent: StartupSplash {}
         // Freed once finished (later, not inside the item's own signal).
         onLoaded: item.doneChanged.connect(() => Qt.callLater(() => { startupSplash.active = false }))
