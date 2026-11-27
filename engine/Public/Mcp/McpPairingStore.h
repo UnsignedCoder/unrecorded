@@ -80,6 +80,11 @@ namespace unsignedhx {
         Result<void> Revoke(const std::string& ClientId);
         /** @brief Forgets every client ("Disconnect all AI"). */
         Result<void> RevokeAll();
+        /**
+         * @brief Moves a pairing to a new image path. Only for a signed client whose signer
+         *        thumbprint and file name are unchanged (an update into a new versioned folder).
+         */
+        Result<void> UpdateImage(const std::string& ClientId, const std::string& ImagePath);
         /** @brief Records a connection time. */
         void Touch(const std::string& ClientId);
 

@@ -256,6 +256,18 @@ void McpService::Handshake(const std::shared_ptr<McpPipeConnection>& Conn, const
         }
         break;
     case McpPairingStore::MatchKind::WrongImage: {
+        // A signed client that updated itself into a new versioned folder (Claude Code keeps one
+        // per version): same signer thumbprint and same file name keep the pairing, at the new path.
+        const std::string OldName = ProcessInfo::ToUtf8(ProcessInfo::FileName(ProcessInfo::FromUtf8(Record.ImagePath)));
+        const std::string NewName = ProcessInfo::ToUtf8(ProcessInfo::FileName(Parent->ImagePath));
+        if (Signer.bVerified && !Record.Thumbprint.empty() && Record.Thumbprint == Signer.Thumbprint && OldName == NewName) {
+            (void)Store.UpdateImage(Record.ClientId, Image);
+            Record.ImagePath = Image;
+            if (!Record.bEnabled) {
+                return Deny("This AI client is switched off in Unrecorded (Settings > AI).");
+            }
+            break;
+        }
         YTM_LOG(LogMcp, Warning, "A pairing credential was presented by a different program; refused");
         IMcpServicePresenter* P = nullptr;
         {

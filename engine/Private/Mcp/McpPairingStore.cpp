@@ -9,6 +9,7 @@
 #include "engine/Public/Core/AtomicFile.h"
 #include "engine/Public/Core/Json.h"
 #include "engine/Public/Core/LogCategories.h"
+#include "engine/Public/Core/SafeFs.h"
 #include "engine/Public/Crypto/AesGcm.h"
 #include "engine/Public/Crypto/Hash.h"
 #include "engine/Public/Mcp/ShimProtocol.h"
@@ -58,8 +59,8 @@ Result<void> McpPairingStore::Load() {
     In.close();
     Result<nlohmann::json> Doc = ParseJson(Buffer.str(), JsonLimits{16, 1024 * 1024});
     const auto Quarantine = [&] {
-        std::error_code Ec;
-        std::filesystem::rename(File, std::filesystem::path(File) += ".corrupt", Ec);
+        // Link-safe rename by handle (ADR-0141).
+        (void)SafeFs::Rename(File, std::filesystem::path(File) += ".corrupt", true);
         YTM_LOG(LogMcp, Error, "MCP pairing file was malformed; moved aside (every client must pair again)");
     };
     if (!Doc || !Doc->is_object() || !(*Doc)["clients"].is_array()) {
@@ -168,6 +169,17 @@ Result<void> McpPairingStore::RevokeAll() {
     std::scoped_lock Lock(Mutex);
     Records.clear();
     return Save();
+}
+
+Result<void> McpPairingStore::UpdateImage(const std::string& ClientId, const std::string& ImagePath) {
+    std::scoped_lock Lock(Mutex);
+    for (McpClientRecord& R : Records) {
+        if (R.ClientId == ClientId) {
+            R.ImagePath = ImagePath;
+            return Save();
+        }
+    }
+    return MakeError(ErrorCode::NotFound, "unknown client");
 }
 
 void McpPairingStore::Touch(const std::string& ClientId) {

@@ -15,6 +15,7 @@
 
 #include <atomic>
 #include <cstdio>
+#include <cstring>
 #include <string>
 #include <thread>
 #include <vector>
@@ -124,7 +125,7 @@ namespace {
     /** `<LOCALAPPDATA>\Unrecorded\mcp-shim` (or under YTM_DESKTOP_HOME), created if needed. */
     std::wstring CredentialDir() {
         const std::wstring Home = Env(L"YTM_DESKTOP_HOME");
-        std::wstring Base = Home.empty() ? Env(L"LOCALAPPDATA") + L"\\Unrecorded" : Home + L"\\Local";
+        std::wstring Base = Home.empty() ? Env(L"LOCALAPPDATA") + L"\\Unrecorded" : Home + L"\\local"; // Paths::GetLocalDir()
         std::wstring Dir = Base + L"\\mcp-shim";
         // Create each level; the DACL is inherited from the user profile.
         for (std::size_t Pos = Dir.find(L'\\', 3); Pos != std::wstring::npos; Pos = Dir.find(L'\\', Pos + 1)) {
@@ -168,14 +169,31 @@ namespace {
             Stderr("couldn't protect the pairing credential; you'll be asked to pair again next time");
             return;
         }
+        // Link-safe like the engine's SafeFs (ADR-0141), without linking it: refuse a linked folder,
+        // unlink (never follow) whatever holds the temp name, create it fresh, rename by handle.
+        const DWORD DirAttributes = GetFileAttributesW(ProcessInfo::Directory(File).c_str());
+        if (DirAttributes == INVALID_FILE_ATTRIBUTES || (DirAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+            Stderr("the pairing folder is missing or is a link; the credential was not saved");
+            LocalFree(Out.pbData);
+            return;
+        }
         const std::wstring Temp = File + L".tmp";
-        HANDLE H = CreateFileW(Temp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        DeleteFileW(Temp.c_str());
+        HANDLE H = CreateFileW(Temp.c_str(), GENERIC_WRITE | DELETE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
         if (H != INVALID_HANDLE_VALUE) {
             DWORD Written = 0;
             WriteFile(H, Out.pbData, Out.cbData, &Written, nullptr);
             FlushFileBuffers(H);
+            std::vector<BYTE> Info(sizeof(FILE_RENAME_INFO) + File.size() * sizeof(wchar_t));
+            auto* Rename = reinterpret_cast<FILE_RENAME_INFO*>(Info.data());
+            Rename->ReplaceIfExists = TRUE;
+            Rename->FileNameLength = static_cast<DWORD>(File.size() * sizeof(wchar_t));
+            std::memcpy(Rename->FileName, File.c_str(), File.size() * sizeof(wchar_t));
+            if (!SetFileInformationByHandle(H, FileRenameInfo, Rename, static_cast<DWORD>(Info.size()))) {
+                Stderr("couldn't save the pairing credential; you'll be asked to pair again next time");
+            }
             CloseHandle(H);
-            MoveFileExW(Temp.c_str(), File.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+            DeleteFileW(Temp.c_str()); // only if the rename failed
         }
         LocalFree(Out.pbData);
     }

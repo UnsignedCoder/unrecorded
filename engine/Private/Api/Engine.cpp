@@ -1065,7 +1065,7 @@ void Engine::SetCrossfadeSeconds(const int Seconds) {
 
 MusicApi& Engine::Music() { return Pimpl->Api; }
 
-std::filesystem::path Engine::GetListeningDbPath() const { return Paths::GetDataDir() / "listening.db"; }
+std::filesystem::path Engine::GetListeningDbPath() const { return Impl::IdentityFile(GetIdentity(), "listening", ".db"); }
 
 // --- Offline downloads ---
 
