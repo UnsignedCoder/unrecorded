@@ -434,6 +434,14 @@ Window {
         function onWebViewOutdated(requiredVersion, detail) { webViewOutdatedDialog.detail = detail; webViewOutdatedDialog.open() }
     }
 
+    // Middle-button autoscroll over any page or list (UI polish 2026-11-27). Above the pages,
+    // below toasts, dialogs and menus (those live on the overlay).
+    AutoScroll {
+        objectName: "autoScroll"
+        anchors.fill: parent
+        z: 9
+    }
+
     // Mouse back/forward buttons (4/5) anywhere in the window.
     TapHandler {
         acceptedButtons: Qt.BackButton | Qt.ForwardButton

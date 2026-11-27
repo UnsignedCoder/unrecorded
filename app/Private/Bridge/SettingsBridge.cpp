@@ -118,6 +118,7 @@ const std::vector<SettingsBridge::Spec>& SettingsBridge::Specs() {
         // ADR-0150: animation speed and the switch that turns every animation off (Theme applies both live).
         {"ui.motion.speed", K::String, QStringLiteral("normal"), 0, 0, {QStringLiteral("fast"), QStringLiteral("normal"), QStringLiteral("relaxed")}},
         {"ui.motion.enabled", K::Bool, true},
+        {"ui.tooltip_delay_ms", K::Int, 700, 0, 3000},
         // ADR-0152: the icon-only sidebar is the default; the toggle expands it.
         {"ui.sidebar.compact", K::Bool, true},
         // UI polish 2026-11-27 (ADR-0161): the visualizer background. On by default; the layer
@@ -358,12 +359,17 @@ bool SettingsBridge::Persist(const QString& Key, const QVariant& Value) {
 void SettingsBridge::ApplyToTheme(const Settings& Store, Theme& Target) {
     const QString Speed = Sanitised(*Find(QStringLiteral("ui.motion.speed")), ReadSpec(Store, *Find(QStringLiteral("ui.motion.speed")))).toString();
     Target.SetUserMotion(Theme::SpeedScale(Speed), Store.Get<bool>("ui.motion.enabled", true));
+    Target.SetTooltipDelay(Sanitised(*Find(QStringLiteral("ui.tooltip_delay_ms")), ReadSpec(Store, *Find(QStringLiteral("ui.tooltip_delay_ms")))).toInt());
 }
 
 void SettingsBridge::ApplyLive(const QString& Key, const QVariant& Value) {
     if (Key == QLatin1String("ui.motion.speed") || Key == QLatin1String("ui.motion.enabled")) {
         Theme::Instance().SetUserMotion(Theme::SpeedScale(Values.value(QStringLiteral("ui.motion.speed")).toString()),
                                         Values.value(QStringLiteral("ui.motion.enabled")).toBool());
+        return;
+    }
+    if (Key == QLatin1String("ui.tooltip_delay_ms")) {
+        Theme::Instance().SetTooltipDelay(Value.toInt());
         return;
     }
     if (!EngineRef) {

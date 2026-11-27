@@ -61,7 +61,7 @@ sequenceDiagram
 
 | Group | Tokens (validation) |
 |---|---|
-| Colours | `background`, `surface`, `surfaceRaised`, `overlay`, `textPrimary`, `textSecondary`, `textDisabled`, `accent`, `accentText`, `divider`, `hover`, `pressed`, `focus`, `danger`, `success`; **layered surfaces (ADR-0151):** `acrylic`, `acrylicRaised`, `hairline`, `shadow`; **the visualizer's base tint (ADR-0161):** `visualizerAcrylic` (all `#RGB`, `#RRGGBB` or `#AARRGGBB`) |
+| Colours | `background`, `surface`, `surfaceRaised`, `overlay`, `textPrimary`, `textSecondary`, `textDisabled`, `accent`, `accentText`, `divider`, `hover`, `pressed`, `focus`, `danger`, `success`; **layered surfaces (ADR-0151):** `acrylic`, `acrylicRaised`, `hairline`, `shadow`; **the visualizer's base tint (ADR-0161):** `visualizerAcrylic`; **tooltips:** `tooltip` (dark acrylic, default `#eb0b0b0d`; a contrast theme makes it the system button face) (all `#RGB`, `#RRGGBB` or `#AARRGGBB`) |
 | Typography | `fontFamily` (plain name), `font.caption` 9–24, `font.body` 10–28, `font.title` 12–40, `font.headline` 16–64, `font.display` 20–96 |
 | Spacing | `spacing.xs` 0–16, `s` 0–24, `m` 0–32, `l` 0–48, `xl` 0–64, `xxl` 0–96 |
 | Radii | `radius.s` 0–32, `m` 0–48, `l` 0–64, `pill` 0–999 |

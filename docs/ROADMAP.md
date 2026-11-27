@@ -539,6 +539,13 @@ For each page, first check the matching YTM page in the browser for **informatio
 ### UI polish (2026-11-27)
 
 - [x] **Visualizer background** (branch `ui/visualizer`; ADR-0160, ADR-0161, ADR-0162): a lock-free, pre-volume audio tap and our own FFT in the engine (Engine API v12: `SetAudioSpectrumEnabled`, `GetAudioSpectrum`), four palette-tinted shader styles (aurora, mirrored bars, radial, waves) behind a dark acrylic tint, Settings for on/off, style, intensity and the full-screen background (visualizer or blurred cover art), skinnable, still gradient with motion off, nothing running while minimised or covered. Measurements in `docs/PERFORMANCE.md` "Visualizer".
+- [x] **Tooltips, sliders, info buttons, autoscroll** (screenshots from the user, 2026-11-27):
+  - Tooltips were 0 x 0 (the template never sized itself), so their text spilled out with no background; they now size, wrap at 320 px, sit above their control on the overlay in a dark acrylic bubble (`Theme.tooltip`, hairline, shadow) and stay inside the window.
+  - Hover delay 700 ms, adjustable 0 to 2000 ms in Settings > Developer (`ui.tooltip_delay_ms`).
+  - Settings sliders' labels follow the drag (`Slider.liveValue`); the value still saves on release.
+  - "i" buttons (`InfoButton`) explain the settings that aren't self-explanatory: click to show at once, hover to show after the delay, keyboard too.
+  - Middle-button autoscroll over any scrolling page or list (`AutoScroll`): drag to scroll while held, or click for sticky scrolling until the next click or Esc.
+  - Tests: `tst_polish.qml` (9).
 
 **Exit M9:** clean-VM install, sign in, play, uninstall (**pending, for the user**). Release `v1.0.0` drafted (bump `project(VERSION)` and push the tag when ready).
 

@@ -11,6 +11,18 @@ T.Slider {
     property var hoverText: null
     readonly property real hoverValue: from + (to - from) * Math.max(0, Math.min(1, hover.point.position.x / Math.max(1, availableWidth)))
 
+    /**
+     * The value under the handle while dragging (snapped to stepSize), else `value`. `live` is
+     * off, so `value` only changes on release; labels next to the slider bind to this instead
+     * so they follow the drag (UI polish 2026-11-27).
+     */
+    readonly property real liveValue: {
+        if (!pressed)
+            return value
+        const raw = valueAt(position)
+        return stepSize > 0 ? Math.min(to, Math.max(from, from + Math.round((raw - from) / stepSize) * stepSize)) : raw
+    }
+
     implicitWidth: 200
     implicitHeight: 20
     focusPolicy: Qt.StrongFocus

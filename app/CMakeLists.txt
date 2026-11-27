@@ -83,6 +83,7 @@ qt_add_qml_module(ytm_ui
             qml/design/HexField.qml
             qml/design/Icon.qml
             qml/design/IconButton.qml
+            qml/design/InfoButton.qml
             qml/design/ItemMenus.qml
             qml/design/Label.qml
             qml/design/MenuHost.qml
@@ -134,6 +135,7 @@ qt_add_qml_module(ytm_ui
             qml/pages/ThemesPage.qml
             qml/pages/TrackListPage.qml
             qml/shell/AccountMenu.qml
+            qml/shell/AutoScroll.qml
             qml/shell/Banner.qml
             qml/shell/NavItem.qml
             qml/shell/PagePlaceholder.qml
@@ -164,6 +166,7 @@ qt_add_qml_module(ytm_ui
             qml/design/icons/fullscreen-exit.svg
             qml/design/icons/fullscreen.svg
             qml/design/icons/image.svg
+            qml/design/icons/info.svg
             qml/design/icons/remove.svg
             qml/design/icons/select.svg
             qml/design/icons/sidebar.svg

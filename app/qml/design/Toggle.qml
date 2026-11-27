@@ -19,14 +19,33 @@ T.Switch {
     Accessible.checkable: true
     Accessible.checked: checked
 
-    contentItem: Text {
-        textFormat: Text.PlainText // untrusted strings: never rich text (an <img> could fetch a UNC path)
-        rightPadding: 60
-        text: control.text
-        font: control.font
-        color: control.enabled ? Theme.textPrimary : Theme.textDisabled
-        verticalAlignment: Text.AlignVCenter
-        elide: Text.ElideRight
+    /** Optional explanation: an "i" after the label shows it (InfoButton). */
+    property string info: ""
+
+    contentItem: Item {
+        implicitWidth: label.implicitWidth + (infoButton.visible ? infoButton.width + Theme.spacing.xs : 0)
+        implicitHeight: label.implicitHeight
+        Text {
+            id: label
+            textFormat: Text.PlainText // untrusted strings: never rich text (an <img> could fetch a UNC path)
+            anchors.verticalCenter: parent.verticalCenter
+            // Room for the switch (60) and the info button.
+            width: Math.min(implicitWidth, parent.width - 60 - (infoButton.visible ? infoButton.width + Theme.spacing.xs : 0))
+            text: control.text
+            font: control.font
+            color: control.enabled ? Theme.textPrimary : Theme.textDisabled
+            verticalAlignment: Text.AlignVCenter
+            elide: Text.ElideRight
+        }
+        InfoButton {
+            id: infoButton
+            visible: control.info !== ""
+            anchors.left: label.right
+            anchors.leftMargin: Theme.spacing.xs
+            anchors.verticalCenter: parent.verticalCenter
+            explanation: control.info
+            topic: control.text
+        }
     }
     indicator: Rectangle {
         x: control.width - width - control.rightPadding

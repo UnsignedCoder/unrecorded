@@ -845,6 +845,25 @@ The model isn't touched while dragging, so a drag never floods the engine. Edge 
 
 **Tests:** `tst_motion.qml` (speed scales every token, off zeroes them, loops stop, the Settings controls write the keys), `tst_sidebar.qml` (compact default, toggle button and Ctrl+B, animated width, persistence, animation-off jump, Tab/arrows/Enter and names in both modes, hover and keyboard tooltips), `tst_queue_drag.qml` (rows make room without touching the model, one move on drop, no move for a click or a drop in place, ghost lifetime, the queue's transitions read `motion.list` and are 0 when off), `tst_frames.qml` (frame-time scenarios, numbers in `docs/PERFORMANCE.md`), `AppBridgeTests` (`ThemeMotionScalesWithTheSpeedSettingAndTurnsOff`, `ThemeSurfaceTokensAreAllowlistedAndValidated`, `SettingsMotionAndSidebarKeysApplyLive`, `ApplyRowsProducesTheSmallestChange`, `QueueModelTrackChangesTouchOnlyTwoRows`, `EveryQmlAnimationDurationIsAThemeToken`).
 
+## Tooltips, info buttons, slider labels and autoscroll (UI polish 2026-11-27)
+
+```mermaid
+stateDiagram-v2
+    [*] --> Idle
+    Idle --> Held: middle press over a vertical Flickable
+    Idle --> Idle: middle press over nothing scrollable (passed on)
+    Held --> Idle: release after a drag
+    Held --> Sticky: release within 350 ms without dragging
+    Sticky --> Idle: any click (consumed) or Esc
+    Held --> Held: pointer offset from anchor sets speed
+    Sticky --> Sticky: pointer offset from anchor sets speed
+```
+
+- **`ToolTip`** (design): a `T.ToolTip` sizes nothing by itself, so it now sets `implicitWidth`/`implicitHeight` (it was 0 x 0, which is why the text showed with no background). It lives on the overlay (above every element), sits above its parent, keeps `margins` from the window edge, wraps at `maxWidth` (320) and uses a dark acrylic `Surface` (`Theme.tooltip`, elevated). `delay` is `Theme.tooltipDelay`, the user's `ui.tooltip_delay_ms` (default 700, 0 to 3000; the Developer section of Settings offers 0 to 2000).
+- **`InfoButton`** (design): a small "i" with an `explanation`. Hover shows it after the delay; a click shows it at once until the pointer leaves; opened from the keyboard it stays until focus moves. Its accessible name is "About <topic>" and the explanation is its description. Settings `Row2` has `info:`, and `Toggle` has `info:` too.
+- **`Slider.liveValue`**: the snapped value under the handle while dragging (`live` stays off, so saving and seeking still happen on release). Labels beside sliders bind to it.
+- **`AutoScroll`** (shell, in `Main.qml` at z 9, under toasts and popups): finds the innermost vertical `Flickable` under a middle press (skipping horizontal lists), scrolls it each frame by `min(90, (distance - 12)^1.35 * 0.045)` pixels, clamped to its bounds. While idle only the middle button is caught, so left and right clicks pass through; a separate full-window catcher exists only in sticky mode.
+
 ## Visualizer background (UI polish 2026-11-27, ADR-0160 to ADR-0162)
 
 ```mermaid

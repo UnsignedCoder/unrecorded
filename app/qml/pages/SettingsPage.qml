@@ -63,6 +63,8 @@ Flickable {
         property string title
         property string note: ""
         property bool restart: false
+        /** Optional explanation behind an "i" next to the title (InfoButton). */
+        property string info: ""
         default property alias control: slot.data
         width: parent ? parent.width : 400
         // The row's title names its control for screen readers; the note describes it (9.8).
@@ -91,7 +93,21 @@ Flickable {
             anchors.right: slot.left
             anchors.rightMargin: Theme.spacing.l
             anchors.verticalCenter: parent.verticalCenter
-            Label { width: parent.width; text: row2.title }
+            Row {
+                spacing: Theme.spacing.xs
+                Label {
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: Math.min(implicitWidth, texts.width - (rowInfo.visible ? rowInfo.width + Theme.spacing.xs : 0))
+                    text: row2.title
+                }
+                InfoButton {
+                    id: rowInfo
+                    anchors.verticalCenter: parent.verticalCenter
+                    visible: row2.info !== ""
+                    explanation: row2.info
+                    topic: row2.title
+                }
+            }
             Label {
                 width: parent.width
                 visible: text !== ""
@@ -409,6 +425,7 @@ Flickable {
             title: qsTr("Playback")
             Row2 {
                 title: qsTr("Audio quality")
+                info: qsTr("Best available streams the highest bitrate your account gets: 256 kbps with Premium. Lower settings use less data at some cost in detail.")
                 restart: true
                 Select {
                     model: [{ value: "auto", label: qsTr("Best available (256k with Premium)") }, { value: "normal", label: qsTr("Normal (128k)") }, { value: "low", label: qsTr("Data saver (48k)") }]
@@ -418,6 +435,7 @@ Flickable {
             }
             Row2 {
                 title: qsTr("Preferred codec")
+                info: qsTr("AAC and Opus are the two formats YouTube Music streams. At the same bitrate they sound alike; Opus is slightly more efficient. Automatic picks the best one the player can decode.")
                 note: qsTr("The native player decodes AAC today; Opus is used once supported.")
                 restart: true
                 Select {
@@ -429,12 +447,14 @@ Flickable {
             Toggle {
                 width: parent.width
                 text: qsTr("Loudness normalisation (stable volume)")
+                info: qsTr("Evens out the volume between songs using the loudness YouTube measures for each track, so a quiet ballad and a loud single play at a similar level. A limiter keeps peaks from clipping.")
                 checked: page.setting("playback.normalize") === true
                 onToggled: page.save("playback.normalize", checked)
             }
             Toggle {
                 width: parent.width
                 text: qsTr("Gapless playback")
+                info: qsTr("Starts the next song the instant the current one ends, with no silence between them. It matters for live albums and DJ mixes where tracks flow into each other.")
                 checked: page.setting("playback.gapless") === true
                 onToggled: page.save("playback.gapless", checked)
             }
@@ -446,8 +466,10 @@ Flickable {
             }
             Row2 {
                 title: qsTr("Crossfade")
-                note: Number(page.setting("playback.crossfade_seconds")) === 0 ? qsTr("Off") : qsTr("%1 s").arg(page.setting("playback.crossfade_seconds"))
+                info: qsTr("Fades the end of one song into the start of the next over this many seconds. Off plays them back to back (gapless when that is on).")
+                note: Math.round(crossfadeSlider.liveValue) === 0 ? qsTr("Off") : qsTr("%1 s").arg(Math.round(crossfadeSlider.liveValue))
                 Slider {
+                    id: crossfadeSlider
                     width: 260
                     from: 0
                     to: 12
@@ -470,6 +492,7 @@ Flickable {
             Toggle {
                 width: parent.width
                 text: qsTr("Exclusive mode (bit-exact; other apps go silent) · after a restart")
+                info: qsTr("Gives Unrecorded sole use of the audio device, so Windows doesn't resample or mix the sound on its way out. Other apps can't play audio while it is on.")
                 checked: page.setting("playback.exclusive") === true
                 onToggled: page.save("playback.exclusive", checked)
             }
@@ -496,9 +519,11 @@ Flickable {
             }
             Row2 {
                 title: qsTr("Intensity")
-                note: qsTr("%1 %").arg(Number(page.setting("visualizer.intensity") || 0))
+                info: qsTr("How strongly the visualizer reacts to the music: higher values give bigger, brighter movement.")
+                note: qsTr("%1 %").arg(Math.round(intensitySlider.liveValue))
                 enabled: page.setting("visualizer.enabled") === true
                 Slider {
+                    id: intensitySlider
                     width: 260
                     from: 0
                     to: 100
@@ -532,6 +557,7 @@ Flickable {
             title: qsTr("Storage")
             Row2 {
                 title: qsTr("Cache size limit")
+                info: qsTr("Songs you play are kept encrypted on this PC so replays start instantly and work offline. When the cache is full, the songs played longest ago are removed first. Downloads never count against it.")
                 note: AppSettings.cacheInfo.available
                       ? qsTr("%1 used by %2 songs (%3 downloads, never evicted).").arg(page.formatBytes(AppSettings.cacheInfo.totalBytes))
                             .arg(AppSettings.cacheInfo.trackCount).arg(AppSettings.cacheInfo.downloadCount)
@@ -618,6 +644,7 @@ Flickable {
                 objectName: "playlistFallbackToggle"
                 width: parent.width
                 text: qsTr("When nothing matches in a playlist, search YouTube Music automatically")
+                info: qsTr("On a playlist or album page the search box filters that list. With this on, a search with no matches there searches all of YouTube Music instead.")
                 checked: page.setting("search.playlistFallbackToGlobal") === true
                 onToggled: page.save("search.playlistFallbackToGlobal", checked)
             }
@@ -688,6 +715,7 @@ Flickable {
             Toggle {
                 width: parent.width
                 text: qsTr("Closing the window keeps Unrecorded running in the notification area")
+                info: qsTr("Music keeps playing after you close the window; the app stays as an icon by the clock. Quit from that icon's menu.")
                 checked: page.setting("windows.close_to_tray") === true
                 onToggled: page.save("windows.close_to_tray", checked)
             }
@@ -711,6 +739,7 @@ Flickable {
             }
             Row2 {
                 title: qsTr("Open unrecorded:// links with this app")
+                info: qsTr("Lets links that start with unrecorded://, such as Jam invites, open straight in this app. Only your Windows account is affected, and turning it off removes the registration.")
                 note: Desktop.protocolElsewhere ? qsTr("Registered for another copy of Unrecorded.")
                       : Desktop.protocolRegistered ? qsTr("Registered for your Windows account only.")
                       : qsTr("Off. Pasting a music.youtube.com link into the search box always works.")
@@ -797,6 +826,28 @@ Flickable {
                     height: 28
                     Label { anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter; text: parent.modelData.what }
                     Label { anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter; secondary: true; text: parent.modelData.keys }
+                }
+            }
+        }
+
+        // --- Developer (UI polish 2026-11-27) ---
+        Section {
+            objectName: "developerSection"
+            title: qsTr("Developer")
+            Row2 {
+                title: qsTr("Tooltip delay")
+                info: qsTr("How long the pointer has to rest on a button before its tooltip appears. Info buttons like this one show at once when clicked.")
+                note: Math.round(tooltipDelaySlider.liveValue) === 0 ? qsTr("Instant") : qsTr("%1 ms").arg(Math.round(tooltipDelaySlider.liveValue))
+                Slider {
+                    id: tooltipDelaySlider
+                    objectName: "tooltipDelaySlider"
+                    width: 260
+                    from: 0
+                    to: 2000
+                    stepSize: 50
+                    value: Number(page.setting("ui.tooltip_delay_ms") ?? 700)
+                    onValueChanged: if (Math.round(value) !== Number(page.setting("ui.tooltip_delay_ms") ?? 700)) page.save("ui.tooltip_delay_ms", Math.round(value))
+                    Accessible.name: qsTr("Tooltip delay in milliseconds")
                 }
             }
         }

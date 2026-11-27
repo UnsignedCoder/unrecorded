@@ -75,7 +75,7 @@ Theme* Theme::create(QQmlEngine*, QJSEngine*) {
 const QStringList& Theme::ColourTokens() {
     static const QStringList Tokens = {"background", "surface", "surfaceRaised", "overlay", "textPrimary", "textSecondary", "textDisabled", "accent",
                                        "accentText", "divider",    "hover",         "pressed", "focus",       "danger",        "success",
-                                       "acrylic",    "acrylicRaised", "hairline", "shadow",        "visualizerAcrylic"};
+                                       "acrylic",    "acrylicRaised", "hairline", "shadow",        "visualizerAcrylic", "tooltip"};
     return Tokens;
 }
 
@@ -95,6 +95,9 @@ void Theme::Reset() {
         // ADR-0161: the base tint over the visualizer itself, under every page (70 % near-black:
         // text keeps its contrast, the music shows through). `acrylic` surfaces sit on top of it.
         {"visualizerAcrylic", QColor("#b3070709")},
+        // Tooltips: near-black acrylic at 92 % with the hairline edge and shadow, so they read
+        // over artwork and white controls alike (UI polish 2026-11-27).
+        {"tooltip", QColor("#eb0b0b0d")},
     };
     // Windows 11's own variable UI font (ADR-0019); Segoe UI as the fallback on Windows 10.
     FontFamily = QStringLiteral("Segoe UI Variable Text");
@@ -173,6 +176,15 @@ void Theme::SetUserMotion(const double Scale, const bool bEnabled) {
     }
     MotionScale = Clamped;
     bUserMotionEnabled = bEnabled;
+    emit changed();
+}
+
+void Theme::SetTooltipDelay(const int Milliseconds) {
+    const int Clamped = std::clamp(Milliseconds, 0, 3000);
+    if (Clamped == TooltipDelayMs) {
+        return;
+    }
+    TooltipDelayMs = Clamped;
     emit changed();
 }
 

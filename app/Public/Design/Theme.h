@@ -61,6 +61,10 @@ namespace unsignedhx {
          * (ADR-0161). Distinct from `acrylic`, which tints a surface layered on top of that base.
          */
         Q_PROPERTY(QColor visualizerAcrylic READ GetVisualizerAcrylic NOTIFY changed)
+        /** Tooltip surface: a dark acrylic, more opaque than menus so short text reads over anything. */
+        Q_PROPERTY(QColor tooltip READ GetTooltip NOTIFY changed)
+        /** Hover time before a tooltip shows, in ms (Settings > Developer, `ui.tooltip_delay_ms`). */
+        Q_PROPERTY(int tooltipDelay READ GetTooltipDelay NOTIFY changed)
         // --- Typography / spacing / radii / motion (maps of numbers, see Defaults()) ---
         Q_PROPERTY(QString fontFamily READ GetFontFamily NOTIFY changed)
         Q_PROPERTY(QVariantMap font READ GetFont NOTIFY changed)
@@ -147,6 +151,13 @@ namespace unsignedhx {
         QColor GetHairline() const { return Colour("hairline"); }
         QColor GetShadow() const { return Colour("shadow"); }
         QColor GetVisualizerAcrylic() const { return Colour("visualizerAcrylic"); }
+        QColor GetTooltip() const { return Colour("tooltip"); }
+        int GetTooltipDelay() const { return TooltipDelayMs; }
+        /**
+         * @brief The user's tooltip delay (Settings > Developer). Kept across theme loads, like the motion preference.
+         * @param Milliseconds Clamped to [0, 3000].
+         */
+        void SetTooltipDelay(int Milliseconds);
         QString GetFontFamily() const { return FontFamily; }
         QVariantMap GetFont() const { return Font; }
         QVariantMap GetSpacing() const { return Spacing; }
@@ -175,6 +186,8 @@ namespace unsignedhx {
         double MotionScale = 1.0;
         /** The user's "Animations" switch (SetUserMotion). */
         bool bUserMotionEnabled = true;
+        /** Hover time before a tooltip shows (SetTooltipDelay). */
+        int TooltipDelayMs = 700;
         /** High-contrast colours from the system (empty when no contrast theme is on). */
         QMap<QString, QColor> SystemColours;
         QString Name;
