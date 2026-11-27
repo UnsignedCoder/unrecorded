@@ -25,6 +25,8 @@ Rectangle {
                 { page: "explore", label: qsTr("Explore"), icon: "explore" },
                 { page: "library", label: qsTr("Library"), icon: "library" },
                 { page: "history", label: qsTr("History"), icon: "history" },
+                { page: "linerNotes", label: qsTr("Liner Notes"), icon: "liner-notes" },
+                { page: "assistant", label: qsTr("Assistant"), icon: "assistant" },
                 { page: "jam", label: Jam.active ? qsTr("Jam (live)") : qsTr("Jam"), icon: "person" },
             ]
             delegate: NavItem {

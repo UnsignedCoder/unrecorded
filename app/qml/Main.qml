@@ -115,6 +115,8 @@ Window {
             case "library": return libraryPage
             case "search": return searchPage
             case "history": return historyPage
+            case "assistant": return assistantPage
+            case "linerNotes": return linerNotesPage
             case "browse": return browsePage
             case "charts": return chartsPage
             case "playlist": return trackListPage
@@ -122,8 +124,8 @@ Window {
             case "artist": return artistPage
             case "themes": return themesPage
             case "settings": return settingsPage
-            case "ai": return aiPage
             case "jam": return jamPage
+            case "ai": return aiPage
             }
             return homePage
         }
@@ -144,6 +146,8 @@ Window {
         SearchPage { router: appRouter; query: appRouter.current.props.query || ""; scope: appRouter.current.props.scope || "ytm"; onToast: (t) => toasts.show(t) }
     }
     Component { id: historyPage; HistoryPage { router: appRouter; onToast: (t) => toasts.show(t) } }
+    Component { id: assistantPage; AssistantPage { router: appRouter; onToast: (t) => toasts.show(t) } }
+    Component { id: linerNotesPage; LinerNotesPage { router: appRouter; onToast: (t) => toasts.show(t) } }
     Component {
         id: browsePage
         ShelfPage {

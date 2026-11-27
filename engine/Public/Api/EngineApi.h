@@ -9,6 +9,8 @@
 #include <vector>
 
 #include "engine/Public/Api/Events.h"
+#include "engine/Public/Assistant/AssistantService.h"
+#include "engine/Public/LinerNotes/LinerNotes.h"
 #include "engine/Public/Cache/AudioCacheManager.h"
 #include "engine/Public/Core/EventBus.h"
 #include "engine/Public/Core/Result.h"
@@ -28,7 +30,7 @@ namespace unsignedhx {
     class ThumbnailCache;
 
     /** @brief Engine API level. Bumped on every change to this header or Events.h (ENGINE_API.md changelog). */
-    inline constexpr int EngineApiVersion = 10;
+    inline constexpr int EngineApiVersion = 11;
 
     /** @brief Completion of an async command. Runs on an engine worker thread, never the caller's. */
     template <typename T>
@@ -384,6 +386,26 @@ namespace unsignedhx {
         void SetLoudnessNormalization(bool bEnabled);
         /** @brief Crossfade length in seconds (clamped to 0..12). */
         void SetCrossfadeSeconds(int Seconds);
+
+        // --- Assistant and Liner Notes (v10 on the assistant branch, plan 13.7, 13.8) ---
+        /**
+         * @brief The built-in assistant: settings, consent, keys (write-only), the conversation.
+         *        Off by default; nothing is sent until the user enables it, picks a provider and
+         *        accepts that provider's disclosure. See AssistantService.
+         */
+        AssistantService& Assistant();
+        /**
+         * @brief The year's Liner Notes story from local stats (StatsService over the active
+         *        identity's listening.db). No network. Imported YouTube Music history is not counted.
+         * @param Year Calendar year (2000..2200).
+         */
+        void GetLinerNotes(int Year, Completion<LinerNotesStory> Done);
+        /**
+         * @brief An optional AI paragraph for the year's Liner Notes, through the assistant (same
+         *        gates: enabled, consent, key, spend caps). The stats go as quoted data; the reply
+         *        comes back as plain text without links.
+         */
+        void NarrateLinerNotes(int Year, Completion<std::string> Done);
 
         // --- In-engine services (v9, Phase 13 MCP) ---
         /**

@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 300" width="760" height="300" font-family="Segoe UI, sans-serif" font-size="13">
+  <title>Built-in assistant: one turn (plan 13.7)</title>
+  <desc>A user message passes the gates, goes to the provider over HTTPS or loopback, streams back through the capped SSE parser; tool calls go to the shared ToolRegistry and ConsentGate; results return to the model as quoted untrusted data; the answer is rendered by SafeMarkdown.</desc>
+  <rect width="760" height="300" fill="#14121f"/>
+  <g fill="#232036" stroke="#7a4be0" stroke-width="1.5">
+    <rect x="20" y="40" width="120" height="56" rx="10"/>
+    <rect x="180" y="40" width="140" height="56" rx="10"/>
+    <rect x="360" y="40" width="160" height="56" rx="10"/>
+    <rect x="580" y="40" width="160" height="56" rx="10"/>
+    <rect x="360" y="190" width="160" height="56" rx="10"/>
+    <rect x="580" y="190" width="160" height="56" rx="10"/>
+    <rect x="180" y="190" width="140" height="56" rx="10"/>
+  </g>
+  <g fill="#f2f0fa" text-anchor="middle">
+    <text x="80" y="65">You type</text><text x="80" y="83" fill="#a9a3c4">AssistantPage</text>
+    <text x="250" y="65">Gates</text><text x="250" y="83" fill="#a9a3c4">consent, key, caps</text>
+    <text x="440" y="65">Provider</text><text x="440" y="83" fill="#a9a3c4">HTTPS / 127.0.0.1</text>
+    <text x="660" y="65">SSE parser</text><text x="660" y="83" fill="#a9a3c4">capped, linear</text>
+    <text x="440" y="215">ToolRegistry</text><text x="440" y="233" fill="#a9a3c4">shared with MCP</text>
+    <text x="660" y="215">ConsentGate</text><text x="660" y="233" fill="#a9a3c4">Deny default</text>
+    <text x="250" y="215">SafeMarkdown</text><text x="250" y="233" fill="#a9a3c4">no images</text>
+  </g>
+  <g stroke="#5b5578" stroke-width="2" fill="none">
+    <path d="M140 68 H180"/><path d="M320 68 H360"/><path d="M520 68 H580"/>
+    <path d="M660 96 V140 H440 V190"/><path d="M520 218 H580"/>
+    <path d="M360 230 H320"/><path d="M440 190 V150 H470 V96" stroke-dasharray="5 4"/>
+  </g>
+  <text x="485" y="140" fill="#a9a3c4" font-size="11">tool_result as untrusted_data</text>
+  <!-- A request travelling out and the stream coming back. -->
+  <circle r="6" fill="#f0c040">
+    <animateMotion dur="6s" repeatCount="indefinite" path="M140 68 H580 M660 96 V140 H440 V190 M440 190 V150 H470 V96 M520 68 H580"/>
+  </circle>
+  <circle r="5" fill="#7a4be0">
+    <animateMotion dur="6s" begin="2s" repeatCount="indefinite" path="M520 218 H580 M580 218 H520 M360 230 H320"/>
+  </circle>
+  <rect x="580" y="190" width="160" height="56" rx="10" fill="none" stroke="#f0c040" stroke-width="2" opacity="0">
+    <animate attributeName="opacity" values="0;1;0" dur="6s" begin="2s" repeatCount="indefinite"/>
+  </rect>
+  <text x="20" y="285" fill="#a9a3c4" font-size="11">At most 8 tool calls per turn; a write runs only after the user allows it in the app's own dialog.</text>
+</svg>

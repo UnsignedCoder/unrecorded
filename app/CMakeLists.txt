@@ -41,6 +41,8 @@ qt_add_qml_module(ytm_ui
             Private/Bridge/SettingsBridge.cpp      Public/Bridge/SettingsBridge.h
             Private/Bridge/JamBridge.cpp           Public/Bridge/JamBridge.h
             Private/Bridge/UpdateBridge.cpp        Public/Bridge/UpdateBridge.h
+            Private/Bridge/AssistantBridge.cpp     Public/Bridge/AssistantBridge.h
+            Private/Models/LinerNotesModel.cpp     Public/Models/LinerNotesModel.h
             Private/Bridge/AiBridge.cpp            Public/Bridge/AiBridge.h
             Private/Models/VariantListModel.cpp    Public/Models/VariantListModel.h
             Private/Models/PageModels.cpp          Public/Models/PageModels.h
@@ -101,6 +103,9 @@ qt_add_qml_module(ytm_ui
             qml/design/TrackMenu.qml
             qml/design/TrackRow.qml
             qml/pages/HistoryPage.qml
+            qml/pages/AssistantPage.qml
+            qml/pages/LinerNotesPage.qml
+            qml/pages/LinerNotesCard.qml
             qml/pages/AiPage.qml
             qml/ai/ConsentDialog.qml
             qml/ai/PairingDialog.qml
@@ -148,6 +153,8 @@ qt_add_qml_module(ytm_ui
             qml/jam/JamReactionLayer.qml
         RESOURCES
             qml/design/icons/add.svg
+            qml/design/icons/assistant.svg
+            qml/design/icons/liner-notes.svg
             qml/design/icons/copy.svg
             qml/design/icons/fullscreen-exit.svg
             qml/design/icons/fullscreen.svg
@@ -416,6 +423,22 @@ if (Qt6Test_FOUND AND YTM_BUILD_TESTS)
     ytm_remove_banned_plugins(ytm_lyrics_tests)
     add_test(NAME ytm_lyrics_tests COMMAND ytm_lyrics_tests)
     set_tests_properties(ytm_lyrics_tests PROPERTIES ENVIRONMENT "YTM_DESKTOP_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-home" TIMEOUT 120)
+
+    # Assistant bridge, Liner Notes model and story-card layout (13.7, 13.8). The fake provider is
+    # a loopback socket (ws2_32). The export test skips when no window can be exposed.
+    qt_add_executable(ytm_assistant_ui_tests ${PROJECT_SOURCE_DIR}/tests/app/AssistantUiTests.cpp)
+    target_link_libraries(ytm_assistant_ui_tests PRIVATE ytm_ui ytm_uiplugin Qt6::Test ws2_32)
+    if (MSVC)
+        target_compile_options(ytm_assistant_ui_tests PRIVATE /wd4702)
+    endif ()
+    add_dependencies(ytm_assistant_ui_tests ytm_lyrics_tests) # windeployqt runs one at a time
+    add_custom_command(TARGET ytm_assistant_ui_tests POST_BUILD
+            COMMAND "${YTM_WINDEPLOYQT}" --qmldir "${CMAKE_CURRENT_SOURCE_DIR}/qml" --no-translations --no-system-d3d-compiler
+                    --no-opengl-sw --no-compiler-runtime ${YTM_DEPLOY_EXCLUDES} $<IF:$<CONFIG:Debug>,--debug,--release> "$<TARGET_FILE:ytm_assistant_ui_tests>"
+            VERBATIM)
+    ytm_remove_banned_plugins(ytm_assistant_ui_tests)
+    add_test(NAME ytm_assistant_ui_tests COMMAND ytm_assistant_ui_tests)
+    set_tests_properties(ytm_assistant_ui_tests PROPERTIES ENVIRONMENT "YTM_DESKTOP_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-home" TIMEOUT 120)
     # 13.5/13.6/13.9: the AI consent, pairing and activity UI through its bridge (Qt DLLs are
     # already deployed in this folder by the test targets above).
     qt_add_executable(ytm_ai_tests ${PROJECT_SOURCE_DIR}/tests/app/AiBridgeTests.cpp)

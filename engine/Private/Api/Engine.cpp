@@ -18,7 +18,10 @@
 #include "engine/Public/Core/SafeFs.h"
 #include "engine/Public/Core/TaskPool.h"
 #include "engine/Public/Core/Version.h"
+#include "engine/Public/Assistant/AssistantService.h"
 #include "engine/Public/History/HistoryBackfill.h"
+#include "engine/Public/LinerNotes/LinerNotes.h"
+#include "engine/Public/Stats/StatsService.h"
 #include "engine/Public/History/HistoryRecorder.h"
 #include "engine/Public/InnerTube/AccountManager.h"
 #include "engine/Public/InnerTube/ContextBootstrap.h"
@@ -162,6 +165,12 @@ struct Engine::Impl {
     std::unique_ptr<PlaybackController> Controller;
     /** Offline downloads (null without an audio cache). Joined before the cache goes away. */
     std::unique_ptr<OfflineDownloader> Downloads;
+    /** The built-in assistant (13.7): its own pool and HttpClient; `<DataDir>/assistant`. */
+    AssistantService AssistantSvc{Paths::GetDataDir() / "assistant"};
+    /** Liner Notes stats: StatsService's read-only connection, reopened when the identity's database changes. */
+    std::mutex StatsMutex;
+    std::unique_ptr<StatsService> LinerStats;
+    std::filesystem::path LinerStatsPath;
     // --- The Jam (v6): created on first use; reset first in ~Engine, before the controller stops ---
     /** Guards the three below. */
     std::mutex JamMutex;
@@ -172,6 +181,26 @@ struct Engine::Impl {
     std::string JamProfileName;
     /** Last: destroyed first, so queued work never outlives what it touches. */
     TaskPool Pool{4};
+
+    /** The year's summary for Liner Notes (pool only). Imported history is never part of it (StatsService reads plays only). */
+    Result<ListeningSummary> LinerNotesSummary(const std::filesystem::path& DbPath, const int Year) {
+        if (Year < 2000 || Year > 2200) {
+            return MakeError(ErrorCode::InvalidArgument, "that year is out of range");
+        }
+        if (CurrentHistory()) {
+            CurrentHistory()->Flush(); // plays that just ended are counted
+        }
+        std::scoped_lock Lock(StatsMutex);
+        if (!LinerStats || LinerStatsPath != DbPath) {
+            auto Opened = StatsService::Open(DbPath);
+            if (!Opened) {
+                return std::unexpected(Opened.error());
+            }
+            LinerStats = std::move(*Opened);
+            LinerStatsPath = DbPath;
+        }
+        return LinerStats->GetSummary(StatsService::RangeForYear(Year));
+    }
 
     /** Runs Work on the pool and hands its result to Done. */
     template <typename T, typename F>
@@ -1224,7 +1253,48 @@ void Engine::SetCrossfadeSeconds(const int Seconds) {
 
 MusicApi& Engine::Music() { return Pimpl->Api; }
 
-std::filesystem::path Engine::GetListeningDbPath() const { return Impl::IdentityFile(GetIdentity(), "listening", ".db"); }
+std::filesystem::path Engine::GetListeningDbPath() const {
+    // Per identity since 1.7.3 (the MCP branch predates it): the active account's own history.
+    return Impl::IdentityFile(Pimpl->InnerTube.GetIdentity(), "listening", ".db");
+}
+
+// --- Assistant and Liner Notes (v10 on the assistant branch, plan 13.7, 13.8) ---
+
+AssistantService& Engine::Assistant() { return Pimpl->AssistantSvc; }
+
+void Engine::GetLinerNotes(const int Year, Completion<LinerNotesStory> Done) {
+    Pimpl->Run<LinerNotesStory>(std::move(Done), [this, Year](const std::stop_token&) -> Result<LinerNotesStory> {
+        Result<ListeningSummary> Summary = Pimpl->LinerNotesSummary(GetListeningDbPath(), Year);
+        if (!Summary) {
+            return std::unexpected(Summary.error());
+        }
+        return LinerNotes::Build(*Summary, Year);
+    });
+}
+
+void Engine::NarrateLinerNotes(const int Year, Completion<std::string> Done) {
+    Pimpl->Run<void>({}, [this, Year, Done = std::move(Done)](const std::stop_token&) mutable -> Result<void> {
+        Result<ListeningSummary> Summary = Pimpl->LinerNotesSummary(GetListeningDbPath(), Year);
+        if (!Summary) {
+            Done(std::unexpected(Summary.error()));
+            return {};
+        }
+        if (Summary->Plays == 0) {
+            Done(MakeError(ErrorCode::NotFound, "nothing was played that year"));
+            return {};
+        }
+        // Only the stats go out, as quoted data; the reply is reduced to plain text.
+        Pimpl->AssistantSvc.Narrate(LinerNotes::NarrativeInstruction(Year), LinerNotes::NarrativeData(*Summary, Year),
+                                    [Done = std::move(Done)](Result<std::string> Text) {
+                                        if (!Text) {
+                                            Done(std::unexpected(Text.error()));
+                                            return;
+                                        }
+                                        Done(LinerNotes::CleanNarrative(*Text));
+                                    });
+        return {};
+    });
+}
 
 // --- Offline downloads ---
 

@@ -2,8 +2,8 @@
 
 > **When to read this:** working on listening history, stats/Liner Notes, the MCP server, the in-app assistant, or anything that lets an AI read data or act in the app. **The rules in this doc are mandatory. The audit closed specific loopholes, and each rule says which.**
 
-**Status:** Recorder done (Phase 5.9). Phase 13: StatsService, MCP server, transport and shim, tools, ConsentGate, AI panel and client setup **implemented** on `phase/13-mcp` (see "Implementation status" in §2); assistant and Liner Notes on the assistant branch.
-**History:** v1 draft (2026-11-25) â†’ strict principal-engineer audit (5 blockers, 16 major, 10 minor) â†’ **v2 (this doc)**, with every finding addressed. Audit IDs (B1â€¦, M1â€¦, m1â€¦) are cited inline.
+**Status:** Recorder done (Phase 5.9, history import 5.9.6). Phase 13: StatsService, MCP server, transport and shim, tools, ConsentGate, AI panel and client setup **implemented** on `phase/13-mcp` (see "Implementation status" in §2); the built-in assistant (13.7) and Liner Notes (13.8) on `phase/13-assistant` (§3, §4).
+**History:** v1 draft (2026-11-25) → strict principal-engineer audit (5 blockers, 16 major, 10 minor) → **v2 (this doc)**, with every finding addressed. Audit IDs (B1…, M1…, m1…) are cited inline.
 
 ## What the user asked for
 
@@ -62,12 +62,12 @@ stateDiagram-v2
 - **Key:** a **play-instance id**, never `video_id`, so repeat-one and replays don't merge.
 - **`listened_ms`** = media time actually **rendered to the device** for that instance:
   - Crossfade: each track counts its own overlap.
-  - RateController (Â±2%): counts media time, not wall time.
+  - RateController (±2%): counts media time, not wall time.
   - Jam hard seeks: not counted as user seeks.
   - Device lost, silence or suspend (`PBT_APMSUSPEND`): counting stops.
 - **Clocks:** durations use a **monotonic** clock. Each row stores the UTC start **and** the local UTC offset, so "day" and "late-night" stats survive DST and travel. Wall-clock jumps are ignored.
 - **Classification** (tested):
-  - **completed:** â‰¥ 80% of duration, or reached the natural end
+  - **completed:** ≥ 80% of duration, or reached the natural end
   - **sampled:** < min(30s, 50% of duration), a relative rule so short tracks aren't penalised
   - **skipped:** user skip before completion
 - **Flags per row:** `source_context` (playlist/album/radio/search/**AI:<client id>** (m9)/Jam), `offline`, `jam`, `clock_source` (native or fallback-estimated: fallback uses reported position deltas capped by wall time), `app_version`.
@@ -158,7 +158,7 @@ sequenceDiagram
     participant U as Ai dialog (QML)
     C->>S: spawn, stdin: initialize
     S->>P: connect (SECURITY_IDENTIFICATION)
-    S->>S: server PID â†’ Unrecorded.exe next to me, same user/session, my signer
+    S->>S: server PID → Unrecorded.exe next to me, same user/session, my signer
     S->>V: hello {credential}
     V->>V: client = shim's verified parent (image + signer)
     alt not paired
@@ -179,13 +179,13 @@ sequenceDiagram
 | Item | State | Where |
 |---|---|---|
 | 13.1 StatsService | Done. Own read-only connection, one rollup scan aggregated in C++, discovery, streaks, most-played day, personality, "exclude AI plays". 44 ms / 100k plays (release), budget 200 ms | `engine/*/Stats`, ADR-0111, PERFORMANCE.md |
-| 13.2 MCP core | Done. Own JSON-RPC 2.0, **pinned 2025-11-25** (ADR-0110; 2026-07-28 is current but stateless, dual-era clients fall back on our âˆ’32601), negotiation, ping, cancel, progress, cursors, resources (+templates), prompts, structuredContent/outputSchema, isError, limits; no batches/sampling/elicitation/roots. Golden transcript + 20k-message mutation fuzz in ctest | `McpServer.h`, `tests/fixtures/golden/mcp/core.transcript` |
-| 13.3 Transport | Done. Pipe `unrecorded-mcp-<SID>-<session>[-<home hash>]`, FIRST_PIPE_INSTANCE + squat alert, owner-only DACL + medium label, remote/other-user/other-session/non-shim clients refused. Shim: static CRT, hardened, verifies server image/session/user/signer before a byte, DPAPI credential, clear âˆ’32000 error when the app isn't reachable. Pairing binds the credential to the verified parent image + signer | `McpPipeServer`, `McpService`, `McpPairingStore`, `mcp-shim/`, ADR-0114 |
-| 13.4 Tools | Done. 13 tools (table above), 4 prompts, 2 resource templates; valijson inputs, ids resolved before writes, sanitised structured output â‰¤ 8 KB, `exclude_known` filtered locally, shared no-wait AI InnerTube bucket + search caps | `MusicTools`, `EngineToolHost`, ADR-0112 |
+| 13.2 MCP core | Done. Own JSON-RPC 2.0, **pinned 2025-11-25** (ADR-0110; 2026-07-28 is current but stateless, dual-era clients fall back on our −32601), negotiation, ping, cancel, progress, cursors, resources (+templates), prompts, structuredContent/outputSchema, isError, limits; no batches/sampling/elicitation/roots. Golden transcript + 20k-message mutation fuzz in ctest | `McpServer.h`, `tests/fixtures/golden/mcp/core.transcript` |
+| 13.3 Transport | Done. Pipe `unrecorded-mcp-<SID>-<session>[-<home hash>]`, FIRST_PIPE_INSTANCE + squat alert, owner-only DACL + medium label, remote/other-user/other-session/non-shim clients refused. Shim: static CRT, hardened, verifies server image/session/user/signer before a byte, DPAPI credential, clear −32000 error when the app isn't reachable. Pairing binds the credential to the verified parent image + signer | `McpPipeServer`, `McpService`, `McpPairingStore`, `mcp-shim/`, ADR-0114 |
+| 13.4 Tools | Done. 13 tools (table above), 4 prompts, 2 resource templates; valijson inputs, ids resolved before writes, sanitised structured output ≤ 8 KB, `exclude_known` filtered locally, shared no-wait AI InnerTube bucket + search caps | `MusicTools`, `EngineToolHost`, ADR-0112 |
 | 13.5 ConsentGate | Done. App-computed diff, Deny default, 700 ms lock (engine + UI), timeout = deny, one pending prompt per client, 3-denial lockout, rolling grants (never `queue_replace`/empty/Jam), Jam guests refused, hosts always prompted with a warning (role from `Events::JamChanged` through `IJamRoleSource`; connecting/reconnecting or an unknown seat counts as guest), revisions and undo, tray notice | `ConsentGate`, `app/qml/ai/*` |
 | 13.6 Activity panel | Done. Settings > AI: activity with undo, grants, per-client switches, forget, "Disconnect all AI", "AI sessions don't train my recommendations" (default on: AI plays aren't reported), exclude AI plays from stats, share playlist names (off). Activity is in memory for now (ADR-0113, M13-20) | `AiBridge`, `AiPage.qml` |
-| 13.9 Client setup | Done. Claude Desktop JSON, `claude mcp add --transport stdio --scope user â€¦` and a generic stdio entry, each with the absolute shim path, copy button | `McpClientConfig`, `AiPage.qml` |
-| 13.10 (MCP half) | Done: SECURITY.md "M13 (MCP)" M13-01â€¦21, injection catalogue, squat / wrong-signer / remote tests | SECURITY.md |
+| 13.9 Client setup | Done. Claude Desktop JSON, `claude mcp add --transport stdio --scope user …` and a generic stdio entry, each with the absolute shim path, copy button | `McpClientConfig`, `AiPage.qml` |
+| 13.10 (MCP half) | Done: SECURITY.md "M13 (MCP)" M13-01…21, injection catalogue, squat / wrong-signer / remote tests | SECURITY.md |
 
 **For the assistant (13.7):** call `AiBridge::Shared().Registry->Call(name, args, ctx)` with `ctx.Caller.Kind = AiCallerKind::Assistant` and your turn id in `ctx.TurnId`; writes go through the same `ConsentGate` and appear in the same activity panel.
 
@@ -201,7 +201,7 @@ sequenceDiagram
   - progress tokens for slow tools
   - opaque-cursor pagination
   - `resources/templates/list`
-  - tool results use `structuredContent` + `outputSchema`; failures return `isError: true`; protocol errors use âˆ’326xx codes
+  - tool results use `structuredContent` + `outputSchema`; failures return `isError: true`; protocol errors use −326xx codes
 - **Not supported:**
   - JSON-RPC batching
   - **sampling, elicitation, roots and experimental features.** Sampling would amplify injection, and consent never goes through a client-mediated UI.
@@ -220,7 +220,7 @@ sequenceDiagram
     participant U as User
     C->>S: spawn (stdio)
     S->>A: connect \\.\pipe\unrecorded-mcp-<SID>
-    S->>S: GetNamedPipeServerProcessId â†’ verify image path, same session, Authenticode signer
+    S->>S: GetNamedPipeServerProcessId → verify image path, same session, Authenticode signer
     S->>A: hello {pairing credential or none, parent process image + signer}
     alt first time
         A->>U: "New AI client: <verified parent image, signer>. Allow?"
@@ -247,13 +247,13 @@ sequenceDiagram
 | Tool | Kind | Notes |
 |---|---|---|
 | `get_listening_summary(period)` | read | `period` enum. Stats from rollups |
-| `get_top_artists(period, limit)` / `get_top_tracks(period, limit)` | read | `limit` 1â€“50 |
+| `get_top_artists(period, limit)` / `get_top_tracks(period, limit)` | read | `limit` 1–50 |
 | `get_recent_plays(limit)` | read | Never includes incognito plays |
 | `get_library_overview()` | read | **Counts only.** Playlist names only if the user opts in (m2) |
-| `search_catalog(query, type)` | read | â‰¤ 100 chars, plain text (control and zero-width chars rejected), per-turn and per-minute caps on a dedicated bucket under the global RateLimiter, every query shown in the activity log. No-history search if InnerTube supports it (B2, M12) |
+| `search_catalog(query, type)` | read | ≤ 100 chars, plain text (control and zero-width chars rejected), per-turn and per-minute caps on a dedicated bucket under the global RateLimiter, every query shown in the activity log. No-history search if InnerTube supports it (B2, M12) |
 | `get_related_artists(artist_id, exclude_known)` / `get_artist_top_songs(artist_id, exclude_known)` | read | `exclude_known` filtered on our side (m6) |
 | `get_now_playing()` / `get_queue()` | read | `get_queue` returns a `revision` |
-| `queue_add(video_ids, position, expected_revision)` | **write** | â‰¤ 50 ids, position within bounds |
+| `queue_add(video_ids, position, expected_revision)` | **write** | ≤ 50 ids, position within bounds |
 | `queue_replace(video_ids, expected_revision)` | **write** | **Never session-grantable** |
 | `playback_control(action)` | **write** | play/pause/next/previous |
 
@@ -262,7 +262,7 @@ sequenceDiagram
   - privacy is **always PRIVATE**, not a parameter
   - the title is an app template the user edits in the consent dialog
   - no description field
-  - â‰¤ 200 items, 5 per day
+  - ≤ 200 items, 5 per day
   - like/unlike capped per day
 
 **Input validation (M2):**
@@ -301,7 +301,7 @@ flowchart TD
     D -- Allow once / budgeted grant --> X
 ```
 
-- **Session grants:** one tool, one client, with a budget (e.g. `queue_add` â‰¤ 30 tracks per 15 min). **No grant is offered for `queue_replace` or for anything that would empty the queue.**
+- **Session grants:** one tool, one client, with a budget (e.g. `queue_add` ≤ 30 tracks per 15 min). **No grant is offered for `queue_replace` or for anything that would empty the queue.**
 - **The dialog shows the app's own computed effect:** the track list from canonical metadata, the count, and the before/after queue diff. **Never the AI's free text as a reason.**
 - **Jam (M3):** guests can't use AI writes. For a host, the dialog warns that the change affects all participants. `playback_control` is refused for guests.
 - **Concurrency (M3):** writes need `expected_revision`, so a stale AI view can't clobber the user's edits.
@@ -312,6 +312,63 @@ flowchart TD
 - **Logs (m1):** only the method and tool name by default. Never arguments or results, because they contain history.
 
 ## 3. Built-in assistant (Phase 13.7) (B4, M13, M14)
+
+**Status: done on `phase/13-assistant`** (engine `engine/*/Assistant`, app `AssistantBridge` + `AssistantPage.qml`; ADR-0121 to ADR-0125; security pass "M13 (assistant)" in SECURITY.md). Animated flow: [`docs/diagrams/assistant-turn.svg`](../diagrams/assistant-turn.svg).
+
+```mermaid
+sequenceDiagram
+    participant U as User (AssistantPage)
+    participant S as AssistantService (own pool)
+    participant P as Provider (HTTPS or 127.0.0.1)
+    participant T as ToolRegistry (shared)
+    participant G as ConsentGate (shared)
+    U->>S: Send(text)
+    S->>S: gates: enabled, consent v1, endpoint rule, key, spend caps
+    S->>P: POST (key in a header, no redirects, 10 s connect / 60 s idle)
+    P-->>S: SSE stream (own capped parser)
+    S-->>U: SafeMarkdown text deltas
+    alt tool_use (at most 8 per turn)
+        S->>T: Call(name, args, caller = assistant:<provider>)
+        T->>G: RequestWrite (writes only)
+        G-->>U: consent dialog (app-computed diff, Deny default)
+        T-->>S: result (sanitised)
+        S->>P: tool_result = {"notice", "untrusted_data": ...}
+    end
+    P-->>S: final text
+    S-->>U: answer (StyledText we built; links need a confirmation)
+```
+
+**As built (what each rule below became):**
+
+| Rule | Where | Test |
+|---|---|---|
+| Off by default, per-provider consent, re-asked when the endpoint changes or the disclosure text changes (`DisclosureVersion`) | `AssistantService` | `AssistantService.OffByDefaultAndEveryGateIsChecked` |
+| Local-only mode | `CheckAssistantEndpoint(url, bLocalOnly)` | `AssistantEndpoint.*`, `AssistantSession.LocalOnly*` |
+| HTTPS, or http to a literal 127.0.0.0/8 or [::1] only (names like `localhost` refused, no proxy); redirects never followed, a 3xx is an error | `HttpClient::IsLoopbackHttpUrl`, `HttpRequest::bAllowLoopbackHttp`, `AssistantSession::Request` | `HttpClient.LoopbackHttp*`, `AssistantSession.RetriesHonourRetryAfterAndRedirectsAreRefused` |
+| Own SSE parser: linear, 256 KB line / 1 MB event / 16 MB stream caps, sticky errors | `SseParser` | `SseParser.*` (spec cases, deterministic fuzz), libFuzzer `tests/fuzz/SseParserFuzz.cpp` |
+| Keys: SecretProtector (TPM over DPAPI, ADR-0140) per provider, write-only from QML, wiped after each request, redacted (`sk-`, `sk-ant-`, `Bearer`, `x-api-key`, `api_key`) in full | `ApiKeyStore`, `Logger::Redact` | `AssistantKeys.*` |
+| ≤ 8 tool calls per turn (then no tools are offered), ≤ 10 requests and 200k tokens per turn, 4096 output tokens per request | `AssistantLimits` | `AssistantSession.ToolCallsAreCappedPerTurn` |
+| Session ($1) and monthly ($10) hard stops, checked before every request; unknown prices charged high | `SpendLedger` | `AssistantSpend.HardStopsAndPrices`, `AssistantSession.SpendCap*` |
+| 429/529/503 retried twice, honouring `retry-after` (capped 60 s), never once the body started | `AssistantSession::Request` | `AssistantSession.RetriesHonourRetryAfter*` |
+| Third-party text reaches the model only as quoted data; invisible carriers (Tag, bidi, zero-width) stripped | `UntrustedText::QuoteForModel` | `AssistantConsent.InjectionCatalogueReachesTheModelOnlyAsQuotedData` |
+| Same ConsentGate as external clients | `RegistryAssistantTools` over the shared `ToolRegistry` | `AssistantConsent.DeniedWriteLeavesTheQueueAlone`, `AllowedWriteApplies*` |
+| Safe rendering: our own escaped StyledText (`<b> <i> <tt> <br> <a href="link:N">`), no `<img>` ever, links only to music.youtube.com / www.youtube.com / youtube.com, opened after a dialog with the full URL | `SafeMarkdown`, `AssistantBridge::linkTarget/openLink`, `AssistantPage.qml` | `AssistantMarkdown.*`, `AssistantUiTests::bridgeNeverExposesKeysAndRendersSafely` |
+| Transcripts not stored | `AssistantSession` keeps the conversation in memory | n/a |
+
+**Models:** Anthropic defaults to `claude-opus-5-5` (current Opus per the claude-api reference, 2026-11), `anthropic-version: 2026-10-21`, adaptive thinking (thinking blocks replayed unchanged), `output_config.effort: "medium"`, and the server-side refusal fallback (`fallbacks: "default"`, beta `server-side-fallback-2026-07-01`) on models that accept it. No sampling parameters (a 400 on 2026-10-21). OpenAI-compatible providers have no default model: the user types one.
+
+### Adding an API key (for the user)
+
+The assistant never creates accounts or keys. To use a hosted model:
+1. Get a key from the provider's console: Anthropic at console.anthropic.com (Settings > API keys), OpenAI at platform.openai.com, OpenRouter at openrouter.ai. Set a spend limit there too.
+2. In Unrecorded open **Assistant** in the sidebar, turn on **Use the assistant**, pick the provider.
+3. Paste the key into **API key** and press **Save key**. It is encrypted on this computer (TPM over DPAPI) and the field is cleared; the app never shows it again (only "stored"). **Delete key** removes it.
+4. Press **Review and allow what is sent**, read the disclosure and allow it. Changing the address later asks again.
+5. Optionally set the session and monthly limits (defaults $1 and $10).
+
+For a local model: install Ollama or LM Studio, start its server, pick **Ollama (this computer)** or **LM Studio (this computer)**, type the model name you pulled (for example `llama3.2`), and allow. **Only models on this computer** keeps every request on 127.0.0.1.
+
+### Original plan (kept for the audit trail)
 
 - **Off by default.** A per-provider **data consent screen** before first use. It lists exactly what's sent (history summaries, now playing, library counts) and links the provider's retention policy (API retention and ZDR aren't defaults).
 - **"Local only" mode:** loopback endpoints only (Ollama, LM Studio).
@@ -329,7 +386,7 @@ flowchart TD
   - redacted in logs (`sk-`, `sk-ant-`, `Bearer` patterns added to `Logger::Redact`, with tests)
   - excluded from bundles and dumps
 - **Cost and loop controls:**
-  - â‰¤ 8 tool calls per turn
+  - ≤ 8 tool calls per turn
   - a token cap per turn
   - a session and monthly spend meter with a **hard stop** (pricing table documented with its source)
   - a cancel button
@@ -339,6 +396,27 @@ flowchart TD
 - The assistant goes through **the same ConsentGate** as external clients.
 
 ## 4. Liner Notes (Phase 13.8)
+
+**Status: done on `phase/13-assistant`** (`engine/*/LinerNotes`, `LinerNotesModel`, `LinerNotesPage.qml`, `LinerNotesCard.qml`; ADR-0126).
+
+```mermaid
+flowchart LR
+    DB[("listening.db<br/>plays + rollups<br/>(not imported_history)")] --> ST["StatsService<br/>GetSummary(year)"]
+    ST --> LN["LinerNotes::Build<br/>plain-text cards,<br/>names cleaned"]
+    LN --> UI["LinerNotesPage<br/>animated cards"]
+    UI --> R["ShareCardRenderer<br/>PNG 1080x1920,<br/>copy, share sheet"]
+    ST -. "optional, with consent" .-> N["NarrativeData<br/>(no ids) as quoted data"]
+    N --> AS["AssistantService::Narrate<br/>(no tools)"]
+    AS --> C["CleanNarrative<br/>plain, no links, 900 B"]
+    C --> UI
+```
+
+- Cards: intro, minutes, top artist (+ the next four), top songs, longest streak, biggest day, listening personality, discoveries, an optional narrative, outro. All plain text, rendered with `Text.PlainText`; names go through `UntrustedText::Clean` and a 120-byte cap.
+- The narrative is one tool-less request with an app-written instruction and the stats as quoted data; the reply becomes plain text without links (`CleanNarrative`) and is shown as one more card. It never changes the numbers.
+- Imported YouTube Music history is never counted (StatsService reads plays only); AI-queued plays can be excluded through StatsService's option.
+- Motion: the card content slides and fades in, list items stagger, a groove ring turns behind the text; all of it is off when Windows asks for reduced motion (`A11y.reducedMotion`). Exports grab the final state.
+
+**Original plan:**
 
 - **Stats:** computed locally and deterministically by StatsService:
   - top artists and tracks
@@ -368,12 +446,12 @@ History events: `PlaybackInstanceStarted{instance_id, canonical_video_id, source
   An optional LIVE red-team run against real models is scored but doesn't gate merges.
 - **Recorder:** simulated-clock tests covering crossfade, repeat-one, seek, suspend, crash recovery, DST change, Jam drift and the fallback backend.
 - **Pipe:** a squatting-server test, a wrong-signer test and a remote-client rejection test.
-- **SQLite:** migration with backup, a corruption â†’ quarantine test, the 100k-play perf budget.
+- **SQLite:** migration with backup, a corruption → quarantine test, the 100k-play perf budget.
 
 ## 7. Security research topics added (m10)
 
-LLM tool injection and MCP server attacks Â· named-pipe squatting Â· SSE and stream parser bugs Â· provider key leakage through redirects or logs. These are added to SECURITY.md's milestone research list.
+LLM tool injection and MCP server attacks · named-pipe squatting · SSE and stream parser bugs · provider key leakage through redirects or logs. These are added to SECURITY.md's milestone research list.
 
 ## Roadmap
 
-See `docs/ROADMAP.md` **5.9** (recorder) and **Phase 13** (13.1â€“13.10).
+See `docs/ROADMAP.md` **5.9** (recorder) and **Phase 13** (13.1–13.10).

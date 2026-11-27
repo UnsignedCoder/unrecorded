@@ -1,7 +1,7 @@
 import QtQuick
 
 // Back/forward navigation (plan 6.5.2). Entries are {page: "home" | "explore" | "library" |
-// "search" ({query, scope: "ytm" | "library"}) | "history" | "browse" | "playlist" | "album" |
+// "search" ({query, scope: "ytm" | "library"}) | "history" | "linerNotes" | "assistant" | "browse" | "playlist" | "album" |
 // "artist" | "themes" | "settings", props: {...}}; the shell maps page
 // names to components. Mouse buttons 4/5 and Alt+Left/Right call back()/forward().
 QtObject {

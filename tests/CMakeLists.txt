@@ -43,6 +43,11 @@ add_executable(ytm_engine_tests
         engine/Library/LibraryAutoSyncTests.cpp
         engine/History/HistoryRecorderTests.cpp
         engine/History/HistoryBackfillTests.cpp
+        engine/Assistant/SseParserTests.cpp
+        engine/Assistant/AssistantPartsTests.cpp
+        engine/Assistant/AssistantSessionTests.cpp
+        engine/Assistant/AssistantConsentTests.cpp
+        engine/Assistant/AssistantServiceTests.cpp
         engine/Stats/StatsServiceTests.cpp
         engine/Mcp/McpCoreTests.cpp
         engine/Mcp/MusicToolsTests.cpp
@@ -71,7 +76,7 @@ target_link_libraries(ytm_engine_tests PRIVATE ytm_engine GTest::gtest GTest::gt
 # Never the real profile unless a live test is selected (tests/common/TestHomeGuard.cpp).
 target_sources(ytm_engine_tests PRIVATE common/TestHomeGuard.cpp)
 if (WIN32)
-    target_link_libraries(ytm_engine_tests PRIVATE mfplat mfreadwrite mfuuid)
+    target_link_libraries(ytm_engine_tests PRIVATE mfplat mfreadwrite mfuuid ws2_32)
 endif ()
 add_dependencies(ytm_engine_tests ytm-jsbox)
 # The Engine facade finds the sandbox next to the executable (installed layout), as ytm-cli does.
@@ -92,6 +97,17 @@ gtest_discover_tests(ytm_engine_tests
         TEST_FILTER "*LIVE_*"
         TEST_SUFFIX ".live"
         PROPERTIES LABELS live)
+
+# libFuzzer targets (plan 13.7 / 13.10). Off by default: MSVC's /fsanitize=fuzzer needs the
+# ASan runtime. Built from the parser sources alone so the instrumented code is just the parser.
+option(YTM_BUILD_FUZZERS "Build libFuzzer targets (MSVC /fsanitize=fuzzer,address)" OFF)
+if (YTM_BUILD_FUZZERS AND MSVC)
+    add_executable(ytm_fuzz_sse fuzz/SseParserFuzz.cpp ${PROJECT_SOURCE_DIR}/engine/Private/Assistant/SseParser.cpp ${PROJECT_SOURCE_DIR}/engine/Private/Core/Result.cpp)
+    target_include_directories(ytm_fuzz_sse PRIVATE ${PROJECT_SOURCE_DIR})
+    target_compile_options(ytm_fuzz_sse PRIVATE /fsanitize=fuzzer /fsanitize=address /Zi /utf-8 /permissive-)
+    target_compile_definitions(ytm_fuzz_sse PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+    set_target_properties(ytm_fuzz_sse PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/fuzz)
+endif ()
 
 # MCP transport tests start the real shim (13.3).
 if (TARGET unrecorded-mcp)

@@ -91,6 +91,17 @@ add_library(ytm_engine STATIC
         Private/Lyrics/LyricsCache.cpp
         Private/Lyrics/LyricsOffsetStore.cpp
         Private/Lyrics/LyricsService.cpp
+        # --- Assistant (13.7) ---
+        Private/Assistant/ApiKeyStore.cpp
+        Private/Assistant/AssistantService.cpp
+        Private/Assistant/SseParser.cpp
+        Private/Assistant/ProviderAdapters.cpp
+        Private/Assistant/UntrustedText.cpp
+        Private/Assistant/SafeMarkdown.cpp
+        Private/Assistant/SpendLedger.cpp
+        Private/Assistant/AssistantSession.cpp
+        # --- Liner Notes (13.8) ---
+        Private/LinerNotes/LinerNotes.cpp
         # --- Update ---
         Private/Update/UpdateChecker.cpp
         # --- Model ---
@@ -117,9 +128,9 @@ add_library(ytm_engine STATIC
 )
 
 if (WIN32)
-    target_sources(ytm_engine PRIVATE Private/Platform/Win/WinHttpJamTransport.cpp)
     target_sources(ytm_engine PRIVATE Private/Platform/Win/LoginWindow.cpp Private/Platform/Win/MfDecoder.cpp Private/Platform/Win/NetworkMonitor.cpp Private/Platform/Win/JsSandbox.cpp Private/Platform/Win/FallbackBackend.cpp Private/Platform/Win/WebView2Runtime.cpp Private/Platform/Win/CrashReporter.cpp
             Private/Platform/Win/ProcessIdentity.cpp Private/Platform/Win/McpPipeServer.cpp)
+    target_sources(ytm_engine PRIVATE Private/Platform/Win/WinHttpJamTransport.cpp)
     target_link_libraries(ytm_engine PRIVATE mfplat mfreadwrite mfuuid propsys)
     find_package(unofficial-webview2 CONFIG REQUIRED)
     target_link_libraries(ytm_engine PRIVATE unofficial::webview2::webview2)

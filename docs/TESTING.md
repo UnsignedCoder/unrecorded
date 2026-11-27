@@ -40,6 +40,24 @@ flowchart TB
 
 The shrink pass was a one-off script, not yet part of the repo. TODO: move it into `FixtureScrubber` (a `--shrink` option on `ytm-cli scrub`) before the next re-recording.
 
+### Assistant: fake provider and fuzzing (13.7, 13.10)
+
+No real API key is used in tests and none is created. `tests/engine/Assistant/FakeLlmServer.h` is a tiny HTTP/1.1 server on 127.0.0.1 (ephemeral port) that replays scripted responses chunk by chunk: SSE streams in the shapes the Anthropic Messages API and OpenAI-compatible servers send (text and thinking deltas, `input_json_delta` tool input, usage, stop reasons, `error` events, `[DONE]`), plus 307/429/529 replies. Because it is loopback, the assistant's real transport path runs (`HttpClient` with `bAllowLoopbackHttp`, streaming sink, idle timeout, no redirects).
+
+| Suite | What it pins |
+|---|---|
+| `SseParser.*` | WHATWG SSE rules, line endings split across chunks, BOM, caps as sticky errors, linear time on a 200 KB line in 1-byte chunks, a 3,000-round deterministic fuzz (whole vs. chunked parsing must agree) |
+| `AssistantAdapters.*`, `AssistantEndpoint.*` | decoders and request shapes for both wire formats; the https / literal-loopback rule |
+| `AssistantKeys.*`, `AssistantText.*`, `AssistantMarkdown.*`, `AssistantSpend.*` | key storage and redaction, invisible-character stripping and quoting, safe rendering and link rules, spend caps |
+| `AssistantSession.*` | the tool loop, tool cap, quoted tool output, retry-after, refused redirects, spend stop, cancel, local-only |
+| `AssistantConsent.*` | the assistant against the **real** ToolRegistry, MusicToolset and ConsentGate: a denied write leaves the queue alone, an allowed one applies, no presenter means refused; the MCP prompt-injection catalogue (`tests/fixtures/synthetic/mcp/injection_catalogue.json`) reaches the model only as quoted data |
+| `AssistantService.*`, `LinerNotes.*` | gates (off by default, consent, key, local-only, consent reset on a new address), persisted settings without secrets; story cards and narrative cleaning |
+| `ytm_assistant_ui_tests` | the QML bridge and Liner Notes model; card layout measured without rendering; the 3× export skips without an exposed window |
+
+**libFuzzer.** `-DYTM_BUILD_FUZZERS=ON` builds `ytm_fuzz_sse` (`tests/fuzz/SseParserFuzz.cpp`, MSVC `/fsanitize=fuzzer,address`, seeds in `tests/fuzz/corpus/sse`). Run it with the MSVC ASan runtime on PATH: `ytm_fuzz_sse.exe -max_total_time=60 tests\fuzz\corpus\sse`. 2026-11-27: 331,824 runs in 61 s, no crash or sanitizer report.
+
+**Live calls** need the user's own key (AI_AND_MCP.md §3 "Adding an API key"); there is no LIVE_ assistant test in the suite.
+
 ### Player fixtures (3.2.5)
 
 `ytm-cli record-player` saves the current `base.js` and the solver's outputs for fixed synthetic challenges as `local/fixtures/base_<id>.js` + `.pairs.json`. `base.js` is Google's code, so it stays in the gitignored `local/` and is never committed. `CipherSolver.FIXTURE_RecordedPlayersSolveToRecordedOutputs` re-prepares every recorded player (no disk cache, about 7 s each) and checks every pair. It skips when nothing is recorded (CI). Record each new player you meet, and run it after re-vendoring yt-dlp-ejs.

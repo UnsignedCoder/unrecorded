@@ -45,6 +45,24 @@ namespace unsignedhx {
          * 8.1.2): a redirect answers as its 3xx status instead of taking the request elsewhere.
          */
         bool bFollowRedirects = true;
+        /**
+         * Streaming sink (assistant SSE, plan 13.7). When set, a 2xx body goes to it chunk by chunk
+         * as it arrives instead of into HttpResponse::Body (MaxResponseBytes still caps the total);
+         * a non-2xx body is still collected into Body (capped at 64 KB) so the error can be read.
+         * Return false to abort the transfer (Send then returns Cancelled). Called on the sending thread.
+         */
+        std::function<bool(std::string_view)> OnBodyChunk;
+        /**
+         * Allow plain `http://` when the host is a **literal loopback IP** (127.0.0.0/8 or [::1]):
+         * local model servers (Ollama, LM Studio). Names like "localhost" are refused (a hosts-file
+         * or DNS answer could send them elsewhere), the system proxy is bypassed, and redirects
+         * are never followed for such a request. Off for everything else in the engine.
+         */
+        bool bAllowLoopbackHttp = false;
+        /** Abort when no byte arrives for this long (0 = only the whole-request Timeout). Whole seconds. */
+        std::chrono::milliseconds IdleTimeout{0};
+        /** Connect timeout. */
+        std::chrono::milliseconds ConnectTimeout{10'000};
     };
 
     /** @brief A completed HTTP response. */
@@ -111,6 +129,12 @@ namespace unsignedhx {
          * @note Public for tests.
          */
         static std::chrono::milliseconds ComputeBackoff(int Attempt, double JitterFraction);
+
+        /**
+         * @brief True for `http://127.x.y.z[:port][/...]` and `http://[::1][:port][/...]`: a literal
+         *        loopback address, no user info, decimal dotted quad with no leading zeros.
+         */
+        static bool IsLoopbackHttpUrl(std::string_view Url);
 
         /** @brief "GET music.youtube.com/youtubei/v1/browse": the log-safe form of a request. */
         static std::string DescribeForLog(HttpMethod Method, std::string_view Url);

@@ -319,6 +319,70 @@ std::string Logger::Redact(const std::string_view Text) {
         }
     }
 
+    // 4) Assistant provider keys (plan 13.7, AI_AND_MCP §3): "sk-..." / "sk-ant-..." tokens
+    //    anywhere (the whole token, not a prefix: CVE-2024-9606 masked only five characters),
+    //    "Bearer <token>" anywhere, and the value of an "x-api-key" / "api-key" header or field.
+    const auto IsKeyChar = [](const char C) {
+        return (C >= 'A' && C <= 'Z') || (C >= 'a' && C <= 'z') || (C >= '0' && C <= '9') || C == '-' || C == '_' || C == '.' || C == '~' ||
+               C == '+' || C == '/' || C == '=';
+    };
+    for (std::size_t Found = Text.find("sk-"); Found != std::string_view::npos; Found = Text.find("sk-", Found + 1)) {
+        if (Found > 0 && IsKeyChar(Text[Found - 1]) && Text[Found - 1] != '=' && Text[Found - 1] != '/') {
+            continue; // inside a longer word ("task-", "disk-")
+        }
+        std::size_t End = Found + 3;
+        while (End < Text.size() && IsKeyChar(Text[End])) {
+            ++End;
+        }
+        if (End - Found >= 12) { // real keys are long; "sk-" in prose isn't one
+            Masks.push_back({Found, End});
+        }
+        Found = End - 1; // resume after the token: keeps the scan linear on "sk-sk-sk-..."
+    }
+    for (std::size_t Found = FindInsensitive(Text, "bearer", 0); Found != std::string_view::npos; Found = FindInsensitive(Text, "bearer", Found + 1)) {
+        std::size_t Cursor = Found + 6;
+        if (Cursor >= Text.size() || !IsSpace(Text[Cursor])) {
+            continue;
+        }
+        while (Cursor < Text.size() && IsSpace(Text[Cursor])) {
+            ++Cursor;
+        }
+        std::size_t End = Cursor;
+        while (End < Text.size() && IsKeyChar(Text[End])) {
+            ++End;
+        }
+        if (End > Cursor) {
+            Masks.push_back({Cursor, End});
+        }
+        Found = End - 1;
+    }
+    for (const std::string_view Name : {std::string_view("x-api-key"), std::string_view("api-key"), std::string_view("api_key")}) {
+        for (std::size_t Found = FindInsensitive(Text, Name, 0); Found != std::string_view::npos; Found = FindInsensitive(Text, Name, Found + 1)) {
+            std::size_t Cursor = Found + Name.size();
+            if (Cursor < Text.size() && Text[Cursor] == '"') {
+                ++Cursor;
+            }
+            while (Cursor < Text.size() && IsSpace(Text[Cursor])) {
+                ++Cursor;
+            }
+            if (Cursor >= Text.size() || (Text[Cursor] != ':' && Text[Cursor] != '=')) {
+                continue;
+            }
+            ++Cursor;
+            while (Cursor < Text.size() && (IsSpace(Text[Cursor]) || Text[Cursor] == '"')) {
+                ++Cursor;
+            }
+            std::size_t End = Cursor;
+            while (End < Text.size() && Text[End] != '"' && Text[End] != '\r' && Text[End] != '\n' && Text[End] != ';' && Text[End] != ',' &&
+                   !IsSpace(Text[End])) {
+                ++End;
+            }
+            if (End > Cursor) {
+                Masks.push_back({Cursor, End});
+            }
+        }
+    }
+
     if (Masks.empty()) {
         return std::string(Text);
     }
