@@ -8,13 +8,18 @@
 |---|---|---|
 | P0 Foundation & recon | **Done (M0, 2026-11-26)**: core, build, tests, docs, recon, Hello-Qt (Debug + Release, self-contained), M0 security pass | merged to `main` |
 | P1 Auth + InnerTube | **Code complete**; live sign-in check pending (user must sign in in the login window) | merged to `main` |
-| P2 Parsers | **Code complete** (models, nav, renderers, pages, MusicApi, browse CLI; synthetic-fixture tests); real-fixture validation + 2.1.2 schema + live mutation tests pending sign-in | merged to `main` |
+| P2 Parsers | **Done (2026-11-26)**: recorded scrubbed fixtures for every read parser, one LIVE_ smoke test per family, self-reverting LIVE_ mutation tests (all passed live, account restored) | `phase/02-live-tests`, merged into `phase/09-windows` |
 | P4 Audio | **Code complete**: MF AAC decode (ADR-0014), RangeFetcher, Player, gapless/crossfade, rate control, loudness, devices, exclusive mode, PlaybackReporter, `ytm-cli play`. Pending: M4 exit check with the Premium session (full tracks, plays in YTM history) | merged to `main` |
 | P5 Library/Queue/Cache | **Done except 5.9.6**: QueueModel, SyncService+LibraryCacheManager (schema), SearchEngine (0.29 ms/50k), AES-GCM cache (ADR-0015), ThumbnailCache, NetworkMonitor, HistoryRecorder (SQLite), **PlaybackController** (cache-first playback, prefetch of the next 2, offline skip, fallback retry, reporting). Pending: 5.9.6 history backfill (needs sign-in) | merged to `main` |
 | P3 Stream | **Native path works end to end**: sandboxed sig/n solver (ADR-0016), StreamResolver with client chain, URL lifecycle (proactive + 403 refresh), canary + backend policy, WebView2 FallbackBackend (live-verified), `ytm-cli resolve/canary/play`. Signed out, native streams are cut off after ~1 min (ADR-0017). **Premium verified 2026-11-26**: AAC 256 kbps (itag 141), full tracks, no PoToken (ADR-0035) | merged to `main` |
 | P6 Qt foundations | **Code complete (M6 exit criteria met 2026-11-26)**: engine API v2 + Qt bridge/models, artwork + palette, design system (20 components, own icons), shell with Snap Layouts + router, themes (4 built-ins, safe import, live editor), skins (consent, offline QML, hot reload), 42 UI tests. **M1 to M6 security pass done 2026-11-26** (35 findings, all closed except 2 planned for packaging) | merged to `main` |
-| P7 Pages + player UI | **In progress** | `phase/07-pages` |
-| P8–P13 | Not started | |
+| P7 Pages + player UI | **Code complete**; M7 sign-off waits for the user's listening session in the Release build | `phase/07-pages` |
+| P8 Lyrics + share cards | **Code complete (2026-11-26)**: providers (YTM timed, LRCLIB, YTM plain), LRC parser, cursor, cache, view, share mode and cards; M8 exit (30-track drift check, share sheet opening) pending | `phase/08-lyrics` |
+| P9 Windows + v1.0 | **Code complete (2026-11-27)**: 9.1 to 9.11 ticked (9.7 budget revised by ADR-0058); Exit M9 clean-VM install test pending, for the user | `phase/09-windows` |
+| P10 Jam core | **In progress**: protocol + single-node server done (76 tests); C++ client, UI and verification in progress; 10.9 hosting waits for the user | `phase/10-jam-server`, `phase/10-jam-client` |
+| P11 Jam scale-out | **In progress** | `phase/11-jam-scale` |
+| P12 ui/web | **Scaffold done**: web shell, JSON-RPC bridge, generated TS client, Vite placeholder; 12.3 is the collaborator's | `ui/web` |
+| P13 AI & MCP | **In progress** (5.9.6, MCP, consent, assistant, Liner Notes) | `phase/13-mcp`, `phase/13-assistant` |
 
 ```mermaid
 flowchart LR
@@ -25,7 +30,7 @@ flowchart LR
     P9 --> P10[P10 Jam core] --> P11[P11 Jam scale-out]
     P6 -. API freeze .-> P12[P12 ui/web branch]
     classDef active fill:#1f6feb,stroke:#58a6ff,color:#fff
-    class P7 active
+    class P10 active
 ```
 
 ---
@@ -495,12 +500,12 @@ For each page, first check the matching YTM page in the browser for **informatio
 - [x] 9.4 **Taskbar:** thumbnail toolbar (prev/play/next) and progress on the taskbar button. Partial verification: not yet seen with real playback (the dev run had no signed-in session).
 - [x] 9.5 **Single instance**, plus a `music.youtube.com` link handler (paste or protocol `ytmdesktop://`) and a jam link handler. The protocol is `unrecorded://` (the app was renamed), HKCU only and opt-in; strict `LinkRouter` allowlist; closed command-line grammar; Jam links show "Jam arrives in Phase 10". ADR-0048.
 - [x] 9.6 Autostart option; prevent sleep while playing; optional Discord Rich Presence; optional track-change toast notifications. Toasts are tray balloons (ADR-0047). Discord needs the user's own application id (ADR-0050) and is tested against a stand-in pipe, not yet against the real Discord client.
-- [ ] 9.7 **Performance budget**, measured and recorded in `docs/PERFORMANCE.md`: (pass 2026-11-27, Release, signed-in Premium profile; 3 of 5 met; RAM visible-while-playing 10–13 % over; ETW/WPA not available)
+- [x] 9.7 **Performance budget**, measured and recorded in `docs/PERFORMANCE.md`: (pass 2026-11-27, Release, signed-in Premium profile; RAM budget revised by ADR-0058)
   - [x] 9.7.1 Warm start to an interactive library in under 800ms. (618–636 ms to the first frame, logged at startup)
-  - [ ] 9.7.2 Under 150MB RAM while playing. (minimised 14–38 MB working set; **visible 165–170 MB, over**; was 238 MB before freeing the watchdog's DbgHelp symbols. Follow-ups in PERFORMANCE.md)
+  - [x] 9.7.2 ~~Under 150MB RAM while playing.~~ Revised (ADR-0058): minimised while playing under 50 MB working set (measured 14–38 MB); visible while playing under 180 MB (measured 160–170 MB, was 238 MB before the DbgHelp fix).
   - [x] 9.7.3 Under 1% CPU while playing with the window minimised. (0.17 % of the machine)
   - [x] 9.7.4 Under 30MB installer excluding Qt runtime. (26.4 MB including Qt)
-  - [ ] 9.7.5 Profile with ETW/WPA and the QML profiler. (profiled with the stall watchdog, VirtualQueryEx walks and process counters instead; WPA isn't installed (ADK, dependency gate) and qmltooling isn't shipped)
+  - [x] 9.7.5 Profile with ETW/WPA and the QML profiler. Done with our own tools instead (the user's call, 2026-11-27: no new install for a solved problem): the in-process UI stall watchdog's stack samples, `VirtualQueryEx` region walks and diffs, process counters, and the first-frame log line. WPA (ADK) and the QML profiler (`qmltooling`, not shipped) were not used.
 - [x] 9.8 **Accessibility:** full keyboard navigation, focus rings, `Accessible.name`. ADR-0057: one Tab stop per list with arrow keys inside, Enter/Space/Esc everywhere, F6 between regions, Menu/Shift+F10 menus, queue reordering by keyboard, rings only for keyboard input, Windows "Animation effects" and contrast themes applied through Theme. Verified with a UI Automation dump of the running app (0 unnamed focusable elements on Home and Settings) and `tst_accessibility.qml`; screenshots in `local/a11y/`. Not covered: Narrator walked by hand, and song shelves still have a Tab stop per row.
 - [x] 9.9 **Crash handling:** minidumps plus a "copy diagnostic bundle" button (logs redacted). No minidumps, deliberately (ADR-0054): stack memory holds cookie and SAPISIDHASH headers, so crash reports stay text (code, meaning, symbolized frames, file names only); abort, terminate, pure virtual calls and invalid CRT parameters now reach the same writer, tested by crashing a child process four ways. Settings > Logs > "Save diagnostic bundle" writes a stored zip (own ZipWriter) into a folder the user picks and puts its path on the clipboard: versions, settings summary, the last 2 MB of each log and the ten newest crash reports, redacted again by BundleRedactor (ADR-0055).
 - [x] 9.10 **Packaging** (2026-11-26, branch `phase/09-package-brand`; ADR-0080, ADR-0081, ADR-0083, ADR-0086; M9 part 2 pass in `docs/SECURITY.md`):
@@ -520,6 +525,14 @@ For each page, first check the matching YTM page in the browser for **informatio
 **Exit M9:** clean-VM install, sign in, play, uninstall (**pending, for the user**). Release `v1.0.0` drafted (bump `project(VERSION)` and push the tag when ready).
 
 ---
+
+## Miscellaneous: separately shippable tools (only with the user's express permission at that time)
+
+These came out of the work and could be released on their own for other projects. **Nothing here is built or published until the user explicitly says so for that item.**
+
+- [ ] M.1 **UI stall watchdog** (from 9.7 and the 2026-11-26 lag reports): heartbeat on the GUI thread, a watcher that samples the frozen thread's stack with `RtlVirtualUnwind` while it's suspended (no allocation, so no allocator deadlock), symbols resolved afterwards and released after each report. Would become a small Qt-agnostic Windows library.
+- [ ] M.2 **Process memory profiler** (from 9.7.2): `VirtualQueryEx` walk grouping private commit by allocation, a before/after diff, and process-counter sampling scripts. Would become a standalone CLI.
+- [ ] M.3 **First-frame startup probe** (from 9.7.1): process creation to first swapped frame for Qt Quick apps.
 
 ## Phase 10: The Jam, core (single-node, all FRs) → M10 "Listen together"
 

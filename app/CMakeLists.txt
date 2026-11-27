@@ -247,6 +247,12 @@ if (MSVC)
 endif ()
 
 qt_add_executable(ytm-desktop WIN32 Private/Main.cpp)
+# Our own manifest (identity, long paths, segment heap for 9.7.2); Qt skips its template when a
+# target lists a .manifest source.
+if (WIN32)
+    configure_file(resources/Unrecorded.exe.manifest.in ${CMAKE_CURRENT_BINARY_DIR}/Unrecorded.exe.manifest @ONLY)
+    target_sources(ytm-desktop PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/Unrecorded.exe.manifest)
+endif ()
 target_link_libraries(ytm-desktop PRIVATE ytm_ui ytm_uiplugin)
 
 # --- Brand and version stamping (9.10.5, 9.11.2) ---
