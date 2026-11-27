@@ -512,7 +512,10 @@ Result<RefreshOutcome> SyncService::RefreshTarget(const LibraryTarget& Target, c
             if (!Fresh) {
                 return std::unexpected(Fresh.error());
             }
-            Published = Cache.Update([&Fresh](LibrarySnapshot& S) {
+            Published = Cache.Update([&Fresh, &Id](LibrarySnapshot& S) {
+                if (!S.FindPlaylist(Id) && !Fresh->bOwned) {
+                    return false; // edited but not in the library (someone else's): don't add it
+                }
                 Upsert(S, std::move(*Fresh));
                 return true;
             }, StartEpoch);

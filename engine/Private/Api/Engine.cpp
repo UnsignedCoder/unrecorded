@@ -627,7 +627,9 @@ Result<std::unique_ptr<Engine>> Engine::Create(const EngineOptions& Options) {
         }
         const std::int64_t NowUnix = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
         const std::chrono::seconds Age{std::max<std::int64_t>(0, NowUnix - Warm->FetchedAtUnix)};
-        I.Scheduler->OnEngineStarted(Loaded.has_value(), Age); // does nothing without a session
+        // Only a full sync sets fetched_at: a file holding just a refreshed part (a like made
+        // after a sign-in sync failed) is not a library yet.
+        I.Scheduler->OnEngineStarted(Loaded.has_value() && Warm->FetchedAtUnix > 0, Age); // does nothing without a session
     });
     YTM_LOG(LogCore, Info, "Engine API v{} up ({})", EngineApiVersion, bSignedIn ? "signed in" : "signed out");
     return Self;

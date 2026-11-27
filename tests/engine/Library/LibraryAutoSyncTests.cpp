@@ -289,6 +289,17 @@ TEST(LibraryRefresh, APlaylistFollowsTheServerAndAnUnchangedOneCostsOneRequest) 
     R.Server.Lists.erase("PLmix");
     ASSERT_TRUE(R.Sync.RefreshTarget({LibrarySection::Playlist, "PLmix"}, {}));
     EXPECT_EQ(R.Library()->FindPlaylist("PLmix"), nullptr);
+
+    // Someone else's playlist that isn't in the library is never added by a refresh; an owned one is.
+    R.Server.Put("PLtheirs", "Theirs", 3, /*bOwned*/ false);
+    auto Theirs = R.Sync.RefreshTarget({LibrarySection::Playlist, "PLtheirs"}, {});
+    ASSERT_TRUE(Theirs);
+    EXPECT_FALSE(Theirs->bChanged);
+    EXPECT_EQ(R.Library()->FindPlaylist("PLtheirs"), nullptr);
+    R.Server.Put("PLmine2", "Mine", 2);
+    ASSERT_TRUE(R.Sync.RefreshTarget({LibrarySection::Playlist, "PLmine2"}, {}));
+    ASSERT_NE(R.Library()->FindPlaylist("PLmine2"), nullptr);
+    EXPECT_EQ(R.Library()->Playlists[1].Id, "PLmine2") << "a new playlist goes right after liked songs";
 }
 
 TEST(LibraryRefresh, LikedSongsSpliceTheNewestBatchInOneRequest) {
