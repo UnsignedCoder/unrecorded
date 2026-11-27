@@ -39,6 +39,7 @@ add_executable(ytm_engine_tests
         engine/Stats/StatsServiceTests.cpp
         engine/Mcp/McpCoreTests.cpp
         engine/Mcp/MusicToolsTests.cpp
+        engine/Mcp/McpTransportTests.cpp
         engine/Cache/ThumbnailTests.cpp
         engine/Stream/StreamSpikeTests.cpp
         engine/Stream/JsSandboxTests.cpp
@@ -77,3 +78,9 @@ gtest_discover_tests(ytm_engine_tests
         TEST_FILTER "*LIVE_*"
         TEST_SUFFIX ".live"
         PROPERTIES LABELS live)
+
+# MCP transport tests start the real shim (13.3).
+if (TARGET unrecorded-mcp)
+    add_dependencies(ytm_engine_tests unrecorded-mcp)
+    target_compile_definitions(ytm_engine_tests PRIVATE "YTM_SHIM_PATH_W=L\"$<TARGET_FILE:unrecorded-mcp>\"")
+endif ()
