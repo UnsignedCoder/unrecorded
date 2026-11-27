@@ -18,6 +18,7 @@ class QJSEngine;
 namespace unsignedhx {
     class Engine;
     class Settings;
+    class Theme;
     struct EngineOptions;
 
     /**
@@ -91,6 +92,11 @@ namespace unsignedhx {
         static void ApplyToEngineOptions(const Settings& Store, EngineOptions& Options);
         /** @brief Applies saved per-category log levels (unknown categories and levels are ignored). */
         static void ApplyLogLevels(const Settings& Store);
+        /**
+         * @brief Applies the saved animation speed and switch (`ui.motion.*`, ADR-0150) to Target.
+         *        setValue() applies later changes to Theme::Instance() live.
+         */
+        static void ApplyToTheme(const Settings& Store, Theme& Target);
 
         int GetRevision() const { return Revision; }
         QVariantList GetOutputDevices() const { return OutputDevices; }

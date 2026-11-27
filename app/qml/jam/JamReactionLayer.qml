@@ -12,7 +12,7 @@ Item {
     function spawn(emoji, count) {
         const n = Math.min(count, 5)
         for (let i = 0; i < n && floaters.count < floatLayer.maxFloating; ++i)
-            floaters.append({ emoji: emoji, x0: 0.15 + Math.random() * 0.7, delay: i * 90 })
+            floaters.append({ emoji: emoji, x0: 0.15 + Math.random() * 0.7, delay: i })
     }
 
     Connections {
@@ -38,7 +38,7 @@ Item {
             Accessible.ignored: true
             SequentialAnimation {
                 running: true
-                PauseAnimation { duration: floater.delay }
+                PauseAnimation { duration: Theme.motion.fast * 0.75 * floater.delay } // staggered by the burst index; 0 with animation off
                 ParallelAnimation {
                     NumberAnimation { target: floater; property: "y"; to: floatLayer.height * 0.15; duration: Theme.motion.slow * 8; easing.type: Easing.OutQuad }
                     NumberAnimation { target: floater; property: "opacity"; from: 1; to: 0; duration: Theme.motion.slow * 8; easing.type: Easing.InQuad }

@@ -546,6 +546,39 @@ Flickable {
             }
         }
 
+        // --- Design language and motion (ADR-0150, ADR-0152) ---
+        Section {
+            objectName: "motionSection"
+            title: qsTr("Motion and layout")
+            Toggle {
+                objectName: "animationsToggle"
+                width: parent.width
+                text: A11y.reducedMotion ? qsTr("Animations (off: Windows \"Animation effects\" is off)") : qsTr("Animations")
+                checked: page.setting("ui.motion.enabled") === true
+                onToggled: page.save("ui.motion.enabled", checked)
+            }
+            Row2 {
+                title: qsTr("Animation speed")
+                note: qsTr("How quickly pages, panels and lists move. Every animation can be interrupted.")
+                SegmentedControl {
+                    objectName: "motionSpeed"
+                    readonly property var values: ["fast", "normal", "relaxed"]
+                    model: [qsTr("Fast"), qsTr("Normal"), qsTr("Relaxed")]
+                    enabled: Theme.animationsEnabled
+                    opacity: enabled ? 1 : 0.5
+                    currentIndex: Math.max(0, values.indexOf(page.setting("ui.motion.speed")))
+                    onActivated: (index) => page.save("ui.motion.speed", values[index])
+                }
+            }
+            Toggle {
+                objectName: "compactSidebarToggle"
+                width: parent.width
+                text: qsTr("Compact sidebar (icons only)")
+                checked: page.setting("ui.sidebar.compact") === true
+                onToggled: page.save("ui.sidebar.compact", checked)
+            }
+        }
+
         // --- 9.1 to 9.6 Windows integration ---
         Section {
             title: qsTr("Windows")

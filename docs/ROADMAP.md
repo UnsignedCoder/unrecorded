@@ -449,6 +449,16 @@ For each page, first check the matching YTM page in the browser for **informatio
 - [x] 7.14 **Error UX:** toasts, retry affordances, the fallback-mode banner, the region-unavailable state.
 - [x] 7.16 **Responsiveness and optimistic UI** (user report "everything is laggy", ADR-0039): every action answers in the next frame. Playback requests publish the new track as Loading at once and only the newest is resolved; play/pause, like, add to playlist and queue edits are optimistic; cards open into a placeholder with their own header; track changes no longer rebuild the queue views. Before/after numbers in `docs/PERFORMANCE.md`. Also fixed: the crash when hovering the maximise button, and a possible deadlock in the stall watchdog's stack capture.
 
+### UI polish (2026-11-27): design language and motion (ADR-0150 to ADR-0153, branch `ui/design-motion`)
+
+- [x] Design language: clarity, type hierarchy (tighter big titles), layered translucent surfaces with hairlines and soft shadows (`Surface`; tokens `acrylic`, `acrylicRaised`, `hairline`, `shadow`, `material.*` in every built-in theme). Nothing moved behind an extra step.
+- [x] Motion tokens for every kind of movement (`page`, `panel`, `list`, `shimmer`, `spinner`, `ambient`, `splash` next to `fast`/`normal`/`slow`); no literal durations left in QML (a test enforces it).
+- [x] Settings > Motion and layout: Animations on/off and speed Fast / Normal / Relaxed; off also follows Windows "Animation effects".
+- [x] Animated: page push/pop, Now Playing and queue drawer slides, Now Playing tabs, queue add/remove/move, toasts, menus, dialogs, search suggestions, hover/press, like pop, play/pause morph, seek and volume, the player bar's track change, skeleton, spinner, lyrics backdrop.
+- [x] Queue drag: rows move out of the way live, a ghost follows the cursor, the row settles on drop; Ctrl+Up/Down animates (`VariantListModel::ApplyRows` reports moves instead of resets). Owned-playlist editing has no drag reordering (move buttons; its model resets): unchanged.
+- [x] Compact icon-only sidebar by default, animated to the full width (toggle button, Ctrl+B, Settings), tooltips in compact mode, persisted (`ui.sidebar.compact`); the page slides instead of re-laying out per frame.
+- [x] Frame times recorded in `docs/PERFORMANCE.md` ("Motion").
+
 **Exit M7:** a full listening session (browse → play → queue edits → like → add to playlist → search in a playlist → settings) runs with no CLI. Screenshots of every page are in `local/` for review.
 
 ---

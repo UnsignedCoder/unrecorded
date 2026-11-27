@@ -116,7 +116,7 @@ Rectangle {
                     font.pixelSize: 16
                     elide: Text.ElideRight
                     opacity: card.shown ? 1 : 0
-                    Behavior on opacity { enabled: !A11y.reducedMotion; SequentialAnimation { PauseAnimation { duration: 80 * index } NumberAnimation { duration: Theme.motion.normal } } }
+                    Behavior on opacity { enabled: !A11y.reducedMotion; SequentialAnimation { PauseAnimation { duration: Theme.motion.fast * 0.66 * index } NumberAnimation { duration: Theme.motion.normal } } }
                 }
             }
         }

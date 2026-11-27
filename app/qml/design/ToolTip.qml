@@ -19,11 +19,7 @@ T.ToolTip {
         font: control.font
         color: Theme.textPrimary
     }
-    background: Rectangle {
-        radius: Theme.radius.s
-        color: Theme.surfaceRaised
-        border.color: Theme.divider
-    }
+    background: Surface { radius: Theme.radius.s }
     enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.motion.fast } }
     exit: Transition { NumberAnimation { property: "opacity"; from: 1; to: 0; duration: Theme.motion.fast } }
 }

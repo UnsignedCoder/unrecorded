@@ -5,7 +5,7 @@ import YtmDesktop
 // Animated album-palette background (8.4.1) and the "mesh still" share card (8.5.2): a soft
 // four-colour mesh gradient drawn by one fragment shader. The only per-frame work while it
 // moves is the `time` uniform, stepped by a NumberAnimation (C++ animation, no JS per frame).
-// A full loop takes `loopMs`; with reduced motion (Theme.motion.slow = 0) it stands still.
+// A full loop takes `loopMs` (Theme.motion.ambient); with animation off (0) it stands still.
 Item {
     id: root
     property color color0: Theme.surface
@@ -19,7 +19,7 @@ Item {
     /** The phase shown when still (0..2π). */
     property real stillTime: 1.7
     /** One full drift loop. */
-    property int loopMs: 48000
+    property int loopMs: Theme.motion.ambient
 
     ShaderEffect {
         id: fx
@@ -34,10 +34,10 @@ Item {
         fragmentShader: "qrc:/qt/qml/YtmDesktop/shaders/meshgradient.frag.qsb"
 
         NumberAnimation on time {
-            running: root.animated && root.visible && Theme.motion.slow > 0
+            running: root.animated && root.visible && root.loopMs > 0
             from: root.stillTime
             to: root.stillTime + 6.2831853
-            duration: root.loopMs
+            duration: Math.max(1, root.loopMs)
             loops: Animation.Infinite
         }
     }

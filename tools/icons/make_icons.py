@@ -82,6 +82,9 @@ ICONS = {
     "image": f'<rect {STROKE} x="3.5" y="4.5" width="17" height="15" rx="2"/><circle {FILL} cx="9" cy="9.5" r="1.6"/><path {STROKE} d="m4 17 5-4.5 3.5 3 3-2.5L20 17"/>',
     "copy": f'<rect {STROKE} x="8.5" y="8.5" width="11" height="11" rx="2"/><path {STROKE} d="M15.5 5.5v-.5A1.5 1.5 0 0 0 14 3.5H5A1.5 1.5 0 0 0 3.5 5v9A1.5 1.5 0 0 0 5 15.5h.5"/>',
     "select": f'<rect {STROKE} x="4" y="4" width="16" height="16" rx="2.5"/><path {STROKE} d="m8 12.3 2.8 2.7L16 9.5"/>',
+    # --- Shell (ADR-0152): the sidebar toggle and Appearance (it shared Explore's compass before) ---
+    "sidebar": f'<rect {STROKE} x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path {STROKE} d="M9.5 4.5v15"/>',
+    "palette": f'<path {STROKE} d="M12 3.5a8.5 8.5 0 0 0 0 17c1.2 0 1.8-.8 1.8-1.7 0-1.3-1.1-1.6-1.1-2.7 0-.9.7-1.6 1.6-1.6h2.2a3.5 3.5 0 0 0 3.5-3.5c0-4.1-3.6-7.5-8-7.5z"/><circle {FILL} cx="7.6" cy="11.2" r="1.3"/><circle {FILL} cx="10.2" cy="7.4" r="1.3"/><circle {FILL} cx="14.6" cy="7.6" r="1.3"/>',
 }
 
 

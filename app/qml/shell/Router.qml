@@ -11,6 +11,12 @@ QtObject {
     property var current: ({ page: "home", props: {} })
     readonly property bool canGoBack: backStack.length > 0
     readonly property bool canGoForward: forwardStack.length > 0
+    /**
+     * Which way the last navigation went, for the page transition (ADR-0150): 1 = forward
+     * (go, forward: the new page comes in from the right), -1 = back (from the left),
+     * 0 = in place (reset: a plain fade).
+     */
+    property int direction: 0
 
     /** Opens a page; re-opening the current page with the same props does nothing. */
     function go(page, props) {
@@ -19,6 +25,7 @@ QtObject {
             return
         backStack = backStack.concat([current]).slice(-50) // bounded history
         forwardStack = []
+        direction = 1
         current = next
     }
     /**
@@ -28,17 +35,20 @@ QtObject {
     function reset(page, props) {
         backStack = []
         forwardStack = []
+        direction = 0
         current = { page: page || "home", props: props || {} }
     }
     function back() {
         if (!canGoBack) return
         forwardStack = forwardStack.concat([current])
+        direction = -1
         current = backStack[backStack.length - 1]
         backStack = backStack.slice(0, -1)
     }
     function forward() {
         if (!canGoForward) return
         backStack = backStack.concat([current])
+        direction = 1
         current = forwardStack[forwardStack.length - 1]
         forwardStack = forwardStack.slice(0, -1)
     }

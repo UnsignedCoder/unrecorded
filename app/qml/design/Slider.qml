@@ -22,6 +22,14 @@ T.Slider {
 
     HoverHandler { id: hover }
 
+    // What's drawn (ADR-0150): follows the value with a short glide, so a seek or a click on
+    // the track moves the fill smoothly; while dragging it tracks the pointer exactly.
+    property real shownPosition: visualPosition
+    Behavior on shownPosition {
+        enabled: !control.pressed
+        NumberAnimation { duration: Theme.motion.fast; easing.type: Easing.OutCubic }
+    }
+
     background: Item {
         x: control.leftPadding
         y: control.topPadding + control.availableHeight / 2 - height / 2
@@ -43,7 +51,7 @@ T.Slider {
             }
         }
         Rectangle {
-            width: control.visualPosition * parent.width
+            width: control.shownPosition * parent.width
             height: parent.height
             radius: height / 2
             color: Theme.accent
@@ -51,13 +59,16 @@ T.Slider {
     }
 
     handle: Rectangle {
-        x: control.leftPadding + control.visualPosition * (control.availableWidth - width)
+        x: control.leftPadding + control.shownPosition * (control.availableWidth - width)
         y: control.topPadding + control.availableHeight / 2 - height / 2
         width: 14
         height: 14
         radius: 7
         color: Theme.textPrimary
-        visible: control.hovered || control.pressed || control.visualFocus
+        // Grows in on hover instead of popping (and grows a little more while dragged).
+        scale: control.pressed ? 1.15 : control.hovered || control.visualFocus ? 1 : 0
+        visible: scale > 0
+        Behavior on scale { NumberAnimation { duration: Theme.motion.fast; easing.type: Easing.OutCubic } }
         FocusRing { shown: control.activeFocus; radius: 10 }
     }
 

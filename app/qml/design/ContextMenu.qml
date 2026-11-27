@@ -20,11 +20,13 @@ T.Menu {
         clip: true
         currentIndex: control.currentIndex
     }
-    background: Rectangle {
-        radius: Theme.radius.m
-        color: Theme.surfaceRaised
-        border.color: Theme.divider
+    // Layered material (ADR-0151): translucent raised surface, hairline edge, soft shadow.
+    background: Surface { radius: Theme.radius.l; elevated: true }
+    // Opens quickly from 96 % (transform origin: where it was opened), closes with a plain fade.
+    transformOrigin: T.Popup.TopLeft
+    enter: Transition {
+        NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.motion.fast; easing.type: Easing.OutCubic }
+        NumberAnimation { property: "scale"; from: 0.96; to: 1; duration: Theme.motion.normal; easing.type: Easing.OutCubic }
     }
-    enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.motion.fast } }
     exit: Transition { NumberAnimation { property: "opacity"; from: 1; to: 0; duration: Theme.motion.fast } }
 }

@@ -80,6 +80,7 @@ T.ItemDelegate {
     background: Rectangle {
         radius: Theme.radius.s
         color: control.current ? Theme.pressed : control.hovered ? Theme.hover : "transparent"
+        Behavior on color { ColorAnimation { duration: Theme.motion.fast } }
         FocusRing { shown: control.activeFocus; radius: Theme.radius.s + 2 }
     }
 
@@ -197,6 +198,7 @@ T.ItemDelegate {
             width: 32
             height: 32
             opacity: control.hovered || (control.activeFocus && A11y.keyboardNavigation) ? 1 : 0
+            Behavior on opacity { NumberAnimation { duration: Theme.motion.fast } }
             toolTip: qsTr("More actions")
             focusPolicy: Qt.NoFocus // Menu key or Shift+F10 on the row (9.8)
             onClicked: {

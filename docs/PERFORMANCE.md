@@ -224,3 +224,26 @@ Machine: dev box (Win 11), under load from parallel builds. The 31-day threshold
 | Protect | about one unwrap (the round-trip check) plus DPAPI | every session save |
 
 Single-threaded and on the startup path before the window exists. If the 180 ms shows up in the startup budget, move the cache-key unwrap onto the TaskPool (the cache is not needed for the first frame).
+
+
+## Motion (2026-11-27, UI polish, ADR-0150 to ADR-0153)
+
+```mermaid
+flowchart LR
+    A["sidebar width animates<br/>(Theme.motion.panel)"] --> N{"page anchored to<br/>the moving edge?"}
+    N -- "yes (first version)" --> R["48-card grid re-laid out<br/>every frame: mean 48–66 ms"]
+    N -- "no: laid out once for the<br/>target width, slid by a Translate" --> S["one relayout, then a transform<br/>per frame: mean ~21 ms, p50 ~18 ms"]
+```
+
+**What the motion costs, by design:** animations change opacity, scale, x/y or a `Translate` (scene-graph-only properties), never a layout per frame. Rows have no layers: the drag ghost is one plain item per list, and only floating surfaces that show one at a time (menus, dialogs, toasts) get a MultiEffect shadow. Blur is reserved for full backdrops (`material.blur`, the visualizer). Infinite animations (skeleton, spinner, lyrics backdrop) stop when their token is 0.
+
+**Measured** (Debug build, dev box: Win 11, i7 16 threads, RTX 3050 Ti + Intel UHD, 60 Hz; `ytm_qml_tests -input tests/qml/tst_frames.qml`, frame-swap intervals from `FrameAnimation.frameTime`, first interval dropped; two runs each):
+
+| Scenario | n | mean | p50 | p95 | max | frames > 25 ms |
+|---|---|---|---|---|---|---|
+| Sidebar toggle ×4, **first version** (48-card grid reflowing every frame) | 21 / 32 | 66.1 / 47.9 ms | 61.7 / 50.8 | 127.1 / 113.5 | 183.1 / 158.2 | 15 / 22 |
+| Sidebar toggle ×4, **as shipped** (page laid out once, slid) | 71 / 73 | 21.2 / 21.5 ms | 18.7 / 17.6 | 26.8 / 57.3 | 127.3 / 102.9 | 5 / 8 |
+| Queue drag: 30 rows sliding, ghost following, ~110 pointer steps | 210 / 211 | 17.6 / 17.2 ms | 17.3 / 17.5 | 22.1 / 22.3 | 92.9 / 62.3 | 4 / 4 |
+| Page transition ×4 (fade + 24 px slide of a 48-card page) | 59 / 58 | 19.2 / 19.3 ms | 18.2 / 17.4 | 52.0 / 54.7 | 58.2 / 67.6 | 4 / 5 |
+
+**Found while measuring:** anchoring the page to the sidebar's animating edge (the first version) re-laid out the whole page on every frame: the card grid recomputed its columns 15 times a second. The page is now laid out once for the sidebar's target width and moved by a `Translate` equal to the difference, which goes to 0 as the width animation ends (Main.qml); it slides under the sidebar. The remaining long frames are the single relayout at the start of each toggle (and of each page transition), in debug QML; release numbers are for the next profiling pass (9.7.5). With animation off the toggle is one relayout and no animation at all.

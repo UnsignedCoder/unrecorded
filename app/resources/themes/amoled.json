@@ -5,6 +5,9 @@
     "background": "#000000", "surface": "#0a0a0a", "surfaceRaised": "#161616", "overlay": "#e6000000",
     "textPrimary": "#ffffff", "textSecondary": "#9e9e9e", "textDisabled": "#4d4d4d",
     "accent": "#ff4d6d", "accentText": "#000000", "divider": "#1fffffff", "hover": "#12ffffff",
-    "pressed": "#22ffffff", "focus": "#7aa2ff", "danger": "#ff5c5c", "success": "#4cd964"
-  }
+    "pressed": "#22ffffff", "focus": "#7aa2ff", "danger": "#ff5c5c", "success": "#4cd964",
+    "acrylic": "#d1000000", "acrylicRaised": "#f0161616", "hairline": "#1fffffff", "shadow": "#99000000"
+  },
+  "motion": { "fast": 120, "normal": 200, "slow": 320, "page": 220, "panel": 260, "list": 180, "shimmer": 1300, "spinner": 900, "ambient": 48000, "splash": 1200 },
+  "material": { "blur": 48, "saturation": 0.35, "elevation": 8 }
 }

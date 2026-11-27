@@ -6,14 +6,14 @@ import YtmDesktop
 // library load come up underneath, so it adds nothing to startup:
 //  - no focus, no mouse handling: clicks go straight through to the window under it;
 //  - any key or click skips it (Startup.watching, an app-wide filter that consumes nothing);
-//  - 1.2 s on a cold start, 0.6 s on a warm start; instant (not created) with reduced motion.
+//  - Theme.motion.splash (1.2 s) on a cold start, half on a warm start; not created when animation is off.
 // Driven by FrameAnimation, so it is time-based (a slow frame skips ahead, never stretches) and
 // can report how it rendered (Startup.report, numbers in docs/PERFORMANCE.md).
 Item {
     id: root
 
     /** Total length in ms: shortened when the library snapshot already exists. */
-    property real duration: Startup.warmStart ? 600 : 1200
+    property real duration: Math.max(1, Startup.warmStart ? Theme.motion.splash / 2 : Theme.motion.splash)
     /** 0..1 through the animation. */
     property real t: 0
     /** True once it has finished or was skipped (then the item hides itself). */

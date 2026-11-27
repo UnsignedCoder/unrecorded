@@ -47,12 +47,22 @@ T.Dialog {
             onClicked: control.reject()
         }
     }
-    background: Rectangle {
+    background: Surface {
         radius: Theme.radius.l
-        color: Theme.surfaceRaised
-        border.color: control.destructive ? Theme.danger : Theme.divider
+        elevated: true
+        edgeColor: control.destructive ? Theme.danger : Theme.hairline
     }
-    T.Overlay.modal: Rectangle { color: Theme.overlay }
-    enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.motion.normal } }
-    exit: Transition { NumberAnimation { property: "opacity"; from: 1; to: 0; duration: Theme.motion.fast } }
+    T.Overlay.modal: Rectangle {
+        color: Theme.overlay
+        Behavior on opacity { NumberAnimation { duration: Theme.motion.normal } }
+    }
+    // Rises slightly as it fades in (ADR-0150), quick to leave.
+    enter: Transition {
+        NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.motion.normal; easing.type: Easing.OutCubic }
+        NumberAnimation { property: "scale"; from: 0.95; to: 1; duration: Theme.motion.normal; easing.type: Easing.OutCubic }
+    }
+    exit: Transition {
+        NumberAnimation { property: "opacity"; from: 1; to: 0; duration: Theme.motion.fast }
+        NumberAnimation { property: "scale"; from: 1; to: 0.98; duration: Theme.motion.fast }
+    }
 }

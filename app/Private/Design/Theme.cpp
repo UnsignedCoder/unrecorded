@@ -1,5 +1,8 @@
 #include "app/Public/Design/Theme.h"
 
+#include <algorithm>
+#include <cmath>
+
 #include <QJsonValue>
 #include <QQmlEngine>
 #include <QRegularExpression>
@@ -19,7 +22,20 @@ namespace {
             {"font", {{"caption", {9, 24}}, {"body", {10, 28}}, {"title", {12, 40}}, {"headline", {16, 64}}, {"display", {20, 96}}}},
             {"spacing", {{"xs", {0, 16}}, {"s", {0, 24}}, {"m", {0, 32}}, {"l", {0, 48}}, {"xl", {0, 64}}, {"xxl", {0, 96}}}},
             {"radius", {{"s", {0, 32}}, {"m", {0, 48}}, {"l", {0, 64}}, {"pill", {0, 999}}}},
-            {"motion", {{"fast", {0, 1000}}, {"normal", {0, 2000}}, {"slow", {0, 4000}}}},
+            // ADR-0150: one token per kind of motion; QML never writes a duration of its own.
+            {"motion",
+             {{"fast", {0, 1000}},
+              {"normal", {0, 2000}},
+              {"slow", {0, 4000}},
+              {"page", {0, 1000}},
+              {"panel", {0, 1000}},
+              {"list", {0, 1000}},
+              {"shimmer", {0, 6000}},
+              {"spinner", {0, 4000}},
+              {"ambient", {0, 120000}},
+              {"splash", {0, 3000}}}},
+            // ADR-0151: surface materials (a blur is drawn once per backdrop, never per row).
+            {"material", {{"blur", {0, 64}}, {"saturation", {0, 1}}, {"elevation", {0, 32}}}},
         };
         return Groups;
     }
@@ -56,7 +72,8 @@ Theme* Theme::create(QQmlEngine*, QJSEngine*) {
 
 const QStringList& Theme::ColourTokens() {
     static const QStringList Tokens = {"background", "surface", "surfaceRaised", "overlay", "textPrimary", "textSecondary", "textDisabled", "accent",
-                                       "accentText", "divider",    "hover",         "pressed", "focus",       "danger",        "success"};
+                                       "accentText", "divider",    "hover",         "pressed", "focus",       "danger",        "success",
+                                       "acrylic",    "acrylicRaised", "hairline", "shadow"};
     return Tokens;
 }
 
@@ -69,13 +86,20 @@ void Theme::Reset() {
         {"textDisabled", QColor("#5c5c66")}, {"accent", QColor("#e8445a")},       {"accentText", QColor("#ffffff")},
         {"divider", QColor("#26ffffff")},    {"hover", QColor("#14ffffff")},      {"pressed", QColor("#24ffffff")},
         {"focus", QColor("#7aa2ff")},        {"danger", QColor("#f2545b")},       {"success", QColor("#3fb950")},
+        // Layered surfaces (ADR-0151): the background at 78 % over moving backdrops, the raised
+        // colour at 92 % for floating surfaces, a faint white edge and a soft black shadow.
+        {"acrylic", QColor("#c70e0e10")},    {"acrylicRaised", QColor("#eb212126")}, {"hairline", QColor("#1affffff")},
+        {"shadow", QColor("#73000000")},
     };
     // Windows 11's own variable UI font (ADR-0019); Segoe UI as the fallback on Windows 10.
     FontFamily = QStringLiteral("Segoe UI Variable Text");
     Font = {{"caption", 12}, {"body", 14}, {"title", 16}, {"headline", 24}, {"display", 32}};
     Spacing = {{"xs", 4}, {"s", 8}, {"m", 12}, {"l", 16}, {"xl", 24}, {"xxl", 32}};
     Radius = {{"s", 4}, {"m", 8}, {"l", 12}, {"pill", 999}};
-    Motion = {{"fast", 120}, {"normal", 200}, {"slow", 320}};
+    // Quick and interruptible (ADR-0150): nothing the user waits on takes more than a third of a second.
+    Motion = {{"fast", 120},    {"normal", 200},  {"slow", 320},      {"page", 220},     {"panel", 260},
+              {"list", 180},    {"shimmer", 1300}, {"spinner", 900}, {"ambient", 48000}, {"splash", 1200}};
+    Material = {{"blur", 48}, {"saturation", 0.35}, {"elevation", 8}};
     emit changed();
 }
 
@@ -104,7 +128,7 @@ QStringList Theme::Load(const QJsonObject& Document) {
             Problems << QStringLiteral("fontFamily must be a plain font name");
         }
     }
-    QMap<QString, QVariantMap*> Targets = {{"font", &Font}, {"spacing", &Spacing}, {"radius", &Radius}, {"motion", &Motion}};
+    QMap<QString, QVariantMap*> Targets = {{"font", &Font}, {"spacing", &Spacing}, {"radius", &Radius}, {"motion", &Motion}, {"material", &Material}};
     for (auto Group = NumericGroups().begin(); Group != NumericGroups().end(); ++Group) {
         const QJsonObject In = Document.value(Group.key()).toObject();
         for (auto It = In.begin(); It != In.end(); ++It) {
@@ -119,7 +143,7 @@ QStringList Theme::Load(const QJsonObject& Document) {
         }
     }
     for (auto It = Document.begin(); It != Document.end(); ++It) {
-        static const QStringList Known = {"name", "colors", "fontFamily", "font", "spacing", "radius", "motion", "version", "author"};
+        static const QStringList Known = {"name", "colors", "fontFamily", "font", "spacing", "radius", "motion", "material", "version", "author"};
         if (!Known.contains(It.key())) {
             Problems << QStringLiteral("unknown section '%1' ignored").arg(It.key().left(40));
         }
@@ -134,15 +158,34 @@ void Theme::SetSystemOverrides(const bool bReducedMotion, QMap<QString, QColor> 
     emit changed();
 }
 
+void Theme::SetUserMotion(const double Scale, const bool bEnabled) {
+    const double Clamped = std::clamp(Scale, 0.25, 3.0);
+    if (Clamped == MotionScale && bEnabled == bUserMotionEnabled) {
+        return;
+    }
+    MotionScale = Clamped;
+    bUserMotionEnabled = bEnabled;
+    emit changed();
+}
+
+double Theme::SpeedScale(const QString& Speed) {
+    if (Speed == QLatin1String("fast")) {
+        return 0.6;
+    }
+    if (Speed == QLatin1String("relaxed")) {
+        return 1.5;
+    }
+    return 1.0;
+}
+
 QVariantMap Theme::GetMotion() const {
-    if (!bSystemReducedMotion) {
-        return Motion;
-    }
-    QVariantMap Still;
+    // Whole milliseconds: QML animations take ints, and 0 must stay exactly 0 (components test `> 0`).
+    const bool bStill = !IsAnimationsEnabled();
+    QVariantMap Out;
     for (auto It = Motion.begin(); It != Motion.end(); ++It) {
-        Still.insert(It.key(), 0);
+        Out.insert(It.key(), bStill ? 0 : static_cast<int>(std::lround(It.value().toDouble() * MotionScale)));
     }
-    return Still;
+    return Out;
 }
 
 QJsonObject Theme::ToJson() const {
@@ -156,7 +199,8 @@ QJsonObject Theme::ToJson() const {
             {"font", QJsonObject::fromVariantMap(Font)},
             {"spacing", QJsonObject::fromVariantMap(Spacing)},
             {"radius", QJsonObject::fromVariantMap(Radius)},
-            {"motion", QJsonObject::fromVariantMap(Motion)}};
+            {"motion", QJsonObject::fromVariantMap(Motion)},
+            {"material", QJsonObject::fromVariantMap(Material)}};
 }
 
 } // namespace unsignedhx

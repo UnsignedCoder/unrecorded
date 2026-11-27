@@ -9,6 +9,7 @@
 #include <QUrl>
 
 #include "app/Public/Bridge/BridgeSupport.h"
+#include "app/Public/Design/Theme.h"
 #include "app/Public/Platform/DiscordFrame.h"
 #include "app/Public/Platform/HotkeyChord.h"
 #include "engine/Public/Audio/Player.h"
@@ -113,6 +114,11 @@ const std::vector<SettingsBridge::Spec>& SettingsBridge::Specs() {
         {"ai.share_playlist_names", K::Bool, false},
         // 8.4.5: lyrics text size (the lyrics view's text-size button).
         {"lyrics.font_size", K::String, QStringLiteral("medium"), 0, 0, {QStringLiteral("small"), QStringLiteral("medium"), QStringLiteral("large")}},
+        // ADR-0150: animation speed and the switch that turns every animation off (Theme applies both live).
+        {"ui.motion.speed", K::String, QStringLiteral("normal"), 0, 0, {QStringLiteral("fast"), QStringLiteral("normal"), QStringLiteral("relaxed")}},
+        {"ui.motion.enabled", K::Bool, true},
+        // ADR-0152: the icon-only sidebar is the default; the toggle expands it.
+        {"ui.sidebar.compact", K::Bool, true},
     };
     return All;
 }
@@ -337,7 +343,17 @@ bool SettingsBridge::Persist(const QString& Key, const QVariant& Value) {
     return true;
 }
 
+void SettingsBridge::ApplyToTheme(const Settings& Store, Theme& Target) {
+    const QString Speed = Sanitised(*Find(QStringLiteral("ui.motion.speed")), ReadSpec(Store, *Find(QStringLiteral("ui.motion.speed")))).toString();
+    Target.SetUserMotion(Theme::SpeedScale(Speed), Store.Get<bool>("ui.motion.enabled", true));
+}
+
 void SettingsBridge::ApplyLive(const QString& Key, const QVariant& Value) {
+    if (Key == QLatin1String("ui.motion.speed") || Key == QLatin1String("ui.motion.enabled")) {
+        Theme::Instance().SetUserMotion(Theme::SpeedScale(Values.value(QStringLiteral("ui.motion.speed")).toString()),
+                                        Values.value(QStringLiteral("ui.motion.enabled")).toBool());
+        return;
+    }
     if (!EngineRef) {
         return;
     }
