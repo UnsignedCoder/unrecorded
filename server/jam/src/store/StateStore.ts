@@ -96,6 +96,11 @@ export interface StateStore {
   WasClosed?(sessionId: string): Promise<boolean>;
   /** The newest copy this process holds of a room, even if the store no longer has it. */
   LocalCopy?(sessionId: string): RoomRecord | null;
+  /**
+   * The local copy if it was confirmed against the store within maxAgeMs, without a round trip
+   * (the volatile fast path: pulses and reactions read, never write). Null if none or too old.
+   */
+  Peek?(sessionId: string, maxAgeMs: number): RoomRecord | null;
   /** Drops the local copy after a failed change (stores that hand out their cached object). */
   Invalidate?(sessionId: string): void;
   /** Counts a reaction in the rollup outside the room record (Redis: HINCRBY). */

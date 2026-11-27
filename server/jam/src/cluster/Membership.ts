@@ -33,7 +33,7 @@ export class Heartbeat {
   private readonly TtlMs: number;
   private Timer: NodeJS.Timeout | null = null;
 
-  constructor(conn: RedisConnection, key: string, id: string, ttlMs = 3000) {
+  constructor(conn: RedisConnection, key: string, id: string, ttlMs = 10000) {
     this.Conn = conn;
     this.Key = key;
     this.Id = id;

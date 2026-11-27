@@ -12,7 +12,7 @@ scrape_configs:
     static_configs:
       - targets: ['gateway-1:9100', 'gateway-2:9100', 'gateway-3:9100', 'gateway-4:9100']
         labels: { service: jam-gateway }
-      - targets: ['orchestrator-1:9100', 'orchestrator-2:9100']
+      - targets: ['orchestrator-1:9100', 'orchestrator-2:9100', 'orchestrator-3:9100', 'orchestrator-4:9100']
         labels: { service: jam-orchestrator }
       - targets: ['persist:9100']
         labels: { service: jam-persist }

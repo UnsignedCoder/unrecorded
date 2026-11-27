@@ -32,6 +32,7 @@ x-node: &node
     JAM_REDIS_PASSWORD_FILE: /run/secrets/redis_app_password
     JAM_REDIS_SENTINEL_USERNAME: jam-client
     JAM_REDIS_SENTINEL_PASSWORD_FILE: /run/secrets/redis_sentinel_password
+    JAM_REDIS_COMMAND_TIMEOUT_MS: "1500"
     JAM_TRUST_PROXY: "1"
     JAM_METRICS_HOST: 0.0.0.0
     JAM_METRICS_PORT: "9100"
@@ -128,6 +129,8 @@ services:
     command: ["node", "src/orchestrator-main.ts"]
     networks: [backend, edge, observability]
   orchestrator-2: { <<: *orchestrator, hostname: orchestrator-2 }
+  orchestrator-3: { <<: *orchestrator, hostname: orchestrator-3, profiles: [scale] }
+  orchestrator-4: { <<: *orchestrator, hostname: orchestrator-4, profiles: [scale] }
 
   gateway-1: &gateway
     <<: *node

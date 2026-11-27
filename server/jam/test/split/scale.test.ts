@@ -171,10 +171,10 @@ test('reaper: a gateway that dies silently has its participants disconnected, an
     await victim.Crash();
     const t0 = Date.now();
     const survivor = guests[0]!; // on gateway 1
-    await survivor.Saw('participant_left', (p) => p.participant_id === host.ParticipantId, 8000);
-    const changed = await survivor.Saw('host_changed', (p) => p.reason === 'failover', 8000);
+    await survivor.Saw('participant_left', (p) => p.participant_id === host.ParticipantId, 16000);
+    const changed = await survivor.Saw('host_changed', (p) => p.reason === 'failover', 16000);
     assert.equal(changed.payload.host_id, survivor.ParticipantId);
-    assert.ok(Date.now() - t0 < 8000);
+    assert.ok(Date.now() - t0 < 16000, 'reaped within heartbeat TTL (10 s) + poll + grace');
     for (const c of [host, ...guests]) c.Kill();
   });
 });

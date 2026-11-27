@@ -46,7 +46,8 @@ EOF
 chmod 600 "$CONF/users.acl"
 
 set -- --aclfile "$CONF/users.acl" --protected-mode yes --masteruser replica --masterauth "$REPL_PW" \
-  --appendonly yes --appendfsync everysec --dir /data --maxmemory 256mb --maxmemory-policy noeviction \
+  --appendonly yes --appendfsync everysec --no-appendfsync-on-rewrite yes --save "" \
+  --auto-aof-rewrite-percentage 400 --auto-aof-rewrite-min-size 256mb --dir /data --maxmemory 256mb --maxmemory-policy noeviction \
   --replica-announce-ip "$(hostname)" --enable-debug-command no --enable-module-command no
 if [ "$ROLE" = "replica" ]; then
   set -- "$@" --replicaof redis-primary 6379

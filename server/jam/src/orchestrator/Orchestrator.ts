@@ -137,6 +137,8 @@ export class Orchestrator {
   /** Events produced while a room is being handled, published after its write. */
   private readonly Outboxes = new WeakMap<RoomRecord, ToGateway[]>();
   private readonly RollCalls = new Map<string, RollCall>();
+  /** Last seq this instance published per room (the volatile fast path's seq). */
+  private readonly PublishedSeq = new Map<string, number>();
   private Sweeper: NodeJS.Timeout | null = null;
   private Gauges: NodeJS.Timeout | null = null;
   private Unsubscribe: (() => void) | null = null;
@@ -363,6 +365,10 @@ export class Orchestrator {
         }, true).catch((e: unknown) => this.Failed(m.sessionId, m.connId, m.reSeq, 'join', e));
         return;
       case 'command':
+        if (this.Store.Peek && (m.message.type === 'playhead' || m.message.type === 'reaction')) {
+          const bDone = await this.FastVolatile(m).catch(() => false);
+          if (bDone) return;
+        }
         await this.InRoom(m.sessionId, (room) => this.Command(room, m.connId, m.participantId, m.message, m.receivedAtMs), undefined, true)
           .catch((e: unknown) => this.Failed(m.sessionId, m.connId, m.message.seq, m.message.type, e));
         return;
@@ -415,6 +421,8 @@ export class Orchestrator {
         this.Outboxes.delete(room);
       }
       for (const m of box) this.Publish(m);
+      this.PublishedSeq.set(sessionId, room.seq);
+      if (this.PublishedSeq.size > 20000) this.PublishedSeq.clear();
       return (out ?? ok(undefined as T)) as Outcome<T>;
     });
   }
@@ -431,15 +439,52 @@ export class Orchestrator {
     else this.Publish(m);
   }
 
+  /**
+   * The seq a message that doesn't advance it should carry. Inside an outbox it is the room's
+   * current value (it is published after the state events before it). Outside (the volatile fast
+   * path) it is the last value this instance published: the room object may be in the middle of a
+   * locked change whose events have not left yet, and a higher seq would look like a gap.
+   */
+  private CurrentSeq(room: RoomRecord): number {
+    if (this.Outboxes.has(room)) return room.seq;
+    return Math.min(room.seq, this.PublishedSeq.get(room.sessionId) ?? room.seq);
+  }
+
   private Broadcast(room: RoomRecord, event: OutEvent, exceptConnId?: string): void {
-    if (!VOLATILE_EVENTS.has(event.type)) room.seq++;
-    const m: ToGateway = { kind: 'broadcast', sessionId: room.sessionId, seq: room.seq, event };
+    const bVolatile = VOLATILE_EVENTS.has(event.type);
+    if (!bVolatile) room.seq++;
+    const m: ToGateway = { kind: 'broadcast', sessionId: room.sessionId, seq: bVolatile ? this.CurrentSeq(room) : room.seq, event };
     if (exceptConnId !== undefined) m.exceptConnId = exceptConnId;
     this.Emit(room, m);
   }
 
   private Private(room: RoomRecord, connId: string, event: OutEvent): void {
-    this.Emit(room, { kind: 'private', sessionId: room.sessionId, connId, seq: room.seq, event });
+    this.Emit(room, { kind: 'private', sessionId: room.sessionId, connId, seq: this.CurrentSeq(room), event });
+  }
+
+  /**
+   * Host pulses and reactions on a store that can Peek (Redis): no lease, no write. They change no
+   * durable state (the reaction rollup is a HINCRBY outside the record), so they are authorised
+   * against a local copy at most 2 s old and published directly. A pulse that would refresh the
+   * room's activity (older than 10 s) takes the locked path, as does a room this instance lacks.
+   * In the load test these were three quarters of all commands (ADR-0091).
+   */
+  private async FastVolatile(m: Extract<ToOrchestrator, { kind: 'command' }>): Promise<boolean> {
+    const room = this.Store.Peek!(m.sessionId, 2000) ?? (await this.Store.GetRoom(m.sessionId));
+    if (!room) return false;
+    if (m.message.type === 'playhead' && serverNow() - room.lastActivityMs > 10000) return false;
+    const p = room.participants.find((x) => x.id === m.participantId);
+    if (!p || p.connId !== m.connId) return true; // stale connection
+    const actor: Actor = { participantId: p.id, connId: m.connId };
+    const r = m.message.type === 'reaction' ? this.Reaction(room, actor, m.message.payload.emoji) : m.message.type === 'playhead' ? this.Playhead(room, actor, m.message.payload) : null;
+    if (!r) return false;
+    this.Observe(m.message.type, r.ok ? 'ok' : r.code, m.receivedAtMs);
+    if (!r.ok) {
+      const payload = { code: r.code, message: r.message, re_seq: m.message.seq } as { code: ErrorCode; message: string; re_seq: number; retry_after_ms?: number };
+      if (r.retryAfterMs !== undefined) payload.retry_after_ms = r.retryAfterMs;
+      this.Private(room, m.connId, { type: 'error', payload });
+    }
+    return true;
   }
 
   private Close(room: RoomRecord, connId: string, code: number, reason: string): void {
@@ -819,6 +864,13 @@ export class Orchestrator {
     if (!w) {
       const sessionId = room.sessionId;
       const timer = setTimeout(() => {
+        if (this.Store.Peek) {
+          // Fast path: a volatile broadcast needs the room's seq, not its lock.
+          const peeked = this.Store.Peek(sessionId, 2000);
+          const load = peeked ? Promise.resolve(peeked) : this.Store.GetRoom(sessionId);
+          void load.then((r) => (r ? this.FlushReactions(r) : this.Reactions.delete(sessionId)), () => this.Reactions.delete(sessionId));
+          return;
+        }
         void this.InRoom(sessionId, (r) => this.FlushReactions(r)).catch(() => this.Reactions.delete(sessionId));
       }, this.Config.reactionWindowMs);
       timer.unref();
@@ -928,6 +980,8 @@ export class Orchestrator {
         if (!copy) return;
         copy.seq += RESYNC_SEQ_JUMP;
         await this.Store.PutRoom(copy);
+        // The next volatile message carries the jumped seq, so every client sees the gap and resyncs.
+        this.PublishedSeq.set(id, copy.seq);
         this.Metrics?.Reconstructions.inc({ source: 'local_copy' });
         log('warn', 'room.rebuilt', { session: id, source: 'local_copy' });
       }).catch((e: unknown) => log('warn', 'room.rebuild_failed', { session: id, err: String(e).slice(0, 120) }));

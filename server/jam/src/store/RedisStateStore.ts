@@ -449,6 +449,12 @@ export class RedisStateStore implements StateStore {
     }
   }
 
+  Peek(sessionId: string, maxAgeMs: number): RoomRecord | null {
+    const c = this.Cache.get(sessionId);
+    if (!c || c.ver === null || performance.now() - c.syncedAt > maxAgeMs) return null;
+    return c.room;
+  }
+
   LocalCopy(sessionId: string): RoomRecord | null {
     const c = this.Cache.get(sessionId);
     return c ? structuredClone(c.room) : null;

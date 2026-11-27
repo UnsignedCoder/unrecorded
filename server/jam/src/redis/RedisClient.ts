@@ -181,8 +181,15 @@ export class RedisConnection extends EventEmitter {
       const ms = this.Options.commandTimeoutMs ?? 500;
       if (bTimeout && ms > 0) {
         entry.timer = setTimeout(() => {
-          this.emit('timeout');
-          this.Drop(new RedisTimeoutError());
+          // Timers run before the poll phase: under event-loop lag the reply may already sit in
+          // the socket unread. Decide after the poll phase (setImmediate), so only a reply that
+          // truly hasn't arrived counts as a timeout (a false timeout dropped healthy connections
+          // and cascaded at 10k sockets in the load test).
+          setImmediate(() => {
+            if (!this.Pending.includes(entry)) return;
+            this.emit('timeout');
+            this.Drop(new RedisTimeoutError());
+          });
         }, ms);
         entry.timer.unref();
       }

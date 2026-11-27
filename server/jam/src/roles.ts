@@ -45,6 +45,23 @@ export interface OrchestratorRole extends RoleHandle {
   flags: Flags;
 }
 
+/**
+ * Readiness for /healthz: unhealthy only after Redis has been gone for 10 s. A shorter blip must not
+ * flip health checks (HAProxy would pull every gateway at once: seen in the load test), and the
+ * write-ahead buffers cover it anyway.
+ */
+function readiness(...conns: RedisConnection[]): () => boolean {
+  let downSince = 0;
+  return () => {
+    if (conns.every((c) => c.Ready)) {
+      downSince = 0;
+      return true;
+    }
+    if (downSince === 0) downSince = performance.now();
+    return performance.now() - downSince < 10000;
+  };
+}
+
 function instanceId(prefix: string): string {
   return `${prefix}-${randomBytes(4).toString('hex')}`;
 }
@@ -83,7 +100,7 @@ export async function startOrchestratorRole(config: JamConfig, redis: RedisOptio
   const reaper = new Reaper(pub, (sessionId, gw) => orchestrator.ReapGateway(sessionId, gw), metrics);
   reaper.Start();
   const protocol = new Protocol();
-  const edge: Edge = await startEdge({ config, protocol, orchestrator, gateway: null, metrics, bReady: () => pub.Ready });
+  const edge: Edge = await startEdge({ config, protocol, orchestrator, gateway: null, metrics, bReady: readiness(pub) });
   const metricsServer = config.metricsPort >= 0 ? await startMetricsServer(metrics, config.metricsHost, config.metricsPort) : null;
   log('info', 'role.started', { role: 'orchestrator', id });
   return {
@@ -120,7 +137,7 @@ export async function startGatewayRole(config: JamConfig, redis: RedisOptions, i
   gateway.Start();
   const heartbeat = new Heartbeat(pub, MEMBER_KEYS.gateways, id);
   await heartbeat.Start();
-  const edge = await startEdge({ config, protocol, orchestrator: null, gateway, metrics, bReady: () => pub.Ready && sub.Ready });
+  const edge = await startEdge({ config, protocol, orchestrator: null, gateway, metrics, bReady: readiness(pub, sub) });
   const metricsServer = config.metricsPort >= 0 ? await startMetricsServer(metrics, config.metricsHost, config.metricsPort) : null;
   log('info', 'role.started', { role: 'gateway', id });
   let bDead = false;
