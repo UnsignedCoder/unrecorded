@@ -52,6 +52,7 @@ qt_add_qml_module(ytm_ui
             Private/Models/CollectionStore.cpp     Public/Models/CollectionStore.h
             Private/Models/ArtistPageModel.cpp     Public/Models/ArtistPageModel.h
             Private/Models/RelatedModel.cpp        Public/Models/RelatedModel.h
+            Private/Models/PageCacheInfo.cpp       Public/Models/PageCacheInfo.h
             Private/Design/Theme.cpp               Public/Design/Theme.h
             Private/Design/ThemeManager.cpp        Public/Design/ThemeManager.h
             Private/Design/SkinManager.cpp         Public/Design/SkinManager.h

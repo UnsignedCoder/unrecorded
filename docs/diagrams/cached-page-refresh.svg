@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 380" width="960" height="380" font-family="Segoe UI, Inter, Arial, sans-serif">
+  <title>Unrecorded: a cached page refreshed as a diff</title>
+  <desc>Animated, looping every 8 seconds: Home opens from its cached copy at once (four shelves). A background refresh arrives; ListDiff plans the change: "Gone tomorrow" fades out, "New releases" slides above "Quick picks" (one move: the other shelves form the longest increasing subsequence and stay), and "Brand new shelf" fades and grows in while the shelves below slide down to make room. Inside "New releases" one card leaves and one arrives while the others slide sideways. Nothing is reset and nothing shows a spinner.</desc>
+  <defs>
+    <style>
+      .shelf{fill:#161b22;stroke:#30363d;stroke-width:1.5}
+      .new{fill:#10231a;stroke:#22c55e;stroke-width:1.5}
+      .gone{fill:#2a1416;stroke:#ef4444;stroke-width:1.5}
+      .moved{fill:#111827;stroke:#3b82f6;stroke-width:1.5}
+      .card{fill:#30363d}
+      .cardNew{fill:#22c55e}
+      .cardGone{fill:#ef4444}
+      .t{fill:#e6edf3;font-size:14px;font-weight:600}
+      .s{fill:#8b949e;font-size:12px}
+      .h{fill:#93c5fd;font-size:12px;font-weight:700;letter-spacing:1px}
+    </style>
+  </defs>
+  <rect width="960" height="380" fill="#0d1117"/>
+  <text x="24" y="30" class="h">HOME, OPENED FROM THE CACHE (FIRST FRAME)</text>
+  <text x="520" y="30" class="h">WHAT HAPPENS WHEN THE REFRESH ARRIVES</text>
+
+  <!-- Legend / timeline on the right -->
+  <text x="520" y="62" class="s">0.0 s  rows from the cache: no skeleton, no spinner</text>
+  <text x="520" y="84" class="s">2.0 s  Browse answers (rate-limited, in the background)</text>
+  <text x="520" y="106" class="s">2.0 s  ListDiff: 1 removal run, 1 move, 1 insert (+ card diff)</text>
+  <text x="520" y="128" class="s">2.0 s  beginRemoveRows / beginMoveRows / beginInsertRows</text>
+  <text x="520" y="150" class="s">2.0–2.2 s  fade, grow and slide (Theme.motion.list)</text>
+  <rect x="520" y="176" width="16" height="12" class="gone"/><text x="544" y="187" class="s">removed: fades out</text>
+  <rect x="520" y="198" width="16" height="12" class="moved"/><text x="544" y="209" class="s">moved: slides to its place</text>
+  <rect x="520" y="220" width="16" height="12" class="new"/><text x="544" y="231" class="s">new: fades and grows in</text>
+  <rect x="520" y="242" width="16" height="12" class="shelf"/><text x="544" y="253" class="s">kept: slides only if displaced</text>
+
+  <!-- Shelf: Quick picks (kept, displaced down by the move) -->
+  <g>
+    <rect x="24" y="48" width="460" height="64" rx="8" class="shelf"/>
+    <text x="40" y="72" class="t">Quick picks</text>
+    <text x="40" y="92" class="s">songs in columns of four</text>
+    <animateTransform attributeName="transform" type="translate" values="0 0;0 0;0 76;0 76;0 0" keyTimes="0;0.25;0.28;0.95;1" dur="8s" repeatCount="indefinite"/>
+  </g>
+
+  <!-- Shelf: New releases (moved up), with its cards diffing inside -->
+  <g>
+    <rect x="24" y="124" width="460" height="64" rx="8" class="moved"/>
+    <text x="40" y="148" class="t">New releases</text>
+    <rect x="250" y="136" width="40" height="40" rx="4" class="card"/>
+    <rect x="300" y="136" width="40" height="40" rx="4" class="cardGone">
+      <animate attributeName="opacity" values="1;1;0;0;1" keyTimes="0;0.25;0.28;0.95;1" dur="8s" repeatCount="indefinite"/>
+    </rect>
+    <rect x="350" y="136" width="40" height="40" rx="4" class="card">
+      <animateTransform attributeName="transform" type="translate" values="0 0;0 0;-50 0;-50 0;0 0" keyTimes="0;0.25;0.28;0.95;1" dur="8s" repeatCount="indefinite"/>
+    </rect>
+    <rect x="350" y="136" width="40" height="40" rx="4" class="cardNew" opacity="0">
+      <animate attributeName="opacity" values="0;0;1;1;0" keyTimes="0;0.26;0.29;0.95;1" dur="8s" repeatCount="indefinite"/>
+    </rect>
+    <animateTransform attributeName="transform" type="translate" values="0 0;0 0;0 -76;0 -76;0 0" keyTimes="0;0.25;0.28;0.95;1" dur="8s" repeatCount="indefinite"/>
+  </g>
+
+  <!-- Shelf: Brand new shelf (inserted where "Gone tomorrow"'s neighbour was) -->
+  <g opacity="0">
+    <rect x="24" y="200" width="460" height="64" rx="8" class="new"/>
+    <text x="40" y="224" class="t">Brand new shelf</text>
+    <text x="40" y="244" class="s">never seen before: the only new content</text>
+    <animate attributeName="opacity" values="0;0;1;1;0" keyTimes="0;0.26;0.29;0.95;1" dur="8s" repeatCount="indefinite"/>
+  </g>
+
+  <!-- Shelf: Mixed for you (kept; the insert above and the removal below cancel out) -->
+  <g>
+    <rect x="24" y="200" width="460" height="64" rx="8" class="shelf"/>
+    <text x="40" y="224" class="t">Mixed for you</text>
+    <animateTransform attributeName="transform" type="translate" values="0 0;0 0;0 76;0 76;0 0" keyTimes="0;0.25;0.28;0.95;1" dur="8s" repeatCount="indefinite"/>
+  </g>
+
+  <!-- Shelf: Gone tomorrow (removed) -->
+  <g>
+    <rect x="24" y="276" width="460" height="64" rx="8" class="gone"/>
+    <text x="40" y="300" class="t">Gone tomorrow</text>
+    <text x="40" y="320" class="s">not in the fresh page</text>
+    <animate attributeName="opacity" values="1;1;0;0;1" keyTimes="0;0.25;0.27;0.95;1" dur="8s" repeatCount="indefinite"/>
+  </g>
+</svg>

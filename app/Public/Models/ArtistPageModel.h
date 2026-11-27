@@ -117,6 +117,10 @@ namespace unsignedhx {
     signals:
         void countryChanged();
 
+    protected:
+        /** @brief Takes the picker options and the selected country from the page shown (network or cache). */
+        void OnPageShown(const ShelfPage& Page) override;
+
     private:
         QString Country;
         QVariantList Countries;

@@ -1,4 +1,6 @@
 #pragma once
+#include <functional>
+
 #include <QAbstractListModel>
 #include <QList>
 #include <QStringList>
@@ -50,11 +52,32 @@ namespace unsignedhx {
          */
         bool ApplyRows(QList<QVariantMap> NewRows, const QString& IdKey, int MaxSteps = 32);
 
+        /** @brief Computes a row's diff key (ADR-0180). */
+        using KeyFn = std::function<QString(const QVariantMap& Row)>;
+        /** @brief The keys of Of, in order. */
+        static QStringList KeysOf(const QList<QVariantMap>& Of, const KeyFn& Key);
+        /**
+         * @brief Like ApplyRows, but with keys given per row, and keys may repeat (the k-th old
+         *        occurrence matches the k-th new one: the same video twice in a playlist). The
+         *        plan is ListDiff::Compute (ADR-0180); rows whose content changed get dataChanged.
+         * @param NewRows The new rows, in order.
+         * @param NewKeys One key per new row.
+         * @param MaxSteps Most removal runs, moves and insertion runs before a reset is used instead.
+         * @return True if applied incrementally, false if it reset.
+         */
+        bool ApplyKeyedRows(QList<QVariantMap> NewRows, QStringList NewKeys, int MaxSteps = 64);
+        /** @brief SetRows that remembers each row's key for the next ApplyKeyedRows. */
+        void SetKeyedRows(QList<QVariantMap> NewRows, QStringList NewKeys);
+        /** @brief AppendRows that keeps the keys (continuations of a keyed model). */
+        void AppendKeyedRows(const QList<QVariantMap>& More, const QStringList& MoreKeys);
+
     signals:
         void countChanged();
 
     protected:
         QStringList RoleKeys;
         QList<QVariantMap> Rows;
+        /** Diff key of each row, kept in step with Rows by the keyed calls (empty when unknown). */
+        QStringList RowKeys;
     };
 } // namespace unsignedhx

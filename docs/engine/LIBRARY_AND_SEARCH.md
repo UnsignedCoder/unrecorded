@@ -130,6 +130,10 @@ flowchart LR
 
 **Tests:** `LibraryAutoSyncTests.cpp` (engine): `LibraryEdits.*` (local state after every mutation and restore), `LibraryRefresh.*` (the server wins; an unchanged playlist and a liked list changed at the top cost one request; the list adds, drops and recounts), `LibraryScheduler.*` (first start, stale startup, manual interval, sign-in during a sync, coalescing, account switch, debounce, max wait, full sync covering edits, focus, periodic, one job at a time); `EngineApi.SignedOutTheAutomaticTriggersStayQuietAndManualSyncExplains`.
 
+### Library pages render from the snapshot and follow it as a diff (ADR-0180, 2026-11-28)
+
+The library page, the sidebar and every synced playlist render from the snapshot in memory (warm-started from `metadata<suffix>.json`), never from the network. A sync, a mutation's local edit or a targeted refresh publishes `LibraryUpdated`; `LibraryModel` applies it with `ApplyKeyedRows` (rows keyed by what they open), and an open playlist page takes a changed library copy through `CollectionStore::FollowLibrary` as a keyed diff of its rows (`setVideoId`, else video id). Rows that appear fade in, rows that go fade out, the rest slide: nothing resets while the user looks at it. Section, sort and filter changes still rebuild at once. See `docs/ui/QT_UI.md` "Cached pages and animated refreshes".
+
 ## Tasks (from the plan)
 
 - [ ] 5.2.1 Background library sync (liked, playlists with all tracks, albums, artists, subscriptions)

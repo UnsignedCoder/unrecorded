@@ -12,11 +12,18 @@ Item {
     readonly property var seed: route && route.props ? route.props : ({})
     readonly property bool hasHeader: (seed.title || "") !== "" || (seed.thumbnail || "") !== ""
     readonly property bool round: route && route.page === "artist"
+    /**
+     * The page opens from a cache (ADR-0182): no skeletons in the frames before it exists, since
+     * nothing will load visibly. A page never seen as this identity keeps them.
+     */
+    readonly property bool cached: route ? PageCacheInfo.isCached(route.page || "", route.props || ({})) : false
     clip: true
     Accessible.role: Accessible.Pane
     Accessible.name: qsTr("Loading")
 
     Column {
+        objectName: "placeholderSkeleton"
+        visible: !root.cached
         x: Theme.spacing.xl
         width: parent.width - 2 * Theme.spacing.xl
         topPadding: Theme.spacing.xl

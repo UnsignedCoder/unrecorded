@@ -595,6 +595,65 @@ sequenceDiagram
 
 **Tests:** `PlaybackController.NextShowsTheNewTrackAsLoadingBeforeItsStreamResolves`, `RapidNextsResolveOnlyTheNewestTrack`, `StopCancelsAQueuedLoad`; `ytm_app_tests` `PlayerBridgeTogglesPlayPauseOptimistically`, `QueueModelTrackChangesTouchOnlyTwoRows`; `ytm_shell_tests` `WindowChromeHandlesQueuedMessagesWithoutAResult`; `tst_router.qml` (cards carry their header into the route, placeholder states).
 
+## Cached pages and animated refreshes (UI polish 2026-11-28, ADR-0180 to ADR-0182)
+
+```mermaid
+sequenceDiagram
+    participant U as User
+    participant P as ShelfPage (QML)
+    participant M as ShelfPageModel
+    participant S as Session copy (memory)
+    participant C as Engine PageCache (per identity, disk)
+    participant E as Engine Browse (RateLimiter)
+    U->>P: back to Home
+    P->>M: browseId = FEmusic_home
+    M->>C: GetCachedPage(home)
+    C-->>M: first page + SavedAtMs
+    M->>S: copy saved with the same stamp?
+    alt this session saw it
+        S-->>M: every shelf (continuations too) + scroll
+    else after a restart, or another identity
+        Note over M: the engine's first page
+    end
+    M-->>P: rows in the same call (no skeleton, no spinner)
+    Note over P: scroll restored when going back
+    alt copy younger than 3 minutes
+        Note over M: no request (rule 6)
+    else stale
+        M->>E: Browse(home) in the background
+        E->>C: Put(home, page) (atomic, epoch-checked)
+        E-->>M: fresh first page
+        M->>M: ListDiff: shelves by title + More, cards by target, tracks by video id
+        M-->>P: removes, moves, inserts, dataChanged (never a reset)
+        Note over P: shelves and cards fade in or out, the rest slide (Theme.motion.list)
+    end
+```
+
+![Animated: Home opens from its cached copy; when the refresh arrives one shelf fades out, one slides up, a new one fades in while the rest slide down, and inside a shelf one card leaves and one arrives](../diagrams/cached-page-refresh.svg)
+
+**What opens without loading.** Home, Explore, moods, charts and every browse/"See all" page (this session's copy, else the engine's per-identity page cache: `cache/pages<suffix>.json`, ADR-0181); playlists and albums opened this session (`CollectionStore`) and every synced playlist (the library snapshot); the library page; artists opened this session. Skeletons show only for a page never seen as this identity; `PagePlaceholder` asks `PageCacheInfo.isCached(route)` and drops its skeleton for a cached route.
+
+**When it refreshes.** A copy younger than `ShelfPageModel::DefaultFreshForMs` (3 minutes) is shown as is. An older one is shown at once and fetched again once in the background through the engine; Retry and F5 always fetch. A failed background refresh keeps the copy and says nothing (the log has it). Playlists keep their own rule (one first-batch request at most every 30 s, ADR-0037), and the library follows the engine's syncs (ADR-0170).
+
+**Continuations.** The disk cache holds first pages only (tokens expire, and a refresh re-reads page one). This session's copy holds every loaded shelf; a refresh keeps the shelves that came from continuations below the new first page, with the chain they came from, so the page never shrinks under the reader, and later continuations skip shelves already shown.
+
+**The diff (ADR-0180).** `ListDiff::Compute` (engine, header-only, unit-tested) plans removal runs, moves of the rows outside a longest increasing subsequence, and insertion runs; duplicates (the same song twice in a playlist) match by occurrence. Models apply it as `beginRemoveRows` / `beginMoveRows` / `beginInsertRows` plus `dataChanged` for rows whose content changed:
+
+| Model | Keys | Diffed when | Reset when |
+|---|---|---|---|
+| `ShelfPageModel` shelves | title + "More" target | a refresh, a session copy over a shown page | first fill, search |
+| shelf `items` (child model per shelf, rows `{key, entry}`) | card kind + target id + params; tracks by video id | the shelf stays | the shelf is new |
+| `CollectionPageModel` | `setVideoId`, else video id | store reset: refresh swap, owner edit, library follow | first fill, another list, filter typing |
+| `LibraryModel` | what the row opens | `LibraryUpdated` | section, filter or sort change |
+| `ArtistPageModel` shelves | title + "More" target | a refresh of a shown artist | first fill |
+| `QueueListModel` | queue item id | every edit (ADR-0153) | more than 32 steps (a shuffle) |
+
+**Motion.** Every list a refresh can change has `add` (fade in, scale from 0.94 to 0.98), `remove` (fade out), `displaced` and `move` (slide) transitions on `Theme.motion.list`; with animation off the token is 0 and the change is instant. Displaced also animates opacity and scale back to 1, so an interrupted add never leaves a card half faded. Content that changed in place (a title, a thumbnail) just updates (`dataChanged`). Rows inserted or removed above the viewport don't move what is on screen: ListView keeps its visible items and moves its origin. A Home chip that loads a page never seen dims the shelves it will replace until the new ones arrive. `TrackShelf` is a GridView flowing top to bottom (columns of four), so a song inside Quick picks moves on its own.
+
+**Tests.** Engine `ListDiff.*` (12: inserts, removals, one-move rotations, swap, duplicates, empty to full and back, mixed, 400 random edit rounds, the step bound, 5,000 rows timed) and `PageCache.*` (8: round trip, identity separation, a reply from before a switch, corrupt/foreign/oversize files, bounds, clear on sign-out, memory only, cold-start timing). `ytm_page_tests`: a cached Home shown in the same call and refreshed as a diff (shelf and card models checked with `QAbstractItemModelTester`), a fresh copy asks nothing, a never-seen page shows skeletons, the session copy keeps continuations and the scroll position and is dropped for another identity's stamp, a playlist refresh with duplicates and an owner removal without a reset, a library sync as a diff, and the timing of opening a 14-shelf Home. `tst_cached_pages.qml`: every refreshable list has its transitions, motion off makes them instant, a cached route shows no skeleton, a carousel follows its item model, rows inserted above the viewport leave the screen still. `ytm_app_tests` `ApplyRowsProducesTheSmallestChange` (ADR-0153) runs on the new planner.
+
+**Measured** (debug build, `docs/PERFORMANCE.md` "Cached pages"): see there.
+
 ## Accessibility (9.8, ADR-0057)
 
 ```mermaid

@@ -7,6 +7,8 @@ import YtmDesktop
 Column {
     id: root
     property var shelf: ({})
+    /** Optional item model of the shelf's tracks (ShelfPageModel `items`): refreshes animate instead of rebuilding. */
+    property var items: null
     property int rowsPerColumn: 4
     property real columnWidth: 380
     property bool numbered: false
@@ -73,39 +75,50 @@ Column {
         }
     }
 
-    ListView {
+    // Columns of `rowsPerColumn` rows, filled top to bottom and scrolled sideways: a GridView,
+    // so a refresh moves, adds and removes single songs (ADR-0180) instead of rebuilding columns.
+    GridView {
         id: list
         width: root.width
         height: Math.min(root.rowsPerColumn, root.tracks.length) * 56
-        orientation: ListView.Horizontal
-        spacing: Theme.spacing.l
+        flow: GridView.FlowTopToBottom
+        cellHeight: 56
+        // One column fills the width when everything fits in it.
+        cellWidth: root.columnCount === 1 ? root.width : root.columnWidth + Theme.spacing.l
         clip: true
         // A single column has nothing to scroll; leave the wheel to the page.
         interactive: root.columnCount > 1
         boundsBehavior: Flickable.StopAtBounds
-        // One column fills the width when everything fits in it.
-        model: root.columnCount
-        delegate: Column {
-            id: column
+        model: root.items !== null ? root.items : root.tracks
+        add: Transition {
+            NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.motion.list; easing.type: Easing.OutCubic }
+            NumberAnimation { property: "scale"; from: 0.96; to: 1; duration: Theme.motion.list; easing.type: Easing.OutCubic }
+        }
+        remove: Transition {
+            NumberAnimation { property: "opacity"; to: 0; duration: Theme.motion.list }
+        }
+        displaced: Transition {
+            NumberAnimation { properties: "x,y"; duration: Theme.motion.list; easing.type: Easing.OutCubic }
+            NumberAnimation { properties: "opacity,scale"; to: 1; duration: Theme.motion.list }
+        }
+        move: Transition {
+            NumberAnimation { properties: "x,y"; duration: Theme.motion.list; easing.type: Easing.OutCubic }
+            NumberAnimation { properties: "opacity,scale"; to: 1; duration: Theme.motion.list }
+        }
+        delegate: TrackRow {
+            id: song
+            required property var model
             required property int index
+            readonly property var entry: song.model.entry !== undefined ? song.model.entry : song.model.modelData
             width: root.columnCount === 1 ? root.width : root.columnWidth
-            Repeater {
-                model: root.tracks.slice(column.index * root.rowsPerColumn, (column.index + 1) * root.rowsPerColumn)
-                delegate: TrackRow {
-                    required property var modelData
-                    required property int index
-                    readonly property int position: column.index * root.rowsPerColumn + index
-                    width: column.width
-                    track: modelData
-                    number: root.numbered ? position + 1 : -1
-                    showAlbum: root.columnCount === 1
-                    current: PlayerBridge.videoId !== "" && PlayerBridge.videoId === modelData.videoId
-                    onPlay: root.play(root.tracks, position)
-                    onMenuRequested: (x, y) => root.trackMenu(modelData, x, y)
-                    onArtistClicked: (id) => root.artistClicked(id)
-                    onAlbumClicked: (id) => root.albumClicked(id)
-                }
-            }
+            track: song.entry
+            number: root.numbered ? song.index + 1 : -1
+            showAlbum: root.columnCount === 1
+            current: PlayerBridge.videoId !== "" && PlayerBridge.videoId === song.entry.videoId
+            onPlay: root.play(root.tracks, song.index)
+            onMenuRequested: (x, y) => root.trackMenu(song.entry, x, y)
+            onArtistClicked: (id) => root.artistClicked(id)
+            onAlbumClicked: (id) => root.albumClicked(id)
         }
     }
 }

@@ -204,8 +204,14 @@ namespace unsignedhx {
         void ConnectStore(CollectionStore* InStore);
         /** The private store SetLoader/Show use. */
         CollectionStore& OwnStore();
-        /** Rebuilds the visible rows from the tracks and Filter (one reset). */
-        void Rebuild();
+        /** Rebuilds the visible rows from the tracks and Filter: one reset, or with bAnimate a keyed diff (ADR-0180). */
+        void Rebuild(bool bAnimate = false);
+        /** Replaces Visible by NewVisible, as a diff of removes, moves and inserts when bAnimate and rows are shown. */
+        void ApplyVisible(std::vector<int> NewVisible, bool bAnimate);
+        /** A row's diff key: the playlist entry id, else the video id (duplicates are told apart by ListDiff). */
+        static QString TrackKey(const Track& T);
+        /** What a row shows, hashed (title, artists, art, like, availability, position): a change means dataChanged. */
+        static std::size_t RowSignature(const Track& T, int SourceIndex);
         /** Store signals for the shown key. */
         void OnReset(const QString& InKey);
         void OnAppended(const QString& InKey, int From, int Count);
@@ -228,6 +234,10 @@ namespace unsignedhx {
         QString FilterSource;
         /** Indices into the entry's tracks, in order. */
         std::vector<int> Visible;
+        /** TrackKey of each visible row (the old side of the next diff: the tracks may already be replaced). */
+        std::vector<QString> VisibleKeys;
+        /** RowSignature of each visible row. */
+        std::vector<std::size_t> VisibleSigs;
         int DownloadedCount = 0;
         bool bDownloading = false;
         /** download() was asked for while loading: later batches are queued too. */

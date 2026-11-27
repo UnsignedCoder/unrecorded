@@ -248,6 +248,34 @@ flowchart LR
 
 **Found while measuring:** anchoring the page to the sidebar's animating edge (the first version) re-laid out the whole page on every frame: the card grid recomputed its columns 15 times a second. The page is now laid out once for the sidebar's target width and moved by a `Translate` equal to the difference, which goes to 0 as the width animation ends (Main.qml); it slides under the sidebar. The remaining long frames are the single relayout at the start of each toggle (and of each page transition), in debug QML; release numbers are for the next profiling pass (9.7.5). With animation off the toggle is one relayout and no animation at all.
 
+## Cached pages (2026-11-28, UI polish, ADR-0180 to ADR-0182)
+
+```mermaid
+flowchart LR
+    S["Engine::Create"] -->|"BeginRebind"| W["pool worker: FinishLoad<br/>read + validate pages.json"]
+    Q["QML builds Home"] -->|"GetCachedPage (waits only if the load is still running)"| M["ShelfPageModel::Open<br/>convert + item models"]
+    W --> M
+    M --> F["first frame of Home content"]
+    M -->|"older than 3 min"| R["one Browse, then a diff"]
+```
+
+**Measured** (dev box: Win 11, i7 16 threads; Release `build/win-release` unless noted; `ytm_engine_tests` and `ytm_page_tests` print these lines):
+
+| What | Release | Debug |
+|---|---|---|
+| `ListDiff::Compute`, 5,000 rows with a removed run, an inserted run, one far move and a swap | 0.41 ms | 7.8 ms |
+| `ListDiff::Compute`, 5,000 rows fully shuffled (gives up after 256 steps, the caller resets) | 0.68 ms | 7.0 ms |
+| Page cache cold start: 8 pages, 410 KB, read and validated (on a worker, not the GUI thread) | 32.8 ms | 310 ms |
+| Page cache cold start in the running app: signed-out Home, 18.5 KB | | 19.2 ms |
+| Open a cached Home (14 shelves, 215 items) from the page cache: rows and item models ready | 1.62 ms | 21.8 ms |
+| The same from this session's copy (back navigation) | 0.38 ms | 9.0 ms |
+| Apply the refresh as a diff (two shelves swapped, one card replaced in every shelf), including the posted reply | 1.52 ms | 26.7 ms |
+| In the running app (second start, temp profile): "Shelf page 'FEmusic_home' shown from the page cache" | | 7.28 ms, no request (56 s old) |
+
+**Navigation to the first frame of Home content from the cache** is the model's open time above plus the page's asynchronous build (`Loader.asynchronous`, ADR-0039), which is unchanged by this work: the rows exist in the same call that sets `browseId`, so the first frame the page is shown in already has its shelves (no skeleton frame in between). A frame-accurate number for that build on the signed-in profile (a real 14-shelf Home) was not taken here; the main session can read it from the `Shelf page … shown from …` log line next to the frame timings.
+
+**Why the startup load moved to a worker:** the first version read the file synchronously in `Engine::Create`. 310 ms debug (33 ms release) for a full cache was too much on the GUI thread at startup, so `Create` now only binds the file and a pool task reads it; QML takes longer than that to build Home, so the wait in `GetCachedPage` is normally zero.
+
 ## Visualizer (2026-11-27, UI polish, ADR-0160 to ADR-0162)
 
 ```mermaid

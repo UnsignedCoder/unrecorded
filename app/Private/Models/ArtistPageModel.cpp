@@ -1,6 +1,9 @@
 #include "app/Public/Models/ArtistPageModel.h"
 
 #include <algorithm>
+#include <map>
+
+#include <QDateTime>
 
 #include "app/Public/Bridge/BridgeSupport.h"
 #include "engine/Public/Core/LogCategories.h"
@@ -33,12 +36,47 @@ ArtistPageModel::ArtistPageModel(QObject* Parent)
     };
 }
 
+namespace {
+    /** An artist page as this session last showed it (ADR-0182). GUI thread only. */
+    struct ArtistMemoryEntry {
+        Artist Value;
+        qint64 FetchedAtMs = 0;
+        quint64 Used = 0;
+    };
+
+    /** Keyed by identity + channel: a subscribe state is the account's, never another's. */
+    std::map<QString, ArtistMemoryEntry>& ArtistMemory() {
+        static std::map<QString, ArtistMemoryEntry> Memory;
+        return Memory;
+    }
+
+    QString ArtistMemoryKey(const QString& ChannelId) {
+        Engine* E = AppContext::GetEngine();
+        if (!E) {
+            return QStringLiteral("none|") + ChannelId;
+        }
+        const AccountIdentity Who = E->GetIdentity();
+        return QStringLiteral("%1|%2|%3|%4").arg(E->IsSignedIn() ? 1 : 0).arg(Who.AuthUser).arg(Q(Who.PageId), ChannelId);
+    }
+} // namespace
+
 void ArtistPageModel::SetChannelId(const QString& Value) {
     if (ChannelId == Value) {
         return;
     }
     ChannelId = Value;
     emit sourceChanged();
+    if (ChannelId.isEmpty()) {
+        return;
+    }
+    // Shown from this session's copy at once; refreshed in the background only when stale.
+    const auto Kept = ArtistMemory().find(ArtistMemoryKey(ChannelId));
+    if (Kept != ArtistMemory().end()) {
+        Show(Kept->second.Value);
+        if (QDateTime::currentMSecsSinceEpoch() - Kept->second.FetchedAtMs < ShelfPageModel::DefaultFreshForMs) {
+            return;
+        }
+    }
     reload();
 }
 
@@ -47,20 +85,29 @@ void ArtistPageModel::reload() {
         return;
     }
     const int ThisLoad = ++Generation;
-    bLoading = true;
+    const bool bShown = !Header.isEmpty();
+    bLoading = !bShown; // a refresh of a shown artist keeps it on screen, no skeleton
     Error.clear();
     emit loadingChanged();
-    Loader(ChannelId, [this, Self = QPointer<QObject>(this), ThisLoad](Result<Artist> R) {
-        PostToGui(Self, [this, ThisLoad, R = std::move(R)] {
+    Loader(ChannelId, [this, Self = QPointer<QObject>(this), ThisLoad, bShown](Result<Artist> R) {
+        PostToGui(Self, [this, ThisLoad, bShown, R = std::move(R)] {
             if (ThisLoad != Generation) {
                 return;
             }
             bLoading = false;
             if (R) {
                 Show(*R);
+                std::map<QString, ArtistMemoryEntry>& Memory = ArtistMemory();
+                static quint64 UseClock = 0;
+                Memory[ArtistMemoryKey(ChannelId)] = {*R, QDateTime::currentMSecsSinceEpoch(), ++UseClock};
+                while (Memory.size() > 12) {
+                    Memory.erase(std::min_element(Memory.begin(), Memory.end(), [](const auto& A, const auto& B) { return A.second.Used < B.second.Used; }));
+                }
             } else {
                 YTM_LOG(LogUI, Warning, "Artist '{}' failed: {}", S(ChannelId), R.error().ToString());
-                Error = Q(R.error().Message);
+                if (!bShown) {
+                    Error = Q(R.error().Message); // a failed refresh keeps the copy that is shown
+                }
             }
             emit loadingChanged();
         });
@@ -88,7 +135,13 @@ void ArtistPageModel::Show(const Artist& Value) {
         Row.insert("kind", !S.Tracks.empty() ? QStringLiteral("songs") : bArtists ? QStringLiteral("artists") : QStringLiteral("cards"));
         Shelves.push_back(std::move(Row));
     }
-    SetRows(std::move(Shelves));
+    // A refresh moves, adds and removes shelves (ADR-0180); the first show is one reset.
+    QStringList Keys = KeysOf(Shelves, &ShelfPageModel::ShelfKey);
+    if (Rows.isEmpty()) {
+        SetKeyedRows(std::move(Shelves), std::move(Keys));
+    } else {
+        ApplyKeyedRows(std::move(Shelves), std::move(Keys), 48);
+    }
     emit headerChanged();
 }
 
@@ -169,25 +222,27 @@ void ChartsPageModel::SetChartsFetcher(ChartsFn InFetch) {
             });
             return;
         }
-        Fetch(Chip, [this, Self, Done](Result<ShelfPage> R) {
+        // The picker options are read in OnPageShown, from the network page or a cached one.
+        Fetch(Chip, [Done](Result<ShelfPage> R) {
             if (!R) {
                 Done(std::unexpected(R.error()));
                 return;
             }
-            QVariantList Options;
-            for (const auto& [Name, Code] : R->Countries) {
-                Options.push_back(QVariantMap{{"name", Q(Name)}, {"code", Q(Code)}});
-            }
-            PostToGui(Self, [this, Options, Selected = Q(R->Country)] {
-                Countries = Options;
-                if (!Selected.isEmpty()) {
-                    Country = Selected;
-                }
-                emit countryChanged();
-            });
             Done(Loaded{std::move(*R), std::nullopt});
         });
     });
+}
+
+void ChartsPageModel::OnPageShown(const ShelfPage& Page) {
+    QVariantList Options;
+    for (const auto& [Name, Code] : Page.Countries) {
+        Options.push_back(QVariantMap{{"name", Q(Name)}, {"code", Q(Code)}});
+    }
+    Countries = Options;
+    if (!Page.Country.empty()) {
+        Country = Q(Page.Country);
+    }
+    emit countryChanged();
 }
 
 void ChartsPageModel::componentComplete() {
