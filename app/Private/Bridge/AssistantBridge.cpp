@@ -5,9 +5,11 @@
 #include <QQmlEngine>
 #include <QUrl>
 
+#include "app/Public/Bridge/AiBridge.h"
 #include "app/Public/Bridge/BridgeSupport.h"
 #include "engine/Public/Api/EngineApi.h"
 #include "engine/Public/Assistant/AssistantService.h"
+#include "engine/Public/Assistant/RegistryAssistantTools.h"
 #include "engine/Public/Assistant/SafeMarkdown.h"
 
 namespace unsignedhx {
@@ -24,11 +26,42 @@ namespace {
 
 AssistantBridge::AssistantBridge(AssistantService* InService, QObject* Parent) : QObject(Parent), Service(InService) {}
 
-AssistantBridge* AssistantBridge::create(QQmlEngine*, QJSEngine*) {
+AssistantBridge* AssistantBridge::create(QQmlEngine* QmlEngine, QJSEngine*) {
     Engine* E = AppContext::GetEngine();
     auto* Bridge = new AssistantBridge(E ? &E->Assistant() : nullptr);
     QQmlEngine::setObjectOwnership(Bridge, QQmlEngine::JavaScriptOwnership);
+    if (E && QmlEngine) {
+        // The one tool layer (ADR-0122): the `Ai` singleton owns the app's ToolRegistry and
+        // ConsentGate; make sure it exists, then hand its registry to the assistant.
+        AiBridge* Ai = QmlEngine->singletonInstance<AiBridge*>("YtmDesktop", "Ai");
+        Bridge->AttachTools(Ai);
+    }
     return Bridge;
+}
+
+void AssistantBridge::AttachTools(AiBridge* Ai) {
+    const AiBridge::SharedParts Parts = AiBridge::Shared();
+    if (!Service || !Ai || !Parts.Registry) {
+        return;
+    }
+    Tools = std::make_unique<RegistryAssistantTools>(*Parts.Registry);
+    Service->SetTools(Tools.get());
+    SetToolsAttached(true);
+    // The registry goes away with the Ai singleton: detach first so no turn can use it after.
+    connect(Ai, &QObject::destroyed, this, [this] { DetachTools(); });
+}
+
+void AssistantBridge::DetachTools() {
+    if (Service) {
+        Service->Cancel();
+        Service->SetTools(nullptr);
+    }
+    Tools.reset();
+    SetToolsAttached(false);
+}
+
+AssistantBridge::~AssistantBridge() {
+    DetachTools();
 }
 
 bool AssistantBridge::IsEnabled() const { return Service && Service->GetState().bEnabled; }

@@ -171,3 +171,10 @@ Sources: SUSE CVE tracker (CVE-2026-119373/119374/119376/119377), Ubuntu USN-856
 ## Phase 9 (2026-11-26): no new dependency
 
 Windows integration (9.1 to 9.6) uses only Win32, Qt and the C++/WinRT projection headers that ship with the Windows SDK 10.0.26100 (`winrt/Windows.Media.h`, linked through `windowsapp.lib`), confined to `app/Private/Platform/Win/SmtcSession.cpp` and the test probe. Discord Rich Presence is our own IPC client (ADR-0050), not the Discord Game SDK or discord-rpc. Qt Widgets (for QSystemTrayIcon) was deliberately not added (ADR-0047).
+
+## Phase 13 MCP branch (2026-11-27): no new dependency
+
+- The MCP JSON-RPC 2.0 layer, the stdio shim protocol and the pipe transport are our own code (ADR-0012, ADR-0110, ADR-0114). No MCP SDK was installed.
+- `unrecorded-mcp.exe` links nothing new: the already-pinned header-only **nlohmann/json** (see above) and Win32 system libraries only (`kernel32`, `advapi32`; `wintrust` and `crypt32` delay-loaded from System32). It is built with the static CRT, so it ships no VC runtime DLLs.
+- Input schemas use the already-pinned **valijson** through `SchemaValidator`, with schemas we ship only (no client-supplied schema is ever compiled: the ReDoS note above still holds).
+- The MCP Inspector / conformance suite (m8) was **not** installed; it stays a planned, sandboxed CI-only tool that must pass this gate first.

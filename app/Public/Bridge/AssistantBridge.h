@@ -1,5 +1,7 @@
 #pragma once
 
+#include <memory>
+
 #include <QObject>
 #include <QString>
 #include <QVariantList>
@@ -12,6 +14,8 @@ class QJSEngine;
 namespace unsignedhx {
 
     class AssistantService;
+    class AiBridge;
+    class IAssistantTools;
 
     /**
      * @brief The built-in assistant for QML (plan 13.7): QML singleton `Assistant`.
@@ -60,8 +64,18 @@ namespace unsignedhx {
     public:
         /** @param InService The engine's assistant (null in QML tests: everything reports unavailable). */
         explicit AssistantBridge(AssistantService* InService, QObject* Parent = nullptr);
-        /** @brief QML singleton factory (uses AppContext's engine). */
+        /** @brief Detaches the tools (cancelling a running turn) before the service outlives us. */
+        ~AssistantBridge() override;
+        /** @brief QML singleton factory (uses AppContext's engine; attaches the `Ai` singleton's registry). */
         static AssistantBridge* create(QQmlEngine* QmlEngine, QJSEngine* JsEngine);
+
+        /**
+         * @brief Gives the assistant the shared ToolRegistry owned by the `Ai` singleton (AiBridge),
+         *        so its writes meet the same ConsentGate as external clients. No-op without a registry.
+         */
+        void AttachTools(AiBridge* Ai);
+        /** @brief Removes the tools (the registry is going away), cancelling any running turn. */
+        void DetachTools();
 
         bool IsAvailable() const { return Service != nullptr; }
         bool IsEnabled() const;
@@ -126,6 +140,8 @@ namespace unsignedhx {
 
         /** Not owned. */
         AssistantService* Service = nullptr;
+        /** The adapter over the shared registry (null until attached). */
+        std::unique_ptr<IAssistantTools> Tools;
         /** The rendered conversation. */
         QVariantList Messages;
         /** Link tables per message (same index as Messages). */

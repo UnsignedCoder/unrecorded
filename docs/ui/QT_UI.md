@@ -630,7 +630,7 @@ Sidebar entries **Liner Notes** (`linerNotes`) and **Assistant** (`assistant`).
 **Assistant page.** Left: the master switch (off by default), "Only models on this computer", the provider picker, address and model fields (a custom address shows a warning), the API key field (password echo, write-only: `saveKey` clears it, then only "stored" is shown), the consent dialog with the engine's disclosure text and a separate **Withdraw consent** button (Esc never withdraws), and the spend meter. Right: the transcript and composer; **Stop** cancels a running answer. Rendering rules:
 - message bubbles and the streaming answer use `Text.StyledText` **only** with `Assistant`'s SafeMarkdown output (escaped by us; no `<img>`; hrefs are `link:N`); every other text on the page is `PlainText`
 - `onLinkActivated` resolves `link:N` with `Assistant.linkTarget()` and opens a dialog showing the full URL; `Assistant.openLink()` checks it again and ExternalUrlGuard checks it a third time
-- the page shows that app tools are not attached while `Assistant.toolsAttached` is false (the shared ToolRegistry comes with the MCP service)
+- the page shows that app tools are not attached while `Assistant.toolsAttached` is false (the shared ToolRegistry is the `Ai` singleton's, attached by `AssistantBridge::create`)
 
 **Liner Notes page.** A horizontal, snapping `ListView` of `LinerNotesCard`s for one year (arrows change the year). The current card is full size and plays its entrance (content slides and fades in, list items stagger, a groove ring turns); neighbours are scaled to 92 %. Everything respects `A11y.reducedMotion`. **Save image**, **Copy image** and **Share…** hand the current card to `ShareCardRenderer` (3× grab: 1080 × 1920). **Add a few words from the assistant** appears only when the assistant is on and adds a plain-text narrative card before the outro. All card text is `Text.PlainText`.
 
@@ -697,3 +697,20 @@ flowchart TB
 - Route the player bar's transport to the room when `Jam.isHost`.
 - Reorder the room queue by drag (`MoveInQueue` exists in the engine).
 - Show a key fingerprint beside names, the JAM_PROTOCOL.md open question.
+## AI and MCP (13.5, 13.6, 13.9, ADR-0113)
+
+```mermaid
+flowchart LR
+    G["ConsentGate / McpService<br/>(engine, worker threads)"] -->|"presenter → PostToGui"| AI["AiBridge (QML: Ai)"]
+    AI --> CD["ConsentDialog.qml<br/>Deny focused, Allow after 700 ms"]
+    AI --> PD["PairingDialog.qml<br/>verified program + signer"]
+    AI --> PAGE["AiPage.qml (route 'ai')<br/>switches, clients, activity + undo,<br/>grants, setup snippets"]
+    AI -->|attentionNeeded| D["Desktop.showNotice<br/>(tray, no action)"]
+    S["Settings > AI → Open"] --> PAGE
+```
+
+- **`Ai` singleton** (`app/*/Bridge/AiBridge`): owns the ToolRegistry, ConsentGate, AiActivityLog, MusicToolset (over `EngineToolHost`), StatsService (reopened on `IdentityChanged`) and McpService on its own 2-thread TaskPool. `AiBridge::Shared()` gives the built-in assistant the same registry, gate and log.
+- **Dialogs** (`app/qml/ai/`): `ConsentDialog` binds `Ai.consent` (client, summary, tracks, before/after, replace and Jam warnings, grant offer) and `PairingDialog` binds `Ai.pairing` (display name, full image path, signer). Both open and close imperatively, put focus on Deny, map Enter and Esc to Deny, and enable Allow only when `Ai.allowUnlocked`. All text is `Label`/PlainText.
+- **AI page** (`AiPage.qml`, route `ai`, linked from Settings): master switch `ai.mcp_enabled` (default off), "AI sessions don't train my recommendations" (`ai.no_training`, default on), "leave AI plays out of my stats" and "share playlist names" (both off), security alert banner, paired apps with an Allow switch and Forget, session grants, activity (newest first, Undo on undoable rows), "Disconnect all AI", and the three setup snippets with Copy.
+- **Background requests:** `Ai.attentionNeeded` → Main.qml shows a tray notice when the window isn't active; clicking the tray brings the window up. A notice never approves.
+- **Tests:** `ytm_ai_tests` (QtTest) drives the dialogs through the bridge: the app-computed fields, the 700 ms lock, Deny, grants, the replace-never-grantable rule, the activity list and the snippets (the dev display may be asleep, so the QML isn't rendered there).

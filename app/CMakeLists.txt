@@ -43,6 +43,7 @@ qt_add_qml_module(ytm_ui
             Private/Bridge/UpdateBridge.cpp        Public/Bridge/UpdateBridge.h
             Private/Bridge/AssistantBridge.cpp     Public/Bridge/AssistantBridge.h
             Private/Models/LinerNotesModel.cpp     Public/Models/LinerNotesModel.h
+            Private/Bridge/AiBridge.cpp            Public/Bridge/AiBridge.h
             Private/Models/VariantListModel.cpp    Public/Models/VariantListModel.h
             Private/Models/PageModels.cpp          Public/Models/PageModels.h
             Private/Models/SearchModels.cpp        Public/Models/SearchModels.h
@@ -105,6 +106,9 @@ qt_add_qml_module(ytm_ui
             qml/pages/AssistantPage.qml
             qml/pages/LinerNotesPage.qml
             qml/pages/LinerNotesCard.qml
+            qml/pages/AiPage.qml
+            qml/ai/ConsentDialog.qml
+            qml/ai/PairingDialog.qml
 
             qml/design/TrackShelf.qml
             qml/pages/ArtistPage.qml
@@ -435,6 +439,16 @@ if (Qt6Test_FOUND AND YTM_BUILD_TESTS)
     ytm_remove_banned_plugins(ytm_assistant_ui_tests)
     add_test(NAME ytm_assistant_ui_tests COMMAND ytm_assistant_ui_tests)
     set_tests_properties(ytm_assistant_ui_tests PROPERTIES ENVIRONMENT "YTM_DESKTOP_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-home" TIMEOUT 120)
+    # 13.5/13.6/13.9: the AI consent, pairing and activity UI through its bridge (Qt DLLs are
+    # already deployed in this folder by the test targets above).
+    qt_add_executable(ytm_ai_tests ${PROJECT_SOURCE_DIR}/tests/app/AiBridgeTests.cpp)
+    target_link_libraries(ytm_ai_tests PRIVATE ytm_ui Qt6::Test)
+    if (MSVC)
+        target_compile_options(ytm_ai_tests PRIVATE /wd4702)
+    endif ()
+    add_dependencies(ytm_ai_tests ytm_lyrics_tests)
+    add_test(NAME ytm_ai_tests COMMAND ytm_ai_tests)
+    set_tests_properties(ytm_ai_tests PROPERTIES ENVIRONMENT "YTM_DESKTOP_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-home" TIMEOUT 120)
 endif ()
 
 # QML tests (Qt Quick Test): components, router, window chrome against the real module.

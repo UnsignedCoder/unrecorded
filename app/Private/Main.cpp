@@ -212,11 +212,8 @@ int main(int ArgCount, char* Args[]) {
         }
         EngineHolder = std::move(*Core);
         AppContext::SetEngine(EngineHolder.get());
-        // TODO(mcp-merge): when the app owns the shared ToolRegistry + ConsentGate (the MCP
-        // service wiring, 13.6), attach it here so the assistant uses the same single gate:
-        //   static RegistryAssistantTools AssistantTools(Registry);
-        //   EngineHolder->Assistant().SetTools(&AssistantTools);  // and Assistant bridge SetToolsAttached(true)
-        // Until then the assistant only chats (AssistantPage says so). Never build a second registry here.
+        // The assistant's tools: AssistantBridge::create attaches the `Ai` singleton's ToolRegistry
+        // (the one ConsentGate, ADR-0122). Never build a second registry here.
         ThemeManager::create(&Qml, nullptr); // restores the saved theme before the first frame
         SkinManager* Skins = SkinManager::create(&Qml, nullptr);
         Skins->SetUrlInterceptor(&SafeUrls);

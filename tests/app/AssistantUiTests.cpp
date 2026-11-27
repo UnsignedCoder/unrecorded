@@ -10,6 +10,7 @@
 #include <QtQml/QQmlExtensionPlugin>
 #include <QtTest>
 
+#include "app/Public/Bridge/AiBridge.h"
 #include "app/Public/Bridge/AssistantBridge.h"
 #include "app/Public/Lyrics/ShareCardRenderer.h"
 #include "app/Public/Models/LinerNotesModel.h"
@@ -90,6 +91,20 @@ private slots:
         QCOMPARE(Bridge.linkTarget(1, "link:1"), QString());
         QCOMPARE(Bridge.linkTarget(1, "https://evil.example"), QString());
         QVERIFY(!Bridge.openLink("https://evil.example/?q=1"));
+    }
+
+    void toolsComeFromTheAiSingletonAndLeaveWithIt() {
+        QTemporaryDir Dir;
+        AssistantService Service(std::filesystem::path(Dir.path().toStdWString()), SecretProtectorOptions{.bUseTpm = false});
+        AssistantBridge Bridge(&Service);
+        QVERIFY(!Bridge.AreToolsAttached());
+        {
+            AiBridge Ai(nullptr); // owns the app's one ToolRegistry and ConsentGate (MCP branch)
+            QVERIFY(AiBridge::Shared().Registry != nullptr);
+            Bridge.AttachTools(&Ai);
+            QVERIFY(Bridge.AreToolsAttached());
+        }
+        QVERIFY2(!Bridge.AreToolsAttached(), "the registry left with the Ai singleton: detached, never dangling");
     }
 
     void linerNotesModelShowsCardsAndTheNarrative() {

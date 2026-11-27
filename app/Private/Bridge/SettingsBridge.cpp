@@ -106,6 +106,11 @@ const std::vector<SettingsBridge::Spec>& SettingsBridge::Specs() {
         {"lyrics.lrclib", K::Bool, true}, // 8.1.2: LRCLIB lookups (title and artist go to lrclib.net)
         // 9.10.3: daily check against GitHub Releases (notify only, nothing is downloaded; ADR-0081).
         {"updates.check", K::Bool, true},
+        // 13.3/13.6: AI access (off by default) and the AI privacy switches (AI_AND_MCP §2, ADR-0113).
+        {"ai.mcp_enabled", K::Bool, false},
+        {"ai.no_training", K::Bool, true},
+        {"ai.exclude_from_stats", K::Bool, false},
+        {"ai.share_playlist_names", K::Bool, false},
         // 8.4.5: lyrics text size (the lyrics view's text-size button).
         {"lyrics.font_size", K::String, QStringLiteral("medium"), 0, 0, {QStringLiteral("small"), QStringLiteral("medium"), QStringLiteral("large")}},
     };

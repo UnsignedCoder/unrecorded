@@ -2,7 +2,7 @@
 
 > **When to read this:** working on listening history, stats/Liner Notes, the MCP server, the in-app assistant, or anything that lets an AI read data or act in the app. **The rules in this doc are mandatory. The audit closed specific loopholes, and each rule says which.**
 
-**Status:** the recorder shipped in Phase 5 (5.9, history import 5.9.6). Phase 13: MCP core, tools and ConsentGate on `phase/13-mcp`; the built-in assistant (13.7) and Liner Notes (13.8) on `phase/13-assistant` (see §3, §4).
+**Status:** Recorder done (Phase 5.9, history import 5.9.6). Phase 13: StatsService, MCP server, transport and shim, tools, ConsentGate, AI panel and client setup **implemented** on `phase/13-mcp` (see "Implementation status" in §2); the built-in assistant (13.7) and Liner Notes (13.8) on `phase/13-assistant` (§3, §4).
 **History:** v1 draft (2026-11-25) → strict principal-engineer audit (5 blockers, 16 major, 10 minor) → **v2 (this doc)**, with every finding addressed. Audit IDs (B1…, M1…, m1…) are cited inline.
 
 ## What the user asked for
@@ -141,6 +141,55 @@ flowchart LR
 - **The assistant is OFF.**
 
 ## 2. MCP server (Phase 13)
+
+### Implementation status (2026-11-27, `phase/13-mcp`: 13.1 to 13.6, 13.9)
+
+![An AI write through the shim, the pipe, the tool layer and the ConsentGate](../diagrams/mcp-consent-flow.svg)
+
+```mermaid
+sequenceDiagram
+    participant C as Claude Code / Desktop
+    participant S as unrecorded-mcp.exe
+    participant P as McpPipeServer
+    participant V as McpService
+    participant M as McpSession
+    participant T as MusicToolset
+    participant G as ConsentGate
+    participant U as Ai dialog (QML)
+    C->>S: spawn, stdin: initialize
+    S->>P: connect (SECURITY_IDENTIFICATION)
+    S->>S: server PID → Unrecorded.exe next to me, same user/session, my signer
+    S->>V: hello {credential}
+    V->>V: client = shim's verified parent (image + signer)
+    alt not paired
+        V->>U: "New AI app: claude.exe (Anthropic, PBC)"
+        U-->>V: Allow (after 700 ms)
+        V-->>S: paired + credential (DPAPI)
+    end
+    S-->>C: relay: initialize result (2025-11-25)
+    C->>M: tools/call queue_add
+    M->>T: (TaskPool) validate, resolve ids, revision
+    T->>G: WriteProposal (canonical titles, before/after)
+    G->>U: consent (Deny focused)
+    U-->>G: Allow once
+    T->>T: InsertUpcoming(expected revision), undo record
+    M-->>C: structuredContent {applied, revision}
+```
+
+| Item | State | Where |
+|---|---|---|
+| 13.1 StatsService | Done. Own read-only connection, one rollup scan aggregated in C++, discovery, streaks, most-played day, personality, "exclude AI plays". 44 ms / 100k plays (release), budget 200 ms | `engine/*/Stats`, ADR-0111, PERFORMANCE.md |
+| 13.2 MCP core | Done. Own JSON-RPC 2.0, **pinned 2025-11-25** (ADR-0110; 2026-07-28 is current but stateless, dual-era clients fall back on our −32601), negotiation, ping, cancel, progress, cursors, resources (+templates), prompts, structuredContent/outputSchema, isError, limits; no batches/sampling/elicitation/roots. Golden transcript + 20k-message mutation fuzz in ctest | `McpServer.h`, `tests/fixtures/golden/mcp/core.transcript` |
+| 13.3 Transport | Done. Pipe `unrecorded-mcp-<SID>-<session>[-<home hash>]`, FIRST_PIPE_INSTANCE + squat alert, owner-only DACL + medium label, remote/other-user/other-session/non-shim clients refused. Shim: static CRT, hardened, verifies server image/session/user/signer before a byte, DPAPI credential, clear −32000 error when the app isn't reachable. Pairing binds the credential to the verified parent image + signer | `McpPipeServer`, `McpService`, `McpPairingStore`, `mcp-shim/`, ADR-0114 |
+| 13.4 Tools | Done. 13 tools (table above), 4 prompts, 2 resource templates; valijson inputs, ids resolved before writes, sanitised structured output ≤ 8 KB, `exclude_known` filtered locally, shared no-wait AI InnerTube bucket + search caps | `MusicTools`, `EngineToolHost`, ADR-0112 |
+| 13.5 ConsentGate | Done. App-computed diff, Deny default, 700 ms lock (engine + UI), timeout = deny, one pending prompt per client, 3-denial lockout, rolling grants (never `queue_replace`/empty/Jam), Jam guests refused (Jam role behind `IJamRoleSource`; the app passes "not in a Jam" until the Jam client lands), revisions and undo, tray notice | `ConsentGate`, `app/qml/ai/*` |
+| 13.6 Activity panel | Done. Settings > AI: activity with undo, grants, per-client switches, forget, "Disconnect all AI", "AI sessions don't train my recommendations" (default on: AI plays aren't reported), exclude AI plays from stats, share playlist names (off). Activity is in memory for now (ADR-0113, M13-20) | `AiBridge`, `AiPage.qml` |
+| 13.9 Client setup | Done. Claude Desktop JSON, `claude mcp add --transport stdio --scope user …` and a generic stdio entry, each with the absolute shim path, copy button | `McpClientConfig`, `AiPage.qml` |
+| 13.10 (MCP half) | Done: SECURITY.md "M13 (MCP)" M13-01…21, injection catalogue, squat / wrong-signer / remote tests | SECURITY.md |
+
+**For the assistant (13.7):** call `AiBridge::Shared().Registry->Call(name, args, ctx)` with `ctx.Caller.Kind = AiCallerKind::Assistant` and your turn id in `ctx.TurnId`; writes go through the same `ConsentGate` and appear in the same activity panel.
+
+**Not done here:** `ai_actions` persistence (M13-20); history-free search (M13-09); the MCP Inspector CI job (m8) and a libFuzzer target (the same entry point is mutation-fuzzed in ctest instead); the optional LIVE red-team run.
 
 ### Protocol (M4, M5, ADR-0012)
 

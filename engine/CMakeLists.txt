@@ -73,6 +73,7 @@ add_library(ytm_engine STATIC
         Private/Mcp/EngineToolHost.cpp
         Private/Mcp/McpPairingStore.cpp
         Private/Mcp/McpService.cpp
+        Private/Mcp/McpClientConfig.cpp
         # --- Queue ---
         Private/Queue/QueueModel.cpp
         # --- Library ---

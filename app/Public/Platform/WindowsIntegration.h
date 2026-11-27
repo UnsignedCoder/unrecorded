@@ -126,6 +126,12 @@ namespace unsignedhx {
         Q_INVOKABLE void unregisterProtocol();
         /** @brief Shows and focuses the main window (restoring it from the tray or minimised). */
         Q_INVOKABLE void showWindow();
+        /**
+         * @brief A tray notification that something waits in the window (an AI consent or pairing
+         *        request, 13.5). It carries no action: clicking the tray icon only brings the
+         *        window up, where the dialog is. A notification never approves anything.
+         */
+        Q_INVOKABLE void showNotice(const QString& Title, const QString& Text);
         /** @brief Hides to the tray when visible and focused, else shows. */
         Q_INVOKABLE void toggleWindow();
         /** @brief Quits the app (the tray's Quit; bypasses close-to-tray). */

@@ -78,7 +78,7 @@ if (-not $SkipBuild) {
     $ErrorActionPreference = 'Continue' # cmake prints warnings on stderr
     cmake --preset win-release -DYTM_RELEASE_BUILD=ON -DYTM_BUILD_TESTS=OFF
     if ($LASTEXITCODE -ne 0) { throw "configure failed ($LASTEXITCODE)" }
-    cmake --build --preset win-release --target ytm-desktop ytm-jsbox
+    cmake --build --preset win-release --target ytm-desktop ytm-jsbox unrecorded-mcp
     if ($LASTEXITCODE -ne 0) { throw "build failed ($LASTEXITCODE)" }
     $ErrorActionPreference = 'Stop'
 } elseif (-not $env:VCToolsRedistDir) {
@@ -93,7 +93,8 @@ if (-not (Test-Path $Exe)) { throw "missing $Exe" }
 # --- 2. Stage ---
 if (Test-Path $Dist) { Remove-Item -Recurse -Force $Dist }
 New-Item -ItemType Directory -Force $Dist | Out-Null
-Copy-Item $Exe, (Join-Path $AppBin 'ytm-jsbox.exe') $Dist
+# unrecorded-mcp.exe (13.3) must sit next to Unrecorded.exe: each checks the other's image path and signer.
+Copy-Item $Exe, (Join-Path $AppBin 'ytm-jsbox.exe'), (Join-Path $AppBin 'unrecorded-mcp.exe') $Dist
 Copy-Item -Recurse (Join-Path $AppBin 'ejs') (Join-Path $Dist 'ejs')
 # Runtime DLLs that vcpkg deployed next to the exe (curl, nghttp2, brotli, zlib, sqlite, FFmpeg,
 # DXC for the RHI); Qt comes from windeployqt below.
@@ -154,7 +155,7 @@ if ($bSigning) {
 $symbols = Join-Path $Out "Unrecorded-$Version-symbols.zip"
 $portable = Join-Path $Out "Unrecorded-$Version-portable.zip"
 Remove-Item -Force $symbols, $portable -ErrorAction SilentlyContinue
-$pdbFiles = @('Unrecorded.pdb', 'ytm-jsbox.pdb') | ForEach-Object { Join-Path $AppBin $_ } | Where-Object { Test-Path $_ }
+$pdbFiles = @('Unrecorded.pdb', 'ytm-jsbox.pdb', 'unrecorded-mcp.pdb') | ForEach-Object { Join-Path $AppBin $_ } | Where-Object { Test-Path $_ }
 if ($pdbFiles) { Compress-Archive -Path $pdbFiles -DestinationPath $symbols }
 Compress-Archive -Path $Dist -DestinationPath $portable
 
