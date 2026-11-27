@@ -131,7 +131,7 @@ ytm-desktop/
 **Goal:** a reproducible toolchain, the new repo layout, the core libraries, test/CI infrastructure, YTM reconnaissance captured, and the documentation system in place.
 
 - [x] 0.1 **Preserve legacy:** `git tag legacy-electron` and create branch `phase/00-foundation`.
-- [ ] 0.2 **Toolchain:**
+- [x] 0.2 **Toolchain:**
   - [x] 0.2.1 Install vcpkg (clone + bootstrap) and set `VCPKG_ROOT`.
   - [x] 0.2.2 Install Qt 6 LTS msvc2022_64 (`qtbase qtdeclarative qtshadertools qtsvg qtimageformats`) with `python -m pip install aqtinstall`, then set `QT_ROOT`.
   - [x] 0.2.3 Put CMake and Ninja on PATH (the copies bundled with CLion or Rider, or a winget install).
@@ -184,7 +184,7 @@ ytm-desktop/
   - [x] 1.1.3 Timeouts, retry with exponential backoff and jitter, 429/503 handling.
   - [x] 1.1.4 System proxy support.
   - [x] 1.1.5 Request and response logging under the `LogNet` category, with redaction.
-- [ ] 1.2 **Login flow:**
+- [x] 1.2 **Login flow:**
   - [x] 1.2.1 A Windows `LoginWindow`: a WebView2 window locked by a navigation filter to `accounts.google.com`, `*.google.com` and `music.youtube.com`.
   - [x] 1.2.2 Once it lands on music.youtube.com, read the cookies through `CoreWebView2CookieManager` (SAPISID, __Secure-3PAPISID, SID, HSID, SSID, APISID, LOGIN_INFO and friends), then destroy the window.
   - [x] 1.2.3 Alternative path: import a Netscape `cookies.txt` (covers Google blocking the embedded login).
@@ -202,7 +202,7 @@ ytm-desktop/
   - [x] 1.6.4 Global rate limiter.
 - [ ] 1.7 **AccountManager:**
   - [x] 1.7.1 Read the account name, handle, avatar and channel from `account/account_menu`.
-  - [ ] 1.7.2 **Premium detection**: if the account isn't Premium, the native engine is disabled and the user is sent to the fallback player so ads still play (keeps the doc's §8.1 promise).
+  - [x] 1.7.2 **Premium detection**: if the account isn't Premium, the native engine is disabled and the user is sent to the fallback player so ads still play (keeps the doc's §8.1 promise). (`ChooseBackend` with `AccountInfo::bIsPremium`; tests in `FallbackBackendTests.cpp`; live: "Backend: native (Premium: native engine)")
   - [ ] 1.7.3 Brand account and AuthUser switching.
 - [x] 1.8 **Tools:**
   - [x] 1.8.1 `ytm-cli whoami` and `ytm-cli raw <endpoint> <json>`.
@@ -271,7 +271,7 @@ ytm-desktop/
 - [x] 3.4 **FormatSelector:** (AAC only, per ADR-0014: Auto 141→140, Normal 140, Low 139)
   - [x] 3.4.1 Quality setting: Auto (Premium 256k), High, Normal, Low, plus a codec preference (Opus or AAC).
   - [x] 3.4.2 Prefer audio-only formats.
-- [ ] 3.5 **URL lifecycle:**
+- [x] 3.5 **URL lifecycle:**
   - [x] 3.5.1 Parse `expire`.
   - [x] 3.5.2 Re-resolve proactively before expiry. (`StreamUrlLifecycle`, 5 min margin)
   - [x] 3.5.3 Fetch in ranged chunks of ≤10MB (`&range=`) to avoid throttling.
