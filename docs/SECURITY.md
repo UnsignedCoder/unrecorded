@@ -740,3 +740,50 @@ flowchart LR
 | Rotating the link strands existing guests (M10-46) | Low (availability) | Fixed server side (ADR-0175); see the M10 (client) table | M10-46 tests |
 
 **Not yet done:** `/security-review` and an independent code review of the Phase 11 diff, and the CVE re-check of every pin, at the M11 merge.
+
+### M10 deploy: the Jam on AWS, pass (2026-11-28, plan 10.9)
+
+**Scope:** the two production nodes (JAM_OPERATIONS.md, "Production: AWS"; ADR-0177 to ADR-0179): EC2, security groups, IAM role, S3 deploy bucket, `server/jam/deploy/aws/` (setup script, user data), Caddy and its certificates, and the client's built-in server list and Auto selection (`engine/*/Jam/JamServers`). Server code is unchanged since the M10/M11 passes.
+
+```mermaid
+flowchart LR
+    NET(("internet")) -- "tcp 443 only (SG)" --> C["caddy, uid 1000, read-only,<br/>no caps, admin off"]
+    C -- "jam-int, --internal" --> J["jam, uid 1000, read-only,<br/>no caps, no egress"]
+    subgraph HOST["EC2 host (AL2023)"]
+        C
+        J
+        IMDS["IMDSv2 only,<br/>hop limit 1"]
+        SSM["SSM agent"]
+    end
+    J -. "blocked (no route)" .-x IMDS
+    C -. "blocked (hop limit)" .-x IMDS
+    SSM -- "tcp 443 out (SG)" --> AWS["SSM, S3 (one bucket, read)"]
+    OP(("operator: console,<br/>signed in with MFA")) --> AWS
+```
+
+**How comparable deployments have been attacked, and where we stand:**
+
+| Attack seen in the wild | Our exposure | Status |
+|---|---|---|
+| SSRF to the instance metadata service to steal role credentials (Capital One 2019; IMDSv1 abuse is still a top cloud finding) | IMDSv2 required (IMDSv1 answers 401, checked), hop limit 1 so containers can't reach it (checked from the Caddy container), and the Jam server fetches no client-supplied URL. The role can read one bucket of public-anyway build artifacts and register with SSM; it can't list other buckets, touch IAM or launch anything | Mitigated |
+| Exposed Docker Engine API (tcp 2375/2376) taken over for cryptomining and backdoors (Kinsing, TeamTNT, Commando Cat, the 2025 Tor-based campaign that also locks out rivals) | The daemon listens only on its Unix socket (root:docker 0660), and the security group admits only 443 | Not exposed |
+| SSH brute force or leaked keys on instances with `0.0.0.0/0` on port 22, then miners; mining with stolen IAM keys (AWS GuardDuty reports) | No port 22 in the security group, sshd disabled, no key pair, no IAM user or access key created; administration is SSM through the console session | Not exposed |
+| Outbound abuse after a compromise (mining pools on odd ports, C2) | Outbound is tcp 443 only at the security group; the Jam container has no route out at all; memory, pid and CPU limits | Reduced |
+| Cross-site WebSocket hijacking (2026: Nginx UI, Mailpit, Bokeh CVE-2026-21883) | The server checks `Origin` against an allowlist (empty: only native clients without `Origin`); a foreign Origin gets 403 (checked on both nodes). No cookies: tokens travel in frames | Not exposed |
+| WebSocket fragment memory exhaustion in `ws` (CVE-2026-48779, CVE-2026-62389) | `ws` 8.23.0, past both fixes (8.21.0, 8.21.1); 16 KiB message cap; per-IP and total socket caps; Caddy read-header timeout 10 s | Fixed |
+| Slowloris and idle-connection exhaustion | Caddy header timeout and idle timeout; the Jam server's own handshake (10 s) and request timeouts; the 20-sockets-per-IP cap works because Caddy's `X-Forwarded-For` reaches it | Mitigated |
+| Spoofed `X-Forwarded-For` to dodge per-IP limits | Caddy replaces it for untrusted clients; the Jam port is not reachable except through Caddy | Mitigated |
+| Supply chain: a tampered image on the way to the host | The image is built locally from the pinned Dockerfile, its tarball SHA-256 is checked on the host before `docker load`, setup.sh's SHA-256 is pinned in user data, Caddy is pulled by digest | Mitigated |
+| A public S3 bucket leaking artifacts | Block public access on, ACLs off, SSE-S3, objects expire after 7 days; the artifacts contain no secrets anyway (the server has none) | Mitigated |
+| Certificate mis-issuance or expiry | IP certificate, TLS-ALPN-01 on our own port 443; Caddy renews automatically (160-hour certificates); expiry would make clients refuse the node, and Auto then uses the other region | Accepted (monitored by hand: see open items) |
+
+**Logs and privacy:** the Jam server logs ids, counts and codes (checked on the node: `room.joined` with session and participant ids, `room.host_failover`), never IPs, tokens, names or chat. Caddy logs at WARN with no access log, so client IPs are not written to disk. Room links are still only shared by users; nothing about the servers changes who can join.
+
+**Review findings, fixed during the pass:** sshd was running on the hosts although unreachable (now disabled by setup.sh); `setup.sh` kept no record of its inputs, so an update needed every value again (now `/etc/unrecorded-jam/node.env`, root-only).
+
+**Open, accepted:**
+
+- No alerting: a dead node or a failed renewal is noticed by users, or by Auto silently preferring the other region. Next step: a CloudWatch alarm on the instance status check, or an external https check.
+- OS patches: `dnf-automatic` applies security updates daily; reboots for kernel updates are manual (`dnf needs-restarting -r` through SSM).
+- The deploy bucket name contains a mistyped account id; harmless, but don't read meaning into it.
+- The built-in addresses are bare IPs: if an Elastic IP is ever released, a stranger could get the address and serve a valid certificate for it to old app builds. Never release them while builds that ship them are in use; move to a domain name before changing servers.

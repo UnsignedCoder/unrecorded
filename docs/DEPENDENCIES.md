@@ -61,6 +61,21 @@ The gate question was whether the C++ Jam client needed a WebSocket library or a
 - **`server/jam` npm packages:** unchanged (ws 8.23.0, from the server audit). `npm ci --ignore-scripts` on the lockfile is needed only to run the integration tests; `npm audit` reports 0 vulnerabilities.
 - **`tools/drift-meter`:** only Windows system libraries (`mmdevapi`, `ole32`) and our own radix-2 FFT.
 
+## Audit 2026-11-28: Jam production on AWS (plan 10.9)
+
+Nothing new in the repo's build or in the app. The servers add one image and the host's distribution packages (ADR-0177, ADR-0178):
+
+| Component | Pin | Role | CVE check | Provenance | Verdict |
+|---|---|---|---|---|---|
+| **Caddy** | `caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0` (index digest; v2.11.9 of 2026-11-05, three weeks old) | TLS on 443, Let's Encrypt IP certificates (`shortlived` profile), reverse proxy to the Jam container | OSV (Go module `github.com/caddyserver/caddy/v2` at 2.11.9): none. 2.11.9 itself fixed GHSA-q34h-28rj-5hjm and GHSA-9cr8-wmhh-39pm (FastCGI, not used) and updated go-jose (GHSA-mgcc-cww5-fp2q); 2.11.6 fixed GHSA-6365-7ppr-5r92 (`reverse_proxy` with `forward_auth`; we use no `forward_auth`) and CVE-2026-52844 (`path_regexp`, not used). Caddy's IP-certificate fix (issue #7399, IPv6) is in the 2.11 line; we use IPv4 | Docker Official Image (library/caddy), built from caddyserver/caddy-docker at d322e668 (image annotations), base alpine:3.24. Pulled by digest on each host | **USE**: admin off, uid 1000, read-only, no capabilities |
+| Amazon Linux 2023 | AMI `ami-08ac456738a92e157` (eu-west-1), release 2023.12.20261127 | host OS | Amazon tracks it in ALAS; `dnf-automatic` applies security updates daily | AWS-owned AMI (verified provider in the launch wizard) | **USE** |
+| docker, containerd, runc | `docker-25.0.18-1.amzn2023.0.4`, `containerd-2.3.7-1.amzn2023.0.4`, `runc-1.4.3-1.amzn2023.0.3` (from the AL2023 repo at install; updated by dnf-automatic) | container runtime | Amazon's patched builds (ALAS). runc 1.4.3 is past the November 2025 container-escape fixes (CVE-2025-31133, -52565, -52881); Docker 25.0.18 is past CVE-2024-41110 (authz plugins, not used anyway) | AL2023 repository, signed by Amazon (dnf GPG check on) | **USE**: Unix socket only |
+| dnf-automatic | `4.14.0-1.amzn2023.0.9` | daily security updates | none known | AL2023 repository | **USE** |
+| amazon-ssm-agent | `3.3.5828.0-1.amzn2023` (preinstalled) | administration without SSH | none open | preinstalled by AWS | **USE** |
+| Let's Encrypt | service, not software | IP certificates, 160 h | n/a | ISRG; issuer YE2 | **USE** (ADR-0178) |
+
+**Not chosen:** certbot or lego (a second component beside the proxy), sslip.io / nip.io hostnames (a third party's DNS on every connection), an AWS load balancer or CloudFront (cost, or plain HTTP to the origin). An arm64 build of our image exists but wasn't verified (it fails under QEMU on the laptop), so the nodes run the tested amd64 image.
+
 ## Open findings pass (2026-11-27): nothing new installed
 
 - **M0-09 (ADR-0140):** `ncrypt.dll` (CNG key storage, Microsoft Platform Crypto Provider) is an OS library. It is linked and delay-loaded from System32 like the other non-KnownDLLs (M9-08).

@@ -2,7 +2,122 @@
 
 > **When to read this:** deploying the Jam server, changing feature flags, metrics, dashboards or alerts, or running load and chaos tests.
 
-**Status:** Phase 10 single-node image and deploy guide ready (10.9, 2026-11-26). Phase 11 (2026-11-27): dev compose stack, production overlay, routing and draining, metrics, dashboard, alerts, flags, canary procedure, load and chaos results below. **Nothing is deployed: waiting for the user to choose where it runs** (see "Decision point").
+**Status:** Phase 10 single-node image and deploy guide ready (10.9, 2026-11-26). Phase 11 (2026-11-27): dev compose stack, production overlay, routing and draining, metrics, dashboard, alerts, flags, canary procedure, load and chaos results below. **Production (2026-11-28): two single-node servers on AWS, Europe and US, built into the app** (see "Production: AWS").
+
+## Production: AWS (live since 2026-11-28)
+
+```mermaid
+flowchart LR
+    APP["Unrecorded app<br/>Settings: Jam server = Auto<br/>(GET /meta x2 each, fastest wins)"]
+    APP -- "wss / https :443" --> EUIP
+    APP -- "wss / https :443" --> USIP
+    subgraph EU["eu-west-1 (Ireland)"]
+        EUIP(["Elastic IP 52.19.60.1"]) --> EUSG{{"SG unrecorded-jam<br/>in: tcp 443<br/>out: tcp 443"}}
+        EUSG --> EUC["caddy 2.11.9<br/>TLS, LE IP cert"]
+        EUC -- "jam-int (internal)" --> EUJ["unrecorded-jam 0.2.0<br/>single node"]
+    end
+    subgraph US["us-east-1 (N. Virginia)"]
+        USIP(["Elastic IP 34.224.92.182"]) --> USSG{{"SG unrecorded-jam<br/>in: tcp 443<br/>out: tcp 443"}}
+        USSG --> USC["caddy 2.11.9<br/>TLS, LE IP cert"]
+        USC -- "jam-int (internal)" --> USJ["unrecorded-jam 0.2.0<br/>single node"]
+    end
+    S3[("S3 unrecorded-jam-deploy-…<br/>eu-west-1, private, SSE-S3,<br/>objects expire after 7 days")] -. "image parts + setup.sh<br/>(role: read this bucket only)" .-> EUJ & USJ
+    SSM["SSM Run Command /<br/>Session Manager"] -. "admin, no SSH" .-> EU & US
+    LE["Let's Encrypt<br/>shortlived profile"] -. "TLS-ALPN-01 on 443" .-> EUC & USC
+```
+
+Two independent single-node servers (the Phase 10 process: orchestrator and gateway in one, in-memory state), one per region. Rooms live on the server that created them; the app finds a friend's room on either one (ADR-0179). Nothing else from Phase 11 runs here.
+
+| | Europe | United States |
+|---|---|---|
+| Server URL (built into the app) | `https://52.19.60.1` (`wss://52.19.60.1/v1/rooms/{id}/ws`) | `https://34.224.92.182` (`wss://34.224.92.182/...`) |
+| Setting id | `eu-1` | `us-1` |
+| Instance | `i-0420117da5eee7cc5` (`unrecorded-jam-eu-1`), eu-west-1a | `i-038923100cf4e809f` (`unrecorded-jam-us-1`) |
+| Type, OS | t3.micro (2 vCPU burstable, 1 GiB), Amazon Linux 2023 x86_64 | same |
+| Disk | 8 GiB gp3, encrypted (aws/ebs) | same |
+| Security group | `sg-0521e432707138606` | `sg-04102df0dc7ffb657` |
+| Measured from Lagos (TCP connect, median of 10) | 128 ms | 200 ms |
+
+Account-wide pieces: the IAM role and instance profile `unrecorded-jam-node` (`AmazonSSMManagedInstanceCore` plus an inline policy allowing `s3:GetObject` and `s3:ListBucket` on the deploy bucket only) and the bucket `unrecorded-jam-deploy-037467549205` in eu-west-1 (the digits in the name are a typo of the account id; bucket names are only names). No key pair, no IAM user, no access key.
+
+**Why x86 and not Graviton (t4g):** the arm64 image crashed under QEMU on the build laptop inside Node's WebAssembly TypeScript stripper (`ERR_INTERNAL_ASSERTION: memory access out of bounds`), so it couldn't be verified before shipping. Real Graviton hardware almost certainly runs it, but t3.micro runs the amd64 image whose test stage passed natively, for about $1.50 a month more per server. Revisit with a native arm64 test run.
+
+### Monthly cost (on-demand, before credits or free tier)
+
+| Item | eu-west-1 | us-east-1 |
+|---|---|---|
+| t3.micro, 730 h | $8.32 ($0.0114/h) | $7.59 ($0.0104/h) |
+| Public IPv4 (the Elastic IP, in use) | $3.65 ($0.005/h) | $3.65 |
+| 8 GiB gp3 | $0.70 | $0.64 |
+| Data out to the internet | $0: control messages only (no audio), far under the 100 GB/month free allowance | $0 |
+| S3 (61 MB, expires after 7 days), SSM, Let's Encrypt | under $0.01 | |
+| **Total** | **about $12.70** | **about $11.90** |
+
+About **$25 a month** for both, which account credits cover first. Stopping an instance stops the instance charge but not the Elastic IP's; deleting a server means terminating the instance **and** releasing its Elastic IP.
+
+### How a node is set up
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant UD as user data (first boot)
+    participant S3 as deploy bucket
+    participant N as setup.sh
+    participant D as Docker
+    participant C as caddy
+    participant LE as Let's Encrypt
+    UD->>S3: get setup.sh, check its SHA-256 (pinned in user data)
+    UD->>N: run with JAM_PUBLIC_IP, IMAGE_TAG, IMAGE_SHA256, ...
+    N->>N: dnf: docker + dnf-automatic (security updates applied daily), sshd off
+    N->>S3: get jam.part0..7
+    N->>N: reassemble, check IMAGE_SHA256, else stop
+    N->>D: docker load; pull caddy by digest
+    N->>N: wait until IMDS public-ipv4 = the Elastic IP
+    N->>D: run jam (internal network only) and caddy (443 published)
+    C->>LE: order IP certificate (profile shortlived, TLS-ALPN-01 only)
+    LE->>C: validates on 443, issues a 160-hour certificate
+    Note over C,LE: renewed automatically about every 2-3 days (ARI-aware)
+```
+
+Files: [`server/jam/deploy/aws/setup.sh`](../../server/jam/deploy/aws/setup.sh) (idempotent: first boot and every update) and [`user-data.sh`](../../server/jam/deploy/aws/user-data.sh) (template). setup.sh saves its inputs to `/etc/unrecorded-jam/node.env`, so an update only names what changes.
+
+| Container | Hardening |
+|---|---|
+| `jam` (`unrecorded-jam:0.2.0`, image SHA-256 of the tarball `573c26dd…09b722c`) | user `node`, `--read-only`, `--cap-drop ALL`, `no-new-privileges`, 256 MiB (no swap), 100 pids, 1.5 CPUs, restart unless-stopped; network `jam-int` is `--internal`: no published port, no route out; `JAM_TRUST_PROXY=1` (Caddy replaces client `X-Forwarded-For` with the peer address) |
+| `caddy` (`caddy:2.11.9-alpine@sha256:003a9780…26836f0`) | user 1000, `--read-only` (tmpfs `/tmp`, state in `/var/lib/unrecorded-jam/caddy`), `--cap-drop ALL`, `no-new-privileges`, 128 MiB, 100 pids; admin API off; HTTP challenge and redirects off (port 80 never opens); `default_sni` = the IP, since clients send no SNI for an IP; logs at WARN (no access log) |
+| Host | Docker log rotation (10 MB x 3), `icc` off, `live-restore`; IMDSv2 required with hop limit 1 (containers can't reach the metadata service: checked); only 443 listens publicly (checked with `ss`); sshd disabled; SSM agent for administration |
+
+### Updating the server
+
+1. Build and test: `docker build -f server/jam/Dockerfile --target test .`, then `docker build -f server/jam/Dockerfile -t unrecorded-jam:<version> .`.
+2. `docker save unrecorded-jam:<version> | gzip -9 > jam-<version>-amd64.tar.gz`, note its SHA-256, `split -b 9000000 -d -a 1 jam-<version>-amd64.tar.gz jam.part` (the console upload path we use takes files under 10 MB).
+3. Upload `jam.part*` (and `setup.sh` if it changed) to the bucket (S3 console, eu-west-1). Objects expire 7 days later, which is fine: a node only reads the bucket while it updates.
+4. For each instance, SSM Run Command, `AWS-RunShellScript`, no S3 output:
+
+   ```bash
+   export IMAGE_TAG=unrecorded-jam:<version> IMAGE_SHA256=<sha256>
+   aws s3 cp s3://unrecorded-jam-deploy-037467549205/setup.sh /opt/unrecorded-jam/setup.sh --region eu-west-1 --only-show-errors
+   echo "<setup.sh sha256>  /opt/unrecorded-jam/setup.sh" | sha256sum -c && bash /opt/unrecorded-jam/setup.sh 2>&1 | tail -4
+   ```
+
+   The container restart ends the rooms on that server (in-memory state); clients see the Jam end and can start a new one. Update one region at a time, at a quiet hour.
+5. Check: `curl https://<ip>/meta` and a `ytm-cli jam-client --server <ip-url>` pair (below).
+
+Look at a node: SSM Session Manager (browser shell) or Run Command with `docker ps`, `docker logs --tail 50 jam`, `docker logs --tail 50 caddy`, `tail /var/log/unrecorded-jam-setup.log`. Restarting only Caddy (`docker restart caddy`) keeps the rooms: clients reconnect within seconds.
+
+### Verified (2026-11-28, from Lagos)
+
+| Check | Result |
+|---|---|
+| TLS | Both serve a Let's Encrypt certificate (issuer YE2) with the IP as its only SAN, 160 hours, TLS 1.3; accepted by .NET `SslStream`, curl/Schannel and OpenSSL; WinHTTP (the app's transport) connects |
+| `GET /meta` over https | `"service":"unrecorded-jam","server_version":"0.2.0"` on both |
+| Edge | `POST /v1/rooms` with `Origin: https://evil.example`: 403; ports 80 and 8787: closed; `/healthz`: 200 |
+| Full flow, per server (`ytm-cli jam-client`, temp `YTM_DESKTOP_HOME`) | host creates and queues a track, two guests join, chat both ways, all three in sync (drift under 50 ms, clock RTT 118 ms EU / 200 ms US); host killed without leaving: the earliest guest becomes DJ after the 5 s grace |
+| Reconnect | `docker restart caddy` during a room: both sockets closed (1001), both back in the same room 2 s later, host kept, playback open-loop for 2 s then in sync again |
+| Auto | `--server auto`: measured EU 137 ms, US 199 ms; a create went to EU; a join for a room on US asked EU (404) then US and joined |
+| Node audit (SSM) | image SHA-256 checked before load; both containers read-only, non-root, no capabilities, no-new-privileges; jam only on the internal network; IMDS unreachable from containers, IMDSv1 refused (401); only 443 listening; Docker socket root:docker 0660, no TCP API; `dnf-automatic.timer` active; logs carry ids and counts, no IP addresses |
+
+`ytm-cli jam-client --server` takes a URL, `auto`, `eu-1` or `us-1` (same plans as the app).
 
 ## Single-node deploy (Phase 10, 10.9)
 
@@ -88,7 +203,7 @@ curl http://127.0.0.1:8787/meta
 
 ### Decision point (10.9)
 
-**Waiting for the user:** choose VPS, Fly.io or a home server (and the domain name, if any). Nothing has been deployed. Once chosen, the remaining work is the provider-specific file (`Caddyfile`, `fly.toml` or the tunnel config), a first deploy, the checks above, and recording the server URL as the app's default.
+**Decided 2026-11-28:** the user chose AWS, one server in Europe and one in the US, set up from their console (above, "Production: AWS"; ADR-0177). The VPS, Fly.io and home-server options stay here for anyone running their own server (Settings, "Custom server").
 
 ## Rollout
 
@@ -221,7 +336,7 @@ flowchart LR
 
 | Stage | Artifact | Notes |
 |---|---|---|
-| Phase 10 single node | `server/jam/Dockerfile` + the guide above (done) | **Decision point, open:** the user picks VPS, Fly.io or a home server before anything is deployed |
+| Phase 10 single node | `server/jam/Dockerfile` + the guide above (done) | **Live on AWS** (2026-11-28): `deploy/aws/` (setup script, user data), two t3.micro nodes, Caddy TLS with Let's Encrypt IP certificates (ADR-0177, ADR-0178) |
 | Dev (Phase 11) | `deploy/compose.yaml` (done) | 2 gateways and 2 orchestrators (4 + 4 with `--profile scale`), persist, migrate, Redis primary + replica + 3 Sentinels, Postgres, HAProxy, Prometheus, Grafana; Toxiproxy with `--profile chaos`. Only 127.0.0.1 ports |
 | Production (Phase 11) | `deploy/prod/compose.prod.yaml` + `deploy/prod/haproxy.cfg` (done, not deployed) | single host: TLS on 443 at HAProxy, images by digest from a registry, secrets from `/etc/unrecorded-jam/secrets`, canary slot. Kubernetes manifests are not written: nothing suggests the user wants a cluster for a personal Jam |
 
@@ -265,7 +380,7 @@ Chaos found three bugs, all fixed before these runs: Sentinel in TILT mode becau
 ## Tasks (from the plan)
 
 - [x] 10.9 Dockerfile + deploy guide
-- [ ] 10.9 Host chosen by the user, then the first deploy (**waiting for the user**)
+- [x] 10.9 Host chosen by the user (AWS, eu-west-1 + us-east-1), first deploy, TLS, verification, built-in servers with Auto in the app (2026-11-28)
 - [x] 11.5 Consistent-hash routing (HAProxy, ADR-0096), connection draining
 - [x] 11.6 Metrics, dashboards, alerts, client drift reports
 - [x] 11.7 Flags, Compose, production overlay, canary procedure (documented; not exercised on a real deploy)
@@ -298,7 +413,7 @@ Chaos found three bugs, all fixed before these runs: Sentinel in TILT mode becau
 
 ## Open questions / to fill in during implementation
 
-- Hosting choice (asked at 10.9; options and trade-offs above).
+- ~~Hosting choice~~: AWS, two single-node servers (ADR-0177). Open: a domain name instead of bare IPs would allow normal 90-day certificates and moving servers without an app update; arm64 (t4g) once the image is tested on real arm64.
 - ~~HAProxy vs. Envoy~~: HAProxy (ADR-0096).
 - ~~Where Prometheus and Grafana run~~: same host, loopback only (above). Alertmanager routing once a host exists.
 - ~~SLO table and alert thresholds~~: our own reading (ADR-0097), because doc §5 and §15 are not in the repository; revisit if they resurface.

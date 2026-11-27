@@ -16,7 +16,7 @@
 | P7 Pages + player UI | **Code complete**; M7 sign-off waits for the user's listening session in the Release build | `phase/07-pages` |
 | P8 Lyrics + share cards | **Code complete (2026-11-26)**: providers (YTM timed, LRCLIB, YTM plain), LRC parser, cursor, cache, view, share mode and cards; M8 exit (30-track drift check, share sheet opening) pending | `phase/08-lyrics` |
 | P9 Windows + v1.0 | **Code complete (2026-11-27)**: 9.1 to 9.11 ticked (9.7 budget revised by ADR-0058); Exit M9 clean-VM install test pending, for the user | `phase/09-windows` |
-| P10 Jam core | **Code complete except two steps** (2026-11-27): the protocol and single-node server (76 tests) and the C++ client, Jam UI and verification (10.6 to 10.8) are done. Still open, for the user: the 10.8.2 measurement on two real instances, and 10.9 hosting | `phase/10-jam-server`, `phase/10-jam-client` |
+| P10 Jam core | **Code complete, deployed** (2026-11-28): the protocol and single-node server (76 tests) and the C++ client, Jam UI and verification (10.6 to 10.8) are done. 10.9 is live on AWS (two servers, Europe and US, built into the app). Still open, for the user: the 10.8.2 measurement on two real instances | `phase/10-jam-server`, `phase/10-jam-client` |
 | P11 Jam scale-out | **In progress** | `phase/11-jam-scale` |
 | P12 ui/web | **Scaffold done**: web shell, JSON-RPC bridge, generated TS client, Vite placeholder; 12.3 is the collaborator's | `ui/web` |
 | P13 AI & MCP | **In progress** (5.9.6, MCP, consent, assistant, Liner Notes) | `phase/13-mcp`, `phase/13-assistant` |
@@ -608,7 +608,7 @@ These came out of the work and could be released on their own for other projects
   - [x] 10.8.1 `ytm-cli jam-client` headless participants. Simulated silent player; ran live with three processes and the host killed.
   - [ ] 10.8.2 `tools/drift-meter`: captures loopback from two instances and cross-correlates to measure real audio drift. Target p95 under 300ms; aim for under 50ms. **The tool is done**: WASAPI process loopback, FFT cross-correlation, 23 synthetic tests, and a smoke test that measured 0.00 ms for the same process captured twice and −251.5 ms for two players started 300 ms apart. **To do, for the user:** the measurement on two signed-in instances (procedure in JAM_CLIENT_SYNC.md).
   - [x] 10.8.3 Chaos-lite: kill the host process, drop the network for 2s at a transition. Integration tests cover a host crash (failover about 1.5 s after a 1.5 s grace), a 2 s drop at a transition and a 2 s server freeze; a live run killed a host process.
-- [ ] 10.9 **Deploy single node:** Dockerfile and a deploy guide. **Decision point:** ask the user where to host (VPS, Fly.io, home server) before deploying. **Dockerfile and guide done 2026-11-26** (`server/jam/Dockerfile`, Node 26 LTS by digest, non-root; JAM_OPERATIONS.md covers a VPS, Fly.io and a home server). **Not deployed: waiting for the user to choose the host.**
+- [x] 10.9 **Deploy single node:** Dockerfile and a deploy guide. **Decision point:** ask the user where to host (VPS, Fly.io, home server) before deploying. **Dockerfile and guide done 2026-11-26** (`server/jam/Dockerfile`, Node 26 LTS by digest, non-root; JAM_OPERATIONS.md covers a VPS, Fly.io and a home server). **Deployed 2026-11-28 (user chose AWS):** two t3.micro single-node servers, eu-west-1 (`https://52.19.60.1`) and us-east-1 (`https://34.224.92.182`), Caddy TLS with Let's Encrypt IP certificates, SSM-only administration (`server/jam/deploy/aws/`, ADR-0177, ADR-0178); verified end to end with `ytm-cli jam-client` (create, join, chat, failover, reconnect). The app ships both servers with an "Auto (lowest latency)" default and cross-region joins (ADR-0179). JAM_OPERATIONS.md, "Production: AWS".
 - [ ] 10.10 **Unrecorded Connect (cross-device playback, requested 2026-11-26, ADR-0036):** Spotify Connect–style control of one listener's own devices, reusing the Jam server, protocol and sync code.
   - [ ] 10.10.1 Device pairing: a private "Connect group" per user. A new device joins by scanning a QR code or typing a short one-time code shown on a device already in the group (the server can't verify Google accounts, so pairing, not the YouTube login, decides who's in the group). Per-device Ed25519 keys (10.3.1); remove a device from any other.
   - [ ] 10.10.2 Presence: every running device in the group shows up (name, type, now playing, volume); stale devices drop after a heartbeat timeout.
@@ -753,7 +753,7 @@ After approval, I'll also save memory entries for the key decisions (native engi
 | ToS for free users (no ads in native mode) | Native engine only for Premium accounts; free accounts use the fallback, which plays ads |
 | YTM timed lyrics not reachable | LRCLIB synced lyrics, then plain lyrics |
 | Qt/FFmpeg licensing | Qt LGPL dynamic linking; FFmpeg LGPL build (no GPL components); notices in About |
-| Jam needs a host | The single-node Docker image runs anywhere; ask the user at 10.9 |
+| Jam needs a host | Resolved: two servers on AWS (ADR-0177); a dead region is skipped by Auto, and anyone can still run their own server (Custom) |
 
 ---
 

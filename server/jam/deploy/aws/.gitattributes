@@ -1,0 +1,2 @@
+# Shell scripts run on Amazon Linux: keep LF even on a Windows checkout (core.autocrlf).
+*.sh text eol=lf
