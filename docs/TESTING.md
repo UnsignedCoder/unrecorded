@@ -118,6 +118,64 @@ Run the mutation tests one at a time (`ctest --preset win-debug-live -R LiveMuta
 - **Accounts fixture (1.7.3):** `tests/fixtures/synthetic/accounts_list.json` keeps the shape of the web client's account switcher (recon 2026-11-27) with synthetic names, handles, avatars and ids, plus hostile items (AuthUser 12, a `../../etc` page id, no index, control characters in a name, an http avatar) that `AccountsList.*` expects to be dropped or cleaned. No raw capture was kept: the real answer lists names and emails.
 - `LrclibProvider.LIVE_FindsAWellKnownSong` talks to lrclib.net (public, no account, at most two requests). Lyrics fixtures (`tests/fixtures/synthetic/lyrics_timed_android.json`, `lrclib_get.json`, `lrclib_search.json`) keep the real response shapes and timings with synthetic text: no copyrighted lyrics in the repo. Raw captures from `ytm-cli record-as` stay in `local/`.
 
+## Jam client tests (Phase 10.6 to 10.8)
+
+```mermaid
+flowchart LR
+    U["ytm_engine_tests<br/>Ed25519 (RFC 8032), JamProtocol (examples, hostile frames),<br/>ClockSync, SeqTracker, DriftController, JamFollower"] -->|fast suite| CT["ctest --preset win-debug"]
+    I["ytm_jam_integration_tests<br/>(label jam)"] -->|"starts node src/main.ts<br/>port 0, per test"| S["real Jam server"]
+    I -->|"2-3 JamClients + SimulatedJamPlayer"| S
+    I --> CJ["ctest --preset win-debug-jam"]
+    Q["ytm_app_tests / ytm_qml_tests<br/>JamBridge, tst_jam.qml"] --> CT
+    D["ytm_drift_meter_tests<br/>synthetic delays, drift ramp, WAV"] --> CT
+```
+
+- **Unit tests** in the fast suite need nothing external:
+  - **Ed25519:** the RFC 8032 §7.1 vectors, plus a Node-generated signature of the exact hello string.
+  - **Protocol:** every `protocol/jam/examples` frame. Server frames must validate; `client-invalid.json` frames must fail the outbound check.
+  - **Hostile frames:** oversize, too deep, unknown type, extra keys, and a 900 KB id that must fail fast.
+  - **Sync logic:** ClockSync slewing, seq gaps, drift-controller convergence, and the follower driven with simulated time.
+- **Integration tests:** `cd server\jam; npm ci --ignore-scripts` once, then `ctest --preset win-debug-jam` (9 tests, about a minute and a half). Each test starts its own server on an ephemeral port and skips if node or `node_modules` is missing. They cover:
+  - create and join, chat, reactions, rate limits and roles;
+  - three clients at ±3000 ppm staying under 80 ms across a transition (measured worst: 16 ms);
+  - pause, seek and a late joiner;
+  - kick, link rotation and host transfer;
+  - a host crash and failover;
+  - a 2 s drop at a transition;
+  - a 2 s server freeze;
+  - a region-blocked track;
+  - a host that only sends pulses staying connected.
+- **Headless participants:** `ytm-cli jam-client` (JAM_CLIENT_SYNC.md, 10.8.1).
+- **Real audio drift:** `tools/drift-meter` (JAM_CLIENT_SYNC.md, 10.8.2), run by hand on two instances.
+
+## Jam server tests (`server/jam`, Phase 10)
+
+```mermaid
+flowchart LR
+    T["node --test<br/>(one process per file)"] --> S["startJamServer<br/>127.0.0.1, port 0,<br/>short timers"]
+    T --> C["TestClient: ws + real Ed25519 key<br/>rest(): node:http"]
+    C <--> S
+    C --> V{"every frame:<br/>schema-valid?<br/>seq gap-free?"}
+    S --> G{"gateway: outgoing<br/>frames schema-valid?"}
+```
+
+```powershell
+cd server\jam
+npm ci --ignore-scripts      # once (exact pins from package-lock.json)
+npm run typecheck            # tsc --noEmit
+npm test                     # unit, FR-01..FR-15 integration and security tests (~9 s)
+node --test test/fr/fr09-12-lifecycle.test.ts                      # one file
+node --test --test-name-pattern="FR-09" "test/**/*.test.ts"        # by name
+npm run gen:check            # generated protocol types match the schemas
+docker build -f server/jam/Dockerfile --target test .              # same suite on the image's Node 26 LTS (from the repo root)
+```
+
+- **No mocks** (doc §17): each test starts a real server on an ephemeral localhost port and talks to it with real WebSocket clients (`ws`) holding real Ed25519 keys and real HTTP requests. The grace period, idle TTL, sweeper, handshake timeout and rate limits are configurable, so the tests run the production logic with short timers.
+- `test/helpers.ts`: `startServer(overrides)`, `roomWith(server, guests)`, `TestClient.Join(...)` (runs the challenge/hello handshake), `Next`/`Saw`/`Reply` (poll with a timeout, never a fixed sleep), `teardown`. Every frame a `TestClient` receives is validated against the schemas and checked for seq gaps (from the first snapshot); `teardown` fails the test on any violation, and the gateway also counts invalid outgoing frames. A root `after()` hook closes servers a failed test left open.
+- The REST helper uses `node:http`, not `fetch`: undici refuses the WHATWG "bad ports", and an ephemeral port lands on one now and then (it caused the only flakes seen).
+- Layout: `test/unit/` (validator, schemas and examples, generator check, token buckets, text cleaning, lock, Bus order, store copies, crypto, source hygiene), `test/fr/` (one file per FR group, named after the FRs), `test/security.test.ts` (one test per M10 finding).
+- Before committing changes to the server, run the whole suite **10 times in a row** (it touches timers and sockets): `for ($i=1; $i -le 10; $i++) { npm test | Select-String "^ℹ (pass|fail)" }`. Results of 2026-11-26: 76 tests, 10/10 runs green after the bad-port fix.
+
 ## Concurrency tests
 
 Any test touching threads (TaskPool, EventBus, RangeFetcher, Player, ring buffers) must pass **100 consecutive repeats** before commit:

@@ -25,6 +25,7 @@ Rectangle {
                 { page: "explore", label: qsTr("Explore"), icon: "explore" },
                 { page: "library", label: qsTr("Library"), icon: "library" },
                 { page: "history", label: qsTr("History"), icon: "history" },
+                { page: "jam", label: Jam.active ? qsTr("Jam (live)") : qsTr("Jam"), icon: "person" },
             ]
             delegate: NavItem {
                 required property var modelData

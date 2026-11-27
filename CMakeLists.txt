@@ -37,6 +37,7 @@ configure_file(engine/Public/Core/Version.h.in ${PROJECT_BINARY_DIR}/generated/e
 
 add_subdirectory(engine)
 add_subdirectory(jsbox)
+add_subdirectory(tools/drift-meter)
 
 if (YTM_BUILD_CLI)
     add_subdirectory(cli)

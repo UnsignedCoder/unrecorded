@@ -23,6 +23,9 @@
 #include "engine/Public/InnerTube/AccountManager.h"
 #include "engine/Public/InnerTube/ContextBootstrap.h"
 #include "engine/Public/InnerTube/InnerTubeClient.h"
+#include "engine/Public/Jam/EngineJamPlayer.h"
+#include "engine/Public/Jam/JamIdentity.h"
+#include "engine/Public/Jam/JamTransport.h"
 #include "engine/Public/Library/LibraryCache.h"
 #include "engine/Public/Lyrics/LrclibProvider.h"
 #include "engine/Public/Lyrics/LyricsCache.h"
@@ -152,6 +155,14 @@ struct Engine::Impl {
     std::unique_ptr<PlaybackController> Controller;
     /** Offline downloads (null without an audio cache). Joined before the cache goes away. */
     std::unique_ptr<OfflineDownloader> Downloads;
+    // --- The Jam (v6): created on first use; reset first in ~Engine, before the controller stops ---
+    /** Guards the three below. */
+    std::mutex JamMutex;
+    std::unique_ptr<IJamTransport> JamNet;
+    std::unique_ptr<EngineJamPlayer> JamPlayer;
+    std::unique_ptr<JamClient> Jam;
+    /** Profile last handed to the Jam client. */
+    std::string JamProfileName;
     /** Last: destroyed first, so queued work never outlives what it touches. */
     TaskPool Pool{4};
 
@@ -442,6 +453,10 @@ struct Engine::Impl {
 Engine::Engine() : Pimpl(std::make_unique<Impl>()) {}
 
 Engine::~Engine() {
+    {
+        std::scoped_lock Lock(Pimpl->JamMutex);
+        Pimpl->Jam.reset(); // leaves the room and joins its threads while the controller still runs
+    }
     if (Pimpl->Controller) {
         Pimpl->Controller->Stop();
         Pimpl->Controller->WaitIdle();
@@ -1180,5 +1195,51 @@ std::chrono::milliseconds Engine::GetPlaybackPosition() const {
 void Engine::GetThumbnail(const std::string& Url, const int SizePx, Completion<std::string> Done) {
     Pimpl->Run<std::string>(std::move(Done), [this, Url, SizePx](const std::stop_token& T) { return Pimpl->Thumbnails.Get(Url, SizePx, T); });
 }
+
+// --- The Jam (v6) ---
+
+JamClient& Engine::Jam() {
+    Impl& I = *Pimpl;
+    std::scoped_lock Lock(I.JamMutex);
+    JamProfile Profile;
+    {
+        std::scoped_lock State(I.StateMutex);
+        if (I.Account) {
+            Profile.DisplayName = I.Account->Name;
+            Profile.AvatarUrl = I.Account->PhotoUrl;
+        }
+    }
+    if (!I.Jam) {
+        std::shared_ptr<const JamIdentity> Identity;
+        if (Result<JamIdentity> Key = JamIdentity::LoadOrCreate(Paths::GetDataDir() / "jam-key.bin"); Key) {
+            Identity = std::make_shared<const JamIdentity>(std::move(*Key));
+        } else {
+            // A key that can't be decrypted is kept on disk (never silently replaced); this
+            // session joins with a temporary identity instead.
+            YTM_LOG(LogJam, Warning, "Jam key unusable ({}); using a temporary identity", Key.error().ToString());
+            Result<JamIdentity> Temp = JamIdentity::CreateEphemeral();
+            Identity = std::make_shared<const JamIdentity>(Temp ? std::move(*Temp) : JamIdentity::FromSeed(Ed25519::Seed{}));
+        }
+        I.JamNet = CreateJamTransport();
+        I.JamPlayer = std::make_unique<EngineJamPlayer>(*I.Controller, I.Queue);
+        JamClientOptions Options;
+        Options.Transport = I.JamNet.get();
+        Options.Player = I.JamPlayer.get();
+        Options.Identity = std::move(Identity);
+        Options.Profile = Profile;
+        Options.Events.OnStateChanged = [&I](const JamClientSnapshot& S) { I.Bus.Publish(Events::JamChanged{S}); };
+        Options.Events.OnChat = [&I](const JamChatMessage& M) { I.Bus.Publish(Events::JamChat{M}); };
+        Options.Events.OnReactions = [&I](const std::vector<JamReaction>& R) { I.Bus.Publish(Events::JamReactions{R}); };
+        Options.Events.OnNotice = [&I](const JamNotice& N) { I.Bus.Publish(Events::JamNoticeRaised{N}); };
+        I.Jam = std::make_unique<JamClient>(std::move(Options));
+        I.JamProfileName = Profile.DisplayName;
+    } else if (Profile.DisplayName != I.JamProfileName) {
+        I.JamProfileName = Profile.DisplayName;
+        I.Jam->SetProfile(Profile);
+    }
+    return *I.Jam;
+}
+
+void Engine::JamAddTrack(const Track& Song) { Jam().AddToQueue(ToJamTrack(Song)); }
 
 } // namespace unsignedhx

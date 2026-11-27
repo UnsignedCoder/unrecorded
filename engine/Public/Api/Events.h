@@ -5,6 +5,7 @@
 
 #include "engine/Public/Cache/OfflineDownloader.h"
 #include "engine/Public/InnerTube/AccountManager.h"
+#include "engine/Public/Jam/JamClient.h"
 #include "engine/Public/Library/LibraryCache.h"
 #include "engine/Public/Playback/BackendPolicy.h"
 #include "engine/Public/Playback/PlaybackController.h"
@@ -81,6 +82,26 @@ namespace unsignedhx::Events {
         bool bFinished = false;
         /** Error text if the sync failed. */
         std::string Error;
+    };
+
+    /** The Jam's state changed (connection, room, participants, queue, sync). v8. */
+    struct JamChanged {
+        JamClientSnapshot Snapshot;
+    };
+
+    /** A Jam chat message arrived. Text is plain text from another participant. v8. */
+    struct JamChat {
+        JamChatMessage Message;
+    };
+
+    /** A Jam reaction burst arrived (floating emoji). v8. */
+    struct JamReactions {
+        std::vector<JamReaction> Reactions;
+    };
+
+    /** Something to tell the user about the Jam ("You're the DJ now", rate limited, ended). v8. */
+    struct JamNoticeRaised {
+        JamNotice Notice;
     };
 
     /** Offline download progress (Engine::DownloadTracks). v3. */

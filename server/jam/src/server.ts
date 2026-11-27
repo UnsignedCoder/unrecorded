@@ -1,0 +1,270 @@
+/**
+ * One process, both halves (10.2.3): an HTTP server that routes REST to the orchestrator and
+ * WebSocket upgrades to the gateway, with the in-process Bus and the in-memory StateStore between.
+ *
+ * Edge rules applied here for every request: Origin allowlist (CSWSH), per-IP token buckets,
+ * header/body size caps and timeouts (slowloris), JSON only, no CORS.
+ */
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import type { Duplex } from 'node:stream';
+import { defaultConfig, type JamConfig } from './config.ts';
+import { InProcessBus } from './bus/InProcessBus.ts';
+import { InMemoryStateStore } from './store/InMemoryStateStore.ts';
+import { Orchestrator, type Outcome } from './orchestrator/Orchestrator.ts';
+import { Gateway } from './gateway/Gateway.ts';
+import { Protocol } from './protocol/Protocol.ts';
+import { BucketMap } from './util/TokenBucket.ts';
+import { log } from './util/log.ts';
+import type { ErrorCode } from '../../../protocol/jam/generated/jam-types.ts';
+import type { StateStore } from './store/StateStore.ts';
+import type { Bus } from './bus/Bus.ts';
+
+/** A running server. */
+export interface JamServer {
+  port: number;
+  /** http://host:port */
+  url: string;
+  config: JamConfig;
+  orchestrator: Orchestrator;
+  gateway: Gateway;
+  bus: Bus;
+  store: StateStore;
+  close(): Promise<void>;
+}
+
+const STATUS: Record<ErrorCode, number> = {
+  bad_request: 400,
+  unauthorized: 401,
+  forbidden: 403,
+  not_found: 404,
+  rate_limited: 429,
+  queue_full: 409,
+  room_full: 409,
+  denied: 403,
+  unsupported_protocol: 400,
+  handshake_failed: 400,
+  conflict: 409,
+  payload_too_large: 413,
+  origin_denied: 403,
+  internal: 500,
+};
+
+const ID = '[A-Za-z0-9_-]{22}';
+const ROUTE_JOIN = new RegExp(`^/v1/join/(${ID})$`);
+const ROUTE_ROOM = new RegExp(`^/v1/rooms/(${ID})/(queue|skip|transfer-host|ws)$`);
+
+class HttpError extends Error {
+  readonly Code: ErrorCode;
+  constructor(code: ErrorCode, message: string) {
+    super(message);
+    this.Code = code;
+  }
+}
+
+/** Starts a server. Pass overrides to shrink timers in tests; port 0 picks a free port. */
+export async function startJamServer(overrides: Partial<JamConfig> = {}): Promise<JamServer> {
+  const config: JamConfig = { ...defaultConfig(), ...overrides };
+  const protocol = new Protocol();
+  const bus = new InProcessBus();
+  const store = new InMemoryStateStore();
+  const orchestrator = new Orchestrator(config, bus, store);
+  const gateway = new Gateway(config, bus, protocol);
+  orchestrator.Start();
+  gateway.Start();
+
+  const restBuckets = new BucketMap(config.restBucket);
+  const createBuckets = new BucketMap(config.createRoomBucket);
+
+  const clientIp = (req: IncomingMessage): string => {
+    if (config.trustProxy) {
+      const xff = req.headers['x-forwarded-for'];
+      const last = (Array.isArray(xff) ? xff.join(',') : xff ?? '').split(',').map((s) => s.trim()).filter(Boolean).pop();
+      if (last && last.length <= 64) return last;
+    }
+    return req.socket.remoteAddress ?? 'unknown';
+  };
+
+  /** Requests without Origin are native clients; with one, it must be allowlisted. */
+  const originAllowed = (req: IncomingMessage): boolean => {
+    const origin = req.headers.origin;
+    return origin === undefined || config.allowedOrigins.includes(origin);
+  };
+
+  const send = (res: ServerResponse, status: number, body: unknown, extra: Record<string, string> = {}): void => {
+    const text = JSON.stringify(body);
+    res.writeHead(status, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Content-Length': Buffer.byteLength(text),
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+      ...extra,
+    });
+    res.end(text);
+  };
+
+  const sendError = (res: ServerResponse, code: ErrorCode, message: string, retryAfterMs?: number): void => {
+    const error: { code: ErrorCode; message: string; retry_after_ms?: number } = { code, message };
+    const extra: Record<string, string> = {};
+    if (retryAfterMs !== undefined) {
+      error.retry_after_ms = retryAfterMs;
+      extra['Retry-After'] = String(Math.ceil(retryAfterMs / 1000));
+    }
+    const status = code === 'rate_limited' && message.includes('capacity') ? 503 : STATUS[code];
+    send(res, status, { error }, extra);
+  };
+
+  const readJson = (req: IncomingMessage): Promise<unknown> =>
+    new Promise((resolve, reject) => {
+      const type = req.headers['content-type'] ?? '';
+      if (!/^application\/json(\s*;\s*charset=utf-8)?$/i.test(type)) {
+        reject(new HttpError('bad_request', 'Content-Type must be application/json'));
+        return;
+      }
+      const declared = Number(req.headers['content-length'] ?? '0');
+      if (declared > config.maxMessageBytes) {
+        reject(new HttpError('payload_too_large', 'body too large'));
+        return;
+      }
+      const chunks: Buffer[] = [];
+      let size = 0;
+      req.on('data', (chunk: Buffer) => {
+        size += chunk.length;
+        if (size > config.maxMessageBytes) {
+          reject(new HttpError('payload_too_large', 'body too large'));
+          req.destroy();
+          return;
+        }
+        chunks.push(chunk);
+      });
+      req.on('end', () => {
+        const text = Buffer.concat(chunks).toString('utf8');
+        if (text.trim() === '') return resolve({});
+        try {
+          resolve(JSON.parse(text));
+        } catch {
+          reject(new HttpError('bad_request', 'body is not JSON'));
+        }
+      });
+      req.on('error', () => reject(new HttpError('bad_request', 'request aborted')));
+    });
+
+  const bearer = (req: IncomingMessage): string => {
+    const h = req.headers.authorization ?? '';
+    const m = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(h);
+    if (!m) throw new HttpError('unauthorized', 'missing or malformed bearer token');
+    return m[1]!;
+  };
+
+  const validated = (definition: string, body: unknown): void => {
+    const r = protocol.ValidateRest(definition, body);
+    if (!r.ok) throw new HttpError('bad_request', `invalid body ${r.error}`.slice(0, 200));
+  };
+
+  const reply = <T>(res: ServerResponse, status: number, o: Outcome<T>): void => {
+    if (o.ok) send(res, status, o.value);
+    else sendError(res, o.code, o.message, o.retryAfterMs);
+  };
+
+  const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    const ip = clientIp(req);
+    if (!originAllowed(req)) return sendError(res, 'origin_denied', 'origin not allowed');
+    const wait = restBuckets.Take(ip);
+    if (wait !== 0) return sendError(res, 'rate_limited', 'too many requests', wait);
+    const path = (req.url ?? '/').split('?')[0]!;
+    const method = req.method ?? 'GET';
+
+    if (path === '/healthz' && method === 'GET') return send(res, 200, { ok: true });
+    if (path === '/meta' && method === 'GET') return send(res, 200, orchestrator.Meta());
+    if (path === '/v1/rooms' && method === 'POST') {
+      const w = createBuckets.Take(ip);
+      if (w !== 0) return sendError(res, 'rate_limited', 'too many rooms created', w);
+      const body = await readJson(req);
+      validated('CreateRoomRequest', body);
+      return reply(res, 201, await orchestrator.CreateRoom((body as { room_name?: string }).room_name));
+    }
+    const join = ROUTE_JOIN.exec(path);
+    if (join && method === 'GET') return reply(res, 200, await orchestrator.ResolveJoin(join[1]!));
+    const room = ROUTE_ROOM.exec(path);
+    if (room && method === 'POST' && room[2] !== 'ws') {
+      const token = bearer(req);
+      const body = await readJson(req);
+      const sessionId = room[1]!;
+      switch (room[2]) {
+        case 'queue':
+          validated('AddToQueueRequest', body);
+          return reply(res, 201, await orchestrator.AddToQueueRest(sessionId, token, (body as { track: Parameters<Orchestrator['AddToQueueRest']>[2] }).track));
+        case 'skip':
+          validated('SkipRequest', body);
+          return reply(res, 200, await orchestrator.SkipRest(sessionId, token, (body as { from_item_id?: string }).from_item_id));
+        case 'transfer-host':
+          validated('TransferHostRequest', body);
+          return reply(res, 200, await orchestrator.TransferHostRest(sessionId, token, (body as { to_participant_id: string }).to_participant_id));
+      }
+    }
+    if (path === '/meta' || path === '/healthz' || path === '/v1/rooms' || join || room) return sendError(res, 'bad_request', 'method not allowed');
+    return sendError(res, 'not_found', 'no such route');
+  };
+
+  const server = createServer(
+    {
+      maxHeaderSize: 8192,
+      headersTimeout: config.headersTimeoutMs,
+      requestTimeout: config.requestTimeoutMs,
+      keepAliveTimeout: 5000,
+      connectionsCheckingInterval: Math.min(1000, config.headersTimeoutMs),
+    },
+    (req, res) => {
+      handle(req, res).catch((e: unknown) => {
+        if (res.headersSent) return res.destroy();
+        if (e instanceof HttpError) return sendError(res, e.Code, e.message);
+        log('error', 'http.unhandled', { err: String(e).slice(0, 200) });
+        sendError(res, 'internal', 'internal error');
+      });
+    },
+  );
+  server.maxHeadersCount = 64;
+  server.maxRequestsPerSocket = 100;
+
+  server.on('upgrade', (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+    const refuse = (status: string): void => {
+      socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+    };
+    socket.on('error', () => socket.destroy());
+    const path = (req.url ?? '/').split('?')[0]!;
+    const m = ROUTE_ROOM.exec(path);
+    if (!m || m[2] !== 'ws' || req.method !== 'GET') return refuse('404 Not Found');
+    if (!originAllowed(req)) return refuse('403 Forbidden');
+    const ip = clientIp(req);
+    if (restBuckets.Take(ip) !== 0) return refuse('429 Too Many Requests');
+    gateway.HandleUpgrade(req, socket, head, m[1]!, ip);
+  });
+  server.on('clientError', (err: NodeJS.ErrnoException, socket) => {
+    const status = err.code === 'HPE_HEADER_OVERFLOW' ? '431 Request Header Fields Too Large' : err.code === 'ERR_HTTP_REQUEST_TIMEOUT' ? '408 Request Timeout' : '400 Bad Request';
+    if (socket.writable) socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+    else socket.destroy();
+  });
+
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(config.port, config.host, () => resolve());
+  });
+  const port = (server.address() as AddressInfo).port;
+  log('info', 'server.listening', { host: config.host, port });
+
+  return {
+    port,
+    url: `http://${config.host.includes(':') ? `[${config.host}]` : config.host}:${port}`,
+    config,
+    orchestrator,
+    gateway,
+    bus,
+    store,
+    close: async () => {
+      orchestrator.Stop();
+      gateway.Stop();
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    },
+  };
+}

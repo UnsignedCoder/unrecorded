@@ -31,6 +31,12 @@ ContextMenu {
         onTriggered: Actions.queueTracks([menu.track], false)
     }
     MenuItem {
+        text: qsTr("Add to Jam")
+        iconName: "add"
+        visible: Jam.connection === "connected"
+        onTriggered: Jam.addTracks([menu.track])
+    }
+    MenuItem {
         text: qsTr("Start radio")
         iconName: "radio"
         onTriggered: EngineBridge.playRadio(menu.videoId)

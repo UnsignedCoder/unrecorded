@@ -1,5 +1,5 @@
 # ytm-cli — headless driver for the engine (dev tooling, live tests, Jam test clients).
-add_executable(ytm-cli Main.cpp)
+add_executable(ytm-cli Main.cpp JamClientCommand.cpp)
 target_link_libraries(ytm-cli PRIVATE ytm_engine)
 
 # Stream resolution runs the JS sandbox from the executable's own folder

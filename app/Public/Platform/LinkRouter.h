@@ -24,7 +24,7 @@ namespace unsignedhx {
             Artist,
             /** Open a generic browse page (BrowseId). */
             Browse,
-            /** Join a Jam (JamToken). Phase 10; for now the app only says so. */
+            /** Join a Jam (JamToken): opens the Jam page with the link filled in (10.7.1). */
             Jam,
         };
 

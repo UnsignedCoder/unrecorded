@@ -1,0 +1,26 @@
+{
+  "name": "unrecorded-jam-server",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Unrecorded Jam single-node server (Phase 10): orchestrator and gateway in one process.",
+  "license": "SEE LICENSE IN ../../LICENSE",
+  "type": "module",
+  "engines": {
+    "node": ">=25.9.0"
+  },
+  "scripts": {
+    "start": "node src/main.ts",
+    "gen": "node ../../protocol/jam/tools/gen-types.ts",
+    "gen:check": "node ../../protocol/jam/tools/gen-types.ts --check",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "node --test --test-concurrency=1 \"test/**/*.test.ts\""
+  },
+  "dependencies": {
+    "ws": "8.23.0"
+  },
+  "devDependencies": {
+    "@types/node": "25.9.9",
+    "@types/ws": "8.18.2",
+    "typescript": "6.0.3"
+  }
+}
