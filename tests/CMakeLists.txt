@@ -57,6 +57,8 @@ add_executable(ytm_engine_tests
         engine/Update/UpdateCheckerTests.cpp
 )
 target_link_libraries(ytm_engine_tests PRIVATE ytm_engine GTest::gtest GTest::gtest_main unofficial::sqlite3::sqlite3)
+# Never the real profile unless a live test is selected (tests/common/TestHomeGuard.cpp).
+target_sources(ytm_engine_tests PRIVATE common/TestHomeGuard.cpp)
 if (WIN32)
     target_link_libraries(ytm_engine_tests PRIVATE mfplat mfreadwrite mfuuid)
 endif ()

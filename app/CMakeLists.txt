@@ -433,3 +433,10 @@ if (MSVC)
     # so the engine (which doesn't include Qt) keeps the warning on.
     target_compile_options(ytm-desktop PRIVATE /wd4702)
 endif ()
+
+# Every app test runner keeps away from the real profile when run by hand (tests/common/TestHomeGuard.cpp).
+foreach (TestTarget ytm_app_tests ytm_page_tests ytm_platform_tests ytm_shell_tests ytm_lyrics_tests ytm_qml_tests)
+    if (TARGET ${TestTarget})
+        target_sources(${TestTarget} PRIVATE ${PROJECT_SOURCE_DIR}/tests/common/TestHomeGuard.cpp)
+    endif ()
+endforeach ()
