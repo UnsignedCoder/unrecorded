@@ -583,6 +583,7 @@ For each page, first check the matching YTM page in the browser for **informatio
   - [x] Own-code exploit review (2026-11-28, ADR-0227; SECURITY.md "Own-code exploit review 2026-11-28: migration"): partial reads and other-account plans never become removals, forged callbacks can't cancel the sign-in, trickling clients can't hold the listener.
   - [ ] Live check with the user's own Spotify app and a throwaway playlist (for the user; `docs/engine/MIGRATION.md` "Live check"). No agent ran a real migration or enabled sync.
 - [x] **Own-code exploit review, 2026-11-28 batch** (rule: after every update batch, our changed code is checked against how comparable software was really exploited; `docs/SECURITY.md` "Own-code exploit review 2026-11-28"): client (2 low, fixed: ADR-0224, ADR-0225), migration (2 high data-loss, 1 medium, 2 low, fixed: ADR-0227), Connect and Jam server (1 medium, 2 low, fixed: ADR-0230; server fixes ship with the first Connect deploy). Full ctest 741/741.
+- [x] **Connect on the production servers** (2026-11-28): Jam server 0.4.0 deployed to eu-1 and us-1 (JAM_OPERATIONS.md "Rollout 0.4.0"); phone remote at `https://<server>/connect/`.
 
 **Exit M9:** clean-VM install, sign in, play, uninstall (**pending, for the user**). Release `v1.0.0` drafted (bump `project(VERSION)` and push the tag when ready).
 
