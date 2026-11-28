@@ -142,6 +142,11 @@ begin
   end;
   if CurUninstallStep = usPostUninstall then
   begin
+    { Qt's own disposable caches (graphics pipeline / shader cache) live under the organisation name,
+      %LOCALAPPDATA%\unsignedhx\Unrecorded. Nothing personal: always removed, then the organisation
+      folder if that leaves it empty (found by the clean-install test in Windows Sandbox, 2026-11-28). }
+    DelTree(ExpandConstant('{localappdata}\unsignedhx\{#AppName}'), True, True, True);
+    RemoveDir(ExpandConstant('{localappdata}\unsignedhx'));
     Roaming := ExpandConstant('{userappdata}\{#AppName}');
     Local := ExpandConstant('{localappdata}\{#AppName}');
     if (DirExists(Roaming) or DirExists(Local)) and (not UninstallSilent()) then
