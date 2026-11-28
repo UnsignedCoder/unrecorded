@@ -36,7 +36,6 @@ flowchart LR
 | [ENGINE_API.md](ENGINE_API.md) | The engine-to-UI contract: commands, events, snapshots and their versions |
 | [PERFORMANCE.md](PERFORMANCE.md) | Budgets and measurements: startup, memory, playback |
 | [TROUBLESHOOTING.md](TROUBLESHOOTING.md) | Triage when YouTube changes something, and the incident log |
-| [NEEDS_YOU.md](NEEDS_YOU.md) | Work that's waiting on the maintainer (a sign-in, a decision, a second machine) |
 
 ## Engine
 
