@@ -98,7 +98,7 @@ target_compile_definitions(ytm_engine_tests PRIVATE YTM_TEST_FIXTURES_DIR="${CMA
 # Tests named LIVE_* hit the real account; they get the "live" label and are excluded from the default preset.
 gtest_discover_tests(ytm_engine_tests
         TEST_FILTER "-*LIVE_*"
-        PROPERTIES ENVIRONMENT "YTM_DESKTOP_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-home")
+        PROPERTIES ENVIRONMENT "YTM_TEST_HOME_ROOT=${CMAKE_CURRENT_BINARY_DIR}/test-home")
 gtest_discover_tests(ytm_engine_tests
         TEST_FILTER "*LIVE_*"
         TEST_SUFFIX ".live"
@@ -131,7 +131,7 @@ target_link_libraries(ytm_jam_integration_tests PRIVATE ytm_engine GTest::gtest 
 target_compile_definitions(ytm_jam_integration_tests PRIVATE YTM_JAM_SERVER_DIR="${CMAKE_SOURCE_DIR}/server/jam")
 gtest_discover_tests(ytm_jam_integration_tests
         DISCOVERY_TIMEOUT 30
-        PROPERTIES LABELS jam TIMEOUT 120 ENVIRONMENT "YTM_DESKTOP_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-home")
+        PROPERTIES LABELS jam TIMEOUT 120 ENVIRONMENT "YTM_TEST_HOME_ROOT=${CMAKE_CURRENT_BINARY_DIR}/test-home")
 
 # drift-meter analysis (tools/drift-meter): pure DSP, no engine or account, so its own small executable.
 add_executable(ytm_drift_meter_tests tools/DriftMeterTests.cpp)

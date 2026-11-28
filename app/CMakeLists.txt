@@ -391,7 +391,7 @@ if (Qt6Test_FOUND AND YTM_BUILD_TESTS)
             VERBATIM)
     ytm_remove_banned_plugins(ytm_app_tests)
     add_test(NAME ytm_app_tests COMMAND ytm_app_tests)
-    set_tests_properties(ytm_app_tests PROPERTIES ENVIRONMENT "YTM_DESKTOP_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-home")
+    set_tests_properties(ytm_app_tests PROPERTIES ENVIRONMENT "YTM_TEST_HOME_ROOT=${CMAKE_CURRENT_BINARY_DIR}/test-home")
 
     # Phase 7 page models (playlist/album, artist, charts): their own runner, same deployment.
     qt_add_executable(ytm_page_tests ${PROJECT_SOURCE_DIR}/tests/app/PageModelTests.cpp)
@@ -405,7 +405,7 @@ if (Qt6Test_FOUND AND YTM_BUILD_TESTS)
             VERBATIM)
     ytm_remove_banned_plugins(ytm_page_tests)
     add_test(NAME ytm_page_tests COMMAND ytm_page_tests)
-    set_tests_properties(ytm_page_tests PROPERTIES ENVIRONMENT "YTM_DESKTOP_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-home")
+    set_tests_properties(ytm_page_tests PROPERTIES ENVIRONMENT "YTM_TEST_HOME_ROOT=${CMAKE_CURRENT_BINARY_DIR}/test-home")
 
     # Phase 9 Windows integration: link parsing, argument validation, hotkeys, Discord frames,
     # SMTC state mapping, the registry writer (scratch key) and single-instance forwarding.
@@ -423,7 +423,7 @@ if (Qt6Test_FOUND AND YTM_BUILD_TESTS)
             VERBATIM)
     ytm_remove_banned_plugins(ytm_platform_tests)
     add_test(NAME ytm_platform_tests COMMAND ytm_platform_tests)
-    set_tests_properties(ytm_platform_tests PROPERTIES ENVIRONMENT "YTM_DESKTOP_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-home")
+    set_tests_properties(ytm_platform_tests PROPERTIES ENVIRONMENT "YTM_TEST_HOME_ROOT=${CMAKE_CURRENT_BINARY_DIR}/test-home")
 
     # Shell pieces that need a real window (WindowChrome's native filter).
     qt_add_executable(ytm_shell_tests ${PROJECT_SOURCE_DIR}/tests/app/ShellTests.cpp)
@@ -435,7 +435,7 @@ if (Qt6Test_FOUND AND YTM_BUILD_TESTS)
             VERBATIM)
     ytm_remove_banned_plugins(ytm_shell_tests)
     add_test(NAME ytm_shell_tests COMMAND ytm_shell_tests)
-    set_tests_properties(ytm_shell_tests PROPERTIES ENVIRONMENT "YTM_DESKTOP_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-home")
+    set_tests_properties(ytm_shell_tests PROPERTIES ENVIRONMENT "YTM_TEST_HOME_ROOT=${CMAKE_CURRENT_BINARY_DIR}/test-home")
 
     # Lyrics model, share-card fit and renderer, golden image (8.4 to 8.6). Needs a real window.
     qt_add_executable(ytm_lyrics_tests ${PROJECT_SOURCE_DIR}/tests/app/LyricsTests.cpp)
@@ -451,7 +451,7 @@ if (Qt6Test_FOUND AND YTM_BUILD_TESTS)
             VERBATIM)
     ytm_remove_banned_plugins(ytm_lyrics_tests)
     add_test(NAME ytm_lyrics_tests COMMAND ytm_lyrics_tests)
-    set_tests_properties(ytm_lyrics_tests PROPERTIES ENVIRONMENT "YTM_DESKTOP_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-home" TIMEOUT 120)
+    set_tests_properties(ytm_lyrics_tests PROPERTIES ENVIRONMENT "YTM_TEST_HOME_ROOT=${CMAKE_CURRENT_BINARY_DIR}/test-home" TIMEOUT 120)
 
     # Assistant bridge, Liner Notes model and story-card layout (13.7, 13.8). The fake provider is
     # a loopback socket (ws2_32). The export test skips when no window can be exposed.
@@ -467,7 +467,7 @@ if (Qt6Test_FOUND AND YTM_BUILD_TESTS)
             VERBATIM)
     ytm_remove_banned_plugins(ytm_assistant_ui_tests)
     add_test(NAME ytm_assistant_ui_tests COMMAND ytm_assistant_ui_tests)
-    set_tests_properties(ytm_assistant_ui_tests PROPERTIES ENVIRONMENT "YTM_DESKTOP_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-home" TIMEOUT 120)
+    set_tests_properties(ytm_assistant_ui_tests PROPERTIES ENVIRONMENT "YTM_TEST_HOME_ROOT=${CMAKE_CURRENT_BINARY_DIR}/test-home" TIMEOUT 120)
     # 13.5/13.6/13.9: the AI consent, pairing and activity UI through its bridge (Qt DLLs are
     # already deployed in this folder by the test targets above).
     qt_add_executable(ytm_ai_tests ${PROJECT_SOURCE_DIR}/tests/app/AiBridgeTests.cpp)
@@ -477,7 +477,7 @@ if (Qt6Test_FOUND AND YTM_BUILD_TESTS)
     endif ()
     add_dependencies(ytm_ai_tests ytm_lyrics_tests)
     add_test(NAME ytm_ai_tests COMMAND ytm_ai_tests)
-    set_tests_properties(ytm_ai_tests PROPERTIES ENVIRONMENT "YTM_DESKTOP_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-home" TIMEOUT 120)
+    set_tests_properties(ytm_ai_tests PROPERTIES ENVIRONMENT "YTM_TEST_HOME_ROOT=${CMAKE_CURRENT_BINARY_DIR}/test-home" TIMEOUT 120)
     # Visualizer background (UI polish 2026-11-27): model, every style's shader, motion off,
     # screenshots and frame timing. Needs a real window.
     qt_add_executable(ytm_visualizer_tests ${PROJECT_SOURCE_DIR}/tests/app/VisualizerTests.cpp)
@@ -492,7 +492,7 @@ if (Qt6Test_FOUND AND YTM_BUILD_TESTS)
             VERBATIM)
     ytm_remove_banned_plugins(ytm_visualizer_tests)
     add_test(NAME ytm_visualizer_tests COMMAND ytm_visualizer_tests)
-    set_tests_properties(ytm_visualizer_tests PROPERTIES ENVIRONMENT "YTM_DESKTOP_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-home" TIMEOUT 120)
+    set_tests_properties(ytm_visualizer_tests PROPERTIES ENVIRONMENT "YTM_TEST_HOME_ROOT=${CMAKE_CURRENT_BINARY_DIR}/test-home" TIMEOUT 120)
 endif ()
 
 # Frame evidence for cached pages (ADR-0188): a real ShelfPage in a window, frames grabbed and
@@ -510,7 +510,7 @@ if (Qt6Test_FOUND AND YTM_BUILD_TESTS)
             VERBATIM)
     ytm_remove_banned_plugins(ytm_page_frame_tests)
     add_test(NAME ytm_page_frame_tests COMMAND ytm_page_frame_tests)
-    set_tests_properties(ytm_page_frame_tests PROPERTIES ENVIRONMENT "YTM_DESKTOP_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-home" TIMEOUT 120)
+    set_tests_properties(ytm_page_frame_tests PROPERTIES ENVIRONMENT "YTM_TEST_HOME_ROOT=${CMAKE_CURRENT_BINARY_DIR}/test-home" TIMEOUT 120)
 endif ()
 
 # QML tests (Qt Quick Test): components, router, window chrome against the real module.
@@ -529,7 +529,7 @@ if (Qt6QuickTest_FOUND AND YTM_BUILD_TESTS)
             VERBATIM)
     ytm_remove_banned_plugins(ytm_qml_tests)
     add_test(NAME ytm_qml_tests COMMAND ytm_qml_tests) # real windows platform (windeployqt ships only that one)
-    set_tests_properties(ytm_qml_tests PROPERTIES ENVIRONMENT "YTM_DESKTOP_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-home" TIMEOUT 240)
+    set_tests_properties(ytm_qml_tests PROPERTIES ENVIRONMENT "YTM_TEST_HOME_ROOT=${CMAKE_CURRENT_BINARY_DIR}/test-home" TIMEOUT 240)
 endif ()
 
 if (MSVC)
@@ -540,7 +540,9 @@ if (MSVC)
 endif ()
 
 # Every app test runner keeps away from the real profile when run by hand (tests/common/TestHomeGuard.cpp).
-foreach (TestTarget ytm_app_tests ytm_page_tests ytm_platform_tests ytm_shell_tests ytm_lyrics_tests ytm_visualizer_tests ytm_page_frame_tests ytm_qml_tests)
+# Under ctest each process gets its own home below YTM_TEST_HOME_ROOT (ADR-0214).
+foreach (TestTarget ytm_app_tests ytm_page_tests ytm_platform_tests ytm_shell_tests ytm_lyrics_tests ytm_assistant_ui_tests ytm_ai_tests ytm_visualizer_tests
+         ytm_page_frame_tests ytm_qml_tests)
     if (TARGET ${TestTarget})
         target_sources(${TestTarget} PRIVATE ${PROJECT_SOURCE_DIR}/tests/common/TestHomeGuard.cpp)
     endif ()

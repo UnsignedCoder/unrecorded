@@ -94,13 +94,19 @@ TestCase {
         tryVerify(() => np.fullScreenLayer !== null && np.fullScreenLayer.covering, 3000)
         const layer = np.fullScreenLayer
         layer.idleMs = 150
+        // The desktop's real mouse can move over this window while the test runs, and its events
+        // look like ours. Hides are asserted with the pointer not counting; pointer-driven shows
+        // only with it counting (real motion can only show the player, never fail those).
+        layer.pointerTracking = false
         layer.poke()
         verify(layer.controlsShown)
         tryVerify(() => !layer.controlsShown, 3000)
         // Pointer movement brings it back.
+        layer.pointerTracking = true
         mouseMove(layer, layer.width / 2, layer.height / 2)
         mouseMove(layer, layer.width / 2 + 20, layer.height / 2 + 5)
         tryVerify(() => layer.controlsShown, 1000)
+        layer.pointerTracking = false
         tryVerify(() => !layer.controlsShown, 3000)
         // Keyboard focus inside the player: shown, and it stays shown past the idle delay.
         const firstStop = layer.player.nextItemInFocusChain(true)
