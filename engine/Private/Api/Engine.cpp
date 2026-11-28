@@ -28,6 +28,8 @@
 #include "engine/Public/InnerTube/AccountManager.h"
 #include "engine/Public/InnerTube/ContextBootstrap.h"
 #include "engine/Public/InnerTube/InnerTubeClient.h"
+#include "engine/Public/Connect/ConnectGroupStore.h"
+#include "engine/Public/Connect/EngineConnectPlayer.h"
 #include "engine/Public/Jam/EngineJamPlayer.h"
 #include "engine/Public/Jam/JamIdentity.h"
 #include "engine/Public/Jam/JamTransport.h"
@@ -198,6 +200,28 @@ struct Engine::Impl {
     std::unique_ptr<JamClient> Jam;
     /** Profile last handed to the Jam client. */
     std::string JamProfileName;
+    /** The install key (Jam and Connect share it), loaded on first use. Guarded by JamMutex. */
+    std::shared_ptr<const JamIdentity> InstallKey;
+    // --- Unrecorded Connect (v18): created on first use; reset in ~Engine with the Jam ---
+    std::unique_ptr<EngineConnectPlayer> ConnectPlayer;
+    std::unique_ptr<ConnectClient> ConnectSvc;
+
+    /** The install key (caller holds JamMutex). */
+    std::shared_ptr<const JamIdentity> InstallIdentity() {
+        if (InstallKey) {
+            return InstallKey;
+        }
+        if (Result<JamIdentity> Key = JamIdentity::LoadOrCreate(Paths::GetDataDir() / "jam-key.bin"); Key) {
+            InstallKey = std::make_shared<const JamIdentity>(std::move(*Key));
+        } else {
+            // A key that can't be decrypted is kept on disk (never silently replaced); this
+            // session uses a temporary identity instead.
+            YTM_LOG(LogJam, Warning, "Jam key unusable ({}); using a temporary identity", Key.error().ToString());
+            Result<JamIdentity> Temp = JamIdentity::CreateEphemeral();
+            InstallKey = std::make_shared<const JamIdentity>(Temp ? std::move(*Temp) : JamIdentity::FromSeed(Ed25519::Seed{}));
+        }
+        return InstallKey;
+    }
     /** Last: destroyed first, so queued work never outlives what it touches. */
     TaskPool Pool{4};
 
@@ -671,6 +695,7 @@ Engine::~Engine() {
     {
         std::scoped_lock Lock(Pimpl->JamMutex);
         Pimpl->Jam.reset(); // leaves the room and joins its threads while the controller still runs
+        Pimpl->ConnectSvc.reset(); // says goodbye to the group, same reason
     }
     if (Pimpl->Controller) {
         Pimpl->Controller->Stop();
@@ -1607,17 +1632,10 @@ JamClient& Engine::Jam() {
         }
     }
     if (!I.Jam) {
-        std::shared_ptr<const JamIdentity> Identity;
-        if (Result<JamIdentity> Key = JamIdentity::LoadOrCreate(Paths::GetDataDir() / "jam-key.bin"); Key) {
-            Identity = std::make_shared<const JamIdentity>(std::move(*Key));
-        } else {
-            // A key that can't be decrypted is kept on disk (never silently replaced); this
-            // session joins with a temporary identity instead.
-            YTM_LOG(LogJam, Warning, "Jam key unusable ({}); using a temporary identity", Key.error().ToString());
-            Result<JamIdentity> Temp = JamIdentity::CreateEphemeral();
-            Identity = std::make_shared<const JamIdentity>(Temp ? std::move(*Temp) : JamIdentity::FromSeed(Ed25519::Seed{}));
+        std::shared_ptr<const JamIdentity> Identity = I.InstallIdentity();
+        if (!I.JamNet) {
+            I.JamNet = CreateJamTransport();
         }
-        I.JamNet = CreateJamTransport();
         I.JamPlayer = std::make_unique<EngineJamPlayer>(*I.Controller, I.Queue);
         JamClientOptions Options;
         Options.Transport = I.JamNet.get();
@@ -1638,6 +1656,37 @@ JamClient& Engine::Jam() {
 }
 
 void Engine::JamAddTrack(const Track& Song) { Jam().AddToQueue(ToJamTrack(Song)); }
+
+// --- Unrecorded Connect (v18) ---
+
+ConnectClient& Engine::Connect() {
+    Impl& I = *Pimpl;
+    std::scoped_lock Lock(I.JamMutex);
+    if (!I.ConnectSvc) {
+        if (!I.JamNet) {
+            I.JamNet = CreateJamTransport(); // the Jam's own WinHTTP session: no YouTube cookie can reach it
+        }
+        I.ConnectPlayer = std::make_unique<EngineConnectPlayer>(*I.Controller, I.Queue);
+        I.ConnectPlayer->SetVolumeHandler([&I](const int Volume, const std::optional<bool> bMuted) {
+            I.Bus.Publish(Events::ConnectVolumeRequested{.Volume = Volume, .bMuted = bMuted});
+        });
+        I.ConnectPlayer->SetRemoteAuthorityHandler([](const bool bRemotePlays) {
+            // TODO: at the merge with mainline's resume cue (PlaybackController::Cue), drop the cue
+            // here when bRemotePlays and nothing is loaded, so the restored song can't start by
+            // accident while another device plays; the app already shows the remote device's track.
+            YTM_LOG(LogConnect, Info, "{}", bRemotePlays ? "Another device of the group is playing" : "No other device of the group is playing");
+        });
+        ConnectClientOptions Options;
+        Options.Transport = I.JamNet.get();
+        Options.Player = I.ConnectPlayer.get();
+        Options.Identity = I.InstallIdentity();
+        Options.GroupFile = ConnectGroupStore::DefaultFile();
+        Options.Events.OnStateChanged = [&I](const ConnectSnapshot& S) { I.Bus.Publish(Events::ConnectChanged{S}); };
+        Options.Events.OnNotice = [&I](const ConnectNotice& N) { I.Bus.Publish(Events::ConnectNoticeRaised{N}); };
+        I.ConnectSvc = std::make_unique<ConnectClient>(std::move(Options));
+    }
+    return *I.ConnectSvc;
+}
 
 // --- Audio visualizer (v12) ---
 

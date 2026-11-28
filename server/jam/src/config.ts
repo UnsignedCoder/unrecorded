@@ -79,6 +79,36 @@ export interface JamConfig {
    * without a key, tests).
    */
   serverIdentity: ServerIdentity | null;
+  // --- Unrecorded Connect (plan 10.10, ADR-0200) ---
+  /** Serve /v1/connect/ws and the phone remote at /connect/ (single process only). */
+  connectEnabled: boolean;
+  /** Largest frame on a Connect socket (a transfer carries up to 100 tracks, sealed). */
+  connectMaxMessageBytes: number;
+  /** Devices online in one group at once. */
+  connectMaxDevices: number;
+  /** Groups with someone online, plus remembered empty ones (denylists). */
+  connectMaxGroups: number;
+  /** Sealed boxes per socket: [burst, per second]. */
+  connectRelayBucket: [number, number];
+  /** pair_start per socket. */
+  connectPairStartBucket: [number, number];
+  /** pair_hello (a code typed in) per IP: the brute-force limit. */
+  connectPairHelloBucket: [number, number];
+  /** pair_hello for the whole server, whoever sends it (distributed guessing). */
+  connectPairGlobalBucket: [number, number];
+  /** How long a shown code can be redeemed. */
+  connectPairCodeTtlMs: number;
+  /** How long a redeemed pairing may take until approved. */
+  connectPairTtlMs: number;
+  /** Concurrent pairings per group. */
+  connectMaxPairingsPerGroup: number;
+  /** How long a retired group id keeps refusing hellos. */
+  connectRetireTtlMs: number;
+  /**
+   * The public https origin the phone remote is served from ("https://52.19.60.1"). Pages from
+   * there may open Connect sockets. Unset: the request's own scheme and Host (local tests).
+   */
+  connectWebOrigin: string | null;
 }
 
 /** Production defaults. */
@@ -124,6 +154,19 @@ export function defaultConfig(): JamConfig {
     bDefaultMetrics: false,
     drainWindowMs: 20000,
     serverIdentity: null,
+    connectEnabled: true,
+    connectMaxMessageBytes: 64 * 1024,
+    connectMaxDevices: 10,
+    connectMaxGroups: 10000,
+    connectRelayBucket: [60, 20],
+    connectPairStartBucket: [3, 0.1],
+    connectPairHelloBucket: [5, 0.1],
+    connectPairGlobalBucket: [60, 2],
+    connectPairCodeTtlMs: 120000,
+    connectPairTtlMs: 180000,
+    connectMaxPairingsPerGroup: 3,
+    connectRetireTtlMs: 30 * 24 * 3600 * 1000,
+    connectWebOrigin: null,
   };
 }
 
@@ -179,6 +222,16 @@ export function configFromEnv(): JamConfig {
   c.maxRooms = int('JAM_MAX_ROOMS', c.maxRooms, 1, 1000000);
   c.restBucket = pair('JAM_REST_BUCKET', c.restBucket);
   c.createRoomBucket = pair('JAM_CREATE_ROOM_BUCKET', c.createRoomBucket);
+  // Unrecorded Connect (ADR-0200).
+  c.connectEnabled = process.env['JAM_CONNECT_ENABLED'] !== '0';
+  c.connectMaxGroups = int('JAM_CONNECT_MAX_GROUPS', c.connectMaxGroups, 1, 1000000);
+  c.connectPairHelloBucket = pair('JAM_CONNECT_PAIR_BUCKET', c.connectPairHelloBucket);
+  const webOrigin = process.env['JAM_CONNECT_ORIGIN'];
+  if (webOrigin) {
+    const u = new URL(webOrigin);
+    if (u.origin !== webOrigin || u.protocol !== 'https:') throw new Error('JAM_CONNECT_ORIGIN must be an https origin such as https://52.19.60.1');
+    c.connectWebOrigin = webOrigin;
+  }
   // ADR-0190: JAM_SERVER_KEY_FILE (PKCS#8 PEM, Ed25519, generated on the server), JAM_SERVER_ID
   // (defaults to JAM_REGION), JAM_TLS_CERT_DIR (the front end's certificate storage, read-only).
   const keyFile = process.env['JAM_SERVER_KEY_FILE'];

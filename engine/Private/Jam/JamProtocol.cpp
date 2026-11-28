@@ -63,12 +63,16 @@ namespace {
 
         void Load() {
             std::call_once(Loaded, [this] {
-                const std::array<std::pair<const char*, std::string>, 5> Files = {{
+                const std::array<std::pair<const char*, std::string>, 8> Files = {{
                     {"common.schema.json", JamSchemaCommon()},
                     {"envelope.schema.json", JamSchemaEnvelope()},
                     {"events.schema.json", JamSchemaEvents()},
                     {"commands.schema.json", JamSchemaCommands()},
                     {"rest.schema.json", JamSchemaRest()},
+                    // Unrecorded Connect (ADR-0200): its own socket, validated by ConnectProtocol.
+                    {"connect_events.schema.json", JamSchemaConnect_events()},
+                    {"connect_commands.schema.json", JamSchemaConnect_commands()},
+                    {"connect_e2e.schema.json", JamSchemaConnect_e2e()},
                 }};
                 bOk = true;
                 for (const auto& [Name, Text] : Files) {

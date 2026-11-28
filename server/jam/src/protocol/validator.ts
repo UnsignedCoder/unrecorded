@@ -116,7 +116,7 @@ export class SchemaSet {
   }
 
   private Resolve(ref: string, currentFile: string): SchemaObj {
-    const m = /^([a-z]+\.schema\.json)?#\/definitions\/([A-Za-z0-9_]+)$/.exec(ref);
+    const m = /^([a-z][a-z_]*\.schema\.json)?#\/definitions\/([A-Za-z0-9_]+)$/.exec(ref);
     if (!m) throw new Error(`unsupported $ref ${ref}`);
     const file = m[1] ?? currentFile;
     const defs = this.Docs.get(file)?.['definitions'];

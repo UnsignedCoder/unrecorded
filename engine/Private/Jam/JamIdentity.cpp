@@ -173,4 +173,15 @@ std::string JamIdentity::SignHello(const std::string_view SessionId, const std::
     return Base64UrlEncode(Sig);
 }
 
+std::string JamIdentity::ConnectHelloSigningInput(const std::string_view Nonce, const std::string_view PublicKey) {
+    return std::format("unrecorded-connect-v1\nhello\n{}\n{}", Nonce, PublicKey);
+}
+
+std::string JamIdentity::SignConnectHello(const std::string_view Nonce) const {
+    const std::string Input = ConnectHelloSigningInput(Nonce, PublicKeyB64);
+    const Ed25519::Signature Sig =
+        Ed25519::Sign(Secret, std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(Input.data()), Input.size()));
+    return Base64UrlEncode(Sig);
+}
+
 } // namespace unsignedhx

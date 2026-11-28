@@ -17,6 +17,7 @@
 #include "engine/Public/Core/Result.h"
 #include "engine/Public/History/HistoryRecorder.h"
 #include "engine/Public/InnerTube/MusicApi.h"
+#include "engine/Public/Connect/ConnectClient.h"
 #include "engine/Public/Jam/JamClient.h"
 #include "engine/Public/InnerTube/Parsers/Pages.h"
 #include "engine/Public/Library/SearchEngine.h"
@@ -32,7 +33,7 @@ namespace unsignedhx {
     class ThumbnailCache;
 
     /** @brief Engine API level. Bumped on every change to this header or Events.h (ENGINE_API.md changelog). */
-    inline constexpr int EngineApiVersion = 15;
+    inline constexpr int EngineApiVersion = 18;
 
     /** @brief Completion of an async command. Runs on an engine worker thread, never the caller's. */
     template <typename T>
@@ -454,6 +455,19 @@ namespace unsignedhx {
         JamClient& Jam();
         /** @brief Adds an engine Track to the Jam queue (converted to the protocol's track). v8. */
         void JamAddTrack(const Track& Song);
+        // --- Unrecorded Connect (v18, plan 10.10) ---
+        /**
+         * @brief Connect: this device in the user's own group of devices (pairing, presence,
+         *        transfers, remote control). docs/jam/CONNECT.md.
+         *
+         * Created on first use with the same install key as the Jam (`jam-key.bin`); nothing is
+         * sent anywhere until the device is in a group (the app calls Start, which connects only
+         * if `connect-group.bin` exists, and AddDevice / JoinWithCode make one). State arrives as
+         * Events::ConnectChanged and ConnectNoticeRaised; a remote asking for another volume as
+         * ConnectVolumeRequested (the app owns the volume). Only public track metadata, position
+         * and volume travel, sealed between the devices; never anything of the YouTube session.
+         */
+        ConnectClient& Connect();
         // --- Audio visualizer (v12, UI polish 2026-11-27) ---
         /**
          * @brief Turns the Player's audio tap on or off (docs/engine/AUDIO_PIPELINE.md "Audio tap").

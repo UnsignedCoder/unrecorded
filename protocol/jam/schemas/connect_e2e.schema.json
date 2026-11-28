@@ -1,0 +1,208 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "connect_e2e.schema.json",
+  "title": "Unrecorded Connect v1: what devices say to each other inside sealed boxes",
+  "description": "The plaintext of a group SealedBox is one Envelope; body is validated against the definition named by kind (lower snake_case keys). The server never sees any of it. PairInfo and PairGrant are the plaintexts of the two pairing boxes. Receivers validate every plaintext and drop anything that fails, like a server frame.",
+  "definitions": {
+    "Envelope": {
+      "description": "boot is a random id per process start of the sender, n its message counter (starts at 1 per boot), t the sender's estimate of server time. Receivers drop n <= the last n seen for that boot, and any t more than 60 s away from their own server time (replay guard).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["v", "boot", "n", "t", "kind", "body"],
+      "properties": {
+        "v": { "const": 1 },
+        "boot": { "type": "string", "pattern": "^[A-Za-z0-9_-]{11}$" },
+        "n": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+        "t": { "$ref": "common.schema.json#/definitions/ServerTimeMs" },
+        "kind": { "type": "string", "pattern": "^[a-z_]{1,32}$" },
+        "body": { "type": "object" }
+      }
+    },
+    "DeviceType": { "type": "string", "enum": ["desktop", "laptop", "phone", "tablet", "web"] },
+    "RepeatMode": { "type": "string", "enum": ["off", "all", "one"] },
+    "QueueContext": {
+      "description": "Where the queue came from, so the device that takes over can keep it going (its own session fetches more). Public ids only.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": { "type": "string", "enum": ["none", "playlist", "album", "artist", "radio", "search", "single"] },
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[A-Za-z0-9_-]*$" },
+        "title": { "type": "string", "maxLength": 200 },
+        "radio": { "type": "string", "maxLength": 128, "pattern": "^[A-Za-z0-9_-]*$" }
+      }
+    },
+    "QueueEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "track"],
+      "properties": {
+        "id": { "description": "The playing device's queue item id (decimal).", "type": "string", "pattern": "^[0-9]{1,19}$" },
+        "track": { "$ref": "common.schema.json#/definitions/Track" }
+      }
+    },
+    "PairInfo": {
+      "description": "Sealed by the new device in pair_reveal (AAD \"unrecorded-connect-pair-info-v1\").",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "type"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "type": { "$ref": "#/definitions/DeviceType" }
+      }
+    },
+    "PairGrant": {
+      "description": "Sealed by the inviting device in pair_grant (AAD \"unrecorded-connect-pair-grant-v1\"). group_secret is the 32-byte group secret, base64url.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["group_secret", "name"],
+      "properties": {
+        "group_secret": { "$ref": "common.schema.json#/definitions/B64Secret" },
+        "name": { "description": "The inviting device's name.", "type": "string", "minLength": 1, "maxLength": 64 }
+      }
+    },
+    "presence": {
+      "description": "Broadcast every 5 s and on every change. A device that hasn't sent one for 15 s is gone. active + epoch decide which device is the authority (the one that plays): the highest (epoch, device id) claiming active wins, and a device that sees a higher claim stops playing.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "type", "can_play", "active", "epoch", "state", "pos_ms", "at_server_ms", "duration_ms", "volume", "muted", "shuffle", "repeat", "queue_len"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "type": { "$ref": "#/definitions/DeviceType" },
+        "can_play": { "type": "boolean" },
+        "active": { "type": "boolean" },
+        "epoch": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+        "state": { "type": "string", "enum": ["idle", "loading", "playing", "paused"] },
+        "now": { "$ref": "common.schema.json#/definitions/Track" },
+        "pos_ms": { "$ref": "common.schema.json#/definitions/DurationMs" },
+        "at_server_ms": { "$ref": "common.schema.json#/definitions/ServerTimeMs" },
+        "duration_ms": { "$ref": "common.schema.json#/definitions/DurationMs" },
+        "volume": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "muted": { "type": "boolean" },
+        "shuffle": { "type": "boolean" },
+        "repeat": { "$ref": "#/definitions/RepeatMode" },
+        "queue_len": { "type": "integer", "minimum": 0, "maximum": 100000 }
+      }
+    },
+    "command": {
+      "description": "Remote control, sent to the playing device (play_here: to the device that should start playing tracks). The receiver answers command_result.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["cmd_id", "action"],
+      "properties": {
+        "cmd_id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,32}$" },
+        "action": { "type": "string", "enum": ["play", "pause", "toggle", "seek", "next", "previous", "volume", "mute", "shuffle", "repeat", "queue_add", "queue_next", "queue_remove", "queue_move", "queue_jump", "play_here"] },
+        "pos_ms": { "$ref": "common.schema.json#/definitions/DurationMs" },
+        "volume": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "flag": { "type": "boolean" },
+        "repeat": { "$ref": "#/definitions/RepeatMode" },
+        "tracks": { "type": "array", "minItems": 1, "maxItems": 100, "items": { "$ref": "common.schema.json#/definitions/Track" } },
+        "index": { "type": "integer", "minimum": 0, "maximum": 100000 },
+        "item": { "type": "string", "pattern": "^[0-9]{1,19}$" },
+        "to_index": { "type": "integer", "minimum": 0, "maximum": 100000 },
+        "context": { "$ref": "#/definitions/QueueContext" }
+      }
+    },
+    "command_result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["cmd_id", "ok"],
+      "properties": {
+        "cmd_id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,32}$" },
+        "ok": { "type": "boolean" },
+        "error": { "type": "string", "enum": ["not_active", "bad_request", "not_found", "unavailable", "busy"] }
+      }
+    },
+    "queue_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["req_id"],
+      "properties": { "req_id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,32}$" } }
+    },
+    "queue_state": {
+      "description": "The playing device's queue from the current item on (at most 100 entries); index is the current item's position in the whole queue.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["revision", "index", "total", "items"],
+      "properties": {
+        "req_id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,32}$" },
+        "revision": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+        "index": { "type": "integer", "minimum": 0, "maximum": 100000 },
+        "total": { "type": "integer", "minimum": 0, "maximum": 100000 },
+        "items": { "type": "array", "maxItems": 100, "items": { "$ref": "#/definitions/QueueEntry" } }
+      }
+    },
+    "transfer_request": {
+      "description": "Ask the playing device to move playback to device to (any device may ask, including to itself: \"play here\").",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["xfer_id", "to"],
+      "properties": {
+        "xfer_id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,32}$" },
+        "to": { "$ref": "connect_events.schema.json#/definitions/ConnectDeviceId" }
+      }
+    },
+    "transfer_offer": {
+      "description": "From the playing device to the target: what to play. items holds the current track first, then up to 99 upcoming ones. The target loads items[0] paused at pos_ms (pre-resolving the stream) and answers transfer_ready.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["xfer_id", "epoch", "items", "pos_ms", "playing", "shuffle", "repeat", "volume"],
+      "properties": {
+        "xfer_id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,32}$" },
+        "epoch": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+        "items": { "type": "array", "minItems": 1, "maxItems": 100, "items": { "$ref": "common.schema.json#/definitions/Track" } },
+        "pos_ms": { "$ref": "common.schema.json#/definitions/DurationMs" },
+        "playing": { "type": "boolean" },
+        "shuffle": { "type": "boolean" },
+        "repeat": { "$ref": "#/definitions/RepeatMode" },
+        "volume": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "context": { "$ref": "#/definitions/QueueContext" }
+      }
+    },
+    "transfer_ready": {
+      "description": "The target has the track loaded (paused). lead_ms is how long it wants between commit and start (its own estimate of the start latency).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["xfer_id", "lead_ms"],
+      "properties": {
+        "xfer_id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,32}$" },
+        "lead_ms": { "type": "integer", "minimum": 0, "maximum": 10000 }
+      }
+    },
+    "transfer_commit": {
+      "description": "Start at server time start_at_server_ms from pos_ms (the sender's position at that moment) with epoch; the sender fades out over fade_ms from the same instant and stops.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["xfer_id", "epoch", "start_at_server_ms", "pos_ms", "playing", "fade_ms"],
+      "properties": {
+        "xfer_id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,32}$" },
+        "epoch": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+        "start_at_server_ms": { "$ref": "common.schema.json#/definitions/ServerTimeMs" },
+        "pos_ms": { "$ref": "common.schema.json#/definitions/DurationMs" },
+        "playing": { "type": "boolean" },
+        "fade_ms": { "type": "integer", "minimum": 0, "maximum": 5000 }
+      }
+    },
+    "transfer_abort": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["xfer_id", "reason"],
+      "properties": {
+        "xfer_id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,32}$" },
+        "reason": { "type": "string", "enum": ["timeout", "unavailable", "busy", "cancelled", "not_active", "cannot_play"] }
+      }
+    },
+    "rekey": {
+      "description": "Sent to one device after another was removed: move to the new group secret (and its token) now.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["group_secret"],
+      "properties": { "group_secret": { "$ref": "common.schema.json#/definitions/B64Secret" } }
+    },
+    "rekey_ack": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {}
+    }
+  }
+}

@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#121214">
+<title>Unrecorded Remote</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="app.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<header class="top">
+  <img src="icon.svg" alt="" width="28" height="28">
+  <h1>Unrecorded Remote</h1>
+  <span id="status" class="status" role="status" aria-live="polite"></span>
+</header>
+
+<main>
+  <section id="screen-pair" class="screen" hidden>
+    <h2>Pair this phone</h2>
+    <p class="hint">On a computer running Unrecorded, open the devices button in the player bar and choose <strong>Add a device</strong>. Type the code it shows.</p>
+    <form id="pair-form" autocomplete="off">
+      <label for="pair-code">Code</label>
+      <input id="pair-code" name="code" inputmode="text" autocapitalize="characters" spellcheck="false" maxlength="9" placeholder="XXXX-XXXX" required>
+      <label for="pair-name">Name for this phone</label>
+      <input id="pair-name" name="name" maxlength="64" value="Phone" required>
+      <button type="submit" id="pair-go">Pair</button>
+    </form>
+    <p id="pair-error" class="error" role="alert"></p>
+    <p class="fine">Pairing gives this phone the key of your devices' private group. It is kept in this browser only; it never goes into a link.</p>
+  </section>
+
+  <section id="screen-check" class="screen" hidden>
+    <h2>Check the code</h2>
+    <p class="hint">Make sure <span id="check-device">your computer</span> shows this number, then approve it there.</p>
+    <p id="check-code" class="sas" aria-label="Check code"></p>
+    <button type="button" id="check-cancel" class="secondary">Cancel</button>
+  </section>
+
+  <section id="screen-devices" class="screen" hidden>
+    <h2>Your devices</h2>
+    <ul id="device-list" class="devices"></ul>
+    <p id="devices-empty" class="hint" hidden>No other device is online. Start Unrecorded on a computer in this group.</p>
+    <details class="settings">
+      <summary>This phone</summary>
+      <p class="fine">Paired as <span id="self-name"></span>.</p>
+      <button type="button" id="forget" class="danger">Forget this phone</button>
+    </details>
+  </section>
+
+  <section id="screen-control" class="screen" hidden>
+    <button type="button" id="back" class="link">&larr; Devices</button>
+    <div class="now">
+      <img id="art" alt="" width="240" height="240" referrerpolicy="no-referrer" hidden>
+      <div class="meta">
+        <p id="ctl-device" class="device-name"></p>
+        <p id="ctl-title" class="title"></p>
+        <p id="ctl-artist" class="artist"></p>
+      </div>
+    </div>
+    <input id="seek" type="range" min="0" max="1000" value="0" aria-label="Position">
+    <div class="times"><span id="t-pos">0:00</span><span id="t-dur">0:00</span></div>
+    <div class="transport">
+      <button type="button" id="b-shuffle" class="icon" aria-label="Shuffle" aria-pressed="false">&#x21C4;</button>
+      <button type="button" id="b-prev" class="icon" aria-label="Previous">&#x23EE;</button>
+      <button type="button" id="b-play" class="icon big" aria-label="Play or pause">&#x25B6;</button>
+      <button type="button" id="b-next" class="icon" aria-label="Next">&#x23ED;</button>
+      <button type="button" id="b-repeat" class="icon" aria-label="Repeat">&#x21BB;</button>
+    </div>
+    <label class="volume">Volume <input id="volume" type="range" min="0" max="100" value="50"></label>
+    <label class="move">Play on
+      <select id="move-to"></select>
+    </label>
+    <h3>Up next</h3>
+    <ol id="queue" class="queue"></ol>
+  </section>
+</main>
+</body>
+</html>

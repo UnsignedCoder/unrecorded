@@ -9,6 +9,8 @@ import type { Duplex } from 'node:stream';
 import type { JamConfig } from '../config.ts';
 import type { Orchestrator, Outcome } from '../orchestrator/Orchestrator.ts';
 import type { Gateway } from '../gateway/Gateway.ts';
+import type { ConnectGateway } from '../connect/ConnectGateway.ts';
+import type { ConnectWeb } from '../connect/ConnectWeb.ts';
 import type { Protocol } from '../protocol/Protocol.ts';
 import type { JamMetrics } from '../metrics/Metrics.ts';
 import { BucketMap } from '../util/TokenBucket.ts';
@@ -51,6 +53,10 @@ export interface EdgeOptions {
   orchestrator: Orchestrator | null;
   gateway: Gateway | null;
   metrics?: JamMetrics | null;
+  /** Unrecorded Connect sockets (ADR-0200); null where Connect isn't served. */
+  connect?: ConnectGateway | null;
+  /** The phone remote at /connect/ (ADR-0203). */
+  connectWeb?: ConnectWeb | null;
   /** Extra readiness condition for /healthz (the Redis connection in the split roles). */
   bReady?: () => boolean;
 }
@@ -65,6 +71,8 @@ export interface Edge {
 /** Starts the HTTP edge on config.host:config.port. */
 export async function startEdge(o: EdgeOptions): Promise<Edge> {
   const { config, protocol, orchestrator, gateway } = o;
+  const connect = o.connect ?? null;
+  const connectWeb = o.connectWeb ?? null;
   const metrics = o.metrics ?? null;
   const restBuckets = new BucketMap(config.restBucket);
   const createBuckets = new BucketMap(config.createRoomBucket);
@@ -83,6 +91,24 @@ export async function startEdge(o: EdgeOptions): Promise<Edge> {
     const origin = req.headers.origin;
     return origin === undefined || config.allowedOrigins.includes(origin);
   };
+
+  /**
+   * Connect (ADR-0200): the phone remote's own origin may also open sockets. It is JAM_CONNECT_ORIGIN
+   * in production; without it (local runs), the request's own scheme and Host. No ambient
+   * credentials exist on these paths (the group token travels inside hello), so this is defence in
+   * depth against cross-site WebSocket hijacking, not the only lock.
+   */
+  const connectOriginAllowed = (req: IncomingMessage): boolean => {
+    const origin = req.headers.origin;
+    if (origin === undefined || config.allowedOrigins.includes(origin)) return true;
+    if (config.connectWebOrigin) return origin === config.connectWebOrigin;
+    const host = req.headers.host;
+    if (!host || !/^[A-Za-z0-9.:[\]-]{1,255}$/.test(host)) return false;
+    const fwd = config.trustProxy ? String(req.headers['x-forwarded-proto'] ?? '').split(',')[0]!.trim() : '';
+    const scheme = fwd === 'https' || fwd === 'http' ? fwd : 'encrypted' in req.socket && (req.socket as { encrypted?: boolean }).encrypted ? 'https' : 'http';
+    return origin === `${scheme}://${host}`;
+  };
+  const isConnectPath = (path: string): boolean => path === '/connect' || path.startsWith('/connect/') || path === '/v1/connect/ws';
 
   const send = (res: ServerResponse, status: number, body: unknown, extra: Record<string, string> = {}): void => {
     const text = JSON.stringify(body);
@@ -162,13 +188,23 @@ export async function startEdge(o: EdgeOptions): Promise<Edge> {
 
   const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const ip = clientIp(req);
-    if (!originAllowed(req)) return sendError(res, 'origin_denied', 'origin not allowed');
     const path = (req.url ?? '/').split('?')[0]!;
     const method = req.method ?? 'GET';
+    if (!(isConnectPath(path) ? connectOriginAllowed(req) : originAllowed(req))) return sendError(res, 'origin_denied', 'origin not allowed');
     // Health checks come from the load balancer and the container runtime: not rate limited.
     if (path === '/healthz' && method === 'GET') return healthy() ? send(res, 200, { ok: true }) : send(res, 503, { ok: false });
     const wait = restBuckets.Take(ip);
     if (wait !== 0) return sendError(res, 'rate_limited', 'too many requests', wait);
+    // The phone remote (ADR-0203): static files only, from a fixed list.
+    if (connectWeb && (path === '/connect' || path.startsWith('/connect/'))) {
+      if (path === '/connect') {
+        res.writeHead(301, { Location: '/connect/', 'Content-Length': '0' });
+        res.end();
+        return;
+      }
+      if (connectWeb.Serve(path.slice('/connect/'.length), method, req.headers['if-none-match'], res)) return;
+      return sendError(res, 'not_found', 'no such route');
+    }
     // ADR-0190: any role that faces clients signs; without an identity key the route doesn't
     // exist (404, the same answer a server from before it gives).
     if (path === '/v1/server-auth' && config.serverIdentity) {
@@ -216,7 +252,8 @@ export async function startEdge(o: EdgeOptions): Promise<Edge> {
   /** A closed set of route names for the metric label (never the raw path). */
   const routeOf = (req: IncomingMessage): string => {
     const path = (req.url ?? '/').split('?')[0]!;
-    if (path === '/healthz' || path === '/meta' || path === '/v1/rooms' || path === '/v1/server-auth') return path;
+    if (path === '/healthz' || path === '/meta' || path === '/v1/rooms' || path === '/v1/server-auth' || path === '/v1/connect/ws') return path;
+    if (path === '/connect' || path.startsWith('/connect/')) return '/connect';
     if (ROUTE_JOIN.test(path)) return '/v1/join';
     const m = ROUTE_ROOM.exec(path);
     return m ? `/v1/rooms/${m[2]}` : 'other';
@@ -249,6 +286,13 @@ export async function startEdge(o: EdgeOptions): Promise<Edge> {
     };
     socket.on('error', () => socket.destroy());
     const path = (req.url ?? '/').split('?')[0]!;
+    if (path === '/v1/connect/ws') {
+      if (!connect || req.method !== 'GET') return refuse('404 Not Found');
+      if (!connectOriginAllowed(req)) return refuse('403 Forbidden');
+      if (restBuckets.Take(clientIp(req)) !== 0) return refuse('429 Too Many Requests');
+      connect.HandleUpgrade(req, socket, head, clientIp(req));
+      return;
+    }
     const m = ROUTE_ROOM.exec(path);
     if (!gateway || !m || m[2] !== 'ws' || req.method !== 'GET') return refuse('404 Not Found');
     if (!originAllowed(req)) return refuse('403 Forbidden');

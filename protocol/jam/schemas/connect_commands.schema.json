@@ -1,0 +1,118 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "connect_commands.schema.json",
+  "title": "Unrecorded Connect v1: client to server command payloads on /v1/connect/ws",
+  "description": "The first frame after challenge is hello (a paired device) or pair_hello (a device that wants to join with a code), optionally preceded by one server_auth. A hello socket may send ping, relay, pair_start, pair_key, pair_grant, pair_cancel, remove_device, retire and leave; a pair_hello socket may send ping, pair_reveal and pair_cancel. Anything else gets error bad_request (after the handshake) or close 4001 (before it).",
+  "definitions": {
+    "server_auth": {
+      "description": "Optional, before hello or pair_hello, once (ADR-0190). The answer is server_proof with context \"connect\".",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["nonce"],
+      "properties": { "nonce": { "$ref": "common.schema.json#/definitions/B64Secret" } }
+    },
+    "hello": {
+      "description": "A paired device joins its group. group_token is derived from the group secret (HKDF, docs/jam/CONNECT.md); the server keeps only SHA-256 of it (the group id). signature is Ed25519 over the UTF-8 bytes of \"unrecorded-connect-v1\\nhello\\n\" + nonce + \"\\n\" + public_key, with this install's key (the Jam key, ADR-0063).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["connect", "group_token", "public_key", "signature"],
+      "properties": {
+        "connect": { "type": "integer", "minimum": 1, "maximum": 1000 },
+        "group_token": { "$ref": "common.schema.json#/definitions/B64Secret" },
+        "public_key": { "type": "string", "pattern": "^[A-Za-z0-9_-]{43}$" },
+        "signature": { "type": "string", "pattern": "^[A-Za-z0-9_-]{86}$" }
+      }
+    },
+    "pair_hello": {
+      "description": "A new device redeems a code. commitment is base64url(SHA-256(\"unrecorded-connect-commit-v1\\n\" + X25519 public key bytes + nonce bytes)). The code is burned on first use, right or wrong pairing outcome.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["connect", "code", "commitment"],
+      "properties": {
+        "connect": { "type": "integer", "minimum": 1, "maximum": 1000 },
+        "code": { "$ref": "connect_events.schema.json#/definitions/PairCode" },
+        "commitment": { "type": "string", "pattern": "^[A-Za-z0-9_-]{43}$" }
+      }
+    },
+    "ping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ping_id", "client_ts"],
+      "properties": {
+        "ping_id": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+        "client_ts": { "type": "number", "minimum": 0, "maximum": 9007199254740991 }
+      }
+    },
+    "relay": {
+      "description": "A sealed box to one device of the group (to) or to every other device (to absent). No answer; rate limited.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["box"],
+      "properties": {
+        "to": { "$ref": "connect_events.schema.json#/definitions/ConnectDeviceId" },
+        "box": { "$ref": "connect_events.schema.json#/definitions/SealedBox" }
+      }
+    },
+    "pair_start": {
+      "description": "Ask for a pairing code to show. Answer: pair_code.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {}
+    },
+    "pair_key": {
+      "description": "The inviting device answers pair_request with its ephemeral X25519 key.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pair_id", "public_key"],
+      "properties": {
+        "pair_id": { "$ref": "connect_events.schema.json#/definitions/PairId" },
+        "public_key": { "$ref": "connect_events.schema.json#/definitions/X25519Key" }
+      }
+    },
+    "pair_reveal": {
+      "description": "The new device reveals the key and nonce it committed to, and seals its name and type with the pairing key.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["public_key", "nonce", "info"],
+      "properties": {
+        "public_key": { "$ref": "connect_events.schema.json#/definitions/X25519Key" },
+        "nonce": { "type": "string", "pattern": "^[A-Za-z0-9_-]{22}$" },
+        "info": { "$ref": "connect_events.schema.json#/definitions/SealedBox" }
+      }
+    },
+    "pair_grant": {
+      "description": "The user approved on the inviting device (after comparing the 6-digit check code): grant is the group secret sealed with the pairing key.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pair_id", "grant"],
+      "properties": {
+        "pair_id": { "$ref": "connect_events.schema.json#/definitions/PairId" },
+        "grant": { "$ref": "connect_events.schema.json#/definitions/SealedBox" }
+      }
+    },
+    "pair_cancel": {
+      "description": "Stop a pairing (declined on the inviting device, or given up on the new one). pair_id is required on a hello socket.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": { "pair_id": { "$ref": "connect_events.schema.json#/definitions/PairId" } }
+    },
+    "remove_device": {
+      "description": "Disconnect another device of the group now and refuse its key in this group from here on (close 4003). Used with a group rekey (docs/jam/CONNECT.md, \"Removing a device\").",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["device_id"],
+      "properties": { "device_id": { "$ref": "connect_events.schema.json#/definitions/ConnectDeviceId" } }
+    },
+    "retire": {
+      "description": "After a rekey: this group id is finished. Every socket still in it closes with 4006 and later hellos with its token are refused (group_retired).",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {}
+    },
+    "leave": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {}
+    }
+  }
+}

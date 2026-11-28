@@ -86,7 +86,8 @@ namespace unsignedhx {
 
         /**
          * @brief Validates a document against a definition of one of the schema files.
-         * @param File "events", "commands", "rest", "common" or "envelope".
+         * @param File "events", "commands", "rest", "common", "envelope", or Unrecorded Connect's
+         *        "connect_events", "connect_commands", "connect_e2e".
          * @param Definition Definition name ("CreateRoomResponse", "hello", ...).
          * @param Document The JSON.
          */

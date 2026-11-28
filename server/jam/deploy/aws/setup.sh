@@ -264,6 +264,7 @@ docker run -d --name jam --restart unless-stopped \
     -e JAM_TRUST_PROXY=1 -e JAM_LOG_LEVEL=info -e JAM_REGION="$JAM_REGION_NAME" \
     -e JAM_SERVER_KEY_FILE=/run/jam-identity/server-key.pem -e JAM_SERVER_ID="$JAM_REGION_NAME" \
     -e JAM_TLS_CERT_DIR=/run/jam-tls-certs \
+    -e JAM_CONNECT_ORIGIN="https://$JAM_PUBLIC_IP" \
     "$IMAGE_TAG" >/dev/null
 cat > "$STATE/Caddyfile" <<EOF
 {

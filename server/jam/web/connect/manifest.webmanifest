@@ -1,0 +1,13 @@
+{
+  "name": "Unrecorded Remote",
+  "short_name": "Remote",
+  "description": "Control Unrecorded on your computers from your phone.",
+  "start_url": "/connect/",
+  "scope": "/connect/",
+  "display": "standalone",
+  "background_color": "#121214",
+  "theme_color": "#121214",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}

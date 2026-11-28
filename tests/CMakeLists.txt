@@ -76,6 +76,7 @@ add_executable(ytm_engine_tests
         engine/Jam/JamServerAuthTests.cpp
         engine/Jam/JamSyncTests.cpp
         engine/Jam/JamFollowerTests.cpp
+        engine/Connect/ConnectTests.cpp
         engine/Update/UpdateCheckerTests.cpp
 )
 target_link_libraries(ytm_engine_tests PRIVATE ytm_engine GTest::gtest GTest::gtest_main unofficial::sqlite3::sqlite3)
@@ -125,6 +126,7 @@ endif ()
 # with `ctest --preset win-debug-jam`. They skip themselves when node or node_modules is missing.
 add_executable(ytm_jam_integration_tests
         engine/Jam/JamIntegrationTests.cpp
+        engine/Connect/ConnectIntegrationTests.cpp
         engine/Jam/JamServerProcess.cpp
         common/TestHomeGuard.cpp) # never the real profile
 target_link_libraries(ytm_jam_integration_tests PRIVATE ytm_engine GTest::gtest GTest::gtest_main)

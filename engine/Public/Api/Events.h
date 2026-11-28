@@ -5,6 +5,7 @@
 
 #include "engine/Public/Cache/OfflineDownloader.h"
 #include "engine/Public/InnerTube/AccountManager.h"
+#include "engine/Public/Connect/ConnectClient.h"
 #include "engine/Public/Jam/JamClient.h"
 #include "engine/Public/Library/LibraryCache.h"
 #include "engine/Public/Library/LibrarySyncScheduler.h"
@@ -116,6 +117,23 @@ namespace unsignedhx::Events {
     /** Something to tell the user about the Jam ("You're the DJ now", rate limited, ended). v8. */
     struct JamNoticeRaised {
         JamNotice Notice;
+    };
+
+    /** Unrecorded Connect's state changed (group, devices, who plays, pairing, transfer). v18. */
+    struct ConnectChanged {
+        ConnectSnapshot Snapshot;
+    };
+
+    /** Something to tell the user about Connect. Text is ours. v18. */
+    struct ConnectNoticeRaised {
+        ConnectNotice Notice;
+    };
+
+    /** Another of the user's devices asked this one for a volume (0..100) or mute; the app applies it. v18. */
+    struct ConnectVolumeRequested {
+        int Volume = 0;
+        /** Set when the request was for mute. */
+        std::optional<bool> bMuted;
     };
 
     /** Offline download progress (Engine::DownloadTracks). v3. */

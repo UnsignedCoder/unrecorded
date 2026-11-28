@@ -13,6 +13,8 @@ import { JamMetrics } from './metrics/Metrics.ts';
 import { Flags } from './flags/Flags.ts';
 import { MemorySummarySink } from './persist/Summary.ts';
 import { startEdge, startMetricsServer } from './http/Edge.ts';
+import { ConnectGateway } from './connect/ConnectGateway.ts';
+import { ConnectWeb } from './connect/ConnectWeb.ts';
 import type { StateStore } from './store/StateStore.ts';
 import type { Bus } from './bus/Bus.ts';
 
@@ -24,6 +26,8 @@ export interface JamServer {
   config: JamConfig;
   orchestrator: Orchestrator;
   gateway: Gateway;
+  /** Unrecorded Connect (ADR-0200), null when JAM_CONNECT_ENABLED=0. */
+  connect: ConnectGateway | null;
   bus: Bus;
   store: StateStore;
   metrics: JamMetrics;
@@ -47,7 +51,10 @@ export async function startJamServer(overrides: Partial<JamConfig> = {}): Promis
   const gateway = new Gateway(config, bus, protocol, { metrics, flags, instanceId: 'gw0' });
   orchestrator.Start();
   gateway.Start();
-  const edge = await startEdge({ config, protocol, orchestrator, gateway, metrics });
+  const connect = config.connectEnabled ? new ConnectGateway(config, protocol) : null;
+  connect?.Start();
+  const connectWeb = config.connectEnabled ? new ConnectWeb() : null;
+  const edge = await startEdge({ config, protocol, orchestrator, gateway, metrics, connect, connectWeb });
   const metricsServer = config.metricsPort >= 0 ? await startMetricsServer(metrics, config.metricsHost, config.metricsPort) : null;
 
   return {
@@ -56,6 +63,7 @@ export async function startJamServer(overrides: Partial<JamConfig> = {}): Promis
     config,
     orchestrator,
     gateway,
+    connect,
     bus,
     store,
     metrics,
@@ -65,6 +73,7 @@ export async function startJamServer(overrides: Partial<JamConfig> = {}): Promis
     close: async () => {
       orchestrator.Stop();
       gateway.Stop();
+      connect?.Stop();
       await metricsServer?.close();
       await edge.close();
     },

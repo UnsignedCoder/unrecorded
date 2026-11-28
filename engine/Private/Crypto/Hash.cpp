@@ -39,6 +39,46 @@ Result<std::array<std::uint8_t, 32>> HmacSha256(const std::span<const std::uint8
     return Out;
 }
 
+Result<std::vector<std::uint8_t>> HkdfSha256(const std::span<const std::uint8_t> Ikm, const std::span<const std::uint8_t> Salt, const std::string_view Info,
+                                             const std::size_t Length) {
+    if (Length == 0 || Length > 255 * 32) {
+        return MakeError(ErrorCode::InvalidArgument, "HKDF length out of range");
+    }
+    const std::array<std::uint8_t, 32> ZeroSalt{};
+    Result<std::array<std::uint8_t, 32>> Prk = HmacSha256(Salt.empty() ? std::span<const std::uint8_t>(ZeroSalt) : Salt, Ikm);
+    if (!Prk) {
+        return std::unexpected(Prk.error());
+    }
+    std::vector<std::uint8_t> Out;
+    Out.reserve(Length + 32);
+    std::vector<std::uint8_t> Block;
+    std::array<std::uint8_t, 32> Previous{};
+    bool bHavePrevious = false;
+    for (std::uint8_t Counter = 1; Out.size() < Length; ++Counter) {
+        Block.clear();
+        if (bHavePrevious) {
+            Block.insert(Block.end(), Previous.begin(), Previous.end());
+        }
+        Block.insert(Block.end(), Info.begin(), Info.end());
+        Block.push_back(Counter);
+        Result<std::array<std::uint8_t, 32>> T = HmacSha256(*Prk, Block);
+        if (!T) {
+            SecureZeroMemory(Prk->data(), Prk->size());
+            return std::unexpected(T.error());
+        }
+        Previous = *T;
+        bHavePrevious = true;
+        Out.insert(Out.end(), Previous.begin(), Previous.end());
+    }
+    Out.resize(Length);
+    SecureZeroMemory(Prk->data(), Prk->size());
+    SecureZeroMemory(Previous.data(), Previous.size());
+    if (!Block.empty()) {
+        SecureZeroMemory(Block.data(), Block.size());
+    }
+    return Out;
+}
+
 std::string ToHex(const std::span<const std::uint8_t> Bytes) {
     static constexpr char Digits[] = "0123456789abcdef";
     std::string Out;
