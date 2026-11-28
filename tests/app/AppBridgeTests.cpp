@@ -27,6 +27,7 @@
 #include "app/Public/Bridge/Artwork.h"
 #include "app/Public/Bridge/EngineBridge.h"
 #include "app/Public/Bridge/JamBridge.h"
+#include "app/Public/Bridge/MigrationBridge.h"
 #include "app/Public/Bridge/SettingsBridge.h"
 #include "app/Public/Bridge/BridgeSupport.h"
 #include "app/Public/Bridge/PlayerBridge.h"
@@ -1477,11 +1478,56 @@ private slots:
         QCOMPARE(M.componentUrl(QStringLiteral("PlayerBar")).scheme(), QStringLiteral("qrc"));
     }
 
+    // --- Migration (ADR-0191 to ADR-0195) ---
+    void MigrationSnapshotReachesQmlWithoutSecrets() {
+        MigrationSnapshot S;
+        S.bSpotifyConnected = true;
+        S.SpotifyName = "<b>Alex</b>";
+        S.Source.Origin = SourceOrigin::SpotifyApi;
+        S.Source.Liked = 4812;
+        S.Source.Playlists.push_back({"Road trip", 120, 120, true, true, "a00000000000000000000p"});
+        S.Phase = MigrationPhase::Review;
+        S.Counts.Songs = 10;
+        S.Counts.Matched = 8;
+        SyncPairView P;
+        P.Id = "liked";
+        P.Name = "Liked Songs";
+        P.Status = "needs_confirmation";
+        P.PendingRemoves = 1;
+        P.Pending.push_back({SyncOp::RemoveFromSpotify, "a00000000000000000000s", "aaaaaaaaaaa", "", "Song", "Artist"});
+        S.Pairs.push_back(P);
+        const QVariantMap V = MigrationBridge::SnapshotToVariant(S);
+        QCOMPARE(V.value("spotifyName").toString(), QStringLiteral("<b>Alex</b>"));
+        QCOMPARE(V.value("phase").toString(), QStringLiteral("review"));
+        QCOMPARE(V.value("source").toMap().value("origin").toString(), QStringLiteral("api"));
+        QCOMPARE(V.value("source").toMap().value("playlists").toList().size(), 1);
+        QCOMPARE(V.value("counts").toMap().value("matched").toInt(), 8);
+        const QVariantMap Pair = V.value("pairs").toList().first().toMap();
+        QCOMPARE(Pair.value("status").toString(), QStringLiteral("needs_confirmation"));
+        QCOMPARE(Pair.value("pending").toList().first().toMap().value("op").toString(), QStringLiteral("remove_spotify"));
+        const QString All = QString::fromUtf8(QJsonDocument::fromVariant(V).toJson());
+        QVERIFY(!All.contains(QStringLiteral("token"), Qt::CaseInsensitive));
+        QVERIFY(!All.contains(QStringLiteral("verifier"), Qt::CaseInsensitive));
+
+        QVERIFY(MigrationBridge::isValidClientId(QStringLiteral("0123456789abcdef0123456789abcdef")));
+        QVERIFY(!MigrationBridge::isValidClientId(QStringLiteral("0123456789ABCDEF0123456789ABCDEF")));
+        QVERIFY(MigrationBridge::IsAuthorizeUrl(QUrl(QStringLiteral("https://accounts.spotify.com/authorize?client_id=x"))));
+        QVERIFY(!MigrationBridge::IsAuthorizeUrl(QUrl(QStringLiteral("https://accounts.spotify.com.evil.example/authorize"))));
+        QVERIFY(!MigrationBridge::IsAuthorizeUrl(QUrl(QStringLiteral("http://accounts.spotify.com/authorize"))));
+        QVERIFY(!MigrationBridge::IsAuthorizeUrl(QUrl(QStringLiteral("https://accounts.spotify.com/logout"))));
+
+        MigrationBridge NoEngine(nullptr);
+        QVERIFY(!NoEngine.IsAvailable());
+        NoEngine.connectSpotify();
+        QVERIFY(!NoEngine.GetMessage().isEmpty());
+    }
+
     // --- M6: Qt.openUrlExternally can't reach arbitrary protocol handlers ---
     void ExternalUrlsAreAllowlisted() {
         for (const char* Ok : {"https://music.youtube.com/watch?v=abc", "https://www.youtube.com/", "https://youtube.com/channel/x",
                                "https://github.com/blackingg/ytm-desktop", "https://github.com/blackingg/ytm-desktop/releases/tag/v1.0.0",
-                               "https://MUSIC.youtube.com:443/x"}) {
+                               "https://MUSIC.youtube.com:443/x", "https://accounts.spotify.com/authorize?client_id=x&state=y",
+                               "https://developer.spotify.com/dashboard", "https://www.spotify.com/account/privacy/"}) {
             QVERIFY2(ExternalUrlGuard::IsAllowedWebUrl(QUrl(QString::fromLatin1(Ok))), Ok);
         }
         for (const char* Bad : {"http://music.youtube.com/", "https://music.youtube.com.evil.example/", "https://evil.example/music.youtube.com",
@@ -1489,7 +1535,9 @@ private slots:
                                 "https://github.com/blackingg/ytm-desktop-evil", "ms-msdt:/id PCWDiagnostic /skip force /param x",
                                 "search-ms:query=x&crumb=location:\\\\attacker.example\\share", "file://attacker.example/share/x.exe",
                                 "file:///C:/Windows/System32/calc.exe", "C:/Windows/System32/calc.exe", "ms-officecmd:{}",
-                                "ms-appinstaller:?source=https://evil.example/x.appx", "javascript:alert(1)", "calc.exe"}) {
+                                "ms-appinstaller:?source=https://evil.example/x.appx", "javascript:alert(1)", "calc.exe",
+                                "https://accounts.spotify.com/login", "https://developer.spotify.com/dashboard?x=1", "https://open.spotify.com/",
+                                "https://evil.spotify.com/authorize", "https://www.spotify.com/account/overview/"}) {
             QVERIFY2(!ExternalUrlGuard::IsAllowedWebUrl(QUrl(QString::fromLatin1(Bad))), Bad);
         }
         QTemporaryDir Dir;

@@ -1019,3 +1019,18 @@ Measured with frame captures across a switch (`ytm_lyrics_tests BackgroundToggle
 **Skins** override `VisualizerBackground` like any component (`docs/ui/THEMING_AND_SKINS.md`); themes set `visualizerAcrylic` and the `visualizer` group (`opacity`, `resolution`). Skins can't bring shaders: the four `.qsb` files are compiled into the app.
 
 Tests: `ytm_visualizer_tests` (the model with a fake backend: tap on only while active, one signal per frame, bands in order, idle and time follow playback, settles after stop; every style compiles and draws in a real window; an unknown style falls back; not running hides it and turns the tap off; motion off is a still gradient with the tap never enabled). With `YTM_SCREENSHOT_DIR` set it also writes `visualizer-<style>.png` and measures frame times (`docs/PERFORMANCE.md`). `tst_visualizer.qml`: the settings allowlist (styles, intensity range, full-screen choice) and which background Now Playing picks for each combination. `tst_background_toggle.qml`: the toggle writes the setting both ways and follows Settings, accessible names, the visualizer-off variant, both layers present and drawn mid-fade in Now Playing and full screen with a constant tint, reversal mid-fade, palette to cover, animation off is instant. With `YTM_SCREENSHOT_DIR`, `ytm_lyrics_tests BackgroundToggleScreenshotsAndFrames` writes the toggle screenshots at 1280x720 and 1920x1080 and checks the frame captures.
+
+## Migrate & sync page (ADR-0191 to ADR-0195)
+
+```mermaid
+flowchart TD
+    S["Settings > General<br/>Library header"] --> P[MigratePage]
+    P -->|"service (default: Migration singleton)"| B[MigrationBridge]
+    B -->|commands| E["Engine::Migration()"]
+    E -->|Events::MigrationChanged| B -->|state, reviewItems| P
+```
+
+- Route `migrate`. `MigratePage` reads everything through `service` (the `Migration` singleton; `tst_migrate.qml` passes a stand-in with the same shape), so every state can be tested and screenshotted without an engine.
+- Sections: 1. source (Connect Spotify with the numbered `GuideStep` guide while no client id is saved, then "Connect Spotify"; or the export with its four steps and a FolderDialog), 2. what to bring over (toggles per part and per playlist, the time estimate), progress (bar, counts, current song, Pause/Resume/Cancel), the review list (candidates with "Use this", own search, skip, "Add the chosen songs"), and Two-way sync (source of truth, pairs, preview with "I understand N songs will be removed", running pairs with guard prompts, Undo, the off switch).
+- `MigrationBridge` holds no token: `state` is `SnapshotToVariant(MigrationSnapshot)`; titles are untrusted and rendered by `Label`/`Toggle` (plain text). `copyRedirectUri()` puts the redirect URI on the clipboard; the client id and port are settings (`migration.spotify_client_id`, validated as 32 hex characters by SettingsBridge; `migration.spotify_port`).
+- Screenshots: run `ytm_qml_tests -input tests/qml/tst_migrate.qml` with `YTM_SHOTS_DIR` set (QuickTestMain exposes it as `ytmShotsDir`).

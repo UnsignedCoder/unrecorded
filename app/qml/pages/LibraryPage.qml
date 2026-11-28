@@ -64,6 +64,14 @@ Item {
                     enabled: !EngineBridge.syncing
                     onClicked: EngineBridge.syncLibrary()
                 }
+                // The Spotify migration and two-way sync (ADR-0191).
+                Button {
+                    objectName: "libraryMigrateButton"
+                    anchors.verticalCenter: parent.verticalCenter
+                    variant: "text"
+                    text: qsTr("Migrate from Spotify")
+                    onClicked: page.router.go("migrate", {})
+                }
             }
             Row {
                 anchors.right: parent.right

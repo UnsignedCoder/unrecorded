@@ -2,7 +2,7 @@
 
 > **When to read this:** adding or changing a command or event that a UI uses, or syncing the `ui/web` branch after an API change.
 
-**Status:** **v1 frozen 2026-11-26, now v15** (`EngineApiVersion = 15`, tag `engine-api-v1`). Headers: `engine/Public/Api/EngineApi.h` and `engine/Public/Api/Events.h`, plus the model, queue and playback types they use. Implementation: `engine/Private/Api/Engine.cpp`.
+**Status:** **v1 frozen 2026-11-26, now v17** (`EngineApiVersion = 17`, tag `engine-api-v1`). Headers: `engine/Public/Api/EngineApi.h` and `engine/Public/Api/Events.h`, plus the model, queue and playback types they use. Implementation: `engine/Private/Api/Engine.cpp`.
 
 ## Contract shape
 
@@ -86,6 +86,7 @@ sequenceDiagram
 | Settings | The app owns `settings.json` (SettingsBridge). v3 adds `EngineOptions::OutputDeviceId / bNormalizeLoudness / CrossfadeSeconds` (read at startup) and live `SetLoudnessNormalization`, `SetCrossfadeSeconds`, `SetAudioCacheLimit` |
 | Offline (v3) | `GetAudioCacheInfo()` (size, folder, downloads; no file names), `ClearAudioCache(done)` (downloads kept), `SetDownloaded(videoId, bool, done)` (fetches first if needed; NotSignedIn signed out), `IsDownloaded(videoId)` |
 | Jam | Not in v1 (Phase 10 adds it as v2) |
+| Migration (v17) | `Migration()` returns `MigrationService`: `ConnectSpotify`, `LoadFromSpotify`, `ImportExport`, `StartMigration`, `Pause`/`Resume`/`Cancel`, review (`GetReviewItems`, `ResolveReview`, `SearchForReview`, `ApplyReview`), sync (`PreviewSyncSetup`, `ConfirmSyncSetup`, `SetSyncEnabled`, `SyncNow`, `PreviewSyncNow`, `ResolvePending`, `UndoLastSync`). See `docs/engine/MIGRATION.md` |
 
 ## Event catalogue
 
@@ -108,6 +109,7 @@ sequenceDiagram
 | `JamChanged` (v8) | `JamClientSnapshot`: connection, room (participants, now playing, queue, playback, recent chat), self id, is-host, share link, sync status, resyncing, limits, end reason | Any Jam state change, at most about 1 Hz for sync-only changes. Never carries host or participant tokens |
 | `JamChat` (v8) | `JamChatMessage` | A live chat line (the backfill comes inside the snapshot). Plain text from another person |
 | `JamReactions` (v8) | `[JamReaction{emoji, count, from}]` | A `reaction_burst` (floating emoji) |
+| `MigrationChanged` (v17) | `MigrationSnapshot`: Spotify connection (name only), source counts, job phase and counts, current item, sync pairs and pending plans | Any migration or sync change, at most about 3 per second during a job. Never carries a token, code or verifier; every title is untrusted plain text |
 | `JamNoticeRaised` (v8) | `JamNotice{kind, text, retry_after_ms}` | "You're the DJ now", rate limited, refused command, the Jam ended. Text is ours, never server text |
 
 ## Tasks (from the plan)
@@ -119,6 +121,20 @@ sequenceDiagram
 ## Changelog
 
 > **Version numbers on parallel branches:** `phase/13-assistant` adds v10 on top of mainline v9; the numbers are reconciled when branches merge.
+
+### v17 (2026-11-28: Spotify migration and two-way sync, ADR-0191 to ADR-0195)
+
+Additive. Mainline took v16 in parallel; this branch is v17. See `docs/engine/MIGRATION.md`.
+
+| Change | What for |
+|---|---|
+| `Engine::Migration()` → `MigrationService&` (`Migration/MigrationService.h`), created on first use, reset first in `~Engine` | The migration (Spotify API or data export → YouTube Music, no cap) and the opt-in two-way sync |
+| `Events::MigrationChanged{MigrationSnapshot}` | The page's state. No secrets |
+| `HttpMethod::Put`, `HttpMethod::Delete` (`Net/HttpClient.h`) | Spotify's `PUT/DELETE /me/library` and playlist item removal |
+| `LogMigration` category | Method and host only; never tokens or codes |
+| Settings `migration.spotify_client_id`, `migration.spotify_port` | The user's own Spotify app and its loopback redirect port |
+
+For `ui/web`: `migrationChanged` would carry the snapshot one to one; commands map to the `MigrationService` methods.
 
 ### v15 (2026-11-28: Jam server authentication, ADR-0190)
 
@@ -293,6 +309,7 @@ Additions only (no signature changes), for the settings page and error UX (plan 
 
 | Version | Date | Change |
 |---|---|---|
+| v17 | 2026-11-28 | Spotify migration and two-way sync (ADR-0191 to ADR-0195): `Migration()`, `Events::MigrationChanged`, `HttpMethod::Put/Delete` |
 | v15 | 2026-11-28 | Jam server authentication (ADR-0190): server-trust fields in `JamClientSnapshot`, `JamServerPlan::Servers` with per-server `JamServerTrust`, TLS certificate hashes from the transport |
 | v13 | 2026-11-27 | Default account and stable account keys (ADR-0173, ADR-0174): `AccountListEntry::AccountKey`, `EngineOptions::DefaultAccountKey`, `Events::DefaultAccountUnavailable`, `Auth/AccountDirectory.h`; startup resolves the identity with one accounts-list request |
 | v12 | 2026-11-27 | Audio spectrum for the visualizer (ADR-0160): `SetAudioSpectrumEnabled`, `GetAudioSpectrum`, `AudioSpectrum` (`Audio/SpectrumAnalyzer.h`), `PlaybackController::IsNativeLive`. Was v8 on the visualizer branch (based on v7); renumbered on top of v11 when it merged |

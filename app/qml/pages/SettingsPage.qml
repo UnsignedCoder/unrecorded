@@ -621,6 +621,16 @@ Flickable {
         Section {
             title: qsTr("General")
             Row2 {
+                title: qsTr("Migrate from Spotify")
+                note: qsTr("Bring your Spotify songs and playlists over, with no song limit, and optionally keep both in sync.")
+                Button {
+                    objectName: "openMigrationButton"
+                    variant: "tonal"
+                    text: qsTr("Migrate & sync")
+                    onClicked: if (page.router) page.router.go("migrate", {})
+                }
+            }
+            Row2 {
                 title: qsTr("Sync the library")
                 note: qsTr("Also when you come back to the app after a few minutes. Signing in and switching accounts always sync. F5 syncs now.")
                 Select {

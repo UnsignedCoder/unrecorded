@@ -41,6 +41,7 @@ qt_add_qml_module(ytm_ui
             Private/Bridge/SettingsBridge.cpp      Public/Bridge/SettingsBridge.h
             Private/Bridge/JamBridge.cpp           Public/Bridge/JamBridge.h
             Private/Bridge/UpdateBridge.cpp        Public/Bridge/UpdateBridge.h
+            Private/Bridge/MigrationBridge.cpp     Public/Bridge/MigrationBridge.h
             Private/Bridge/AssistantBridge.cpp     Public/Bridge/AssistantBridge.h
             Private/Models/LinerNotesModel.cpp     Public/Models/LinerNotesModel.h
             Private/Bridge/AiBridge.cpp            Public/Bridge/AiBridge.h
@@ -133,6 +134,8 @@ qt_add_qml_module(ytm_ui
             qml/pages/LibraryPage.qml
             qml/pages/PlaceholderPage.qml
             qml/pages/SettingsPage.qml
+            qml/pages/MigratePage.qml
+            qml/pages/GuideStep.qml
             qml/pages/ShelfPage.qml
             qml/pages/SearchPage.qml
             qml/pages/ThemesPage.qml
