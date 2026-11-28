@@ -234,6 +234,23 @@ def export_dependencies():
     return list(deps.values())
 
 
+def export_needs_you():
+    """Rows of docs/NEEDS_YOU.md: what is waiting on the user."""
+    try:
+        text = (ROOT / "docs" / "NEEDS_YOU.md").read_text(encoding="utf-8")
+    except OSError:
+        return []
+    rows = []
+    for line in text.splitlines():
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if len(cells) != 6 or cells[0].lower() not in ("open", "waiting", "done"):
+            continue
+        clean = lambda v, n: re.sub(r"[*`]", "", v)[:n]
+        rows.append({"status": cells[0].lower(), "kind": clean(cells[1], 20), "ask": clean(cells[2], 300),
+                     "unblocks": clean(cells[3], 240), "area": clean(cells[4], 40), "since": clean(cells[5], 10)})
+    return rows
+
+
 def export_ci():
     """The latest local CI run (tools/ci/run-ci.ps1 writes local/ci/latest.json), or None."""
     path = ROOT / "local" / "ci" / "latest.json"
@@ -275,6 +292,7 @@ def export_once(run_tests):
         "dependencies": export_dependencies(),
         "growth": export_growth(),
         "ci": export_ci(),
+        "needsYou": export_needs_you(),
     }
     target = ROOT / "tools" / "devboard" / "data.js"
     temp = target.with_name("data.tmp")

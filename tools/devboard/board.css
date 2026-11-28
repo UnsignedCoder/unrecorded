@@ -216,3 +216,19 @@ h1 { font-size: 22px; font-weight: 650; }
   .worker .eq i:nth-child(2) { animation-delay: .2s; } .worker .eq i:nth-child(3) { animation-delay: .45s; } .worker .eq i:nth-child(4) { animation-delay: .1s; }
   .ladder i, .leds .led { transition: background-color .35s ease-out, opacity .3s; }
 }
+
+/* Needs you: what only the user can unblock */
+.needs { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); }
+.need { border: 1px solid var(--line); border-left: 3px solid var(--amber); border-radius: 8px; padding: 10px 12px; background: var(--panel-2, var(--panel)); min-width: 0; }
+.need.waiting { border-left-color: var(--info); }
+.need.done { border-left-color: var(--ok); opacity: .75; }
+.need.empty { border-left-color: var(--ok); color: var(--muted); }
+.need-head { display: flex; flex-wrap: wrap; gap: 6px 10px; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+.need-kind { color: var(--amber); text-transform: uppercase; letter-spacing: .04em; font-weight: 600; }
+.need-state { color: var(--info); }
+.need-since { margin-left: auto; font-family: var(--font-mono); }
+.need-ask { margin: 0 0 4px; color: var(--text); overflow-wrap: anywhere; }
+.need-why { margin: 0; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.needs-done { margin-top: 10px; }
+.needs-done summary { cursor: pointer; color: var(--muted); font-size: 13px; margin-bottom: 8px; }
+#needs-count.needs-hot { color: var(--amber); border-color: var(--amber); }

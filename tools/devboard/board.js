@@ -491,6 +491,26 @@
     }
   }
 
+  function renderNeeds(d) {
+    const rows = d.needsYou || [];
+    const open = rows.filter((r) => r.status !== 'done');
+    const done = rows.filter((r) => r.status === 'done');
+    $('#needs-count').textContent = open.length + ' open';
+    $('#needs-count').classList.toggle('needs-hot', open.length > 0);
+    const item = (r) => {
+      const li = el('li', 'need ' + r.status);
+      const head = el('div', 'need-head');
+      head.append(el('span', 'need-kind', r.kind), el('span', 'need-area', r.area), el('span', 'need-since', r.since));
+      if (r.status === 'waiting') head.append(el('span', 'need-state', 'waiting'));
+      li.append(head, el('p', 'need-ask', r.ask), el('p', 'need-why', 'Unblocks: ' + r.unblocks));
+      return li;
+    };
+    $('#needs-list').replaceChildren(...open.map(item));
+    if (!open.length) $('#needs-list').append(el('li', 'need empty', 'Nothing is waiting on you.'));
+    $('#needs-done').replaceChildren(...done.map(item));
+    $('#needs-done-sum').textContent = 'Done (' + done.length + ')';
+  }
+
   // --- Load loop -------------------------------------------------------------------
   function render(d) {
     const prev = current;
@@ -498,6 +518,7 @@
     $('#branch').textContent = d.branch || 'branch';
     $('#head').textContent = d.head || '—';
     renderSummary(d, prev);
+    renderNeeds(d);
     renderRoadmap(d);
     renderTests(d, prev);
     renderSecurity(d);

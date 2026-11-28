@@ -1,0 +1,31 @@
+# Needs you
+
+**When to read this:** to see what is waiting on the user (a sign-in, a decision, a second machine, a key). The dev board shows this table in its "Needs you" panel. Keep one row per item; when it's done, set its status to `done` and keep the row, so the history stays visible.
+
+```mermaid
+flowchart LR
+    W["Work that only the user can unblock"] --> T["This table"]
+    T --> B["Dev board: Needs you panel"]
+    B --> U["User does it"]
+    U --> D["Row set to done"]
+```
+
+Status is `open`, `waiting` (the user started it, something else is pending) or `done`. Kind: `sign-in`, `decision`, `hardware`, `key`, `test`, `account`.
+
+| Status | Kind | What I need from you | What it unblocks | Area | Since |
+|---|---|---|---|---|---|
+| open | sign-in | Sign in to the AWS console in Chrome (the sign-in page is open), then say "go" | Turning on termination protection for both Jam servers (accidental deletion would lose their identity keys) | Jam servers | 2026-11-28 |
+| done | account | Confirm the two AWS alert subscription emails | Alert emails reach you | Jam alerts | 2026-11-28 |
+| open | test | Clean install test in Windows Sandbox: install `out\Unrecorded-<v>-setup.exe`, sign in, play a song, uninstall | Exit M9 (v1.0 installer) | Packaging | 2026-11-27 |
+| open | decision | Whether and when to publish a release (v1.0.0 tag, GitHub release); today everything stays local | Releasing to more people | Packaging | 2026-11-27 |
+| open | key | A code-signing certificate (or decide to stay unsigned) | No SmartScreen warning for people you send the installer to | Packaging | 2026-11-27 |
+| open | hardware | Two signed-in copies of the app (ideally two PCs, or the Sandbox plus this PC) playing in one Jam while I run the drift meter | 10.8.2 real audio drift measurement, Exit M10 | Jam | 2026-11-27 |
+| open | test | 3 or more clients on different machines in one Jam, listening for audible sync | Exit M10 | Jam | 2026-11-27 |
+| open | hardware | A second machine to run the 10,000-client load harness (the laptop tops out near 8,000) | 11.8, Exit M11 | Jam scale-out | 2026-11-27 |
+| open | decision | Whether to deploy the scaled-out Jam (Redis, several gateways) anywhere; the two single-node servers are enough today | Phase 11 deployment | Jam scale-out | 2026-11-27 |
+| open | key | An Anthropic or OpenAI-compatible API key for an optional live red-team run against the built-in assistant | 13.10 (optional part) | AI | 2026-11-27 |
+| open | test | Pair Claude Desktop with the app and add a song to the queue through the consent prompt | Exit M13 | AI / MCP | 2026-11-27 |
+| open | account | Create your own Spotify developer app and paste its client id into the app (steps in the migration doc when it lands); then sign in to Spotify yourself | Spotify migration against your real account (sync stays off) | Migration | 2026-11-28 |
+| open | test | Open the app on your profile and try: personal Home from cache, a big playlist refresh, a library sync with the animations | Live check of cached pages (ADR-0180) | UI | 2026-11-28 |
+| open | decision | Discord Rich Presence needs your own Discord application id | 9.6 Discord (tested only against a stand-in) | Windows | 2026-11-26 |
+| open | decision | The miscellaneous standalone tools (M.1 stall watchdog, M.2 memory profiler, M.3 first-frame probe) need your go-ahead before they're split out | Miscellaneous tools | Tools | 2026-11-27 |
