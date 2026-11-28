@@ -11,6 +11,7 @@
 #include <thread>
 #include <vector>
 
+#include "tests/common/TestTempDir.h"
 #include "engine/Public/Audio/AudioDecoder.h"
 #include "engine/Public/Audio/AudioTap.h"
 #include "engine/Public/Audio/Fft.h"
@@ -370,7 +371,7 @@ TEST(SpectrumAnalyzer, UpdateFromTheTapDecaysWithoutNewAudioAndDropsStaleSamples
 
 namespace {
     std::unique_ptr<IAudioDecoder> ToneDecoder() {
-        const auto Path = std::filesystem::temp_directory_path() / "ytm-audio-tests" / "tone_3000.m4a";
+        const auto Path = Testing::TestTempDir("ytm-audio-tests") / "tone_3000.m4a";
         if (!std::filesystem::exists(Path)) {
             std::filesystem::create_directories(Path.parent_path());
             Testing::WriteSineM4a(Path, 3.0, 440.0, 660.0);

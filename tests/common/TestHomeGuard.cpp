@@ -9,9 +9,9 @@
 // and the page frame tests failed under the full parallel run, passed alone). This runs before
 // main(), so before Paths is initialised:
 //   - YTM_DESKTOP_HOME already set by the caller: nothing changes (a deliberate choice).
-//   - The command line selects only LIVE_ tests (ctest runs each live test with
-//     --gtest_filter=Suite.LIVE_Name), or YTM_TESTS_USE_REAL_PROFILE=1: the real profile is used,
-//     as live tests need the signed-in session.
+//   - YTM_TESTS_USE_REAL_PROFILE=1 (set by hand for a deliberate live run): the real profile is
+//     used, as live tests need the signed-in session. Selecting LIVE_ tests alone is not enough
+//     (a `ctest -R` that matched a live test by accident must never reach the real profile).
 //   - Anything else: YTM_DESKTOP_HOME is set to a folder of this process's own,
 //     <root>\p<pid>, where <root> is YTM_TEST_HOME_ROOT (ctest sets <build>/test-home) or
 //     %TEMP%\ytm-tests-home. It starts empty and is removed when the process exits.
@@ -31,17 +31,6 @@ namespace {
         wchar_t Buffer[MAX_PATH]{};
         const DWORD Length = GetEnvironmentVariableW(Name, Buffer, MAX_PATH);
         return Length > 0 && Length < MAX_PATH ? std::wstring(Buffer, Length) : std::wstring();
-    }
-
-    bool OnlyLiveTestsSelected() {
-        const std::wstring Line = GetCommandLineW();
-        const std::size_t Filter = Line.find(L"--gtest_filter=");
-        if (Filter == std::wstring::npos) {
-            return false;
-        }
-        const std::size_t End = Line.find(L' ', Filter);
-        const std::wstring Value = Line.substr(Filter, End == std::wstring::npos ? std::wstring::npos : End - Filter);
-        return Value.find(L"LIVE_") != std::wstring::npos && Value.find(L'*') == std::wstring::npos;
     }
 
     /**
@@ -112,7 +101,7 @@ namespace {
                 return;
             }
             wchar_t Flag[8]{};
-            if ((GetEnvironmentVariableW(L"YTM_TESTS_USE_REAL_PROFILE", Flag, 8) > 0 && Flag[0] == L'1') || OnlyLiveTestsSelected()) {
+            if ((GetEnvironmentVariableW(L"YTM_TESTS_USE_REAL_PROFILE", Flag, 8) > 0 && Flag[0] == L'1')) {
                 return;
             }
             std::wstring Root = Variable(L"YTM_TEST_HOME_ROOT");
@@ -145,6 +134,7 @@ namespace {
             Made = Home;
             SetEnvironmentVariableW(L"YTM_DESKTOP_HOME", Home.c_str()); // what Paths reads (and child processes inherit)
             _wputenv_s(L"YTM_DESKTOP_HOME", Home.c_str());              // and the CRT copy (Qt's qgetenv)
+            _wputenv_s(L"YTM_TEST_PROCESS_HOME", Home.c_str());         // scratch files go here too (tests/common/TestTempDir.h)
             if (!bFromCtest) {
                 std::fwprintf(stderr, L"TestHomeGuard: YTM_DESKTOP_HOME was not set; using %ls (not your real profile)\n", Home.c_str());
             }
