@@ -14,7 +14,7 @@
 
 using namespace unsignedhx;
 
-// ctest sets YTM_DESKTOP_HOME to <build>/tests/test-home, so this never touches the real profile.
+// TestHomeGuard gives this process its own home under <build>/tests/test-home (ADR-0214), so this never touches the real profile.
 TEST(Paths, InitialiseCreatesEveryFolderUnderOverride) {
     ASSERT_TRUE(Paths::Initialise());
     for (const auto& Dir : {Paths::GetDataDir(), Paths::GetLocalDir(), Paths::GetLogsDir(), Paths::GetCacheDir(),
@@ -24,6 +24,23 @@ TEST(Paths, InitialiseCreatesEveryFolderUnderOverride) {
     EXPECT_EQ(Paths::GetSettingsFile().filename(), "settings.json");
     EXPECT_EQ(Paths::GetSettingsFile().parent_path(), Paths::GetDataDir());
     EXPECT_NE(Paths::GetDataDir(), Paths::GetLocalDir()) << "durable vs regenerable data stay separate";
+}
+
+// ADR-0214: under ctest (YTM_TEST_HOME_ROOT set) every test process has a home of its own,
+// <root>\p<pid>, so parallel test processes never share a queue, settings or a page cache.
+TEST(Paths, EachTestProcessHasItsOwnHome) {
+    wchar_t Root[MAX_PATH]{};
+    wchar_t Home[MAX_PATH]{};
+    if (GetEnvironmentVariableW(L"YTM_TEST_HOME_ROOT", Root, MAX_PATH) == 0) {
+        GTEST_SKIP() << "not run by ctest";
+    }
+    ASSERT_GT(GetEnvironmentVariableW(L"YTM_DESKTOP_HOME", Home, MAX_PATH), 0u);
+    const std::filesystem::path Mine(Home);
+    EXPECT_EQ(Mine.filename().wstring(), L"p" + std::to_wstring(GetCurrentProcessId()));
+    EXPECT_EQ(std::filesystem::weakly_canonical(Mine.parent_path()), std::filesystem::weakly_canonical(std::filesystem::path(Root)));
+    ASSERT_TRUE(Paths::Initialise());
+    const std::wstring Data = std::filesystem::weakly_canonical(Paths::GetDataDir()).wstring();
+    EXPECT_EQ(Data.rfind(std::filesystem::weakly_canonical(Mine).wstring(), 0), 0u) << "the data folder is inside this process's home";
 }
 
 // Regression (M0 security pass): a UNC override would put settings/logs/credentials on a

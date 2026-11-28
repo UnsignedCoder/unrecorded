@@ -2,6 +2,7 @@
 
 #include <cmath>
 
+#include "tests/common/TestTempDir.h"
 #include "engine/Public/Audio/AudioDecoder.h"
 #include "AacTestFile.h"
 
@@ -11,7 +12,7 @@ using namespace std::chrono_literals;
 namespace {
     std::filesystem::path TestFile() {
         static const std::filesystem::path Path = [] {
-            auto P = std::filesystem::temp_directory_path() / "ytm-audio-tests" / "sine_440_880.m4a";
+            auto P = Testing::TestTempDir("ytm-audio-tests") / "sine_440_880.m4a";
             std::filesystem::create_directories(P.parent_path());
             Testing::WriteSineM4a(P, 5.0, 440.0, 880.0);
             return P;
@@ -21,7 +22,7 @@ namespace {
 
     std::filesystem::path ChirpFile() {
         static const std::filesystem::path Path = [] {
-            auto P = std::filesystem::temp_directory_path() / "ytm-audio-tests" / "chirp.m4a";
+            auto P = Testing::TestTempDir("ytm-audio-tests") / "chirp.m4a";
             std::filesystem::create_directories(P.parent_path());
             Testing::WriteSineM4a(P, 5.0, 200.0, 880.0, /*bChirpLeft*/ true);
             return P;
@@ -91,7 +92,7 @@ TEST(MfDecoder, SeekIsSampleAccurateWithin20ms) {
 }
 
 TEST(MfDecoder, GarbageInputIsAnErrorNotACrash) {
-    const auto Path = std::filesystem::temp_directory_path() / "ytm-audio-tests" / "garbage.m4a";
+    const auto Path = Testing::TestTempDir("ytm-audio-tests") / "garbage.m4a";
     {
         std::ofstream File(Path, std::ios::binary);
         for (int I = 0; I < 4096; ++I) { File.put(static_cast<char>(I * 37)); }

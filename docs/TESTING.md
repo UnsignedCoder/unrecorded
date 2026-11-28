@@ -25,7 +25,16 @@ flowchart TB
 
 - `tests/engine/<Feature>/<Thing>Tests.cpp` mirrors `engine/Public/<Feature>/`.
 - `TEST(Suite, BehaviourInPlainWords)`. Name a test **`LIVE_…`** if it touches the network or the real account. `gtest_discover_tests` labels those `live`, and the default preset excludes them.
-- ctest runs with `YTM_DESKTOP_HOME=<build>/tests/test-home`, so tests never touch the real `%APPDATA%`.
+- Tests never touch the real `%APPDATA%` (ADR-0214). `tests/common/TestHomeGuard.cpp` is linked into every test runner and runs before `main()`: unless `YTM_DESKTOP_HOME` is already set (a deliberate choice) or `YTM_TESTS_USE_REAL_PROFILE=1` is set for a deliberate live run (selecting `LIVE_` tests alone is not enough), it points `YTM_DESKTOP_HOME` at a home of the process's own, `<root>\p<pid>`, created empty and removed at exit (`YTM_TESTS_KEEP_HOME=1` keeps it). Scratch fixtures go in the same home through `Testing::TestTempDir(name)` (`tests/common/TestTempDir.h`), never a shared `%TEMP%` path. ctest sets `<root>` with `YTM_TEST_HOME_ROOT=<build>/…/test-home`; by hand it is `%TEMP%\ytm-tests-home`. Homes left by a crashed process are pruned by the next run (junctions are unlinked, never followed). ctest runs every gtest case as its own process in parallel, so before this one case's `queue.json`, settings or page cache could land in another's (`EngineApi.QueueSurvivesARestart` and `ytm_page_frame_tests` failed under the full parallel run and passed alone).
+
+```mermaid
+flowchart LR
+    C["ctest -j"] -->|YTM_TEST_HOME_ROOT| P1["test process A"] & P2["test process B"]
+    P1 --> H1["test-home\p1234 (own queue, settings, caches)"]
+    P2 --> H2["test-home\p5678"]
+    H1 -. "removed at exit" .-> X["(gone)"]
+```
+- QML tests that assert something the pointer could undo use a switch on the component instead of hoping the desk's real mouse stays still: the full-screen lyrics player's `pointerTracking: false` makes hides deterministic (`tst_fullscreen_lyrics.qml::test_playerAutoHidesButNotWithFocus`), and pointer-driven shows are asserted with it on, where real motion can only help.
 
 ## Fixtures
 

@@ -12,6 +12,8 @@
 #include "app/Public/Platform/WindowsIntegration.h"
 #include "app/Public/Shell/ExternalUrlGuard.h"
 #include "engine/Public/Core/LogCategories.h"
+#include "app/Public/Shell/StartupIncubation.h"
+#include "app/Public/Shell/StartupInfo.h"
 #include "app/Public/Shell/UiStallWatchdog.h"
 #include "engine/Public/Core/CrashReporter.h"
 #include "engine/Public/Core/Paths.h"
@@ -21,7 +23,9 @@
 
 #include <QIcon>
 #include <QTimer>
+#include <atomic>
 #include <future>
+#include <thread>
 #include <memory>
 #include <optional>
 #include <QQuickWindow>
@@ -150,6 +154,9 @@ int main(int ArgCount, char* Args[]) {
         (void)Store.Load(Paths::GetSettingsFile());
         SettingsBridge::ApplyToEngineOptions(Store, Options);
         SettingsBridge::ApplyLogLevels(Store);
+        // The window shows before the engine (and with it AppSettings and Desktop) exists
+        // (ADR-0210), so whether it starts hidden in the tray is decided here, by Desktop's rule (9.6).
+        StartupInfo::SetLaunchStartsHidden(Launch.bAutostart && Store.Get<bool>("windows.close_to_tray", false));
     }
     // Measurements only (docs/PERFORMANCE.md "Visualizer"): YTM_DEV_NATIVE_ONLY=1 keeps the native
     // backend signed out (about a minute per track, ADR-0017) instead of the fallback player.
@@ -161,6 +168,9 @@ int main(int ArgCount, char* Args[]) {
     }
 #endif
     std::future<Result<std::unique_ptr<Engine>>> EngineStart = std::async(std::launch::async, [Options] { return Engine::Create(Options); });
+    // The URL protocols registered on this machine (a few hundred registry keys: 30 to 2500 ms,
+    // ADR-0210) are read on a worker too; the guard takes them over before the shell exists.
+    std::future<QStringList> RegisteredSchemes = std::async(std::launch::async, [] { return ExternalUrlGuard::RegisteredSchemes(); });
 
     QGuiApplication App(QtArgCount, QtArgs);
     // Logs the GUI thread's stack whenever it stops processing events for > 250 ms.
@@ -194,7 +204,9 @@ int main(int ArgCount, char* Args[]) {
         ExternalUrlGuard UrlGuard;
         UrlGuard.AllowLocalFolder(SkinsDir); // "Open skins folder"
         UrlGuard.AllowLocalFolder(QString::fromStdWString(Paths::GetLogsDir().wstring())); // Settings > "Open logs folder"
-        YTM_LOG(LogUI, Info, "External URL guard covers {} schemes", UrlGuard.Install());
+        // The fixed list now; the registry's schemes join before any QML that can open a link
+        // exists (AttachEngine, below). The window and the startup animation open none.
+        UrlGuard.Install(ExternalUrlGuard::BaseSchemes());
 
         // Scoped so QML (and every bridge subscription) is gone before the engine shuts down.
         QQmlApplicationEngine Qml;
@@ -212,18 +224,12 @@ int main(int ArgCount, char* Args[]) {
         // ...and no file: loads outside the app folder and the *active* skin's folder, never UNC (NTLM leak).
         static SafeUrlInterceptor SafeUrls({AppDir}, SkinsDir);
         Qml.addUrlInterceptor(&SafeUrls);
-        // Join the engine (started on a worker before QGuiApplication) as late as possible: the URL
-        // guard and the QML engine setup above overlap its TPM unwraps. Everything from here on
-        // (managers, image provider, QML singletons and models) reads it through AppContext.
-        Result<std::unique_ptr<Engine>> Core = EngineStart.get();
-        if (!Core) {
-            YTM_LOG(LogCore, Critical, "Engine failed to start: {}", Core.error().ToString());
-            return 1;
-        }
-        EngineHolder = std::move(*Core);
-        AppContext::SetEngine(EngineHolder.get());
-        // The assistant's tools: AssistantBridge::create attaches the `Ai` singleton's ToolRegistry
-        // (the one ConsentGate, ADR-0122). Never build a second registry here.
+        // The shell is created in slices between the startup animation's frames, then the
+        // window's own controller takes over (ADR-0210). Installed before the window exists.
+        StartupIncubation Incubation;
+        Qml.setIncubationController(&Incubation);
+        // Nothing below reads the engine: the window and its startup animation come up while
+        // Engine::Create (started on a worker before QGuiApplication) is still running (ADR-0210).
         ThemeManager::create(&Qml, nullptr); // restores the saved theme before the first frame
         {
             // The animation speed and switch (ADR-0150) also before the first frame: the startup
@@ -238,29 +244,63 @@ int main(int ArgCount, char* Args[]) {
         Qml.addImageProvider(QStringLiteral("thumb"), new ThumbnailImageProvider()); // owned by Qml
         Qml.addImageProvider(QStringLiteral("thumbmem"), new ArtMemoryProvider());   // decoded this session (ADR-0188)
         Qml.loadFromModule("YtmDesktop", "Main");
-        // Phase 9: SMTC, tray, taskbar, hotkeys, links, Discord, all on the main window.
-        auto* Desktop = Qml.singletonInstance<WindowsIntegration*>("YtmDesktop", "Desktop");
         auto* MainWindow = Qml.rootObjects().isEmpty() ? nullptr : qobject_cast<QQuickWindow*>(Qml.rootObjects().first());
-#ifdef Q_OS_WIN
-        // 9.7.1: time from process creation to the first frame on screen (the window takes input
-        // from then on). Logged once; docs/PERFORMANCE.md reads it from the log.
+        auto* Startup = Qml.singletonInstance<StartupInfo*>("YtmDesktop", "Startup");
+        // 9.7.1: time from process creation to the first frame on screen: the window with the
+        // startup animation (ADR-0210). Logged once; docs/PERFORMANCE.md reads it from the log.
+        // Emitted on the render thread: only the atomic flag and the logger are touched there.
         if (MainWindow) {
-            auto bLogged = std::make_shared<bool>(false);
+            auto bLogged = std::make_shared<std::atomic<bool>>(false);
             QObject::connect(MainWindow, &QQuickWindow::frameSwapped, MainWindow, [bLogged] {
-                if (*bLogged) {
+                if (bLogged->exchange(true)) {
                     return;
                 }
-                *bLogged = true;
-                FILETIME Created{}, Exited{}, Kernel{}, User{}, Now{};
-                if (!GetProcessTimes(GetCurrentProcess(), &Created, &Exited, &Kernel, &User)) {
-                    return;
-                }
-                GetSystemTimePreciseAsFileTime(&Now);
-                const auto Ticks = [](const FILETIME& T) { return (static_cast<unsigned long long>(T.dwHighDateTime) << 32) | T.dwLowDateTime; };
-                YTM_LOG(LogUI, Info, "First frame {} ms after process start", (Ticks(Now) - Ticks(Created)) / 10'000);
+                YTM_LOG(LogUI, Info, "First frame {} ms after process start", StartupInfo::MsSinceProcessStart());
             }, Qt::DirectConnection);
         }
+        // Once the first page is complete, pages are incubated by the window again (ADR-0039).
+        if (Startup) {
+            QObject::connect(Startup, &StartupInfo::shellReady, &Incubation, [&Incubation, MainWindow] { Incubation.HandOver(MainWindow); });
+        }
+
+        // The engine joins when Engine::Create is done (a waiter thread posts to the GUI thread):
+        // AppContext gets it, the shell is created (Startup.engineReady), and the Windows
+        // integration attaches to the window. Every engine reader is created after this point.
+        const auto AttachEngine = [&] {
+            Result<std::unique_ptr<Engine>> Core = EngineStart.get();
+            if (!Core) {
+                YTM_LOG(LogCore, Critical, "Engine failed to start: {}", Core.error().ToString());
+                QCoreApplication::exit(1);
+                return;
+            }
+            EngineHolder = std::move(*Core);
+            AppContext::SetEngine(EngineHolder.get());
+            YTM_LOG(LogUI, Info, "Engine attached {} ms after process start", StartupInfo::MsSinceProcessStart());
+            YTM_LOG(LogUI, Info, "External URL guard covers {} schemes", UrlGuard.Install(RegisteredSchemes.get()));
+            // Phase 9: SMTC, tray, taskbar, hotkeys, links, Discord, all on the main window.
+            // The assistant's tools: AssistantBridge::create attaches the `Ai` singleton's
+            // ToolRegistry (the one ConsentGate, ADR-0122). Never build a second registry here.
+            auto* Desktop = Qml.singletonInstance<WindowsIntegration*>("YtmDesktop", "Desktop");
+            if (Desktop && MainWindow) {
+                Desktop->Attach(MainWindow);
+#ifdef Q_OS_WIN
+                if (Primary) {
+                    // The listener thread hands messages over; ReceiveForwarded posts to the GUI thread.
+                    if (Result<void> Listening = Primary->Listen([Desktop](std::string Message) { Desktop->ReceiveForwarded(QByteArray::fromStdString(Message)); });
+                        !Listening) {
+                        YTM_LOG(LogPlatform, Warning, "Second launches can't reach us: {}", Listening.error().ToString());
+                    }
+                }
 #endif
+            }
+            if (Startup) {
+                Startup->SetEngineReady(); // Main.qml creates the shell from here
+            }
+        };
+        std::jthread EngineWaiter([&EngineStart, &App, &AttachEngine] {
+            EngineStart.wait();
+            QMetaObject::invokeMethod(&App, AttachEngine, Qt::QueuedConnection);
+        });
 #ifdef Q_OS_WIN
         // 9.7.2: minimised or hidden in the tray nothing is drawn, so drop the scene graph's
         // caches (glyphs, textures, unused pipelines) and hand the idle pages back to Windows.
@@ -275,22 +315,17 @@ int main(int ArgCount, char* Args[]) {
             });
         }
 #endif
-        if (Desktop && MainWindow) {
-            Desktop->Attach(MainWindow);
-#ifdef Q_OS_WIN
-            if (Primary) {
-                // The listener thread hands messages over; ReceiveForwarded posts to the GUI thread.
-                if (Result<void> Listening = Primary->Listen([Desktop](std::string Message) { Desktop->ReceiveForwarded(QByteArray::fromStdString(Message)); });
-                    !Listening) {
-                    YTM_LOG(LogPlatform, Warning, "Second launches can't reach us: {}", Listening.error().ToString());
-                }
-            }
-#endif
-        }
         ExitCode = QGuiApplication::exec();
 #ifdef Q_OS_WIN
         Primary.reset(); // stop the listener before the integration goes away with QML
 #endif
+        EngineWaiter.join(); // returns once Engine::Create has; a posted AttachEngine that never ran is dropped
+        if (!EngineHolder && EngineStart.valid()) {
+            // Quit before the engine was attached: it is shut down below like any other.
+            if (Result<std::unique_ptr<Engine>> Late = EngineStart.get(); Late) {
+                EngineHolder = std::move(*Late);
+            }
+        }
     }
     AppContext::SetEngine(nullptr);
     EngineHolder.reset();

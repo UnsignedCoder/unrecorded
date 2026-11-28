@@ -34,6 +34,10 @@ ArtistPageModel::ArtistPageModel(QObject* Parent)
         Engine* E = AppContext::GetEngine();
         return E && E->IsSignedIn();
     };
+    CachedLookup = [](const QString& Id) -> std::optional<CachedArtist> {
+        Engine* E = AppContext::GetEngine();
+        return E ? E->GetCachedArtist(S(Id)) : std::nullopt;
+    };
 }
 
 namespace {
@@ -69,15 +73,33 @@ void ArtistPageModel::SetChannelId(const QString& Value) {
     if (ChannelId.isEmpty()) {
         return;
     }
-    // Shown from this session's copy at once; refreshed in the background only when stale.
-    const auto Kept = ArtistMemory().find(ArtistMemoryKey(ChannelId));
-    if (Kept != ArtistMemory().end()) {
+    // Shown from this session's copy, else the engine's disk copy (ADR-0211), at once;
+    // refreshed in the background only when stale.
+    qint64 FetchedAtMs = 0;
+    if (const auto Kept = ArtistMemory().find(ArtistMemoryKey(ChannelId)); Kept != ArtistMemory().end()) {
         Show(Kept->second.Value);
-        if (QDateTime::currentMSecsSinceEpoch() - Kept->second.FetchedAtMs < ShelfPageModel::DefaultFreshForMs) {
-            return;
-        }
+        Origin = QStringLiteral("memory");
+        FetchedAtMs = Kept->second.FetchedAtMs;
+    } else if (const std::optional<CachedArtist> Disk = CachedLookup ? CachedLookup(ChannelId) : std::nullopt) {
+        Show(Disk->Value);
+        Origin = QStringLiteral("disk");
+        FetchedAtMs = Disk->SavedAtMs;
+    }
+    if (FetchedAtMs > 0 && QDateTime::currentMSecsSinceEpoch() - FetchedAtMs < ShelfPageModel::DefaultFreshForMs) {
+        return;
     }
     reload();
+}
+
+bool ArtistPageModel::HasCached(const QString& Id) {
+    if (Id.isEmpty()) {
+        return false;
+    }
+    if (ArtistMemory().contains(ArtistMemoryKey(Id))) {
+        return true;
+    }
+    Engine* E = AppContext::GetEngine();
+    return E && E->GetCachedArtist(S(Id)).has_value();
 }
 
 void ArtistPageModel::reload() {
@@ -97,6 +119,7 @@ void ArtistPageModel::reload() {
             bLoading = false;
             if (R) {
                 Show(*R);
+                Origin = QStringLiteral("network");
                 std::map<QString, ArtistMemoryEntry>& Memory = ArtistMemory();
                 static quint64 UseClock = 0;
                 Memory[ArtistMemoryKey(ChannelId)] = {*R, QDateTime::currentMSecsSinceEpoch(), ++UseClock};
@@ -115,6 +138,7 @@ void ArtistPageModel::reload() {
 }
 
 void ArtistPageModel::Show(const Artist& Value) {
+    const QString ShownThumbnail = Header.value("thumbnail").toString();
     Header = {{"channelId", Q(Value.ChannelId.empty() ? S(ChannelId) : Value.ChannelId)},
               {"name", Q(Value.Name)},
               {"description", Q(Value.Description)},
@@ -124,6 +148,10 @@ void ArtistPageModel::Show(const Artist& Value) {
               {"subscribed", Value.bSubscribed},
               {"shuffleId", Q(Value.ShuffleId)},
               {"radioId", Q(Value.RadioId)}};
+    // The same picture under a new URL keeps the one shown (ADR-0213): no reload, no flash.
+    if (!ShownThumbnail.isEmpty() && ShelfPageModel::SameArtwork(ShownThumbnail, Header.value("thumbnail").toString())) {
+        Header.insert("thumbnail", ShownThumbnail);
+    }
     SubscribeParams = Q(Value.SubscribeParams);
     QList<QVariantMap> Shelves;
     for (const Shelf& S : Value.Shelves) {
@@ -136,6 +164,7 @@ void ArtistPageModel::Show(const Artist& Value) {
         Shelves.push_back(std::move(Row));
     }
     // A refresh moves, adds and removes shelves (ADR-0180); the first show is one reset.
+    ShelfPageModel::KeepShownArtwork(Rows, Shelves);
     QStringList Keys = KeysOf(Shelves, &ShelfPageModel::ShelfKey);
     if (Rows.isEmpty()) {
         SetKeyedRows(std::move(Shelves), std::move(Keys));

@@ -553,6 +553,30 @@ private slots:
     }
 
     /**
+     * ADR-0210: the shell (and its router) is created after the window, so a link that arrives
+     * first (the launch link, a second launch's) waits for it instead of being lost.
+     */
+    void LinksBeforeTheShellWaitForItsRouter() {
+        PlayerBridge Player(nullptr);
+        SettingsBridge Settings({}, nullptr);
+        WindowsIntegration Desktop(&Player, &Settings);
+        QSignalSpy Routes(&Desktop, &WindowsIntegration::openRoute);
+        QSignalSpy Toasts(&Desktop, &WindowsIntegration::toast);
+        QVERIFY(Desktop.openLink(QStringLiteral("https://music.youtube.com/browse/MPREb_gOH2W19dUkg")));
+        QVERIFY(Desktop.openLink(QStringLiteral("https://music.youtube.com/channel/not-a-channel"))); // ours, but refused: a toast
+        QCOMPARE(Routes.count(), 0);
+        QCOMPARE(Toasts.count(), 0);
+        Desktop.routesReady();
+        QCOMPARE(Routes.count(), 1);
+        QCOMPARE(Routes.at(0).at(0).toString(), QStringLiteral("album"));
+        QCOMPARE(Routes.at(0).at(1).toMap().value("browseId").toString(), QStringLiteral("MPREb_gOH2W19dUkg"));
+        QCOMPARE(Toasts.count(), 1); // in the order they came
+        QVERIFY(Desktop.openLink(QStringLiteral("https://music.youtube.com/channel/UCuAXFkgsw1L7xaCfnd5JJOw")));
+        QCOMPARE(Routes.count(), 2); // at once from now on
+        QCOMPARE(Routes.at(1).at(0).toString(), QStringLiteral("artist"));
+    }
+
+    /**
      * End to end (9.1): the integration attached to a real window publishes the player's track,
      * status and timeline, read back through the same consumer API the media flyout uses.
      */

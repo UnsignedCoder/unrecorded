@@ -34,6 +34,38 @@ flowchart LR
     IP --> PE --> QML
 ```
 
+## Startup: the window first, the engine after (ADR-0210)
+
+```mermaid
+sequenceDiagram
+    participant W as engine worker
+    participant R as registry worker
+    participant G as GUI thread
+    participant L as type loader thread
+    W->>W: Engine::Create (TPM unwraps, library, page caches)
+    R->>R: ExternalUrlGuard::RegisteredSchemes
+    G->>G: QGuiApplication, URL guard (fixed schemes), theme, skins
+    G->>G: Main.qml: window, chrome, startup animation
+    Note over G: first frame (input accepted)
+    W-->>G: Engine ready (a waiter thread posts AttachEngine)
+    G->>G: AppContext::SetEngine, registry schemes guarded, Desktop.Attach
+    G->>G: Startup.engineReady = true
+    G->>L: Loader.setSource(AppShell.qml)
+    L-->>G: types compiled
+    G->>G: StartupIncubation: 10 ms slices between animation frames
+    Note over G: shell + cached Home complete ("Shell ready")
+    G->>G: animation fades over the page, incubation handed to the window
+```
+
+`Main.qml` is only the window: its colour, `WindowChrome`, the shell `Loader` and the startup animation. Everything that reads the engine (every bridge, model, page, the title bar, the player bar) lives in `shell/AppShell.qml`, which the Loader creates from its URL once `Startup.engineReady` is true. So **no QML ever touches a null engine**: the singletons that need `AppContext::GetEngine()` are first referenced from inside the shell. Loading by URL (not an inline `AppShell {}`) keeps the shell's whole type tree out of Main.qml's own load, so the first frame doesn't wait for it either.
+
+- `main()` decides `Startup.startHidden` (autostart with close-to-tray, 9.6) from settings.json before QML exists, by the same rule as `Desktop.startHidden`.
+- `StartupIncubation` is the engine's incubation controller until the shell's first page is complete: it incubates in 10 ms slices from a zero timer, so the shell is built at about two thirds of the GUI thread while the animation keeps its frames (Qt's window controller would give it a third of a frame, about 5 ms, and stretch the build over seconds). Then `HandOver` installs the window's controller, which builds pages as before (ADR-0039).
+- The animation holds where its fade would begin until `contentReady` (at most 8 s), so the fade reveals the cached Home, never an empty window. A key or click still skips it.
+- `Desktop` (Windows integration) attaches with the engine, before the shell: links and toasts it raises meanwhile (the launch link, a second launch's) wait until the shell calls `Desktop.routesReady()`, then open in order.
+- The window has no caption until the shell's title bar registers with `WindowChrome` (the whole window is client area for those frames). A shell that fails to load quits, like a Main.qml that fails.
+- Log lines (9.7.1): `First frame` (the window with the animation), `Engine attached`, `Shell ready` (the first page complete). Numbers in `docs/PERFORMANCE.md` "Startup without waiting for the engine".
+
 ## Routing
 
 ```mermaid
@@ -631,7 +663,34 @@ sequenceDiagram
 
 ![Animated: Home opens from its cached copy; when the refresh arrives one shelf fades out, one slides up, a new one fades in while the rest slide down, and inside a shelf one card leaves and one arrives](../diagrams/cached-page-refresh.svg)
 
-**What opens without loading.** Home, Explore, moods, charts and every browse/"See all" page (this session's copy, else the engine's per-identity page cache: `cache/pages<suffix>.json`, ADR-0181); playlists and albums opened this session (`CollectionStore`) and every synced playlist (the library snapshot); the library page; artists opened this session. Skeletons show only for a page never seen as this identity; `PagePlaceholder` asks `PageCacheInfo.isCached(route)` and drops its skeleton for a cached route.
+**What opens without loading.** Home, Explore, moods, charts and every browse/"See all" page (this session's copy, else the engine's per-identity page cache: `cache/pages<suffix>.json`, ADR-0181); playlists and albums opened this session (`CollectionStore`) and every synced playlist (the library snapshot); albums opened in an earlier session (the engine's `cache/details<suffix>.json`, ADR-0211); the library page; artists opened this session or an earlier one (the same file). Skeletons show only for a page never seen as this identity; `PagePlaceholder` asks `PageCacheInfo.isCached(route)` and drops its skeleton for a cached route.
+
+**Albums and artists from disk (ADR-0211).**
+
+```mermaid
+sequenceDiagram
+    participant P as Album / artist page
+    participant M as CollectionStore / ArtistPageModel
+    participant D as Engine DetailPageCache (disk)
+    participant E as GetAlbum / GetArtist (RateLimiter)
+    P->>M: open (browseId / channelId)
+    M->>M: this session's copy?
+    alt no
+        M->>D: GetCachedAlbum / GetCachedArtist
+        D-->>M: value + SavedAtMs
+    end
+    M-->>P: rows in the same call (Origin "disk": no skeleton)
+    alt younger than 3 minutes
+        Note over M: no request
+    else stale
+        M->>E: one request in the background
+        E->>D: Put (atomic, epoch-checked)
+        E-->>M: fresh page
+        M-->>P: keyed diff (tracks, shelves), artwork URLs kept when the same picture
+    end
+```
+
+`CollectionStore`'s library lookup asks the engine for an album it doesn't hold (`Origin` "disk", complete, `FetchedAtMs` its stamp) and skips the refresh while it is younger than `DiskFreshForMs`; a stale copy goes through the usual refresh (one first request, unchanged lists keep their rows, changed ones swap in as a diff). `ArtistPageModel` takes this session's copy first, then `Engine::GetCachedArtist`; `ArtistPageModel::HasCached` tells `PageCacheInfo` (so `PagePlaceholder` drops the skeleton for an artist route too).
 
 **When it refreshes.** A copy younger than `ShelfPageModel::DefaultFreshForMs` (3 minutes) is shown as is. An older one is shown at once and fetched again once in the background through the engine; Retry and F5 always fetch. A failed background refresh keeps the copy and says nothing (the log has it). Playlists keep their own rule (one first-batch request at most every 30 s, ADR-0037), and the library follows the engine's syncs (ADR-0170).
 
@@ -647,6 +706,25 @@ sequenceDiagram
 | `LibraryModel` | what the row opens | `LibraryUpdated` | section, filter or sort change |
 | `ArtistPageModel` shelves | title + "More" target | a refresh of a shown artist | first fill |
 | `QueueListModel` | queue item id | every edit (ADR-0153) | more than 32 steps (a shuffle) |
+
+**Drag reordering an owned playlist (ADR-0212).**
+
+```mermaid
+stateDiagram-v2
+    [*] --> Idle
+    Idle --> Dragging: press on a row's handle (edit mode, owned, no filter)
+    Dragging --> Dragging: pointer moves (rows slide aside, ghost follows; model untouched)
+    Dragging --> Idle: release in place / cancel
+    Dragging --> Committed: release elsewhere: CollectionPageModel.move(from, to)
+    Committed --> Sent: store edited at once (no slide: the rows already show it)
+    Sent --> Idle: engine EditPlaylist(MoveBefore by setVideoId) succeeds
+    Sent --> RolledBack: it fails and nothing else is in flight
+    RolledBack --> Idle: the track slides back (a diff move), toast says why
+    Sent --> Reloaded: it fails with other edits in flight
+    Reloaded --> Idle: the list is fetched again
+```
+
+In edit mode each row of an owned playlist gets a drag handle (the queue's `DragReorder`, ADR-0153): the model isn't touched while dragging, the rows make room, a ghost follows the pointer and the drop commits one `move(from, to)`. The store changes at once (`NotifyReset`, which the page applies as a keyed diff, ADR-0180, so the row is moved, not rebuilt), and one `MoveBefore` edit goes through `Engine::EditPlaylist` (one InnerTube request through the RateLimiter, rule 6). If the edit fails, `MoveBack` puts the track back where it was by its `setVideoId` (another diff move: it slides back) and a toast says why; if other edits are still unanswered the page reloads instead, since the server's order is then unknown. The arrows stay for the keyboard; a typed filter turns reordering off.
 
 **No jitter (ADR-0188).** Three things made pages twitch even with the diffs in place, found by grabbing frames (`ytm_page_frame_tests`):
 
@@ -666,6 +744,17 @@ flowchart LR
 
 - **Hidden until complete.** `QQuickLoaderPrivate::setInitialState` parents an asynchronously built page before it is finished, so Main.qml's content Loader is `visible: status === Loader.Ready` (PagePlaceholder covers the frames before). A page's first frame is its final layout, at its restored scroll position, then the page transition.
 - **Stable artwork URLs.** YouTube re-signs i.ytimg.com thumbnails on every fetch. A refresh keeps the URL already shown for the same card or song when it is the same picture (`ShelfPageModel::SameArtwork`: same host and path on `*.ytimg.com`), so an identical refresh compares equal and emits nothing.
+- **Everywhere, and on disk too (ADR-0213).** The rule (`ArtworkIdentity::Same`, engine) also covers Google's image hosts (`*.googleusercontent.com`, `*.ggpht.com`: the same path once the `=w…-h…`/`=s…` size option is ignored, other options such as a crop must match). Collection pages keep the header cover, the "More" shelves' art and the songs' pictures across a refresh, a staged swap and a library follow; artist pages keep the header picture and their shelves'. The engine stores a refresh in its page caches with the URLs it stored before when they are the same picture (a signed i.ytimg.com URL only while `ThumbnailCache::Holds` it, since its signature may expire), so the disk thumbnail cache, keyed by the full URL, hits on the next start and nothing is downloaded or redrawn.
+
+```mermaid
+flowchart LR
+    R["refresh: same picture,<br/>new signature or size"] --> S{"ArtworkIdentity::Same?"}
+    S -- no --> N["new URL: a real change loads"]
+    S -- yes --> UI["page keeps the shown URL<br/>(no signal, no reload)"]
+    S -- yes --> D{"stored URL usable?<br/>(ytimg: ThumbnailCache::Holds)"}
+    D -- yes --> K["page cache keeps the stored URL<br/>→ next start: disk thumbnail hit"]
+    D -- no --> F["store the fresh URL"]
+```
 - **Remembered artwork.** `ArtMemory` keeps decoded artwork for the session (64 MB, least recently used out) and `image://thumbmem/` serves it synchronously: `Artwork` asks `EngineBridge.artSource()` and falls back to `image://thumb/` on a miss. New artwork for the same item (`Artwork.identity`: a card's target, a song's video id) keeps the old picture until the new one is in; a reused delegate never shows the previous card's picture.
 
 **Motion.** Every list a refresh can change has `add` (fade in, scale from 0.94 to 0.98), `remove` (fade out), `displaced` and `move` (slide) transitions on `Theme.motion.list`; with animation off the token is 0 and the change is instant. Displaced also animates opacity and scale back to 1, so an interrupted add never leaves a card half faded. Content that changed in place (a title, a thumbnail) just updates (`dataChanged`). Rows inserted or removed above the viewport don't move what is on screen: ListView keeps its visible items and moves its origin. A Home chip that loads a page never seen dims the shelves it will replace until the new ones arrive. `TrackShelf` is a GridView flowing top to bottom (columns of four), so a song inside Quick picks moves on its own.

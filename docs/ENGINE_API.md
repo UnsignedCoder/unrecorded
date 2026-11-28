@@ -126,6 +126,20 @@ sequenceDiagram
 
 > **Version numbers on parallel branches:** `phase/13-assistant` adds v10 on top of mainline v9; the numbers are reconciled when branches merge.
 
+### v19 (2026-11-28: albums and artists on disk, ADR-0211)
+
+> v16 is mainline's and v17/v18 belong to other branches; this branch takes v19 and the numbers are reconciled at merge.
+
+Additions, plus one behaviour change. `engine/Public/Cache/DetailPageCache.h` (`CachedAlbum`, `CachedArtist`, `DetailPageCache`); see `docs/engine/CACHE_AND_ENCRYPTION.md` "Album and artist cache".
+
+| Addition | What for |
+|---|---|
+| `Engine::GetCachedAlbum(browseId) → std::optional<CachedAlbum>` | Synchronous, memory only: the album the last successful `GetAlbum` returned for this id as this identity, with `SavedAtMs`. Render at once, `GetAlbum` again when stale |
+| `Engine::GetCachedArtist(channelId) → std::optional<CachedArtist>` | The same for `GetArtist`; a subscribe made since is patched in |
+| `Models.h`: `AlbumFromJson`, `ArtistFromJson` | Type-checked inverses of `ToJson` (the cache reads its file with them) |
+
+Behaviour: every successful `GetAlbum` and `GetArtist` also stores its result (under the id asked for) in `cache/details<suffix>.json`, read at startup after `pages<suffix>.json` and on every identity switch, cleared on sign-in and sign-out; a successful `SetSubscribed` updates the cached artist. For `ui/web`: `getCachedAlbum` / `getCachedArtist` map one to one.
+
 ### v18 (2026-11-28: Unrecorded Connect, plan 10.10, ADR-0200 to ADR-0205)
 
 Additions only (v16 and v17 are other branches' numbers; reconcile at merge). Behaviour: `docs/jam/CONNECT.md`.
@@ -340,6 +354,8 @@ Additions only (no signature changes), for the settings page and error UX (plan 
 
 | Version | Date | Change |
 |---|---|---|
+| v19 | 2026-11-28 | Albums and artists on disk (ADR-0211): `GetCachedAlbum`, `GetCachedArtist`, `AlbumFromJson`, `ArtistFromJson`; `GetAlbum`/`GetArtist` store what they return |
+| v18 | 2026-11-28 | Unrecorded Connect (ADR-0200 to ADR-0205): `Connect()`, `ConnectChanged`/`ConnectNoticeRaised`/`ConnectVolumeRequested`, `PlaybackController::SetFadeGain`/`DropCue`, X25519, HKDF, QR |
 | v17 | 2026-11-28 | Spotify migration and two-way sync (ADR-0191 to ADR-0195): `Migration()`, `Events::MigrationChanged`, `HttpMethod::Put/Delete` |
 | v16 | 2026-11-28 | Remove another account from Unrecorded (ADR-0220): `RemoveAccount`, `RestoreAccount`, `AccountListEntry::bRemoved`, `"removed"` in accounts.json |
 | v15 | 2026-11-28 | Jam server authentication (ADR-0190): server-trust fields in `JamClientSnapshot`, `JamServerPlan::Servers` with per-server `JamServerTrust`, TLS certificate hashes from the transport |

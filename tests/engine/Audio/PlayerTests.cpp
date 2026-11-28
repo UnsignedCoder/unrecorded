@@ -5,6 +5,7 @@
 #include <thread>
 #include <vector>
 
+#include "tests/common/TestTempDir.h"
 #include "engine/Public/Audio/AudioDecoder.h"
 #include "engine/Public/Audio/Player.h"
 #include "AacTestFile.h"
@@ -14,7 +15,7 @@ using namespace std::chrono_literals;
 
 namespace {
     std::filesystem::path Tone(const double Seconds) {
-        const auto Path = std::filesystem::temp_directory_path() / "ytm-audio-tests" / ("tone_" + std::to_string(static_cast<int>(Seconds * 1000)) + ".m4a");
+        const auto Path = Testing::TestTempDir("ytm-audio-tests") / ("tone_" + std::to_string(static_cast<int>(Seconds * 1000)) + ".m4a");
         if (!std::filesystem::exists(Path)) {
             std::filesystem::create_directories(Path.parent_path());
             Testing::WriteSineM4a(Path, Seconds, 440.0, 660.0);
@@ -133,6 +134,10 @@ TEST(Player, GaplessHandOverSwitchesClockAndFiresTrackChanged) {
 }
 
 TEST(Player, CrossfadeStartsNextTrackBeforeTheEnd) {
+    // Encode the tones first: in a fresh per-process folder (ADR-0214) the encoder would
+    // otherwise run inside the timed sequence (it passed before only on tones left in %TEMP%).
+    (void)Tone(3.0);
+    (void)Tone(5.0);
     Player P(PlayerOptions{.bNullOutput = true});
     std::atomic<int> Changes{0};
     P.SetTrackChangedCallback([&] { ++Changes; });

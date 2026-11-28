@@ -172,6 +172,10 @@ namespace unsignedhx {
     Shelf ShelfFromJson(const nlohmann::json& Json);
     /** @brief Inverse of ToJson(ShelfPage); type-checked like TrackFromJson (the page cache reads disk data with it). */
     ShelfPage ShelfPageFromJson(const nlohmann::json& Json);
+    /** @brief Inverse of ToJson(Album); type-checked like TrackFromJson (the detail page cache reads disk data with it, API v19). */
+    Album AlbumFromJson(const nlohmann::json& Json);
+    /** @brief Inverse of ToJson(Artist); type-checked like TrackFromJson (API v19). */
+    Artist ArtistFromJson(const nlohmann::json& Json);
 
     /** @brief Stable lower-case name ("song", "album", ...). */
     const char* ItemKindName(ItemKind Kind);

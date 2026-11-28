@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "tests/common/TestTempDir.h"
 #include "engine/Public/Audio/AudioDecoder.h"
 #include "engine/Public/Audio/Mp4Validator.h"
 #include "AacTestFile.h"
@@ -355,7 +356,7 @@ namespace {
 
     std::filesystem::path EncodedSine() {
         static const std::filesystem::path Path = [] {
-            auto P = std::filesystem::temp_directory_path() / "ytm-audio-tests" / "gate_sine_440_880.m4a";
+            auto P = Testing::TestTempDir("ytm-audio-tests") / "gate_sine_440_880.m4a";
             std::filesystem::create_directories(P.parent_path());
             Testing::WriteSineM4a(P, 5.0, 440.0, 880.0);
             return P;
@@ -393,7 +394,7 @@ namespace {
     }
 
     std::filesystem::path WriteTemp(const char* Name, const ByteVec& Bytes) {
-        const auto P = std::filesystem::temp_directory_path() / "ytm-audio-tests" / Name;
+        const auto P = Testing::TestTempDir("ytm-audio-tests") / Name;
         std::filesystem::create_directories(P.parent_path());
         std::ofstream File(P, std::ios::binary | std::ios::trunc);
         File.write(reinterpret_cast<const char*>(Bytes.data()), static_cast<std::streamsize>(Bytes.size()));

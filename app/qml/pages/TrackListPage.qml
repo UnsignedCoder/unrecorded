@@ -3,7 +3,8 @@ import YtmDesktop
 
 // Playlist / album / liked songs (7.7, 7.8): header (art, type, title, owner, year, count,
 // duration, description), Play / Shuffle / Radio / Download, and, for owned playlists, Edit
-// (rename, privacy) plus per-row move up/down and remove. Albums number their tracks and show
+// (rename, privacy) plus drag reordering (a handle per row, ADR-0153/ADR-0212), per-row move
+// up/down and remove. Albums number their tracks and show
 // "Releases for you"-style carousels under the list.
 //
 // The whole list loads in the background after the first batch ("Loading all N songs…",
@@ -71,8 +72,36 @@ ListView {
     }
     move: Transition {
         objectName: "trackMove"
+        // A drop is committed with the rows already where they belong: nothing slides then.
+        // A move made any other way (the arrows, a refresh, a rollback) slides as a diff.
+        enabled: !page.dropping
         NumberAnimation { property: "y"; duration: Theme.motion.list; easing.type: Easing.OutCubic }
         NumberAnimation { properties: "opacity,scale"; to: 1; duration: Theme.motion.list }
+    }
+
+    // --- Drag reordering of an owned playlist (ADR-0212) ---
+    // The model isn't touched while dragging (DragReorder): the other rows slide out of the way,
+    // a ghost follows the pointer, and the drop commits one move (CollectionPageModel.move: the
+    // store changes at once and the MoveBefore edit goes to the engine; a failure moves it back).
+    /** The drag state (exposed for tests). */
+    readonly property alias reorder: dragState
+    /** True while a drop is committed (no slide: the rows already look right). */
+    property bool dropping: false
+    /** Content y of row 0's top while a drag runs (rows are a fixed pitch apart below the header). */
+    property real dragBase: 0
+    /** Reordering is possible: an owned playlist in edit mode with no filter typed. */
+    readonly property bool canReorder: page.editing && tracks.editable && tracks.filter.trim() === ""
+    DragReorder {
+        id: dragState
+        count: tracks.count
+        onMoveRequested: (from, to) => page.commitDrop(from, to)
+    }
+    /** Commits a drag: one model move, no animation (the rows already show the new order). */
+    function commitDrop(from, to) {
+        page.dropping = true
+        tracks.move(from, to)
+        page.forceLayout()
+        page.dropping = false
     }
     model: CollectionPageModel {
         id: tracks
@@ -281,12 +310,60 @@ ListView {
         width: page.width - page.leftMargin - page.rightMargin
         height: trackRow.height
         focus: ListView.isCurrentItem
+        // The dragged row leaves a gap where it would land; the others make room (ADR-0212).
+        opacity: dragState.isDragged(rowItem.index) ? 0 : 1
+        transform: Translate {
+            y: dragState.offsetFor(rowItem.index)
+            Behavior on y {
+                enabled: !page.dropping
+                NumberAnimation { duration: Theme.motion.list; easing.type: Easing.OutCubic }
+            }
+        }
+        // Drag handle (owned playlists in edit mode): vertical drags, in the list's content coordinates.
+        Icon {
+            id: dragHandle
+            objectName: "dragHandle"
+            visible: page.canReorder
+            anchors.left: parent.left
+            anchors.verticalCenter: parent.verticalCenter
+            name: "drag"
+            size: 18
+            color: handleArea.containsMouse || dragState.from === rowItem.index ? Theme.textPrimary : Theme.textDisabled
+            Behavior on color { ColorAnimation { duration: Theme.motion.fast } }
+            Accessible.role: Accessible.Button
+            Accessible.name: qsTr("Reorder %1").arg(rowItem.model.title || "")
+            MouseArea {
+                id: handleArea
+                anchors.fill: parent
+                anchors.margins: -6
+                enabled: page.canReorder
+                hoverEnabled: true
+                cursorShape: pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+                preventStealing: true
+                onPressed: (mouse) => {
+                    dragState.pitch = rowItem.height + page.spacing
+                    page.dragBase = rowItem.y - rowItem.index * dragState.pitch
+                    dragState.begin(rowItem.index, mapToItem(page.contentItem, mouse.x, mouse.y).y - page.dragBase)
+                }
+                onPositionChanged: (mouse) => {
+                    if (!pressed) return
+                    dragState.update(mapToItem(page.contentItem, mouse.x, mouse.y).y - page.dragBase)
+                    // Auto-scroll near the edges.
+                    const v = mapToItem(page, mouse.x, mouse.y)
+                    if (v.y < 24) page.contentY = Math.max(page.originY, page.contentY - 12)
+                    else if (v.y > page.height - 24) page.contentY = Math.min(page.contentHeight + page.originY - page.height, page.contentY + 12)
+                }
+                onReleased: dragState.finish()
+                onCanceled: dragState.cancel()
+            }
+        }
         TrackRow {
             id: trackRow
             rovingFocus: true
             focus: true
             onActiveFocusChanged: if (activeFocus) rowItem.ListView.view.currentIndex = rowItem.index
-            width: parent.width - (page.editing ? editTools.width + Theme.spacing.s : 0)
+            x: page.canReorder ? dragHandle.width + Theme.spacing.s : 0
+            width: parent.width - x - (page.editing ? editTools.width + Theme.spacing.s : 0)
             track: rowItem.model
             number: page.isAlbum ? rowItem.model.sourceIndex + 1 : -1
             showAlbum: !page.isAlbum
@@ -319,6 +396,43 @@ ListView {
                 toolTip: qsTr("Remove from playlist")
                 onClicked: tracks.removeAt(rowItem.index)
             }
+        }
+    }
+
+    // The ghost: a translucent copy of the dragged row that follows the pointer (one for the list).
+    Item {
+        id: ghost
+        objectName: "trackGhost"
+        parent: page.contentItem
+        visible: dragState.ghostVisible
+        z: 10
+        x: 0
+        y: page.dragBase + dragState.ghostY
+        width: page.width - page.leftMargin - page.rightMargin
+        height: dragState.pitch
+        opacity: 0.85
+        readonly property var track: dragState.from >= 0 ? tracks.get(dragState.from) : ({})
+        Rectangle {
+            anchors.fill: parent
+            radius: Theme.radius.m
+            color: Theme.acrylicRaised
+            border.color: Theme.hairline
+        }
+        Icon {
+            anchors.left: parent.left
+            anchors.verticalCenter: parent.verticalCenter
+            name: "drag"
+            size: 18
+            color: Theme.textPrimary
+        }
+        TrackRow {
+            x: 18 + Theme.spacing.s
+            width: parent.width - x
+            anchors.verticalCenter: parent.verticalCenter
+            track: ghost.track
+            showAlbum: true
+            enabled: false
+            Accessible.ignored: true
         }
     }
 

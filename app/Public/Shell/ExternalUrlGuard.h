@@ -40,6 +40,14 @@ namespace unsignedhx {
         static bool IsAllowedWebUrl(const QUrl& Url);
         /** @brief The schemes Install() takes over (fixed list + registry). */
         static QStringList SchemesToGuard();
+        /** @brief The fixed list, `""` and every single letter: no registry access, cheap. */
+        static QStringList BaseSchemes();
+        /**
+         * @brief Every scheme registered as a URL protocol on this machine (Windows: HKCR keys with
+         *        a `URL Protocol` value). Reads only the registry, so it may run on a worker
+         *        thread: startup reads it there while the window comes up (ADR-0210).
+         */
+        static QStringList RegisteredSchemes();
 
         /** @brief Lets exactly this folder be opened (in Explorer). Not its files or subfolders. */
         void AllowLocalFolder(const QString& Path);
@@ -50,6 +58,13 @@ namespace unsignedhx {
          * @return The number of schemes guarded.
          */
         int Install();
+        /**
+         * @brief Registers the guard for Schemes (GUI thread); schemes already guarded are skipped,
+         *        so startup installs BaseSchemes() first and RegisteredSchemes() before any QML that
+         *        can open a link exists.
+         * @return The number of schemes guarded in all.
+         */
+        int Install(const QStringList& Schemes);
         /** @brief URLs refused so far (tests, diagnostics). */
         int GetBlockedCount() const { return BlockedCount; }
 

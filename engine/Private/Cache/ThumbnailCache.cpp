@@ -127,6 +127,22 @@ Result<std::string> ThumbnailCache::Get(const std::string& Url, const int SizePx
     return Bytes;
 }
 
+bool ThumbnailCache::Holds(const std::string& Url, const int SizePx) const {
+    if (!IsAllowedHost(Url)) {
+        return false;
+    }
+    const std::string Key = Hash::ToHex(Hash::Sha256(SizedUrl(Url, SizePx)));
+    {
+        std::scoped_lock Lock(Mutex);
+        if (Memory.contains(Key)) {
+            return true;
+        }
+    }
+    std::error_code Ec;
+    const std::uintmax_t Size = std::filesystem::file_size(Directory / (Key + ".img"), Ec);
+    return !Ec && Size > 0;
+}
+
 void ThumbnailCache::TrimDisk() {
     std::scoped_lock Lock(DiskMutex);
     TrimDiskLocked();

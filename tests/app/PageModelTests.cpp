@@ -6,6 +6,7 @@
 #include <vector>
 
 #include <QAbstractItemModelTester>
+#include <QDateTime>
 #include <QElapsedTimer>
 #include <QSignalSpy>
 #include <QtTest>
@@ -228,6 +229,58 @@ private slots:
         QVERIFY(Toasts.at(0).at(0).toString().contains(QStringLiteral("403")));
         QTRY_COMPARE(Model.rowCount(), 4); // reloaded from the server's truth
         QCOMPARE(Loads, LoadsBefore + 1);
+    }
+
+    // ADR-0212: a drag-reorder is optimistic and a move on the diff path; a failed edit moves the
+    // track back as a move too (no reload, no reset), and says why.
+    void AFailedMoveSlidesBackWithoutAReload() {
+        CollectionStore Store;
+        CollectionPageModel Model;
+        Model.SetStore(&Store);
+        Model.SetSignedInCheck([] { return true; });
+        int Loads = 0;
+        Store.SetLoader([&](const QString&, const QString&, std::function<void(Result<CollectionLoaded>)> Done) {
+            ++Loads;
+            Done(CollectionLoaded{OwnedHeader(), Playlist4(), {}});
+        });
+        std::function<void(Result<void>)> Pending;
+        std::vector<PlaylistEdit> Sent;
+        Model.SetMutator([&](const QString&, std::vector<PlaylistEdit> Edits, std::function<void(Result<void>)> Done) {
+            Sent.push_back(Edits.at(0));
+            Pending = std::move(Done);
+        });
+        Store.Put("playlist", "PL123", OwnedHeader(), Playlist4());
+        Model.SetKind(QStringLiteral("playlist"));
+        Model.SetSourceId(QStringLiteral("PL123"));
+        QAbstractItemModelTester Tester(&Model, QAbstractItemModelTester::FailureReportingMode::QtTest);
+        QSignalSpy Resets(&Model, &QAbstractItemModel::modelReset);
+        QSignalSpy Moved(&Model, &QAbstractItemModel::rowsMoved);
+        QSignalSpy Toasts(&Model, &CollectionPageModel::toast);
+        const int LoadsBefore = Loads;
+
+        Model.move(0, 2); // the drop
+        QCOMPARE(Titles(Model), (QStringList{"Halo", "Umbrella", "Crazy in Love", "Énergie"}));
+        QCOMPARE(Moved.count(), 1);
+        QCOMPARE(Model.GetPendingEdits(), 1);
+        QCOMPARE(Sent.at(0).Action, PlaylistEdit::Kind::MoveBefore);
+        QCOMPARE(Sent.at(0).SetVideoId, std::string("S1"));
+        QCOMPARE(Sent.at(0).BeforeSetVideoId, std::string("S4")); // Crazy in Love before Énergie
+        std::thread([Done = Pending] { Done(MakeError(ErrorCode::HttpError, "409")); }).detach(); // a worker, like the engine
+        QTRY_COMPARE(Toasts.count(), 1);
+        QVERIFY(Toasts.at(0).at(0).toString().contains(QStringLiteral("409")));
+        QCOMPARE(Titles(Model), (QStringList{"Crazy in Love", "Halo", "Umbrella", "Énergie"})); // back where it was
+        QCOMPARE(Moved.count(), 2);   // and back as a move
+        QCOMPARE(Resets.count(), 0);  // never a rebuild
+        QCOMPARE(Loads, LoadsBefore); // nor a request
+        QCOMPARE(Model.GetPendingEdits(), 0);
+
+        // A success leaves the order alone.
+        Model.move(3, 0);
+        QCOMPARE(Titles(Model).first(), QStringLiteral("Énergie"));
+        Pending({});
+        QCoreApplication::processEvents();
+        QCOMPARE(Titles(Model).first(), QStringLiteral("Énergie"));
+        QCOMPARE(Model.GetPendingEdits(), 0);
     }
 
     void EditsNeedOwnershipSignInAndNoFilterForMoves() {
@@ -611,6 +664,119 @@ private slots:
         QCOMPARE(Toasts.count(), 2);
     }
 
+    // ADR-0211: an album kept on disk by an earlier session opens complete, at once, with no
+    // request while fresh; a stale copy is refreshed once and the change lands as a diff.
+    void AnAlbumOpensFromDiskAndRefreshesOnlyWhenStale() {
+        const auto Opened = [](const std::int64_t AgeMs, int& Loads, std::vector<Track> Fresh) {
+            auto Store = std::make_unique<CollectionStore>();
+            Store->SetLibraryLookup([AgeMs](const QString& Kind, const QString& Id) -> std::optional<CollectionLoaded> {
+                if (Kind != QStringLiteral("album") || Id != QStringLiteral("MPREb_disk")) {
+                    return std::nullopt;
+                }
+                Album A;
+                A.Title = "From disk";
+                A.ThumbnailUrl = "https://lh3.googleusercontent.com/art=w544-h544-l90-rj";
+                A.Tracks = Playlist4();
+                CollectionLoaded Out{CollectionStore::AlbumHeader(A), A.Tracks, {}};
+                Out.Origin = QStringLiteral("disk");
+                Out.FetchedAtMs = QDateTime::currentMSecsSinceEpoch() - AgeMs;
+                return Out;
+            });
+            Store->SetLoader([&Loads, Fresh](const QString&, const QString&, std::function<void(Result<CollectionLoaded>)> Done) {
+                ++Loads;
+                Album A;
+                A.Title = "From disk";
+                A.Tracks = Fresh;
+                Done(CollectionLoaded{CollectionStore::AlbumHeader(A), Fresh, {}});
+            });
+            return Store;
+        };
+        int FreshLoads = 0;
+        auto FreshStore = Opened(30'000, FreshLoads, Playlist4());
+        CollectionPageModel Fresh;
+        Fresh.SetStore(FreshStore.get());
+        Fresh.SetKind(QStringLiteral("album"));
+        Fresh.SetSourceId(QStringLiteral("MPREb_disk"));
+        QCOMPARE(Fresh.rowCount(), 4); // in the same call: no skeleton
+        QVERIFY(!Fresh.IsLoading());
+        QCOMPARE(Fresh.GetHeader().value("title").toString(), QStringLiteral("From disk"));
+        QCoreApplication::processEvents();
+        QCOMPARE(FreshLoads, 0); // younger than three minutes: nothing asked
+
+        int StaleLoads = 0;
+        std::vector<Track> Changed = Playlist4();
+        Changed.push_back(Song("eeeeeeeeeee", "Bonus", "X", ""));
+        auto StaleStore = Opened(10 * 60'000, StaleLoads, Changed);
+        CollectionPageModel Stale;
+        Stale.SetStore(StaleStore.get());
+        QSignalSpy Resets(&Stale, &QAbstractItemModel::modelReset);
+        QSignalSpy Inserted(&Stale, &QAbstractItemModel::rowsInserted);
+        Stale.SetKind(QStringLiteral("album"));
+        Stale.SetSourceId(QStringLiteral("MPREb_disk"));
+        QCOMPARE(Stale.rowCount(), 4);
+        const int ResetsAfterOpen = Resets.count();
+        QTRY_COMPARE(Stale.rowCount(), 5);
+        QCOMPARE(StaleLoads, 1); // one request
+        QCOMPARE(Resets.count(), ResetsAfterOpen); // the new track was inserted, not the list rebuilt
+        QVERIFY(Inserted.count() >= 1);
+    }
+
+    // ADR-0211: an artist from the engine's disk copy shows at once (no skeleton), then a stale
+    // copy is refreshed in the background and its shelves move instead of resetting.
+    void AnArtistOpensFromDiskAndRefreshesAsADiff() {
+        Artist Disk;
+        Disk.ChannelId = "UCdisk_artist";
+        Disk.Name = "Disk artist";
+        Disk.Shelves.push_back(Shelf{.Title = "Albums", .Cards = {Card{.Kind = ItemKind::Album, .Title = "One", .BrowseId = "MPREb_1"}}});
+        Disk.Shelves.push_back(Shelf{.Title = "Singles", .Cards = {Card{.Kind = ItemKind::Single, .Title = "Two", .BrowseId = "MPREb_2"}}});
+        Artist Network = Disk;
+        std::swap(Network.Shelves[0], Network.Shelves[1]);
+        int Loads = 0;
+        ArtistPageModel Model;
+        Model.SetCachedLookup([&](const QString& Id) -> std::optional<CachedArtist> {
+            if (Id != QStringLiteral("UCdisk_artist")) {
+                return std::nullopt;
+            }
+            return CachedArtist{Disk, QDateTime::currentMSecsSinceEpoch() - 10 * 60'000};
+        });
+        Model.SetLoader([&](const QString&, std::function<void(Result<Artist>)> Done) {
+            ++Loads;
+            Done(Network);
+        });
+        QSignalSpy LoadingChanged(&Model, &ArtistPageModel::loadingChanged);
+        QSignalSpy Resets(&Model, &QAbstractItemModel::modelReset);
+        QSignalSpy Moved(&Model, &QAbstractItemModel::rowsMoved);
+        Model.SetChannelId(QStringLiteral("UCdisk_artist"));
+        QCOMPARE(Model.rowCount(), 2);
+        QCOMPARE(Model.GetHeader().value("name").toString(), QStringLiteral("Disk artist"));
+        QCOMPARE(Model.GetOrigin(), QStringLiteral("disk"));
+        QVERIFY(!Model.IsLoading()); // never a skeleton
+        const int ResetsAfterOpen = Resets.count();
+        QTRY_COMPARE(Model.GetOrigin(), QStringLiteral("network"));
+        QCOMPARE(Loads, 1);
+        QCOMPARE(Model.get(0).value("title").toString(), QStringLiteral("Singles"));
+        QCOMPARE(Resets.count(), ResetsAfterOpen);
+        QCOMPARE(Moved.count(), 1);
+        QVERIFY(!Model.IsLoading());
+
+        // A fresh disk copy asks nothing.
+        int FreshLoads = 0;
+        ArtistPageModel FreshModel;
+        FreshModel.SetCachedLookup([&](const QString&) -> std::optional<CachedArtist> {
+            Artist Copy = Disk;
+            Copy.ChannelId = "UCdisk_fresh";
+            return CachedArtist{Copy, QDateTime::currentMSecsSinceEpoch() - 1000};
+        });
+        FreshModel.SetLoader([&](const QString&, std::function<void(Result<Artist>)> Done) {
+            ++FreshLoads;
+            Done(Disk);
+        });
+        FreshModel.SetChannelId(QStringLiteral("UCdisk_fresh"));
+        QCOMPARE(FreshModel.rowCount(), 2);
+        QCoreApplication::processEvents();
+        QCOMPARE(FreshLoads, 0);
+    }
+
     void ChartsLoadOnceWithTheCountryAndValidateCodes() {
         ChartsPageModel Model;
         QStringList Asked;
@@ -834,6 +1000,86 @@ private slots:
         QVERIFY(!ShelfPageModel::SameArtwork("https://music.youtube.com/image/mixart?r=AAA", "https://music.youtube.com/image/mixart?r=BBB")); // the query is the picture
         QVERIFY(!ShelfPageModel::SameArtwork("https://lh3.googleusercontent.com/a=w226", "https://lh3.googleusercontent.com/b=w226"));
         QVERIFY(!ShelfPageModel::SameArtwork("https://evil.example/ytimg.com/x.jpg?a", "https://evil.example/ytimg.com/x.jpg?b"));
+        // ADR-0213: Google's image hosts carry the size in the path's "=" options, rewritten per request.
+        QVERIFY(ShelfPageModel::SameArtwork("https://lh3.googleusercontent.com/a=w60-h60-l90-rj", "https://lh3.googleusercontent.com/a=w544-h544-l90-rj"));
+        QVERIFY(ShelfPageModel::SameArtwork("https://yt3.ggpht.com/f=s88-c-k-c0x00ffffff-no-rj", "https://yt3.ggpht.com/f=s176-c-k-c0x00ffffff-no-rj"));
+        QVERIFY(!ShelfPageModel::SameArtwork("https://lh3.googleusercontent.com/a=w60-h60-p", "https://lh3.googleusercontent.com/a=w60-h60-c"));
+    }
+
+    // ADR-0213: a playlist refresh with re-signed artwork keeps the header cover and the songs'
+    // pictures shown, so nothing reloads; a real change still lands.
+    void APlaylistRefreshKeepsTheShownArtwork() {
+        const auto Signed = [](const std::string& Path, const std::string& Sig) { return "https://i.ytimg.com/" + Path + "?sqp=" + Sig; };
+        const auto WithArt = [&](const std::string& Sig, const int Count) {
+            std::vector<Track> Out = Playlist4();
+            Out.resize(static_cast<std::size_t>(Count), Song("eeeeeeeeeee", "Bonus", "X", "S5"));
+            for (Track& T : Out) {
+                T.ThumbnailUrl = Signed("vi/" + T.VideoId + "/hq.jpg", Sig);
+            }
+            return Out;
+        };
+        QVariantMap Header = OwnedHeader();
+        Header.insert("thumbnail", QString::fromStdString(Signed("pl_c/PL123/studio_square_thumbnail.jpg", "old")));
+        Header.insert("trackCount", 4);
+        CollectionStore Store;
+        Store.SetRefreshIntervalMs(0);
+        int Count = 4;
+        std::string Sig = "new";
+        Store.SetLoader([&](const QString&, const QString&, std::function<void(Result<CollectionLoaded>)> Done) {
+            QVariantMap Fresh = Header;
+            Fresh.insert("thumbnail", QString::fromStdString(Signed("pl_c/PL123/studio_square_thumbnail.jpg", Sig)));
+            Fresh.insert("trackCount", Count);
+            Done(CollectionLoaded{Fresh, WithArt(Sig, Count), {}});
+        });
+        Store.SetLibraryLookup([&](const QString&, const QString&) { return std::optional<CollectionLoaded>{CollectionLoaded{Header, WithArt("old", 4), {}}}; });
+        CollectionPageModel Model;
+        Model.SetStore(&Store);
+        QSignalSpy Changed(&Model, &QAbstractItemModel::dataChanged);
+        Model.SetKind(QStringLiteral("playlist"));
+        Model.SetSourceId(QStringLiteral("PL123"));
+        QTRY_VERIFY(Model.IsComplete() && !Store.Find(CollectionStore::KeyOf("playlist", "PL123"))->bRefreshing);
+        QCOMPARE(Model.GetHeader().value("thumbnail").toString(), QString::fromStdString(Signed("pl_c/PL123/studio_square_thumbnail.jpg", "old")));
+        // Only the `downloaded` re-read every reset/refresh asks for (one role); no row content changed.
+        for (const QList<QVariant>& Args : Changed) {
+            QCOMPARE(Args.at(2).value<QList<int>>().size(), 1);
+        }
+
+        // A real change (one more song, everything re-signed again): the known songs keep their pictures.
+        Count = 5;
+        Sig = "newer";
+        Store.Open(QStringLiteral("playlist"), QStringLiteral("PL123"));
+        QTRY_COMPARE(Model.rowCount(), 5);
+        QCOMPARE(Model.get(0).value("thumbnail").toString(), QString::fromStdString(Signed("vi/" + Playlist4()[0].VideoId + "/hq.jpg", "old")));
+        QCOMPARE(Model.get(4).value("thumbnail").toString(), QString::fromStdString(Signed("vi/eeeeeeeeeee/hq.jpg", "newer")));
+        QCOMPARE(Model.GetHeader().value("thumbnail").toString(), QString::fromStdString(Signed("pl_c/PL123/studio_square_thumbnail.jpg", "old")));
+    }
+
+    // ADR-0213: an identical artist refresh (re-signed and re-sized artwork) emits nothing.
+    void AnIdenticalArtistRefreshEmitsNothing() {
+        const auto Make = [](const std::string& Size, const std::string& Sig) {
+            Artist A;
+            A.ChannelId = "UCsame_art";
+            A.Name = "Same";
+            A.ThumbnailUrl = "https://yt3.googleusercontent.com/face=" + Size + "-p-l90-rj";
+            A.Shelves.push_back(Shelf{.Title = "Albums", .Cards = {Card{.Kind = ItemKind::Album, .Title = "One", .BrowseId = "MPREb_same",
+                                                                         .ThumbnailUrl = "https://i.ytimg.com/vi/x/hq.jpg?sqp=" + Sig}}});
+            return A;
+        };
+        ArtistPageModel Model;
+        Model.SetCachedLookup([](const QString&) { return std::optional<CachedArtist>{}; });
+        Artist Next = Make("w544-h544", "a");
+        Model.SetLoader([&](const QString&, std::function<void(Result<Artist>)> Done) { Done(Next); });
+        Model.SetChannelId(QStringLiteral("UCsame_art"));
+        QTRY_COMPARE(Model.rowCount(), 1);
+        const QString Face = Model.GetHeader().value("thumbnail").toString();
+        QSignalSpy Changed(&Model, &QAbstractItemModel::dataChanged);
+        QSignalSpy Header(&Model, &ArtistPageModel::headerChanged);
+        Next = Make("w1200-h1200", "b");
+        Model.reload();
+        QTRY_COMPARE(Header.count(), 1);
+        QCOMPARE(Model.GetHeader().value("thumbnail").toString(), Face);
+        QCOMPARE(Changed.count(), 0);
+        QVERIFY(Model.get(0).value("cards").toList().at(0).toMap().value("thumbnail").toString().endsWith(QStringLiteral("sqp=a")));
     }
 
     // ADR-0188: a background refresh that brings the same page changes nothing on screen, even

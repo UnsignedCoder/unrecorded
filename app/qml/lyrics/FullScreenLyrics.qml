@@ -48,8 +48,16 @@ FocusScope {
         const f = overlay.Window.activeFocusItem
         return overlay.isInside(player, f)
     }
+    /**
+     * The pointer counts: its movement shows the player and hovering it keeps it up. Always true in
+     * the app; a test turns it off to assert the idle hide while the desktop's real mouse may be
+     * moving over the test window (its events are indistinguishable from synthetic ones).
+     */
+    property bool pointerTracking: true
+    /** The pointer is over the compact player (and counts). */
+    readonly property bool playerHovered: pointerTracking && player.hovered
     /** The compact player is shown. */
-    readonly property bool controlsShown: open && (pointerActive || focusInPlayer || player.hovered || player.interacting)
+    readonly property bool controlsShown: open && (pointerActive || focusInPlayer || playerHovered || player.interacting)
 
     /** Asks the host to leave full screen (the card's exit button, the player's, Esc). */
     signal exitRequested()
@@ -172,12 +180,13 @@ FocusScope {
     Timer {
         id: idle
         interval: overlay.idleMs
-        running: overlay.open && overlay.pointerActive && !overlay.focusInPlayer && !player.hovered && !player.interacting
+        running: overlay.open && overlay.pointerActive && !overlay.focusInPlayer && !overlay.playerHovered && !player.interacting
         onTriggered: overlay.pointerActive = false
     }
 
     // Any pointer movement shows the player again; at rest the cursor hides as well.
     HoverHandler {
+        enabled: overlay.pointerTracking
         onPointChanged: overlay.poke()
         cursorShape: overlay.open && !overlay.controlsShown ? Qt.BlankCursor : undefined
     }

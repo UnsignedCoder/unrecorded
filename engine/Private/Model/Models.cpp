@@ -203,6 +203,67 @@ ShelfPage ShelfPageFromJson(const nlohmann::json& Json) {
     return Value;
 }
 
+Album AlbumFromJson(const nlohmann::json& Json) {
+    Album Value;
+    if (!Json.is_object()) {
+        return Value;
+    }
+    Value.BrowseId = TextOf(Json, "browse_id");
+    Value.AudioPlaylistId = TextOf(Json, "audio_playlist_id");
+    Value.Title = TextOf(Json, "title");
+    Value.Type = TextOf(Json, "type");
+    Value.Year = TextOf(Json, "year");
+    Value.ThumbnailUrl = TextOf(Json, "thumbnail_url");
+    Value.Description = TextOf(Json, "description");
+    Value.DurationLabel = TextOf(Json, "duration_label");
+    Value.bExplicit = FlagOf(Json, "explicit", false);
+    Value.bInLibrary = FlagOf(Json, "in_library", false);
+    if (const auto It = Json.find("track_count"); It != Json.end() && It->is_number_integer()) {
+        Value.TrackCount = static_cast<int>(std::clamp<std::int64_t>(It->get<std::int64_t>(), 0, 1'000'000));
+    }
+    if (const auto It = Json.find("artists"); It != Json.end() && It->is_array()) {
+        for (const auto& A : *It) {
+            if (A.is_object()) {
+                Value.Artists.push_back({TextOf(A, "id"), TextOf(A, "name")});
+            }
+        }
+    }
+    if (const auto It = Json.find("tracks"); It != Json.end() && It->is_array()) {
+        for (const auto& T : *It) {
+            Value.Tracks.push_back(TrackFromJson(T));
+        }
+    }
+    if (const auto It = Json.find("more_shelves"); It != Json.end() && It->is_array()) {
+        for (const auto& S : *It) {
+            Value.MoreShelves.push_back(ShelfFromJson(S));
+        }
+    }
+    return Value;
+}
+
+Artist ArtistFromJson(const nlohmann::json& Json) {
+    Artist Value;
+    if (!Json.is_object()) {
+        return Value;
+    }
+    Value.ChannelId = TextOf(Json, "channel_id");
+    Value.Name = TextOf(Json, "name");
+    Value.Description = TextOf(Json, "description");
+    Value.ThumbnailUrl = TextOf(Json, "thumbnail_url");
+    Value.SubscriberCountText = TextOf(Json, "subscribers");
+    Value.MonthlyListenersText = TextOf(Json, "monthly_listeners");
+    Value.bSubscribed = FlagOf(Json, "subscribed", false);
+    Value.ShuffleId = TextOf(Json, "shuffle_id");
+    Value.RadioId = TextOf(Json, "radio_id");
+    Value.SubscribeParams = TextOf(Json, "subscribe_params");
+    if (const auto It = Json.find("shelves"); It != Json.end() && It->is_array()) {
+        for (const auto& S : *It) {
+            Value.Shelves.push_back(ShelfFromJson(S));
+        }
+    }
+    return Value;
+}
+
 nlohmann::json ToJson(const Card& Value) {
     return {{"kind", ItemKindName(Value.Kind)}, {"title", Value.Title},       {"subtitle", Value.Subtitle},
             {"browse_id", Value.BrowseId},      {"browse_params", Value.BrowseParams}, {"video_id", Value.VideoId},   {"playlist_id", Value.PlaylistId},
@@ -235,7 +296,7 @@ nlohmann::json ToJson(const Artist& Value) {
     return {{"channel_id", Value.ChannelId}, {"name", Value.Name},           {"description", Value.Description},
             {"thumbnail_url", Value.ThumbnailUrl}, {"subscribers", Value.SubscriberCountText}, {"monthly_listeners", Value.MonthlyListenersText},
             {"subscribed", Value.bSubscribed},     {"shuffle_id", Value.ShuffleId}, {"radio_id", Value.RadioId},
-            {"shelves", ArrayOf(Value.Shelves)}};
+            {"shelves", ArrayOf(Value.Shelves)}, {"subscribe_params", Value.SubscribeParams}};
 }
 
 nlohmann::json ToJson(const ShelfPage& Value) {

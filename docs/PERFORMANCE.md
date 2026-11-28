@@ -20,7 +20,7 @@ flowchart LR
 
 | # | Budget | Target | How to measure |
 |---|---|---|---|
-| 9.7.1 | Warm start to interactive library | < 800ms | `First frame N ms after process start` in the log (process creation to the first swapped frame; the window takes input from then on) |
+| 9.7.1 | Warm start to interactive library | < 800ms | `First frame N ms after process start` in the log (process creation to the first swapped frame; the window takes input from then on). Since ADR-0210 that frame is the window with the startup animation; `Shell ready N ms after process start` is when the first page (the cached Home) is complete under it |
 | 9.7.2 | RAM while playing | ~~< 150MB~~ minimised < 50 MB working set; visible < 180 MB (ADR-0058) | Working set and private bytes of `ytm-desktop.exe` 15 s into native playback, window visible and minimised |
 | 9.7.3 | CPU while playing, window minimised | < 1% | Process CPU time over 30 s while minimised, as a share of the machine |
 | 9.7.4 | Installer size, excluding Qt runtime | < 30MB | Size of `Unrecorded-<ver>-setup.exe` |
@@ -51,6 +51,7 @@ Related targets from other phases:
 | 2026-11-26 | phase/08 (lyrics UI) | Debug | dev box (Win 11, 60 Hz) | n/a | n/a | n/a | n/a | **Lyrics view:** `LyricsModel::tick` 1.35 µs per frame; full-screen view while playing 60 fps (mean frame 16.6 ms, max 27 to 35 ms, no frame over 35 ms in 4 s); 66-line document to first frame 154 ms. See "Lyrics view" below |
 | 2026-11-27 | phase/09-windows (f797c30+) | Release | dev box (Win 11, i7 16 threads, RTX 3050 Ti + Intel UHD, 60 Hz) | **618–636 ms** to first frame (3 warm starts; cold 636–1131 ms) | **visible: 165–170 MB** working set and private in steady state (rose ~5 MB over 90 s); **minimised: 14 MB** working set right after minimising, 38 MB after 30 s of playback; idle with Home shown 141–149 MB | **0.17 %** of the machine (2.7 % of one core) | **26.4 MB including Qt** | 9.7 pass, signed-in Premium profile in a throwaway `YTM_DESKTOP_HOME`, native backend, itag 141. Before the fixes below: 238 MB working set / 244 MB private while playing. |
 | 2026-11-26 | phase/07 | Release + Debug | dev box (Win 11, loaded) | n/a | n/a | n/a | n/a | **UI responsiveness:** Play → bar 1296 → 162 ms (release), next 385 → 83 ms; 0 GUI stalls in release before and after. See "UI responsiveness" above |
+| 2026-11-28 | worktree-agent-a6530064baa9f5831 | RelWithDebInfo (release flag) | dev box (Win 11, shared with other builds) | **457–637 ms** first frame (was 905–2383 ms); cached Home complete at 830–1203 ms | n/a | n/a | n/a | ADR-0210: the window and the startup animation no longer wait for `Engine::Create`; see "Startup without waiting for the engine" |
 | 2026-11-26 | phase/13 | Release | dev box (Win 11, loaded) | n/a | n/a | n/a | n/a | **StatsService:** year summary over 100k plays 44 ms (36 ms excluding AI plays), budget 200 ms; first version 657 ms. See "Listening stats" below |
 
 ## UI responsiveness (2026-11-26, ADR-0039)
@@ -121,6 +122,30 @@ flowchart LR
 ## Startup after the TPM layer (2026-11-27)
 
 The open-findings pass wrapped cookies.bin and the cache key with a TPM key (ADR-0140): two unwraps of ~85-90 ms each on the startup path pushed the warm first frame from 618-636 ms to 773-894 ms, over the 800 ms budget. `Engine::Create` (Qt-free) now runs on a worker thread started before `QGuiApplication`, and the GUI thread joins it only when the theme and skin managers need it, so the unwraps overlap Qt start-up, the URL guard and the QML engine setup. Warm first frame: **638-656 ms** (cold 663 ms), same Release build and signed-in throwaway profile.
+
+## Startup without waiting for the engine (2026-11-28, ADR-0210)
+
+```mermaid
+flowchart LR
+    subgraph BEFORE["before"]
+        B1["QGuiApplication"] --> B2["URL guard: 368 registry keys"] --> B3["wait for Engine::Create<br/>(1190 to 1690 ms in the user's log)"] --> B4["Main.qml: the whole shell,<br/>synchronously"] --> B5["first frame"]
+    end
+    subgraph AFTER["after"]
+        A1["QGuiApplication"] --> A2["Main.qml: window +<br/>startup animation"] --> A3["first frame"]
+        A3 --> A4["engine ready → shell<br/>incubated in slices"] --> A5["Shell ready:<br/>cached Home complete"]
+    end
+```
+
+**Why.** The user's release log showed `UI thread stalled for 1190–1690 ms` at `main` waiting for the future that creates the engine (Main.cpp line 218), and `First frame 1292–1761 ms` against the 800 ms warm budget: the window was created only after the engine existed, because Main.qml read engine bridges from its first line. Now the window and its animation come first, the shell (every engine reader) is loaded by URL once the engine is attached, and the URL guard reads the registry's protocols on a worker (they join before the shell exists; the window opens no links).
+
+**Method.** RelWithDebInfo with `YTM_RELEASE_BUILD=ON` at `D:\ytm-builds\worktree-agent-a6530064baa9f5831\win-release`, a throwaway signed-out `YTM_DESKTOP_HOME` with a cached Home, five starts each, back to back. "Before" is the same build with `Main.cpp`, `Main.qml` and `StartupSplash.qml` from 65bcda7. The machine was shared with other agents' builds (CPU 15 to 100 %), so read the ranges, not single numbers. A signed-out profile has a small engine start; the user's signed-in profile waits longer for `Engine::Create`, which no longer delays the first frame at all.
+
+| | First frame | GUI stall before it | First page complete |
+|---|---|---|---|
+| Before | **905–2383 ms** (median 1359) | 834–1956 ms | at the first frame (built synchronously) |
+| After | **457–637 ms** (median 484) | 555–566 ms (the NVIDIA driver's signature check inside window creation, 9.7 pass) | **830–1203 ms** (`Shell ready`; the animation holds its fade until then) |
+
+Debug build on the same machine: first frame 1579–2922 ms, shell ready 7.2–12.5 s (debug QML creation, under full load). The startup animation ran at 45–53 fps in release while the shell was incubated underneath (60 Hz display, worst frame 101–168 ms).
 
 ## Open questions / to fill in during implementation
 

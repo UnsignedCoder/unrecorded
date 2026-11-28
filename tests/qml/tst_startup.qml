@@ -52,6 +52,22 @@ Item {
             tryCompare(splash, "done", true, 500)
         }
 
+        // ADR-0210: the shell is built under the animation; the fade waits for its first page.
+        function test_holdsBeforeTheFadeUntilTheContentIsReady() {
+            const splash = createTemporaryObject(splashComponent, root, { contentReady: false })
+            wait(splash.duration + 400)
+            verify(!splash.done, "still up while the content is being built")
+            compare(splash.opacity, 1, "held where the fade begins, fully opaque")
+            verify(splash.t <= splash.fadeFrom + 0.001)
+            splash.contentReady = true
+            tryCompare(splash, "done", true, splash.duration + 1500)
+        }
+
+        function test_neverHoldsLongerThanItsCap() {
+            const splash = createTemporaryObject(splashComponent, root, { contentReady: false, maxHoldMs: 300 })
+            tryCompare(splash, "done", true, splash.duration + 2500)
+        }
+
         function test_shortenedOnWarmStarts() {
             const splash = createTemporaryObject(splashComponent, root)
             compare(splash.duration, Startup.warmStart ? 600 : 1200)

@@ -5,6 +5,7 @@
 #include <mutex>
 #include <thread>
 
+#include "tests/common/TestTempDir.h"
 #include "engine/Public/Audio/AudioDecoder.h"
 #include "engine/Public/Audio/RangeFetcher.h"
 #include "AacTestFile.h"
@@ -120,7 +121,7 @@ TEST(RangeFetcher, ObserverSeesEveryChunkForWriteThroughCaching) {
 
 TEST(RangeFetcher, DecoderStreamsAacThroughIt) {
     // End-to-end: the MF decoder reads an .m4a through RangeFetcher in small chunks.
-    const auto Path = std::filesystem::temp_directory_path() / "ytm-audio-tests" / "stream_src.m4a";
+    const auto Path = Testing::TestTempDir("ytm-audio-tests") / "stream_src.m4a";
     std::filesystem::create_directories(Path.parent_path());
     ASSERT_TRUE(Testing::WriteSineM4a(Path, 3.0, 440.0, 660.0));
     std::ifstream File(Path, std::ios::binary);
