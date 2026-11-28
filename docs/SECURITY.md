@@ -789,7 +789,9 @@ flowchart LR
 | Spoofed `X-Forwarded-For` to dodge per-IP limits | Caddy replaces it for untrusted clients; the Jam port is not reachable except through Caddy | Mitigated |
 | Supply chain: a tampered image on the way to the host | The image is built locally from the pinned Dockerfile, its tarball SHA-256 is checked on the host before `docker load`, setup.sh's SHA-256 is pinned in user data, Caddy is pulled by digest | Mitigated |
 | A public S3 bucket leaking artifacts | Block public access on, ACLs off, SSE-S3, objects expire after 7 days; the artifacts contain no secrets anyway (the server has none) | Mitigated |
-| Certificate mis-issuance or expiry | IP certificate, TLS-ALPN-01 on our own port 443; Caddy renews automatically (160-hour certificates); expiry would make clients refuse the node, and Auto then uses the other region | Accepted (monitored by hand: see open items) |
+| Certificate mis-issuance or expiry | IP certificate, TLS-ALPN-01 on our own port 443; Caddy renews automatically (160-hour certificates); each node verifies the certificate it serves every 5 minutes (chain, IP name, days left) and CloudWatch emails when it is invalid or under 2 days from expiry (ADR-0187) | Mitigated, alerted |
+
+**Alerting (2026-11-28, ADR-0187):** CloudWatch alarms email the owner through SNS (topic `unrecorded-jam-alerts` per region) when a node stops answering `/meta` from inside or from Route 53's checkers, its certificate fails verification or nears expiry, its health data stops, or an EC2 status check fails (system failures also trigger the EC2 recover action). New permission on the instance role `unrecorded-jam-node`: inline policy `unrecorded-jam-put-metrics` allowing only `cloudwatch:PutMetricData`, with `Condition: StringEquals cloudwatch:namespace = Unrecorded/Jam`, so a compromised node can at most write bogus values into its own namespace (it could fake "healthy" from inside; Route 53's outside checks still see the truth). The health-check unit runs as a systemd `DynamicUser` with no capabilities, `ProtectSystem=strict` and no home. The SNS topics are not KMS-encrypted (the AWS-managed SNS key can't be granted to CloudWatch, and alarm messages carry nothing secret: alarm names, states, the public IPs). The PC monitor (`tools/jam-monitor`) runs as the user with no admin rights, validates certificates normally and stores only server states in `local/jam-monitor/`.
 
 **Logs and privacy:** the Jam server logs ids, counts and codes (checked on the node: `room.joined` with session and participant ids, `room.host_failover`), never IPs, tokens, names or chat. Caddy logs at WARN with no access log, so client IPs are not written to disk. Room links are still only shared by users; nothing about the servers changes who can join.
 
@@ -797,7 +799,6 @@ flowchart LR
 
 **Open, accepted:**
 
-- No alerting: a dead node or a failed renewal is noticed by users, or by Auto silently preferring the other region. Next step: a CloudWatch alarm on the instance status check, or an external https check.
 - OS patches: `dnf-automatic` applies security updates daily; reboots for kernel updates are manual (`dnf needs-restarting -r` through SSM).
 - The deploy bucket name contains a mistyped account id; harmless, but don't read meaning into it.
 - The built-in addresses are bare IPs: if an Elastic IP is ever released, a stranger could get the address and serve a valid certificate for it to old app builds. Never release them while builds that ship them are in use; move to a domain name before changing servers.

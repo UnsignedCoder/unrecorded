@@ -1,0 +1,299 @@
+AWSTemplateFormatVersion: "2010-09-09"
+# Unrecorded Jam: failure alerts for one production node (JAM_OPERATIONS.md "Monitoring and
+# alerts", ADR-0187). Deploy one stack per region, named unrecorded-jam-alerts:
+#   us-east-1: ServerName=us-1, InstanceId=i-038923100cf4e809f, Global=yes
+#              (also the Route 53 health checks for both servers, their alarms, and the
+#              instance role's PutMetricData permission; Route 53 metrics only exist in us-east-1)
+#   eu-west-1: ServerName=eu-1, InstanceId=i-0420117da5eee7cc5, Global=no
+# The in-instance metrics come from the health-check timer setup.sh installs.
+Description: Unrecorded Jam failure alerts (SNS email, CloudWatch alarms, Route 53 health checks)
+
+Parameters:
+  AlertEmail:
+    Type: String
+    Description: Address that receives the alerts (confirms the SNS subscription once)
+  ServerName:
+    Type: String
+    AllowedValues: [eu-1, us-1]
+    Description: Server in this region (the Server dimension of the Unrecorded/Jam metrics)
+  InstanceId:
+    Type: AWS::EC2::Instance::Id
+    Description: The Jam node in this region
+  Global:
+    Type: String
+    AllowedValues: ["yes", "no"]
+    Default: "no"
+    Description: yes in us-east-1 only (Route 53 checks for both servers and the IAM permission)
+  EuIp:
+    Type: String
+    Default: 52.19.60.1
+  UsIp:
+    Type: String
+    Default: 34.224.92.182
+  NodeRoleName:
+    Type: String
+    Default: unrecorded-jam-node
+  CertDaysThreshold:
+    Type: Number
+    Default: 2
+    Description: >-
+      Alarm when the served certificate has fewer days left. Certificates last 160 hours and
+      Caddy renews with about a third of the lifetime (2.2 days) or more left, so under 2 days
+      means a renewal is overdue, with 2 days left to fix it.
+
+Conditions:
+  IsGlobal: !Equals [!Ref Global, "yes"]
+
+Resources:
+  AlertTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: unrecorded-jam-alerts
+      DisplayName: Unrecorded Jam
+      Subscription:
+        - Protocol: email
+          Endpoint: !Ref AlertEmail
+
+  # ---- From inside the node: published by jam-health.sh every 5 minutes ----
+  JamDownAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub unrecorded-jam-${ServerName}-service-down
+      AlarmDescription: !Sub >-
+        Jam ${ServerName}: /meta through Caddy failed (or no health data for 10 minutes: checker
+        or instance dead). Runbook: docs/jam/JAM_OPERATIONS.md, Monitoring and alerts.
+      # FILL(m, 0): a period without data counts as 0, so a dead checker or instance alarms after
+      # the same 10 minutes. With plain TreatMissingData, CloudWatch keeps judging the last real
+      # points in its longer evaluation range: a stopped checker didn't alarm in 15 minutes.
+      Metrics:
+        - Id: m
+          ReturnData: false
+          MetricStat:
+            Metric:
+              Namespace: Unrecorded/Jam
+              MetricName: JamUp
+              Dimensions: [{ Name: Server, Value: !Ref ServerName }]
+            Period: 300
+            Stat: Minimum
+        - Id: e
+          Expression: FILL(m, 0)
+          Label: JamUp (no data = 0)
+          ReturnData: true
+      EvaluationPeriods: 2
+      DatapointsToAlarm: 2
+      ComparisonOperator: LessThanThreshold
+      Threshold: 1
+      TreatMissingData: breaching
+      AlarmActions: [!Ref AlertTopic]
+      OKActions: [!Ref AlertTopic]
+
+  CertInvalidAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub unrecorded-jam-${ServerName}-cert-invalid
+      AlarmDescription: !Sub >-
+        Jam ${ServerName}: the certificate served on 443 fails verification (chain, IP name or
+        expiry), or no health data for 10 minutes. Clients can't connect while it lasts.
+      # FILL(m, 0): a period without data counts as 0, so a dead checker or instance alarms after
+      # the same 10 minutes. With plain TreatMissingData, CloudWatch keeps judging the last real
+      # points in its longer evaluation range: a stopped checker didn't alarm in 15 minutes.
+      Metrics:
+        - Id: m
+          ReturnData: false
+          MetricStat:
+            Metric:
+              Namespace: Unrecorded/Jam
+              MetricName: CertValid
+              Dimensions: [{ Name: Server, Value: !Ref ServerName }]
+            Period: 300
+            Stat: Minimum
+        - Id: e
+          Expression: FILL(m, 0)
+          Label: CertValid (no data = 0)
+          ReturnData: true
+      EvaluationPeriods: 2
+      DatapointsToAlarm: 2
+      ComparisonOperator: LessThanThreshold
+      Threshold: 1
+      TreatMissingData: breaching
+      AlarmActions: [!Ref AlertTopic]
+      OKActions: [!Ref AlertTopic]
+
+  CertExpiringAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub unrecorded-jam-${ServerName}-cert-expiring
+      AlarmDescription: !Sub >-
+        Jam ${ServerName}: the served certificate has under ${CertDaysThreshold} days left, so
+        Caddy's renewal is overdue (normal renewals happen with 2.2+ days left). Check
+        docker logs caddy. Also fires on 10 minutes without health data.
+      # FILL(m, 0): a period without data counts as 0, so a dead checker or instance alarms after
+      # the same 10 minutes. With plain TreatMissingData, CloudWatch keeps judging the last real
+      # points in its longer evaluation range: a stopped checker didn't alarm in 15 minutes.
+      Metrics:
+        - Id: m
+          ReturnData: false
+          MetricStat:
+            Metric:
+              Namespace: Unrecorded/Jam
+              MetricName: CertDaysLeft
+              Dimensions: [{ Name: Server, Value: !Ref ServerName }]
+            Period: 300
+            Stat: Minimum
+        - Id: e
+          Expression: FILL(m, 0)
+          Label: CertDaysLeft (no data = 0)
+          ReturnData: true
+      EvaluationPeriods: 2
+      DatapointsToAlarm: 2
+      ComparisonOperator: LessThanThreshold
+      Threshold: !Ref CertDaysThreshold
+      TreatMissingData: breaching
+      AlarmActions: [!Ref AlertTopic]
+      OKActions: [!Ref AlertTopic]
+
+  # ---- The machine (EC2 status checks, free 1-minute metrics) ----
+  SystemCheckAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub unrecorded-jam-${ServerName}-system-check-recover
+      AlarmDescription: !Sub >-
+        Jam ${ServerName}: AWS hardware or network behind the instance failed; EC2 recovers the
+        instance onto other hardware (same id, Elastic IP and disk; rooms are lost).
+      Namespace: AWS/EC2
+      MetricName: StatusCheckFailed_System
+      Dimensions: [{ Name: InstanceId, Value: !Ref InstanceId }]
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 2
+      DatapointsToAlarm: 2
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      Threshold: 1
+      TreatMissingData: missing
+      AlarmActions:
+        - !Sub arn:aws:automate:${AWS::Region}:ec2:recover
+        - !Ref AlertTopic
+      OKActions: [!Ref AlertTopic]
+
+  InstanceCheckAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub unrecorded-jam-${ServerName}-instance-check
+      AlarmDescription: !Sub >-
+        Jam ${ServerName}: the instance's OS stopped answering (kernel, memory, disk). Reboot it
+        from the EC2 console, then check /var/log/unrecorded-jam-setup.log and docker ps.
+      Namespace: AWS/EC2
+      MetricName: StatusCheckFailed_Instance
+      Dimensions: [{ Name: InstanceId, Value: !Ref InstanceId }]
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 3
+      DatapointsToAlarm: 3
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      Threshold: 1
+      TreatMissingData: missing
+      AlarmActions: [!Ref AlertTopic]
+      OKActions: [!Ref AlertTopic]
+
+  # ---- From outside: Route 53 health checks (us-east-1 stack only) ----
+  # HTTPS checks don't validate the certificate; CertValid above covers that.
+  EuHealthCheck:
+    Type: AWS::Route53::HealthCheck
+    Condition: IsGlobal
+    Properties:
+      HealthCheckConfig:
+        Type: HTTPS
+        IPAddress: !Ref EuIp
+        Port: 443
+        ResourcePath: /meta
+        EnableSNI: false
+        RequestInterval: 30
+        FailureThreshold: 3
+        Regions: [eu-west-1, us-east-1, ap-southeast-1]
+      HealthCheckTags:
+        - { Key: Name, Value: unrecorded-jam-eu-1 }
+
+  UsHealthCheck:
+    Type: AWS::Route53::HealthCheck
+    Condition: IsGlobal
+    Properties:
+      HealthCheckConfig:
+        Type: HTTPS
+        IPAddress: !Ref UsIp
+        Port: 443
+        ResourcePath: /meta
+        EnableSNI: false
+        RequestInterval: 30
+        FailureThreshold: 3
+        Regions: [us-east-1, us-west-2, eu-west-1]
+      HealthCheckTags:
+        - { Key: Name, Value: unrecorded-jam-us-1 }
+
+  EuUnreachableAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: IsGlobal
+    Properties:
+      AlarmName: unrecorded-jam-eu-1-unreachable
+      AlarmDescription: >-
+        Jam eu-1 (52.19.60.1): Route 53 checkers can't get https://52.19.60.1/meta from the
+        internet for 2 minutes.
+      Namespace: AWS/Route53
+      MetricName: HealthCheckStatus
+      Dimensions: [{ Name: HealthCheckId, Value: !Ref EuHealthCheck }]
+      Statistic: Minimum
+      Period: 60
+      EvaluationPeriods: 2
+      DatapointsToAlarm: 2
+      ComparisonOperator: LessThanThreshold
+      Threshold: 1
+      TreatMissingData: breaching
+      AlarmActions: [!Ref AlertTopic]
+      OKActions: [!Ref AlertTopic]
+
+  UsUnreachableAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: IsGlobal
+    Properties:
+      AlarmName: unrecorded-jam-us-1-unreachable
+      AlarmDescription: >-
+        Jam us-1 (34.224.92.182): Route 53 checkers can't get https://34.224.92.182/meta from
+        the internet for 2 minutes.
+      Namespace: AWS/Route53
+      MetricName: HealthCheckStatus
+      Dimensions: [{ Name: HealthCheckId, Value: !Ref UsHealthCheck }]
+      Statistic: Minimum
+      Period: 60
+      EvaluationPeriods: 2
+      DatapointsToAlarm: 2
+      ComparisonOperator: LessThanThreshold
+      Threshold: 1
+      TreatMissingData: breaching
+      AlarmActions: [!Ref AlertTopic]
+      OKActions: [!Ref AlertTopic]
+
+  # ---- The node role may publish metrics, into Unrecorded/Jam only ----
+  NodePutMetricsPolicy:
+    Type: AWS::IAM::RolePolicy
+    Condition: IsGlobal
+    Properties:
+      RoleName: !Ref NodeRoleName
+      PolicyName: unrecorded-jam-put-metrics
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action: cloudwatch:PutMetricData
+            Resource: "*"
+            Condition:
+              StringEquals:
+                cloudwatch:namespace: Unrecorded/Jam
+
+Outputs:
+  TopicArn:
+    Value: !Ref AlertTopic
+  EuHealthCheckId:
+    Condition: IsGlobal
+    Value: !Ref EuHealthCheck
+  UsHealthCheckId:
+    Condition: IsGlobal
+    Value: !Ref UsHealthCheck

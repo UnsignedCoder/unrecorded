@@ -2,7 +2,7 @@
 
 > **When to read this:** deploying the Jam server, changing feature flags, metrics, dashboards or alerts, or running load and chaos tests.
 
-**Status:** Phase 10 single-node image and deploy guide ready (10.9, 2026-11-26). Phase 11 (2026-11-27): dev compose stack, production overlay, routing and draining, metrics, dashboard, alerts, flags, canary procedure, load and chaos results below. **Production (2026-11-28): two single-node servers on AWS, Europe and US, built into the app** (see "Production: AWS").
+**Status:** Phase 10 single-node image and deploy guide ready (10.9, 2026-11-26). Phase 11 (2026-11-27): dev compose stack, production overlay, routing and draining, metrics, dashboard, alerts, flags, canary procedure, load and chaos results below. **Production (2026-11-28): two single-node servers on AWS, Europe and US, built into the app** (see "Production: AWS"), with email and Windows alerts (see "Monitoring and alerts").
 
 ## Production: AWS (live since 2026-11-28)
 
@@ -118,6 +118,94 @@ Look at a node: SSM Session Manager (browser shell) or Run Command with `docker 
 | Node audit (SSM) | image SHA-256 checked before load; both containers read-only, non-root, no capabilities, no-new-privileges; jam only on the internal network; IMDS unreachable from containers, IMDSv1 refused (401); only 443 listening; Docker socket root:docker 0660, no TCP API; `dnf-automatic.timer` active; logs carry ids and counts, no IP addresses |
 
 `ytm-cli jam-client --server` takes a URL, `auto`, `eu-1` or `us-1` (same plans as the app).
+
+### Monitoring and alerts (since 2026-11-28, ADR-0187)
+
+```mermaid
+flowchart LR
+    subgraph NODE["each node (eu-1, us-1)"]
+        T["systemd timer, every 5 min<br/>jam-health.sh"] -- "openssl: served cert<br/>(CA bundle, IP name, expiry)" --> C["caddy :443"]
+        T -- "curl /meta via caddy" --> C
+        C --> J["jam"]
+        T -- "PutMetricData<br/>Unrecorded/Jam" --> CW
+    end
+    R53["Route 53 health checks<br/>HTTPS :443 /meta by IP<br/>3 checker regions each"] -- "every 30 s" --> C
+    R53 -- "HealthCheckStatus<br/>(us-east-1)" --> CW
+    EC2["EC2 status checks"] --> CW
+    CW["CloudWatch alarms<br/>(5 per node + 2 Route 53)"] -- "ALARM and OK" --> SNS["SNS unrecorded-jam-alerts<br/>(one per region)"]
+    CW -- "system check failed" --> REC["EC2 recover"]
+    SNS -- email --> ME(["owner's inbox"])
+    PC["this PC: scheduled task<br/>jam-monitor.ps1, every 5 min"] -- "TLS (normal validation) + GET /meta" --> C
+    PC -- "state change" --> TOAST(["Windows toast"])
+```
+
+Two independent paths: **email from AWS** works while the PC is off; **toasts on the PC** work while the user is logged on, even if AWS email is delayed. Everything AWS-side is one CloudFormation template, [`server/jam/deploy/aws/alerts.yaml`](../../server/jam/deploy/aws/alerts.yaml), deployed as stack `unrecorded-jam-alerts` in both regions (us-east-1 with `Global=yes`, which adds the Route 53 checks and the IAM permission). The in-node check is section 5 of `setup.sh`.
+
+| Region | Stack | SNS topic | Other resources |
+|---|---|---|---|
+| us-east-1 | `unrecorded-jam-alerts` | `arn:aws:sns:us-east-1:057467549205:unrecorded-jam-alerts` | Route 53 health checks `unrecorded-jam-eu-1` (`05a21f6b-50a3-5102-09e9-5ffe2e84e726`) and `unrecorded-jam-us-1` (`31a21f6b-4d4c-5102-09ed-4f8e5b929eea`), global, inline role policy `unrecorded-jam-put-metrics` on `unrecorded-jam-node` |
+| eu-west-1 | `unrecorded-jam-alerts` | `arn:aws:sns:eu-west-1:057467549205:unrecorded-jam-alerts` | |
+
+Each topic has one email subscription to the owner's address; it only delivers after the owner clicks the link in AWS's confirmation email (one per region).
+
+**Alarms** (all send on ALARM and on OK):
+
+| Alarm | Region | Signal | Fires when |
+|---|---|---|---|
+| `unrecorded-jam-<srv>-service-down` | node's | `FILL(Unrecorded/Jam JamUp, 0)` (Minimum, 5 min) | `/meta` through Caddy fails, or no data, for 2 periods (10 min) |
+| `unrecorded-jam-<srv>-cert-invalid` | node's | `FILL(CertValid, 0)` | the served certificate fails verification (chain, IP name, expiry), or no data, for 10 min |
+| `unrecorded-jam-<srv>-cert-expiring` | node's | `FILL(CertDaysLeft, 0)` | under 2 days left, or no data, for 10 min |
+| `unrecorded-jam-<srv>-system-check-recover` | node's | `AWS/EC2 StatusCheckFailed_System` | 2 failed minutes: **EC2 recovers the instance** (same id, IP, disk; rooms lost) and emails |
+| `unrecorded-jam-<srv>-instance-check` | node's | `StatusCheckFailed_Instance` | 3 failed minutes: email (reboot it from the console) |
+| `unrecorded-jam-<srv>-unreachable` | us-east-1 | `AWS/Route53 HealthCheckStatus` (Minimum, 1 min) | Route 53's checkers can't get `/meta` for 2 minutes, or no data |
+
+`<srv>` is `eu-1` or `us-1`: 12 alarms in all. The in-node alarms evaluate `FILL(metric, 0)`: **a 5-minute period without data counts as 0**, so a dead checker, a stopped instance or a broken role alarms within the same 10 minutes (all three in-node alarms fire together in that case). `TreatMissingData: breaching` alone is not enough: CloudWatch keeps evaluating the last real points it finds in its longer evaluation range, and in the first test a checker stopped for 15 minutes raised nothing. Route 53 HTTPS checks don't validate certificates; `cert-invalid` covers that.
+
+**Why 2 days:** certificates last 160 hours (6.7 days). Caddy renews when a third of the lifetime is left (2.2 days) at the latest, earlier when Let's Encrypt's ARI window suggests it (in practice every 2 to 3 days). Under 2 days left means a renewal is overdue, and leaves 2 days to fix it before clients refuse the server.
+
+**When an email arrives:** `service-down` or `unreachable`: SSM Run Command `docker ps; docker logs --tail 50 jam` and `docker start jam` if it's stopped (`--restart unless-stopped` normally covers crashes). `cert-*`: `docker logs --tail 100 caddy` (ACME errors), check that outbound 443 and inbound 443 are open, `docker restart caddy` retries at once. All three in-node alarms at once: the checker or the instance is dead: `systemctl status unrecorded-jam-health.timer`, `journalctl -u unrecorded-jam-health -n 20`, or the EC2 console. `instance-check`: reboot the instance.
+
+**In-node check by hand:** `systemctl start unrecorded-jam-health.service; journalctl -u unrecorded-jam-health -n 2 -o cat` prints `server=us-1 cert_valid=1 cert_days_left=6.579 jam_up=1`. Install or update it on a running node without touching the containers: upload `setup.sh`, then through SSM `aws s3 cp ... /opt/unrecorded-jam/setup.sh`, check its SHA-256, `bash /opt/unrecorded-jam/setup.sh --monitor-only`.
+
+**Change the alarms:** edit `alerts.yaml`, then CloudFormation, stack `unrecorded-jam-alerts`, Update, "Replace existing template" with the file, in both regions (us-east-1 first). Parameters: `AlertEmail`, `ServerName`, `InstanceId`, `Global`, `CertDaysThreshold` (default 2).
+
+#### Windows notifications on this PC
+
+[`tools/jam-monitor/jam-monitor.ps1`](../../tools/jam-monitor/jam-monitor.ps1) (Windows PowerShell 5.1, no modules) opens a TLS connection to each server with normal certificate validation, reads the certificate's expiry, sends `GET /meta` on the same connection and expects the Jam JSON. It shows a toast only when a server's state changes: **down** (two failed checks in a row), **cert-invalid**, **cert-expiring** (under 2 days) or back to **up**. When Windows reports no internet, it skips the round. State: `local/jam-monitor/state.json`, log: `local/jam-monitor/monitor.log` (both gitignored).
+
+| Command | Does |
+|---|---|
+| `jam-monitor.ps1 -Install` | registers the per-user scheduled task **`Unrecorded Jam monitor`**: every 5 minutes and at logon, only while the user is logged on, limited rights, hidden (`conhost --headless`, no window flash) |
+| `jam-monitor.ps1 -Uninstall` | removes the task |
+| `jam-monitor.ps1 -Once` | one check now, printed |
+| `jam-monitor.ps1 -TestToast` | shows a sample toast |
+
+The task points at the script in this checkout: move the repository and run `-Install` again.
+
+#### Monthly cost
+
+| Item | Price | Total |
+|---|---|---|
+| 2 Route 53 health checks on AWS endpoints, HTTPS | $0.50 basic (within the 50 free AWS-endpoint checks) + $1.00 HTTPS feature, each | about $2.00 (up to $3.00 if the basic part is charged) |
+| 12 CloudWatch standard alarms | $0.10 each (10 free in the free tier) | $1.20 (or $0.20) |
+| 6 custom metrics (3 per node) | $0.30 each (10 free in the free tier) | $1.80 (or $0) |
+| `PutMetricData`: 2 nodes x 8,640 calls | $0.01 per 1,000 (1 M requests free) | $0.17 (or $0) |
+| SNS email | first 1,000 a month free | $0 |
+| **Total** | | **about $5 at list prices, about $2 with the free tier**, on top of the $25 for the servers |
+
+#### Alert test (2026-11-28)
+
+Times UTC. The SNS actions ran on every transition ("Successfully executed action ...:unrecorded-jam-alerts"). Emails only reach the inbox once the owner confirms the subscription.
+
+| Test | What was done | Result (alarm state history) |
+|---|---|---|
+| A: service down (US) | SSM: `docker stop jam` 00:04:25 to 00:16:33; meanwhile `jam-health.sh` ran every minute against a wrong IP (`JAM_PUBLIC_IP=1.2.3.4`), so real `CertValid=0` samples were published | `us-1-unreachable` (Route 53) OK to ALARM 00:08:51, back to OK 00:20:51. `us-1-service-down` ALARM 00:10:23, OK 00:21:32. `us-1-cert-invalid` ALARM 00:10:25, OK 00:21:44. The PC monitor toasted "down" at 00:10:34 and "back to normal" at 00:20:35 |
+| A, side effect: cert expiring | The wrong-IP runs also published `CertDaysLeft=0` (bug: `-verify_return_error` aborted the handshake before the certificate printed) | `us-1-cert-expiring` ALARM 00:10:02 on real values under 2, so that path is proven too. Bug fixed (setup.sh no longer passes `-verify_return_error`); a dry run on the node against a wrong IP now gives `cert_valid=0 cert_days_left=6.556`. Threshold raised to 10 days at 00:20:59 (still ALARM), then set back to 2 at 00:36 |
+| B: dead checker (EU) | SSM: health timer stopped 00:03:10 to 00:18:10 | **No alarm**: with plain `TreatMissingData: breaching`, CloudWatch kept judging the last real points in its evaluation range. Fixed with `FILL(m, 0)` in all in-node alarms (both stacks updated 00:21 and 00:25) |
+| B2: dead checker again, with FILL (EU) | SSM: health timer stopped 00:27:50 to 00:42:50 | `eu-1-service-down` ALARM 00:38:18, `eu-1-cert-invalid` ALARM 00:38:15 (about 10.5 minutes after the stop), both back to OK 00:43:15 after the restore; all 12 alarms OK at 00:51 |
+| Windows | `-TestToast`, `-Once`, a scratch copy with a fake server (down after 2 failures, back up, invalid chain) | toasts shown; scheduled task `Unrecorded Jam monitor` ran (result 0) and toasted during test A as above |
+
+Not triggered on purpose: `system-check-recover` (forcing it would migrate a healthy instance) and `instance-check` (needs a hung OS). Both use AWS's standard status-check metrics with the same SNS topic as the alarms above.
 
 ## Single-node deploy (Phase 10, 10.9)
 
@@ -330,7 +418,7 @@ flowchart LR
 
 **Dashboard:** `deploy/grafana/dashboards/jam.json` (generated by `deploy/grafana/build-dashboard.ts`), provisioned read-only: one row per golden signal (traffic, latency, errors, saturation, availability) plus playhead drift, 24 panels with SLO threshold lines. **Live** in the dev stack at http://127.0.0.1:3000 (admin password in `deploy/secrets/grafana_admin_password.txt`), checked 2026-11-27 with every target up and the rules loaded.
 
-**Where they run for a personal deployment:** on the same host, internal networks, published on 127.0.0.1 only; reach them with `ssh -L 3000:127.0.0.1:3000 host`. Alertmanager is not part of the stack yet: rules evaluate and show in Prometheus/Grafana; wire Alertmanager (or Grafana alerting) to a phone once a host is chosen.
+**Where they run for a personal deployment:** on the same host, internal networks, published on 127.0.0.1 only; reach them with `ssh -L 3000:127.0.0.1:3000 host`. Alertmanager is not part of the stack yet: rules evaluate and show in Prometheus/Grafana; wire Alertmanager (or Grafana alerting) to a phone once a host is chosen. The production AWS servers don't run this stack; their alerting is CloudWatch (see "Monitoring and alerts").
 
 ## Deploy targets
 

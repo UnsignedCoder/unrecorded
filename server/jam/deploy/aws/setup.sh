@@ -13,12 +13,18 @@
 #   IMAGE_SHA256      SHA-256 of the reassembled jam-<version>-amd64.tar.gz (checked before docker load)
 #   IMAGE_TAG         unrecorded-jam:<version> inside that tarball
 #
+# `setup.sh --monitor-only` installs or updates only the health check (section 5) and leaves
+# Docker and the containers alone, so the rooms on the node keep running.
+#
 # Layout: Caddy (TLS on 443, Let's Encrypt IP certificate, shortlived profile, TLS-ALPN-01 only)
 # reverse-proxies to the Jam container over an internal Docker network; the Jam container has no
 # published port and no route out. Port 80 and 22 stay closed (security group), and sshd is off:
 # administration is SSM only.
 set -euo pipefail
 umask 077
+
+MODE=full
+[ "${1:-}" = "--monitor-only" ] && MODE=monitor
 
 NODE_ENV_FILE=/etc/unrecorded-jam/node.env
 if [ -f "$NODE_ENV_FILE" ]; then
@@ -38,6 +44,102 @@ install -d -m 0700 /etc/unrecorded-jam
 for K in JAM_PUBLIC_IP JAM_REGION_NAME BUCKET BUCKET_REGION IMAGE_KEY IMAGE_SHA256 IMAGE_TAG; do
     echo "$K=${!K}"
 done > "$NODE_ENV_FILE"
+
+# ---- 5. Health check: certificate and service, published to CloudWatch (ADR-0187) ----
+# A systemd timer runs jam-health.sh every 5 minutes. It reads the certificate Caddy actually
+# serves on 443 (chain against the system CA bundle, the IP as the name, expiry) and asks /meta
+# through Caddy, then publishes Unrecorded/Jam CertDaysLeft, CertValid and JamUp with the
+# dimension Server=<eu-1|us-1>. The alarms (deploy/aws/alerts.yaml) treat missing data as
+# breaching, so a dead checker or a dead instance alarms too. The instance role may call
+# cloudwatch:PutMetricData for that namespace only. Defined here, called in section 5 below
+# (or right away with --monitor-only).
+install_monitor() {
+    install -d -m 0755 /usr/local/libexec/unrecorded-jam
+    cat > /usr/local/libexec/unrecorded-jam/jam-health.sh <<'HEALTH_SCRIPT'
+#!/bin/bash
+# Unrecorded Jam health check (installed by setup.sh; JAM_OPERATIONS.md "Monitoring and alerts").
+# JAM_PUBLIC_IP and JAM_REGION_NAME come from the systemd unit. Publishes three metrics per run.
+set -uo pipefail
+: "${JAM_PUBLIC_IP:?}" "${JAM_REGION_NAME:?}"
+CA=/etc/pki/tls/certs/ca-bundle.crt
+IMDS=http://169.254.169.254/latest
+TOKEN=$(curl -sf -m 5 -X PUT -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' "$IMDS/api/token") || exit 1
+REGION=$(curl -sf -m 5 -H "X-aws-ec2-metadata-token: $TOKEN" "$IMDS/meta-data/placement/region") || exit 1
+
+# The certificate a client gets: no SNI (clients connect by IP), verified the way a client
+# verifies it (system CA bundle, the IP must be in the certificate, not expired). No
+# -verify_return_error: that aborts the handshake before the certificate is printed, and the
+# days left must still be reported for an invalid certificate (the verdict is the return code).
+OUT=$(timeout 20 openssl s_client -connect 127.0.0.1:443 -noservername -CAfile "$CA" \
+      -verify_ip "$JAM_PUBLIC_IP" </dev/null 2>&1)
+PEM=$(printf '%s\n' "$OUT" | openssl x509 2>/dev/null)
+VALID=0
+DAYS=0
+if [ -n "$PEM" ]; then
+    END=$(printf '%s\n' "$PEM" | openssl x509 -noout -enddate | cut -d= -f2)
+    DAYS=$(awk -v e="$(date -d "$END" +%s)" -v n="$(date +%s)" \
+           'BEGIN { d = (e - n) / 86400; if (d < 0) d = 0; printf "%.3f", d }')
+    if printf '%s\n' "$OUT" | grep -q 'Verify return code: 0 (ok)' \
+       && printf '%s\n' "$PEM" | openssl x509 -noout -checkend 0 >/dev/null; then
+        VALID=1
+    fi
+fi
+
+# The service through Caddy, by the public name (the certificate is CertValid's job, hence -k).
+UP=0
+META=$(curl -sk -m 10 --connect-to "$JAM_PUBLIC_IP:443:127.0.0.1:443" "https://$JAM_PUBLIC_IP/meta" || true)
+case "$META" in *'"service":"unrecorded-jam"'*) UP=1 ;; esac
+
+DIM="[{\"Name\":\"Server\",\"Value\":\"$JAM_REGION_NAME\"}]"
+DATA="[{\"MetricName\":\"CertDaysLeft\",\"Dimensions\":$DIM,\"Value\":$DAYS,\"Unit\":\"None\"},"
+DATA+="{\"MetricName\":\"CertValid\",\"Dimensions\":$DIM,\"Value\":$VALID,\"Unit\":\"Count\"},"
+DATA+="{\"MetricName\":\"JamUp\",\"Dimensions\":$DIM,\"Value\":$UP,\"Unit\":\"Count\"}]"
+echo "server=$JAM_REGION_NAME cert_valid=$VALID cert_days_left=$DAYS jam_up=$UP"
+aws cloudwatch put-metric-data --region "$REGION" --namespace Unrecorded/Jam --metric-data "$DATA"
+HEALTH_SCRIPT
+    chmod 0755 /usr/local/libexec/unrecorded-jam/jam-health.sh
+
+    cat > /etc/systemd/system/unrecorded-jam-health.service <<UNIT
+[Unit]
+Description=Unrecorded Jam health check (certificate, /meta) to CloudWatch
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/unrecorded-jam/jam-health.sh
+Environment=JAM_PUBLIC_IP=$JAM_PUBLIC_IP JAM_REGION_NAME=$JAM_REGION_NAME HOME=/tmp
+TimeoutStartSec=60
+DynamicUser=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+UNIT
+    cat > /etc/systemd/system/unrecorded-jam-health.timer <<'UNIT'
+[Unit]
+Description=Unrecorded Jam health check every 5 minutes
+
+[Timer]
+OnCalendar=*:0/5:20
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target
+UNIT
+    chmod 0644 /etc/systemd/system/unrecorded-jam-health.service /etc/systemd/system/unrecorded-jam-health.timer
+    systemctl daemon-reload
+    systemctl enable --now unrecorded-jam-health.timer >/dev/null
+    log "health check timer installed (Unrecorded/Jam, Server=$JAM_REGION_NAME)"
+}
+
+if [ "$MODE" = monitor ]; then
+    install_monitor
+    systemctl start unrecorded-jam-health.service || true
+    journalctl -u unrecorded-jam-health.service -n 4 --no-pager -o cat
+    exit 0
+fi
 
 # ---- 1. OS: Docker from the Amazon Linux repo, automatic security updates, log rotation ----
 if ! command -v docker >/dev/null; then
@@ -136,5 +238,8 @@ docker create --name caddy --restart unless-stopped \
     "$CADDY_IMAGE" >/dev/null
 docker network connect jam-int caddy
 docker start caddy >/dev/null
+
+# ---- 5. Health check timer (install_monitor is defined above) ----
+install_monitor
 
 log "started: jam ($IMAGE_TAG) behind caddy on https://$JAM_PUBLIC_IP"
