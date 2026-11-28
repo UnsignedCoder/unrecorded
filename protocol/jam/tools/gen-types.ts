@@ -16,13 +16,20 @@ import { fileURLToPath } from 'node:url';
 type Json = null | boolean | number | string | Json[] | { [k: string]: Json };
 type SchemaObj = { [k: string]: Json };
 
+/** How a file's definition names become TypeScript names (and which message map they join). */
+type Naming = 'as-is' | 'event' | 'command' | 'connect-event' | 'connect-command' | 'connect-e2e';
+
 /** Schema files, in output order, and how their definition names become TypeScript names. */
-const FILES: ReadonlyArray<{ file: string; naming: 'as-is' | 'event' | 'command' }> = [
+const FILES: ReadonlyArray<{ file: string; naming: Naming }> = [
   { file: 'common.schema.json', naming: 'as-is' },
   { file: 'envelope.schema.json', naming: 'as-is' },
   { file: 'events.schema.json', naming: 'event' },
   { file: 'commands.schema.json', naming: 'command' },
   { file: 'rest.schema.json', naming: 'as-is' },
+  // Unrecorded Connect (plan 10.10, ADR-0200): its own socket, so its own message maps.
+  { file: 'connect_events.schema.json', naming: 'connect-event' },
+  { file: 'connect_commands.schema.json', naming: 'connect-command' },
+  { file: 'connect_e2e.schema.json', naming: 'connect-e2e' },
 ];
 
 /** The keyword subset. Anything else is an error, here and in the server's validator. */
@@ -46,6 +53,9 @@ function tsName(naming: string, key: string): string {
   if (!isMessageKey(key)) return key;
   if (naming === 'event') return `${pascal(key)}Event`;
   if (naming === 'command') return `${pascal(key)}Command`;
+  if (naming === 'connect-event') return `Connect${pascal(key)}Event`;
+  if (naming === 'connect-command') return `Connect${pascal(key)}Command`;
+  if (naming === 'connect-e2e') return `ConnectE2e${pascal(key)}`;
   return pascal(key);
 }
 
@@ -79,7 +89,7 @@ function main(): void {
   }
 
   function refName(ref: string, currentFile: string): string {
-    const m = /^([a-z]+\.schema\.json)?#\/definitions\/([A-Za-z0-9_]+)$/.exec(ref);
+    const m = /^([a-z][a-z_]*\.schema\.json)?#\/definitions\/([A-Za-z0-9_]+)$/.exec(ref);
     if (!m) throw new Error(`unsupported $ref ${ref}`);
     const file = m[1] ?? currentFile;
     const name = names.get(`${file}#${m[2]}`);
@@ -152,6 +162,9 @@ function main(): void {
   out += '// Regenerate: npm run gen (in server/jam). The --check mode runs in the server tests.\n\n';
   const serverTypes: Array<[string, string]> = [];
   const clientTypes: Array<[string, string]> = [];
+  const connectServer: Array<[string, string]> = [];
+  const connectClient: Array<[string, string]> = [];
+  const connectE2e: Array<[string, string]> = [];
 
   for (const { file, naming } of FILES) {
     const root = docs.get(file)!;
@@ -167,6 +180,9 @@ function main(): void {
       out += body.startsWith('{\n') ? `export interface ${name} ${body}\n\n` : `export type ${name} = ${body};\n\n`;
       if (naming === 'event' && isMessageKey(key)) serverTypes.push([key, name]);
       if (naming === 'command' && isMessageKey(key)) clientTypes.push([key, name]);
+      if (naming === 'connect-event' && isMessageKey(key)) connectServer.push([key, name]);
+      if (naming === 'connect-command' && isMessageKey(key)) connectClient.push([key, name]);
+      if (naming === 'connect-e2e' && isMessageKey(key)) connectE2e.push([key, name]);
     }
   }
 
@@ -182,7 +198,21 @@ function main(): void {
   out += '/** A client to server frame, discriminated by type. */\n';
   out += 'export type ClientMessage = { [K in ClientCommandType]: { type: K; seq: number; ts: number; payload: ClientCommandMap[K] } }[ClientCommandType];\n\n';
   out += `export const SERVER_EVENT_TYPES = ${JSON.stringify(serverTypes.map(([k]) => k))} as const;\n`;
-  out += `export const CLIENT_COMMAND_TYPES = ${JSON.stringify(clientTypes.map(([k]) => k))} as const;\n`;
+  out += `export const CLIENT_COMMAND_TYPES = ${JSON.stringify(clientTypes.map(([k]) => k))} as const;\n\n`;
+  out += '// ---- Unrecorded Connect message maps ----\n\n';
+  out += map('ConnectServerEventMap', connectServer);
+  out += map('ConnectClientCommandMap', connectClient);
+  out += map('ConnectE2eMap', connectE2e);
+  out += 'export type ConnectServerEventType = keyof ConnectServerEventMap;\n';
+  out += 'export type ConnectClientCommandType = keyof ConnectClientCommandMap;\n';
+  out += 'export type ConnectE2eKind = keyof ConnectE2eMap;\n\n';
+  out += '/** A server to client frame on /v1/connect/ws. */\n';
+  out += 'export type ConnectServerMessage = { [K in ConnectServerEventType]: { type: K; seq: number; ts: number; payload: ConnectServerEventMap[K] } }[ConnectServerEventType];\n\n';
+  out += '/** A client to server frame on /v1/connect/ws. */\n';
+  out += 'export type ConnectClientMessage = { [K in ConnectClientCommandType]: { type: K; seq: number; ts: number; payload: ConnectClientCommandMap[K] } }[ConnectClientCommandType];\n\n';
+  out += `export const CONNECT_SERVER_EVENT_TYPES = ${JSON.stringify(connectServer.map(([k]) => k))} as const;\n`;
+  out += `export const CONNECT_CLIENT_COMMAND_TYPES = ${JSON.stringify(connectClient.map(([k]) => k))} as const;\n`;
+  out += `export const CONNECT_E2E_KINDS = ${JSON.stringify(connectE2e.map(([k]) => k))} as const;\n`;
 
   if (process.argv.includes('--check')) {
     // Line endings follow the checkout (.gitattributes text=auto), so compare them normalised.

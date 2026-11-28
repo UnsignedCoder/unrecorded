@@ -205,6 +205,19 @@ void PlaybackController::Cue(const std::chrono::milliseconds Position) {
     });
 }
 
+void PlaybackController::DropCue() {
+    Post([this] {
+        {
+            std::scoped_lock Lock(Mutex);
+            if (Active || !CuedPosition) {
+                return;
+            }
+            CuedPosition.reset();
+        }
+        Publish(); // now Idle: the app shows the device that plays instead
+    });
+}
+
 void PlaybackController::TogglePause() {
     Post([this] {
         if (!Active) {
@@ -272,7 +285,16 @@ void PlaybackController::SetVolume(const float Linear) {
     Post([this, Linear] {
         Volume = std::clamp(Linear, 0.0f, 1.0f);
         if (Active) {
-            Active->SetVolume(Volume);
+            Active->SetVolume(Volume * FadeGain);
+        }
+    });
+}
+
+void PlaybackController::SetFadeGain(const float Gain) {
+    Post([this, Gain] {
+        FadeGain = std::clamp(Gain, 0.0f, 1.0f);
+        if (Active) {
+            Active->SetVolume(Volume * FadeGain);
         }
     });
 }
@@ -525,7 +547,7 @@ void PlaybackController::LoadAndPlay(std::optional<QueueItem> Item, int SkipsLef
         return;
     }
 
-    Active->SetVolume(Volume);
+    Active->SetVolume(Volume * FadeGain);
     Active->SetPlaybackRate(PlaybackRate.load());
     bActiveRateControl.store(Active->SupportsRateControl());
     if (Options.StartAt.count() > 0) {

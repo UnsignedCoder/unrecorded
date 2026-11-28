@@ -63,6 +63,20 @@ namespace unsignedhx {
          */
         std::string SignHello(std::string_view SessionId, std::string_view Nonce) const;
 
+        /**
+         * @brief The bytes an Unrecorded Connect hello signs (ADR-0200; distinct prefix, so neither
+         *        hello can stand in for the other): `unrecorded-connect-v1\nhello\n{nonce}\n{public_key}`.
+         */
+        static std::string ConnectHelloSigningInput(std::string_view Nonce, std::string_view PublicKey);
+
+        /**
+         * @brief Signs a Connect hello for one challenge with this install's key (a device's key in
+         *        its Connect group is the same per-install key as the Jam's, ADR-0036).
+         * @param Nonce The challenge nonce as received.
+         * @return base64url signature (86 characters).
+         */
+        std::string SignConnectHello(std::string_view Nonce) const;
+
     private:
         JamIdentity() = default;
 

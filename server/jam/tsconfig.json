@@ -6,6 +6,8 @@
     "moduleResolution": "nodenext",
     "types": ["node"],
     "strict": true,
+    "allowJs": true,
+    "checkJs": false,
     "noEmit": true,
     "allowImportingTsExtensions": true,
     "erasableSyntaxOnly": true,
@@ -17,5 +19,5 @@
     "skipLibCheck": true,
     "rootDir": "../.."
   },
-  "include": ["src/**/*.ts", "test/**/*.ts", "deploy/**/*.ts", "loadtest/**/*.ts", "chaos/**/*.ts", "../../protocol/jam/tools/*.ts", "../../protocol/jam/generated/*.ts"]
+  "include": ["src/**/*.ts", "web/**/*.js", "test/**/*.ts", "deploy/**/*.ts", "loadtest/**/*.ts", "chaos/**/*.ts", "../../protocol/jam/tools/*.ts", "../../protocol/jam/generated/*.ts"]
 }

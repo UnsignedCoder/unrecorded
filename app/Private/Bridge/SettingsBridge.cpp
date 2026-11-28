@@ -108,6 +108,8 @@ const std::vector<SettingsBridge::Spec>& SettingsBridge::Specs() {
         // redirect URI names (http://127.0.0.1:<port>/callback). The client id is public, not a secret.
         {"migration.spotify_client_id", K::String, QString()},
         {"migration.spotify_port", K::Int, 43821, 1024, 65535},
+        // Unrecorded Connect (plan 10.10): this device's name in the user's group (empty: the PC name).
+        {"connect.device_name", K::String, QString()},
         // ADR-0038: a playlist page's search with no match goes on to a YouTube Music search by itself.
         {"search.playlistFallbackToGlobal", K::Bool, false},
         // Phase 9 Windows integration (WindowsIntegration applies these live). Everything off by

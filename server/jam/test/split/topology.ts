@@ -121,6 +121,8 @@ export async function startSplit(overrides: Partial<JamConfig>, redis: RedisOpti
     config,
     orchestrator: o0.orchestrator,
     gateway: gatewayFacade as unknown as JamServer['gateway'],
+    // Connect is single-process only (ADR-0200): the split roles don't serve it.
+    connect: null,
     bus: o0.bus,
     store: o0.store,
     metrics: o0.metrics,

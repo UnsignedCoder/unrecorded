@@ -137,6 +137,18 @@ add_library(ytm_engine STATIC
         Private/Jam/JamServerAuth.cpp
         Private/Jam/EngineJamPlayer.cpp
         Private/Jam/SimulatedJamPlayer.cpp
+        # --- Unrecorded Connect (plan 10.10) ---
+        Private/Crypto/X25519.cpp
+        Private/Connect/ConnectCrypto.cpp
+        Private/Connect/ConnectPairing.cpp
+        Private/Connect/ConnectDevices.cpp
+        Private/Connect/ConnectHandoff.cpp
+        Private/Connect/ConnectGroupStore.cpp
+        Private/Connect/ConnectProtocol.cpp
+        Private/Connect/ConnectClient.cpp
+        Private/Connect/EngineConnectPlayer.cpp
+        Private/Connect/SimulatedConnectPlayer.cpp
+        Private/Connect/QrCode.cpp
         # --- Diagnostics (9.9) ---
         Private/Diagnostics/BundleRedactor.cpp
         Private/Diagnostics/ZipWriter.cpp
@@ -164,7 +176,8 @@ set(YTM_JAM_SCHEMA_HEADER "#pragma once
 // Generated from protocol/jam/schemas by engine/CMakeLists.txt. Do not edit.
 #include <string>
 ")
-foreach (YTM_JAM_SCHEMA IN ITEMS common envelope events commands rest)
+# connect_*: Unrecorded Connect (plan 10.10, ADR-0200), the same files the server loads.
+foreach (YTM_JAM_SCHEMA IN ITEMS common envelope events commands rest connect_events connect_commands connect_e2e)
     set(YTM_JAM_SCHEMA_FILE ${PROJECT_SOURCE_DIR}/protocol/jam/schemas/${YTM_JAM_SCHEMA}.schema.json)
     file(READ ${YTM_JAM_SCHEMA_FILE} YTM_JAM_HEX HEX)
     string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," YTM_JAM_HEX "${YTM_JAM_HEX}")

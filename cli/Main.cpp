@@ -60,6 +60,8 @@ using nlohmann::json;
 namespace unsignedhx {
     /** @brief `ytm-cli jam-client` (cli/JamClientCommand.cpp). */
     int RunJamClientCommand(const std::vector<std::string_view>& Argv);
+    /** @brief `ytm-cli connect-client` (cli/ConnectClientCommand.cpp). */
+    int RunConnectClientCommand(const std::vector<std::string_view>& Argv);
 } // namespace unsignedhx
 
 using namespace unsignedhx;
@@ -183,7 +185,9 @@ namespace {
                     "  canary [videoId]                stream health check: resolve, fetch the head + a deep range\n"
                     "  play [--volume v] [--exclusive] [--native|--fallback] [--spectrum] <videoId...>\n"
                     "                                  play tracks (backend chosen like the app); keys: space pause,\n"
-                    "                                  left/right seek 10 s, n next, p previous, q quit\n");
+                    "                                  left/right seek 10 s, n next, p previous, q quit\n"
+                    "  connect-client --server <url|eu-1|us-1> [--pair [--approve] | --join CODE] [--play id] ...\n"
+                    "                                  a headless Unrecorded Connect device (silent player; docs/jam/CONNECT.md)\n");
     }
 } // namespace
 
@@ -216,6 +220,9 @@ int main(int ArgCount, char** Args) {
 
     if (Command == "jam-client") {
         return RunJamClientCommand(Argv);
+    }
+    if (Command == "connect-client") {
+        return RunConnectClientCommand(Argv);
     }
     if (Command == "paths") {
         std::printf("data:     %s\nlocal:    %s\nlogs:     %s\ncache:    %s\nsettings: %s\n", Paths::GetDataDir().string().c_str(),

@@ -21,8 +21,8 @@ import type { ServerProof } from '../../../../protocol/jam/generated/jam-types.t
 /** The domain-separation prefix of every server signature (distinct from the client hello's). */
 export const SERVER_AUTH_PREFIX = 'unrecorded-jam-server-auth-v1';
 
-/** Where a proof is used: the REST pre-flight (no room yet) or a room's socket. */
-export type ServerAuthContext = 'rest' | 'ws';
+/** Where a proof is used: the REST pre-flight (no room yet), a room's socket, or an Unrecorded Connect socket (ADR-0200, session id ""). */
+export type ServerAuthContext = 'rest' | 'ws' | 'connect';
 
 /** At most this many certificate hashes go into one proof (schema maxItems). */
 const MAX_CERTS = 4;

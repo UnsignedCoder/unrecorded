@@ -2,7 +2,7 @@
 
 > **When to read this:** adding or changing a command or event that a UI uses, or syncing the `ui/web` branch after an API change.
 
-**Status:** **v1 frozen 2026-11-26, now v17** (`EngineApiVersion = 17`, tag `engine-api-v1`). Headers: `engine/Public/Api/EngineApi.h` and `engine/Public/Api/Events.h`, plus the model, queue and playback types they use. Implementation: `engine/Private/Api/Engine.cpp`.
+**Status:** **v1 frozen 2026-11-26, now v18** (`EngineApiVersion = 18`; v16 and v17 were taken by parallel branches, tag `engine-api-v1`). Headers: `engine/Public/Api/EngineApi.h` and `engine/Public/Api/Events.h`, plus the model, queue and playback types they use. Implementation: `engine/Private/Api/Engine.cpp`.
 
 ## Contract shape
 
@@ -87,6 +87,7 @@ sequenceDiagram
 | Offline (v3) | `GetAudioCacheInfo()` (size, folder, downloads; no file names), `ClearAudioCache(done)` (downloads kept), `SetDownloaded(videoId, bool, done)` (fetches first if needed; NotSignedIn signed out), `IsDownloaded(videoId)` |
 | Jam | Not in v1 (Phase 10 adds it as v2) |
 | Migration (v17) | `Migration()` returns `MigrationService`: `ConnectSpotify`, `LoadFromSpotify`, `ImportExport`, `StartMigration`, `Pause`/`Resume`/`Cancel`, review (`GetReviewItems`, `ResolveReview`, `SearchForReview`, `ApplyReview`), sync (`PreviewSyncSetup`, `ConfirmSyncSetup`, `SetSyncEnabled`, `SyncNow`, `PreviewSyncNow`, `ResolvePending`, `UndoLastSync`). See `docs/engine/MIGRATION.md` |
+| Connect (v18) | `Connect()` → `ConnectClient`: `Start(plan)`, `SetDeviceInfo`, `SetLocalVolume`, `AddDevice`, `CancelPairing`, `ApprovePairing`, `DeclinePairing`, `JoinWithCode`, `DismissPairing`, `RemoveDevice`, `LeaveGroup`, `TransferTo`, `SendCommand`, `RequestQueue`, `GetSnapshot` |
 
 ## Event catalogue
 
@@ -110,6 +111,9 @@ sequenceDiagram
 | `JamChat` (v8) | `JamChatMessage` | A live chat line (the backfill comes inside the snapshot). Plain text from another person |
 | `JamReactions` (v8) | `[JamReaction{emoji, count, from}]` | A `reaction_burst` (floating emoji) |
 | `MigrationChanged` (v17) | `MigrationSnapshot`: Spotify connection (name only), source counts, job phase and counts, current item, sync pairs and pending plans | Any migration or sync change, at most about 3 per second during a job. Never carries a token, code or verifier; every title is untrusted plain text |
+| `ConnectChanged` (v18) | `ConnectSnapshot`: connection, has-group, server and trust, remote URL, self id and name, devices (name, type, can-play, active, state, now playing, position at `SnapshotWallMs`, volume, modes), active device, pairing (stage, code, QR text, expiry, check code, peer), transfer, remote queue | Any Connect change. Never the group secret, token or pairing key |
+| `ConnectNoticeRaised` (v18) | `ConnectNotice{text, error}` | Transfers, failed commands, removal. Text is ours |
+| `ConnectVolumeRequested` (v18) | volume 0..100, optional mute | Another device asked this one for a volume; the app applies it |
 | `JamNoticeRaised` (v8) | `JamNotice{kind, text, retry_after_ms}` | "You're the DJ now", rate limited, refused command, the Jam ended. Text is ours, never server text |
 
 ## Tasks (from the plan)
@@ -121,6 +125,22 @@ sequenceDiagram
 ## Changelog
 
 > **Version numbers on parallel branches:** `phase/13-assistant` adds v10 on top of mainline v9; the numbers are reconciled when branches merge.
+
+### v18 (2026-11-28: Unrecorded Connect, plan 10.10, ADR-0200 to ADR-0205)
+
+Additions only (v16 and v17 are other branches' numbers; reconcile at merge). Behaviour: `docs/jam/CONNECT.md`.
+
+| Addition | What for |
+|---|---|
+| `Engine::Connect()` → `ConnectClient&` (`Connect/ConnectClient.h`) | Pairing, presence, transfers, remote control. Created on first use with the install key; sends nothing until the device is in a group |
+| `Events::ConnectChanged{ConnectSnapshot}`, `ConnectNoticeRaised{ConnectNotice}`, `ConnectVolumeRequested{Volume, bMuted}` | See the event table |
+| `PlaybackController::SetFadeGain(float)` | The sender's handoff fade, on top of the user's volume |
+| `IConnectPlayer` (`Connect/ConnectTypes.h`), `EngineConnectPlayer`, `SimulatedConnectPlayer` | The player Connect drives; `OnRemoteAuthority(bool)` tells it another device plays (ADR-0205) |
+| `JamIdentity::SignConnectHello`, `ConnectHelloSigningInput` | The Connect hello (distinct prefix from the Jam's) |
+| `Hash::HkdfSha256`, `X25519` (`Crypto/X25519.h`), `QrCode` (`Connect/QrCode.h`) | Connect crypto and the pairing QR |
+| `JamProtocol::Validate` also knows `connect_events`, `connect_commands`, `connect_e2e` | The same embedded schemas as the server |
+
+For `ui/web`: `connectChanged`, `connectNotice`, `connectVolumeRequested` notifications map one to one; the snapshot's `Pairing.Code`/`QrText` are for display on this device only.
 
 ### v17 (2026-11-28: Spotify migration and two-way sync, ADR-0191 to ADR-0195)
 

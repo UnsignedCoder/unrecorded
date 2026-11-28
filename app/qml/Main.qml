@@ -229,6 +229,10 @@ Window {
         target: Jam
         function onToast(message) { toasts.show(message) }
     }
+    Connections {
+        target: Connect
+        function onToast(message) { toasts.show(message) }
+    }
     Component {
         id: artistPage
         ArtistPage { router: appRouter; channelId: appRouter.current.props.channelId || ""; onToast: (t) => toasts.show(t) }
@@ -284,7 +288,8 @@ Window {
         anchors.bottom: parent.bottom
         // Not `item.visible`: an item's visible is false while its parent is hidden, so that
         // binding could never turn the bar on (it stayed hidden while playing).
-        visible: item !== null && PlayerBridge.hasTrack
+        // Unrecorded Connect (ADR-0205): also while another device plays, with nothing local.
+        visible: item !== null && (PlayerBridge.hasTrack || Connect.remoteActive)
         height: visible ? item.implicitHeight : 0
         // Reading `revision` makes the binding re-run on every skin (re)load: a bare function call wouldn't.
         source: SkinManager.revision >= 0 ? SkinManager.componentUrl("PlayerBar") : ""
@@ -372,7 +377,7 @@ Window {
         id: skinConsent
         property string skinId
         property string skinName
-        title: qsTr("Use the skin “%1”?").arg(skinName)
+        title: qsTr("Use the skin â€œ%1â€?").arg(skinName)
         acceptText: qsTr("I trust it, use it")
         destructive: true
         Label {

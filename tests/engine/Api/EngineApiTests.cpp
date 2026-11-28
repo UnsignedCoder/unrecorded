@@ -52,7 +52,7 @@ TEST(EngineApi, StartsSignedOutAndPublishesTheStartupEvents) {
     EXPECT_EQ(E.GetBackendDecision().Choice, BackendChoice::Native); // fallback disabled in this test
     EXPECT_NE(E.GetLibrary(), nullptr);
     EXPECT_TRUE(E.SearchLibrary("anything").empty());
-    EXPECT_EQ(EngineApiVersion, 17);
+    EXPECT_EQ(EngineApiVersion, 18);
     EXPECT_TRUE(E.GetIdentity().IsDefault());
     EXPECT_EQ(E.GetPlaybackPosition(), std::chrono::milliseconds{0}) << "nothing playing";
 }
@@ -234,6 +234,11 @@ TEST(EngineApi, TheLastSongIsCuedWhereItWasAfterARestart) {
     (*Again)->Playback().WaitIdle();
     EXPECT_EQ((*Again)->Playback().GetSnapshot().Position, std::chrono::milliseconds{120000});
     EXPECT_EQ((*Again)->Playback().GetSnapshot().State, PlayerState::Paused);
+    // v18: another Connect device playing drops the cue (DropCue); nothing was loaded either way.
+    (*Again)->Playback().DropCue();
+    (*Again)->Playback().WaitIdle();
+    EXPECT_EQ((*Again)->Playback().GetSnapshot().State, PlayerState::Idle);
+    EXPECT_TRUE((*Again)->Playback().GetSnapshot().Source.empty());
     (*Again)->Playback().Stop();
     (*Again)->Playback().WaitIdle();
     EXPECT_EQ((*Again)->Playback().GetSnapshot().State, PlayerState::Idle);

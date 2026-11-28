@@ -464,6 +464,345 @@ export interface ErrorResponse {
   };
 }
 
+// ---- connect_events.schema.json ----
+
+/** A device in a group: base64url of the first 16 bytes of SHA-256("connect-did\n" + group_id + "\n" + public_key), computed by the server from the verified key. Stable per group and key; means nothing in another group. */
+export type ConnectDeviceId = string;
+
+/** Server-assigned id of one pairing attempt (128-bit random, base64url). */
+export type PairId = string;
+
+/** A one-time pairing code: 8 characters of Crockford base32 (no I, L, O, U; 40 bits), upper case, shown as XXXX-XXXX. Single use, valid for limits.pair_code_ttl_ms. */
+export type PairCode = string;
+
+/** Raw 32-byte X25519 public key, base64url (43 characters). Ephemeral: one per pairing attempt. */
+export type X25519Key = string;
+
+/** AES-256-GCM ciphertext the server can't read. n is the 12-byte nonce (base64url, 16 characters), c the ciphertext followed by the 16-byte tag (base64url). The key and the additional data are defined in docs/jam/CONNECT.md (group boxes: the group's box key, AAD "unrecorded-connect-box-v1\n{group_id}\n{from}\n{to or *}"; pairing boxes: the pairing key). */
+export interface SealedBox {
+  n: string;
+  c: string;
+}
+
+export type ConnectErrorCode = "bad_request" | "forbidden" | "not_found" | "rate_limited" | "group_full" | "group_retired" | "payload_too_large" | "handshake_failed" | "unsupported_protocol" | "internal";
+
+export interface ConnectLimits {
+  max_devices: number;
+  relay_burst: number;
+  relay_per_s: number;
+  max_frame_bytes: number;
+  pair_code_ttl_ms: number;
+  pair_ttl_ms: number;
+}
+
+/** First frame on every Connect socket. nonce is single-use (what hello signs). */
+export interface ConnectChallengeEvent {
+  nonce: B64Secret;
+  connect: 1;
+  server_time_ms: ServerTimeMs;
+}
+
+/** Answers server_auth (ADR-0190) with context "connect" and session_id "". */
+export type ConnectServerProofEvent = ServerProof;
+
+/** The device is in its group. devices lists the other devices online now (their presence arrives as sealed relay boxes). */
+export interface ConnectWelcomeEvent {
+  device_id: ConnectDeviceId;
+  server_time_ms: ServerTimeMs;
+  devices: Array<ConnectDeviceId>;
+  limits: ConnectLimits;
+}
+
+export interface ConnectDeviceOnlineEvent {
+  device_id: ConnectDeviceId;
+}
+
+export interface ConnectDeviceOfflineEvent {
+  device_id: ConnectDeviceId;
+  reason: "left" | "disconnected" | "removed" | "replaced";
+}
+
+/** A sealed box from another device of the group. from is stamped by the server (from the sender's verified key), never taken from the sender; to_all says it was a broadcast. */
+export interface ConnectRelayEvent {
+  from: ConnectDeviceId;
+  to_all: boolean;
+  box: SealedBox;
+}
+
+/** Answers pair_start: show code (and the QR code) on this device. One active code per device; a new pair_start replaces it. */
+export interface ConnectPairCodeEvent {
+  pair_id: PairId;
+  code: PairCode;
+  expires_at_ms: ServerTimeMs;
+}
+
+/** To the device that showed the code: someone typed it. commitment is the new device's commitment to its key (it reveals the key only after it has ours). */
+export interface ConnectPairRequestEvent {
+  pair_id: PairId;
+  commitment: string;
+}
+
+/** To the new device: the code was right, the other device is answering. */
+export interface ConnectPairWaitingEvent {
+  pair_id: PairId;
+}
+
+/** To the new device: the inviting device's ephemeral X25519 key. */
+export interface ConnectPairKeyEvent {
+  pair_id: PairId;
+  public_key: X25519Key;
+}
+
+/** To the inviting device: the new device's key and the nonce it committed to, plus its name and type sealed with the pairing key. */
+export interface ConnectPairRevealEvent {
+  pair_id: PairId;
+  public_key: X25519Key;
+  nonce: string;
+  info: SealedBox;
+}
+
+/** To the new device: the user approved; grant holds the group secret sealed with the pairing key. The server closes the pairing socket (1000) right after. */
+export interface ConnectPairGrantedEvent {
+  pair_id: PairId;
+  grant: SealedBox;
+}
+
+/** The pairing attempt is over for this side. */
+export interface ConnectPairEndedEvent {
+  pair_id: PairId;
+  reason: "declined" | "expired" | "cancelled" | "peer_left" | "completed" | "replaced";
+}
+
+export interface ConnectAckEvent {
+  re_seq: number;
+}
+
+export interface ConnectPongEvent {
+  ping_id: number;
+  client_ts: number;
+  server_time_ms: ServerTimeMs;
+}
+
+export interface ConnectErrorEvent {
+  code: ConnectErrorCode;
+  message: string;
+  re_seq?: number;
+  retry_after_ms?: number;
+}
+
+// ---- connect_commands.schema.json ----
+
+/** Optional, before hello or pair_hello, once (ADR-0190). The answer is server_proof with context "connect". */
+export interface ConnectServerAuthCommand {
+  nonce: B64Secret;
+}
+
+/** A paired device joins its group. group_token is derived from the group secret (HKDF, docs/jam/CONNECT.md); the server keeps only SHA-256 of it (the group id). signature is Ed25519 over the UTF-8 bytes of "unrecorded-connect-v1\nhello\n" + nonce + "\n" + public_key, with this install's key (the Jam key, ADR-0063). */
+export interface ConnectHelloCommand {
+  connect: number;
+  group_token: B64Secret;
+  public_key: string;
+  signature: string;
+}
+
+/** A new device redeems a code. commitment is base64url(SHA-256("unrecorded-connect-commit-v1\n" + X25519 public key bytes + nonce bytes)). The code is burned on first use, right or wrong pairing outcome. */
+export interface ConnectPairHelloCommand {
+  connect: number;
+  code: PairCode;
+  commitment: string;
+}
+
+export interface ConnectPingCommand {
+  ping_id: number;
+  client_ts: number;
+}
+
+/** A sealed box to one device of the group (to) or to every other device (to absent). No answer; rate limited. */
+export interface ConnectRelayCommand {
+  to?: ConnectDeviceId;
+  box: SealedBox;
+}
+
+/** Ask for a pairing code to show. Answer: pair_code. */
+export type ConnectPairStartCommand = Record<string, never>;
+
+/** The inviting device answers pair_request with its ephemeral X25519 key. */
+export interface ConnectPairKeyCommand {
+  pair_id: PairId;
+  public_key: X25519Key;
+}
+
+/** The new device reveals the key and nonce it committed to, and seals its name and type with the pairing key. */
+export interface ConnectPairRevealCommand {
+  public_key: X25519Key;
+  nonce: string;
+  info: SealedBox;
+}
+
+/** The user approved on the inviting device (after comparing the 6-digit check code): grant is the group secret sealed with the pairing key. */
+export interface ConnectPairGrantCommand {
+  pair_id: PairId;
+  grant: SealedBox;
+}
+
+/** Stop a pairing (declined on the inviting device, or given up on the new one). pair_id is required on a hello socket. */
+export interface ConnectPairCancelCommand {
+  pair_id?: PairId;
+}
+
+/** Disconnect another device of the group now and refuse its key in this group from here on (close 4003). Used with a group rekey (docs/jam/CONNECT.md, "Removing a device"). */
+export interface ConnectRemoveDeviceCommand {
+  device_id: ConnectDeviceId;
+}
+
+/** After a rekey: this group id is finished. Every socket still in it closes with 4006 and later hellos with its token are refused (group_retired). */
+export type ConnectRetireCommand = Record<string, never>;
+
+export type ConnectLeaveCommand = Record<string, never>;
+
+// ---- connect_e2e.schema.json ----
+
+/** boot is a random id per process start of the sender, n its message counter (starts at 1 per boot), t the sender's estimate of server time. Receivers drop n <= the last n seen for that boot, and any t more than 60 s away from their own server time (replay guard). */
+export interface Envelope {
+  v: 1;
+  boot: string;
+  n: number;
+  t: ServerTimeMs;
+  kind: string;
+  body: Record<string, unknown>;
+}
+
+export type DeviceType = "desktop" | "laptop" | "phone" | "tablet" | "web";
+
+export type RepeatMode = "off" | "all" | "one";
+
+/** Where the queue came from, so the device that takes over can keep it going (its own session fetches more). Public ids only. */
+export interface QueueContext {
+  kind: "none" | "playlist" | "album" | "artist" | "radio" | "search" | "single";
+  id?: string;
+  title?: string;
+  radio?: string;
+}
+
+export interface QueueEntry {
+  /** The playing device's queue item id (decimal). */
+  id: string;
+  track: Track;
+}
+
+/** Sealed by the new device in pair_reveal (AAD "unrecorded-connect-pair-info-v1"). */
+export interface PairInfo {
+  name: string;
+  type: DeviceType;
+}
+
+/** Sealed by the inviting device in pair_grant (AAD "unrecorded-connect-pair-grant-v1"). group_secret is the 32-byte group secret, base64url. */
+export interface PairGrant {
+  group_secret: B64Secret;
+  /** The inviting device's name. */
+  name: string;
+}
+
+/** Broadcast every 5 s and on every change. A device that hasn't sent one for 15 s is gone. active + epoch decide which device is the authority (the one that plays): the highest (epoch, device id) claiming active wins, and a device that sees a higher claim stops playing. */
+export interface ConnectE2ePresence {
+  name: string;
+  type: DeviceType;
+  can_play: boolean;
+  active: boolean;
+  epoch: number;
+  state: "idle" | "loading" | "playing" | "paused";
+  now?: Track;
+  pos_ms: DurationMs;
+  at_server_ms: ServerTimeMs;
+  duration_ms: DurationMs;
+  volume: number;
+  muted: boolean;
+  shuffle: boolean;
+  repeat: RepeatMode;
+  queue_len: number;
+}
+
+/** Remote control, sent to the playing device (play_here: to the device that should start playing tracks). The receiver answers command_result. */
+export interface ConnectE2eCommand {
+  cmd_id: string;
+  action: "play" | "pause" | "toggle" | "seek" | "next" | "previous" | "volume" | "mute" | "shuffle" | "repeat" | "queue_add" | "queue_next" | "queue_remove" | "queue_move" | "queue_jump" | "play_here";
+  pos_ms?: DurationMs;
+  volume?: number;
+  flag?: boolean;
+  repeat?: RepeatMode;
+  tracks?: Array<Track>;
+  index?: number;
+  item?: string;
+  to_index?: number;
+  context?: QueueContext;
+}
+
+export interface ConnectE2eCommandResult {
+  cmd_id: string;
+  ok: boolean;
+  error?: "not_active" | "bad_request" | "not_found" | "unavailable" | "busy";
+}
+
+export interface ConnectE2eQueueRequest {
+  req_id: string;
+}
+
+/** The playing device's queue from the current item on (at most 100 entries); index is the current item's position in the whole queue. */
+export interface ConnectE2eQueueState {
+  req_id?: string;
+  revision: number;
+  index: number;
+  total: number;
+  items: Array<QueueEntry>;
+}
+
+/** Ask the playing device to move playback to device to (any device may ask, including to itself: "play here"). */
+export interface ConnectE2eTransferRequest {
+  xfer_id: string;
+  to: ConnectDeviceId;
+}
+
+/** From the playing device to the target: what to play. items holds the current track first, then up to 99 upcoming ones. The target loads items[0] paused at pos_ms (pre-resolving the stream) and answers transfer_ready. */
+export interface ConnectE2eTransferOffer {
+  xfer_id: string;
+  epoch: number;
+  items: Array<Track>;
+  pos_ms: DurationMs;
+  playing: boolean;
+  shuffle: boolean;
+  repeat: RepeatMode;
+  volume: number;
+  context?: QueueContext;
+}
+
+/** The target has the track loaded (paused). lead_ms is how long it wants between commit and start (its own estimate of the start latency). */
+export interface ConnectE2eTransferReady {
+  xfer_id: string;
+  lead_ms: number;
+}
+
+/** Start at server time start_at_server_ms from pos_ms (the sender's position at that moment) with epoch; the sender fades out over fade_ms from the same instant and stops. */
+export interface ConnectE2eTransferCommit {
+  xfer_id: string;
+  epoch: number;
+  start_at_server_ms: ServerTimeMs;
+  pos_ms: DurationMs;
+  playing: boolean;
+  fade_ms: number;
+}
+
+export interface ConnectE2eTransferAbort {
+  xfer_id: string;
+  reason: "timeout" | "unavailable" | "busy" | "cancelled" | "not_active" | "cannot_play";
+}
+
+/** Sent to one device after another was removed: move to the new group secret (and its token) now. */
+export interface ConnectE2eRekey {
+  group_secret: B64Secret;
+}
+
+export type ConnectE2eRekeyAck = Record<string, never>;
+
 // ---- message maps ----
 
 export interface ServerEventMap {
@@ -515,3 +854,69 @@ export type ClientMessage = { [K in ClientCommandType]: { type: K; seq: number; 
 
 export const SERVER_EVENT_TYPES = ["challenge","server_proof","welcome","host_granted","state_snapshot","state_delta","playhead","reaction_burst","chat_message","host_changed","participant_joined","participant_left","ack","pong","error","room_closed","join_token_rotated"] as const;
 export const CLIENT_COMMAND_TYPES = ["hello","server_auth","ping","resync","queue_add","queue_remove","queue_move","playback","playhead","reaction","chat","transfer_host","kick","rotate_join_token","leave"] as const;
+
+// ---- Unrecorded Connect message maps ----
+
+export interface ConnectServerEventMap {
+  challenge: ConnectChallengeEvent;
+  server_proof: ConnectServerProofEvent;
+  welcome: ConnectWelcomeEvent;
+  device_online: ConnectDeviceOnlineEvent;
+  device_offline: ConnectDeviceOfflineEvent;
+  relay: ConnectRelayEvent;
+  pair_code: ConnectPairCodeEvent;
+  pair_request: ConnectPairRequestEvent;
+  pair_waiting: ConnectPairWaitingEvent;
+  pair_key: ConnectPairKeyEvent;
+  pair_reveal: ConnectPairRevealEvent;
+  pair_granted: ConnectPairGrantedEvent;
+  pair_ended: ConnectPairEndedEvent;
+  ack: ConnectAckEvent;
+  pong: ConnectPongEvent;
+  error: ConnectErrorEvent;
+}
+
+export interface ConnectClientCommandMap {
+  server_auth: ConnectServerAuthCommand;
+  hello: ConnectHelloCommand;
+  pair_hello: ConnectPairHelloCommand;
+  ping: ConnectPingCommand;
+  relay: ConnectRelayCommand;
+  pair_start: ConnectPairStartCommand;
+  pair_key: ConnectPairKeyCommand;
+  pair_reveal: ConnectPairRevealCommand;
+  pair_grant: ConnectPairGrantCommand;
+  pair_cancel: ConnectPairCancelCommand;
+  remove_device: ConnectRemoveDeviceCommand;
+  retire: ConnectRetireCommand;
+  leave: ConnectLeaveCommand;
+}
+
+export interface ConnectE2eMap {
+  presence: ConnectE2ePresence;
+  command: ConnectE2eCommand;
+  command_result: ConnectE2eCommandResult;
+  queue_request: ConnectE2eQueueRequest;
+  queue_state: ConnectE2eQueueState;
+  transfer_request: ConnectE2eTransferRequest;
+  transfer_offer: ConnectE2eTransferOffer;
+  transfer_ready: ConnectE2eTransferReady;
+  transfer_commit: ConnectE2eTransferCommit;
+  transfer_abort: ConnectE2eTransferAbort;
+  rekey: ConnectE2eRekey;
+  rekey_ack: ConnectE2eRekeyAck;
+}
+
+export type ConnectServerEventType = keyof ConnectServerEventMap;
+export type ConnectClientCommandType = keyof ConnectClientCommandMap;
+export type ConnectE2eKind = keyof ConnectE2eMap;
+
+/** A server to client frame on /v1/connect/ws. */
+export type ConnectServerMessage = { [K in ConnectServerEventType]: { type: K; seq: number; ts: number; payload: ConnectServerEventMap[K] } }[ConnectServerEventType];
+
+/** A client to server frame on /v1/connect/ws. */
+export type ConnectClientMessage = { [K in ConnectClientCommandType]: { type: K; seq: number; ts: number; payload: ConnectClientCommandMap[K] } }[ConnectClientCommandType];
+
+export const CONNECT_SERVER_EVENT_TYPES = ["challenge","server_proof","welcome","device_online","device_offline","relay","pair_code","pair_request","pair_waiting","pair_key","pair_reveal","pair_granted","pair_ended","ack","pong","error"] as const;
+export const CONNECT_CLIENT_COMMAND_TYPES = ["server_auth","hello","pair_hello","ping","relay","pair_start","pair_key","pair_reveal","pair_grant","pair_cancel","remove_device","retire","leave"] as const;
+export const CONNECT_E2E_KINDS = ["presence","command","command_result","queue_request","queue_state","transfer_request","transfer_offer","transfer_ready","transfer_commit","transfer_abort","rekey","rekey_ack"] as const;

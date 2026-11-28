@@ -105,6 +105,9 @@ Files: [`server/jam/deploy/aws/setup.sh`](../../server/jam/deploy/aws/setup.sh) 
 
 Look at a node: SSM Session Manager (browser shell) or Run Command with `docker ps`, `docker logs --tail 50 jam`, `docker logs --tail 50 caddy`, `tail /var/log/unrecorded-jam-setup.log`. Restarting only Caddy (`docker restart caddy`) keeps the rooms: clients reconnect within seconds.
 
+
+**Unrecorded Connect (branch `phase/10-connect`, not deployed yet).** The same image serves Connect: `/v1/connect/ws` and the phone remote at `https://<ip>/connect/` (the Dockerfile copies `server/jam/web/connect`). `setup.sh` now passes `JAM_CONNECT_ORIGIN=https://$JAM_PUBLIC_IP`. Deploy as any update (build, upload, re-run `setup.sh` through SSM); installed apps up to Engine API v17 never use the new path. Afterwards: `curl -sI https://<ip>/connect/` shows the `Content-Security-Policy` header, and `ytm-cli connect-client --server eu-1 --pair` prints a code. See docs/jam/CONNECT.md, "Deploying".
+
 ### Server identity keys (ADR-0190)
 
 ```mermaid

@@ -54,3 +54,33 @@ export function verifyEd25519(publicKeyB64: string, signatureB64: string, data: 
     return false;
   }
 }
+
+// --- Unrecorded Connect (ADR-0200, docs/jam/CONNECT.md) ---
+
+/** The group id the server keeps for a group token: base64url of the first 16 bytes of SHA-256("unrecorded-connect-gid\n" + token). */
+export function connectGroupIdFor(groupToken: string): string {
+  return createHash('sha256').update(`unrecorded-connect-gid\n${groupToken}`, 'utf8').digest().subarray(0, 16).toString('base64url');
+}
+
+/** A device id in a group: base64url of the first 16 bytes of SHA-256("connect-did\n" + group_id + "\n" + key). */
+export function connectDeviceIdFor(groupId: string, publicKeyB64: string): string {
+  return createHash('sha256').update(`connect-did\n${groupId}\n${publicKeyB64}`, 'utf8').digest().subarray(0, 16).toString('base64url');
+}
+
+/** The exact bytes a Connect hello signature covers (domain-separated from the Jam hello). */
+export function connectHelloSigningInput(nonce: string, publicKeyB64: string): Buffer {
+  return Buffer.from(`unrecorded-connect-v1\nhello\n${nonce}\n${publicKeyB64}`, 'utf8');
+}
+
+/** Crockford base32 without I, L, O, U: what pairing codes are made of. */
+export const PAIR_CODE_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+
+/** A fresh 8-character pairing code: 40 random bits, 5 per character. */
+export function randomPairCode(): string {
+  const bytes = randomBytes(5);
+  let bits = 0n;
+  for (const b of bytes) bits = (bits << 8n) | BigInt(b);
+  let out = '';
+  for (let i = 7; i >= 0; i--) out += PAIR_CODE_ALPHABET[Number((bits >> BigInt(i * 5)) & 31n)];
+  return out;
+}

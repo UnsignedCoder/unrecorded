@@ -5,6 +5,9 @@ import YtmDesktop
 // previous, play, next, repeat; the seek bar (buffered ranges + hover time) along the top
 // edge; volume with mute, output device picker, Jam, queue, mini player and expand to Now Playing.
 // Skinnable slot: a skin's PlayerBar gets the same PlayerBridge and PlayerUi.
+// Unrecorded Connect (ADR-0205): while another of the user's devices plays, the bar shows that
+// device's track and live position under a "Playing on <device>" strip, and its controls and
+// volume act on that device.
 Rectangle {
     Accessible.role: Accessible.Pane
     Accessible.name: qsTr("Player")
@@ -12,7 +15,12 @@ Rectangle {
     implicitHeight: 84
     color: Theme.surface
     // Hidden under full-screen lyrics, which bring their own compact player (FullScreenLyrics).
-    visible: PlayerBridge.hasTrack && !PlayerUi.lyricsImmersive
+    visible: (PlayerBridge.hasTrack || Connect.remoteActive) && !PlayerUi.lyricsImmersive
+
+    /** Another device plays: show and control it. */
+    readonly property bool remote: Connect.remoteActive
+    /** What the bar shows: the local track, or the remote device's. */
+    readonly property var shownTrack: remote ? ({ videoId: Connect.remoteDevice.videoId || "", title: Connect.remoteDevice.title || "", thumbnail: Connect.remoteDevice.thumbnail || "" }) : PlayerBridge.track
 
     /** The output device menu. */
     property alias deviceMenu: deviceMenu
@@ -27,7 +35,7 @@ Rectangle {
 
     // Track change (ADR-0150): the new art fades in over the old one and the text eases in.
     property string shownVideoId: ""
-    readonly property string currentVideoId: PlayerBridge.videoId
+    readonly property string currentVideoId: bar.shownTrack.videoId || ""
     onCurrentVideoIdChanged: {
         if (shownVideoId !== "" && currentVideoId !== "" && currentVideoId !== shownVideoId && Theme.motion.normal > 0) {
             previousArt.url = currentArt.url
@@ -40,6 +48,33 @@ Rectangle {
         NumberAnimation { target: currentArt; property: "opacity"; from: 0; to: 1; duration: Theme.motion.normal; easing.type: Easing.OutCubic }
         NumberAnimation { target: trackText; property: "opacity"; from: 0; to: 1; duration: Theme.motion.normal; easing.type: Easing.OutCubic }
         NumberAnimation { target: trackText; property: "x"; from: 8; to: 0; duration: Theme.motion.normal; easing.type: Easing.OutCubic }
+    }
+
+    PlayingOnBar {
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.leftMargin: Theme.spacing.l
+        anchors.rightMargin: Theme.spacing.l
+        anchors.bottom: parent.top
+        anchors.bottomMargin: Theme.spacing.s
+        z: 3
+    }
+
+    // Volume both ways: a remote asks for a volume here, and ours goes into presence.
+    Connections {
+        target: Connect
+        function onVolumeRequested(volume, hasMute, muted) {
+            if (hasMute) {
+                PlayerBridge.muted = muted
+            } else {
+                PlayerBridge.volume = volume
+            }
+        }
+    }
+    Component.onCompleted: Connect.reportLocalVolume(PlayerBridge.volume, PlayerBridge.muted)
+    Connections {
+        target: PlayerBridge
+        function onVolumeChanged() { Connect.reportLocalVolume(PlayerBridge.volume, PlayerBridge.muted) }
     }
 
     SeekBar {
@@ -76,7 +111,7 @@ Rectangle {
             Artwork {
                 id: currentArt
                 anchors.fill: parent
-                url: PlayerBridge.track.thumbnail || ""
+                url: bar.shownTrack.thumbnail || ""
                 sizePx: 120
                 radius: Theme.radius.s
             }
@@ -94,7 +129,7 @@ Rectangle {
         }
         Item {
             anchors.verticalCenter: parent.verticalCenter
-            width: parent.width - 52 - likeButtons.width - 2 * parent.spacing
+            width: parent.width - 52 - (likeButtons.visible ? likeButtons.width + parent.spacing : 0) - parent.spacing
             height: trackText.implicitHeight
             clip: trackChange.running
         Column {
@@ -104,19 +139,25 @@ Rectangle {
             Label {
                 width: parent.width
                 role: "title"
-                text: PlayerBridge.ad ? qsTr("Advertisement") : (PlayerBridge.track.title || "")
+                text: bar.remote ? (Connect.remoteDevice.title || "") : PlayerBridge.ad ? qsTr("Advertisement") : (PlayerBridge.track.title || "")
             }
             ArtistLinks {
                 width: parent.width
                 height: implicitHeight
                 track: PlayerBridge.track
-                visible: !PlayerBridge.ad
+                visible: !PlayerBridge.ad && !bar.remote
+            }
+            Label {
+                width: parent.width
+                visible: bar.remote
+                secondary: true
+                text: Connect.remoteDevice.artist || ""
             }
             Label {
                 width: parent.width
                 role: "caption"
                 secondary: true
-                visible: PlayerBridge.source === "fallback" || PlayerBridge.source === "cache"
+                visible: !bar.remote && (PlayerBridge.source === "fallback" || PlayerBridge.source === "cache")
                 text: PlayerBridge.source === "fallback" ? qsTr("Via YouTube's player") : qsTr("Downloaded")
             }
         }
@@ -124,6 +165,7 @@ Rectangle {
         Row {
             id: likeButtons
             anchors.verticalCenter: parent.verticalCenter
+            visible: !bar.remote
             IconButton {
                 iconName: PlayerBridge.like === "dislike" ? "thumb-down-filled" : "thumb-down"
                 iconSize: 20
@@ -159,7 +201,8 @@ Rectangle {
             anchors.horizontalCenter: parent.horizontalCenter
             role: "caption"
             secondary: true
-            text: PlayerUi.formatTime(PlayerBridge.position) + " / " + PlayerUi.formatTime(PlayerBridge.duration)
+            text: bar.remote ? PlayerUi.formatTime(Connect.remotePositionMs) + " / " + PlayerUi.formatTime(Connect.remoteDevice.durationMs || 0)
+                             : PlayerUi.formatTime(PlayerBridge.position) + " / " + PlayerUi.formatTime(PlayerBridge.duration)
         }
     }
 
@@ -183,9 +226,9 @@ Rectangle {
             from: 0; to: 1
             live: true
             stepSize: 0.05
-            value: PlayerBridge.muted ? 0 : PlayerBridge.volume
+            value: bar.remote ? (Connect.remoteDevice.muted ? 0 : (Connect.remoteDevice.volume || 0)) : PlayerBridge.muted ? 0 : PlayerBridge.volume
             hoverText: (v) => Math.round(v * 100) + "%"
-            onMoved: PlayerBridge.volume = value
+            onMoved: bar.remote ? Connect.setRemoteVolume(value) : PlayerBridge.volume = value
             Accessible.name: qsTr("Volume")
             WheelHandler {
                 onWheel: (event) => PlayerBridge.volume = Math.max(0, Math.min(1, (PlayerBridge.muted ? 0 : PlayerBridge.volume) + (event.angleDelta.y > 0 ? 0.05 : -0.05)))
@@ -198,6 +241,11 @@ Rectangle {
             active: bar.outputDevice !== ""
             toolTip: qsTr("Output: %1").arg(bar.deviceName(bar.outputDevice))
             onClicked: bar.openDeviceMenu()
+        }
+        // Your other devices: play there, control them, add one (Unrecorded Connect, plan 10.10.5).
+        ConnectButton {
+            anchors.verticalCenter: parent.verticalCenter
+            width: 40; height: 40
         }
         // Start a Jam, or see the one you're in (2026-11-28).
         JamButton {

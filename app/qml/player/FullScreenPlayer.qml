@@ -16,11 +16,13 @@ Item {
     /** The pointer is over the bar (FullScreenLyrics keeps it shown meanwhile). */
     readonly property bool hovered: hover.hovered
     /** The seek or volume slider is being dragged, or the Jam panel is open. */
-    readonly property bool interacting: seek.pressed || volume.pressed || jamButton.panel.opened
+    readonly property bool interacting: seek.pressed || volume.pressed || jamButton.panel.opened || connectButton.panel.opened
     /** The background switch (tests). */
     readonly property alias backgroundToggle: bgToggle
     /** The Jam button (tests). */
     readonly property alias jamButton: jamButton
+    /** The devices button (tests). */
+    readonly property alias connectButton: connectButton
 
     implicitHeight: 64
     Accessible.role: Accessible.Pane
@@ -106,6 +108,13 @@ Item {
             hoverText: (v) => Math.round(v * 100) + "%"
             onMoved: PlayerBridge.volume = value
             Accessible.name: qsTr("Volume")
+        }
+        // The same devices button as the player bar (Unrecorded Connect, plan 10.10.5).
+        ConnectButton {
+            id: connectButton
+            iconSize: 20
+            Layout.preferredWidth: 40
+            Layout.preferredHeight: 40
         }
         // The same Jam button as the player bar: start one without leaving full screen.
         JamButton {

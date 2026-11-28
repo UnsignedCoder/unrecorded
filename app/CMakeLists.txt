@@ -40,6 +40,7 @@ qt_add_qml_module(ytm_ui
             Private/Bridge/ActionBridge.cpp        Public/Bridge/ActionBridge.h
             Private/Bridge/SettingsBridge.cpp      Public/Bridge/SettingsBridge.h
             Private/Bridge/JamBridge.cpp           Public/Bridge/JamBridge.h
+            Private/Bridge/ConnectBridge.cpp       Public/Bridge/ConnectBridge.h
             Private/Bridge/UpdateBridge.cpp        Public/Bridge/UpdateBridge.h
             Private/Bridge/MigrationBridge.cpp     Public/Bridge/MigrationBridge.h
             Private/Bridge/AssistantBridge.cpp     Public/Bridge/AssistantBridge.h
@@ -164,6 +165,11 @@ qt_add_qml_module(ytm_ui
             qml/jam/JamButton.qml
             qml/jam/JamChatDrawer.qml
             qml/jam/JamReactionLayer.qml
+            qml/connect/ConnectButton.qml
+            qml/connect/ConnectPanel.qml
+            qml/connect/PairingView.qml
+            qml/connect/QrView.qml
+            qml/connect/PlayingOnBar.qml
             qml/visualizer/VisualizerBackground.qml
             qml/visualizer/CoverBackdrop.qml
             qml/visualizer/FullScreenBackground.qml
@@ -182,6 +188,9 @@ qt_add_qml_module(ytm_ui
             qml/design/icons/palette.svg
             qml/design/icons/visualizer.svg
             qml/design/icons/jam.svg
+            qml/design/icons/devices.svg
+            qml/design/icons/phone.svg
+            qml/design/icons/computer.svg
             qml/design/icons/text-size.svg
             qml/design/icons/album.svg
             qml/design/icons/arrow-back.svg

@@ -182,8 +182,15 @@ namespace unsignedhx {
          *        something is loaded or loading.
          */
         void Cue(std::chrono::milliseconds Position);
+        /** @brief v18: drops a cued song (another device of the Connect group is playing); a loaded track is untouched. */
+        void DropCue();
         /** @brief Volume for both backends, 0..1. */
         void SetVolume(float Linear);
+        /**
+         * @brief A gain on top of the volume, 0..1 (1 = none): the Unrecorded Connect handoff fades the
+         *        sending device out with it while the user's volume stays what it was. v18.
+         */
+        void SetFadeGain(float Gain);
         /** @brief Switches the backend used for the next load (startup decision finished, canary changed). */
         void SetBackendChoice(BackendChoice Choice);
         /** @brief Output device of the native backend (empty = system default); switches mid-track. v3. */
@@ -325,6 +332,8 @@ namespace unsignedhx {
         /** Reason the next LoadAndPlay closes the current instance with. */
         InstanceEndReason PendingCloseReason = InstanceEndReason::Skipped;
         float Volume = 1.0f;
+        /** Connect handoff fade (worker thread only). */
+        float FadeGain = 1.0f;
 
         // --- Worker queue ---
         mutable std::mutex Mutex;

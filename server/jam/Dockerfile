@@ -23,6 +23,7 @@ RUN npm ci --ignore-scripts --no-audit --no-fund
 COPY protocol/jam /app/protocol/jam
 COPY server/jam/tsconfig.json ./
 COPY server/jam/src ./src
+COPY server/jam/web ./web
 COPY server/jam/test ./test
 COPY server/jam/db ./db
 # The dev PKI generator: the TLS unit tests use it (it never reaches the runtime stage).
@@ -45,6 +46,8 @@ WORKDIR /app/server/jam
 COPY --from=deps /app/server/jam/node_modules ./node_modules
 COPY server/jam/package.json ./
 COPY server/jam/src ./src
+# The Unrecorded Connect phone remote (ADR-0203): static files served at /connect/.
+COPY server/jam/web/connect ./web/connect
 COPY server/jam/db/migrations ./db/migrations
 COPY protocol/jam/package.json /app/protocol/jam/package.json
 COPY protocol/jam/schemas /app/protocol/jam/schemas
