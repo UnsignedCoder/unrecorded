@@ -4,6 +4,8 @@
 # copy), then runs the same jobs as .github/workflows/ci.yml plus what CI can't do here (the Qt app):
 #   1. hygiene   no secrets or account data in tracked files, no bytecode, valid findings.json,
 #                no duplicate ADR numbers
+#   1b. cve      tools\cve-check.ps1: every pin against OSV.dev + npm audit (docs/DEPENDENCIES.md);
+#                a failure marks the run red but doesn't stop the build and tests
 #   2. configure cmake --preset win-debug (vcpkg binary cache shared with the dev build)
 #   3. build     cmake --build --preset win-debug (engine, CLI, app, tests)
 #   4. test      ctest --preset win-debug (unit tests; live tests are never run by CI)
@@ -105,6 +107,12 @@ try {
         }
     }
 
+    # --- cve: known advisories against the pins (network: OSV.dev and the npm registry only) ---
+    $CveOk = $true
+    if ($ok) {
+        $CveOk = Invoke-Step 'cve' { powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Work 'tools\cve-check.ps1') -Root $Work }
+    }
+
     # --- configure / build / test: the workflow's job, app included ---
     $Shell = ". '$Root\tools\dev-shell.ps1' | Out-Null; Set-Location '$Work'; `$env:YTM_DESKTOP_HOME = '$CiDir\home';"
     if ($ok) { $ok = Invoke-Step 'configure' { powershell -NoProfile -ExecutionPolicy Bypass -Command "$Shell cmake --preset win-debug; exit `$LASTEXITCODE" } }
@@ -125,7 +133,7 @@ try {
             $Result.artifacts = @(Get-ChildItem $Artifacts -File | ForEach-Object Name)
         }
     }
-    $Result.status = if ($ok) { 'passed' } else { 'failed' }
+    $Result.status = if ($ok -and $CveOk) { 'passed' } else { 'failed' }
 } finally {
     if ($Result.status -eq 'running') { $Result.status = 'failed' }
     $Result.finished = (Get-Date).ToString('o')
