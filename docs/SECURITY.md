@@ -842,3 +842,43 @@ flowchart LR
 
 **Open, accepted:** a lost disk loses both keys (that region is refused until an app update; the other carries the Jam); the custom-server key has no Settings field yet (`jam.server_key` is set in the settings file); builds from before ADR-0190 stay TLS-only.
 
+
+### Migration and sync, pass (2026-11-28, ADR-0191 to ADR-0195)
+
+**Scope:** `engine/*/Migration` (PKCE, the OAuth loopback listener, `SpotifyClient`, `SpotifyExport`, the matcher, the job, the sync), `HttpClient` PUT/DELETE, `MigrationBridge`, `MigratePage.qml`, the ExternalUrlGuard additions, settings `migration.*`.
+
+```mermaid
+flowchart LR
+    B["System browser"] -- "1 authorize (PKCE S256, state)" --> SP["accounts.spotify.com"]
+    SP -- "2 302 to 127.0.0.1:43821/callback?code&state" --> L["One-shot listener<br/>127.0.0.1 only, exclusive,<br/>state checked, 3 min"]
+    L -- "3 code + verifier (no secret)" --> T["/api/token"]
+    T -- "4 refresh token" --> K["spotify.key<br/>TPM over DPAPI"]
+    K -. never .-> Q["QML / logs / snapshot"]
+```
+
+**How comparable software has been attacked, and where we stand:**
+
+| Attack seen in the wild or in the literature | Our exposure | Status |
+|---|---|---|
+| Authorization-code interception on native apps (a malicious app registers the same redirect or listens first; the motivation for RFC 7636) | PKCE S256 with a fresh 48-byte verifier per sign-in; the code is useless without it; no client secret exists to steal | Mitigated |
+| Loopback port squatting / hijack (RFC 8252 §8.3: another local process binds the redirect port and receives the code) | `SO_EXCLUSIVEADDRUSE` on the literal 127.0.0.1 while we listen; a process that holds the port first makes Bind fail visibly instead of us sharing it; and a squatter still lacks the verifier | Mitigated |
+| CSRF / login injection through the redirect (an attacker's own code delivered to the victim's callback, linking the attacker's account) | `state` (32 random bytes) compared in constant time; a wrong or missing state is refused and doesn't end the wait; first occurrence of each parameter wins | Mitigated (tests: wrong state, strays, duplicates) |
+| Localhost web servers in desktop apps reachable from any web page (Zoom 2019: a local server let any site start calls; DNS-rebinding attacks on local APIs) | The listener exists only during a sign-in (at most 3 minutes), serves one path, accepts one good request then closes; it performs no action other than handing the code to the waiting sign-in; it binds 127.0.0.1, not `localhost` | Mitigated |
+| Reflected XSS / open redirect on OAuth callback pages | Fixed answer pages that echo nothing, `Content-Security-Policy: default-src 'none'`, `nosniff`, `no-store`, `no-referrer`; no redirect | Not exposed |
+| Slowloris-style hold of the listener | 5 s and 8 KB per request, sequential accept, 8 strays end the attempt | Mitigated |
+| Infostealers lifting OAuth refresh tokens and app session files (Lumma, RedLine and others target Discord, Steam and browser token stores in plain or DPAPI-only files) | Refresh token sealed by `ApiKeyStore` (SecretProtector: TPM-wrapped over DPAPI where a TPM exists, ADR-0140); the access token only in memory; both wiped after use; never logged (`LogMigration` logs method and host only), never in `MigrationSnapshot` or QML; Disconnect deletes the file | Mitigated as far as a user-mode app can (malware running as the user can still call DPAPI/TPM) |
+| Following attacker-controlled pagination links (SSRF-like: a `next` URL pointing elsewhere sends the bearer token to another host) | `next` is followed only when it starts with the API base; `Call` refuses any URL off `ApiBase`; redirects off | Mitigated (test) |
+| Hostile `Retry-After` stalling a client forever | Waits at most 120 s (honouring the stop token), 3 retries; longer becomes RateLimited and the job pauses | Mitigated (test) |
+| Malicious JSON in an imported file (deeply nested arrays, huge strings, wrong types; parser DoS) | Folder read by name only (YourLibrary.json, Playlist*.json), not recursive, 64 files of 64 MB; `ParseJson` depth and size limits; every field type-checked and truncated (`CleanText` drops control characters), caps per list; nothing used as a path, URL or command | Mitigated (tests: malformed, depth, nested folder) |
+| Injection through titles (Qt `Text` auto-detecting rich text: `<img src=\\host\share>` leaks NTLM hashes; markup in playlist names) | Every title from Spotify, YouTube Music or the export is shown with `Label`/`Toggle` (`Text.PlainText`); it is sent to YouTube Music only as playlist titles and search text through InnerTube JSON | Not exposed (QML test with `<img>` and `<script>` names) |
+| Sync tools wiping a library after a failed or partial read (the classic mass-deletion bug of two-way sync) | Guard: more than 25 removals, more than 10% of a pair, or any removal while one side reads empty → waits for the user; snapshots of both sides before any removal; Undo; adds before removals; the setup preview needs an explicit "I understand N songs will be removed" | Mitigated (tests) |
+| Account confusion (writing to the wrong YouTube Music account after a switch) | The job and the sync remember the account key and pause on another before any write | Mitigated (test) |
+| Opening attacker-supplied URLs | ExternalUrlGuard allows exactly `accounts.spotify.com/authorize`, `developer.spotify.com/dashboard` and `www.spotify.com/account/privacy/`; the bridge re-checks the authorize URL | Mitigated (test) |
+| Rate-limit abuse of the user's YouTube Music account (rule 6) | The migration's own slow bucket (about 1,000 calls an hour) on top of the account RateLimiter; one worker; five transient errors pause the job | Mitigated |
+| Using the private web-player API with the user's cookie (User Guidelines: automated access, reverse-engineering; account suspension) | Not implemented (ADR-0191) | Not exposed |
+
+**Dependencies:** none added. PKCE uses CNG (`BCryptGenRandom`, SHA-256 through `Hash::Sha256`), the listener Winsock (`ws2_32`, a system library), HTTP the existing libcurl `HttpClient`, JSON the existing nlohmann_json through `ParseJson`.
+
+**Findings fixed during the pass:** `job.json`/`matches.json` were rewritten every 10 steps (quadratic in library size, 97 s for 1,500 songs in tests); now at most every 5 s. A reused curl handle could keep a custom PUT/DELETE verb for the next GET; `CURLOPT_CUSTOMREQUEST` is reset on every request (test: GET after DELETE over a real loopback socket).
+
+**Open:** a local process that grabs port 43821 *before* a sign-in makes the sign-in fail (it can't receive a usable code: PKCE); the user can change `migration.spotify_port`. The live check against the real Spotify and YouTube Music accounts is for the user (`docs/engine/MIGRATION.md` "Live check").

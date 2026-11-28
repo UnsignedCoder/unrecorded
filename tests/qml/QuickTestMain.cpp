@@ -1,3 +1,4 @@
+#include <QtQml/QQmlContext>
 #include <QtQml/QQmlEngine>
 #include <QtQml/QQmlExtensionPlugin>
 #include <QtQuickTest/quicktest.h>
@@ -37,6 +38,8 @@ public slots:
         // The same import/plugin path lockdown as the app (M6): the tests prove QtQuick and our
         // module still resolve from qrc: and the deployed app folder alone.
         unsignedhx::SkinManager::HardenEngine(*Engine, QCoreApplication::applicationDirPath());
+        // Tests that take screenshots save them here when YTM_SHOTS_DIR is set (tst_migrate.qml).
+        Engine->rootContext()->setContextProperty(QStringLiteral("ytmShotsDir"), qEnvironmentVariable("YTM_SHOTS_DIR"));
     }
 };
 

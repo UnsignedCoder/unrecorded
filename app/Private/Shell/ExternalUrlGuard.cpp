@@ -91,6 +91,17 @@ bool ExternalUrlGuard::IsAllowedWebUrl(const QUrl& Url) {
     if (Host == QStringLiteral("music.youtube.com") || Host == QStringLiteral("www.youtube.com") || Host == QStringLiteral("youtube.com")) {
         return true;
     }
+    // The Spotify migration (ADR-0192): the sign-in page, the developer dashboard where the user
+    // creates their own app, and the privacy page where the data export is requested. Exact paths.
+    if (Host == QStringLiteral("accounts.spotify.com")) {
+        return Url.path() == QStringLiteral("/authorize");
+    }
+    if (Host == QStringLiteral("developer.spotify.com")) {
+        return Url.path() == QStringLiteral("/dashboard") && !Url.hasQuery();
+    }
+    if (Host == QStringLiteral("www.spotify.com")) {
+        return Url.path() == QStringLiteral("/account/privacy/") && !Url.hasQuery();
+    }
     if (Host == QStringLiteral("github.com")) {
         const QString Path = Url.path();
         return Path.compare(AppRepositoryPath, Qt::CaseInsensitive) == 0

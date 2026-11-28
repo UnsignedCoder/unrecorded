@@ -18,6 +18,7 @@
 #include "engine/Public/History/HistoryRecorder.h"
 #include "engine/Public/InnerTube/MusicApi.h"
 #include "engine/Public/Jam/JamClient.h"
+#include "engine/Public/Migration/MigrationService.h"
 #include "engine/Public/InnerTube/Parsers/Pages.h"
 #include "engine/Public/Library/SearchEngine.h"
 #include "engine/Public/Lyrics/Lyrics.h"
@@ -32,7 +33,7 @@ namespace unsignedhx {
     class ThumbnailCache;
 
     /** @brief Engine API level. Bumped on every change to this header or Events.h (ENGINE_API.md changelog). */
-    inline constexpr int EngineApiVersion = 16;
+    inline constexpr int EngineApiVersion = 17;
 
     /** @brief Completion of an async command. Runs on an engine worker thread, never the caller's. */
     template <typename T>
@@ -467,6 +468,16 @@ namespace unsignedhx {
         JamClient& Jam();
         /** @brief Adds an engine Track to the Jam queue (converted to the protocol's track). v8. */
         void JamAddTrack(const Track& Song);
+        // --- Migration and two-way sync (v17, ADR-0191 to ADR-0195) ---
+        /**
+         * @brief The Spotify migration (no cap) and the optional two-way sync. Created on first use.
+         *
+         * Every YouTube Music call it makes goes through MusicApi (account RateLimiter) plus its
+         * own slow bucket; writes go through this Engine's mutation commands. Spotify tokens stay
+         * inside the service (sealed refresh token); the snapshot carries none. Two-way sync is
+         * off until the user confirms a previewed setup, and runs in the app only.
+         */
+        MigrationService& Migration();
         // --- Audio visualizer (v12, UI polish 2026-11-27) ---
         /**
          * @brief Turns the Player's audio tap on or off (docs/engine/AUDIO_PIPELINE.md "Audio tap").

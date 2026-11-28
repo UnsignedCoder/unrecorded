@@ -8,6 +8,7 @@
 #include "engine/Public/Jam/JamClient.h"
 #include "engine/Public/Library/LibraryCache.h"
 #include "engine/Public/Library/LibrarySyncScheduler.h"
+#include "engine/Public/Migration/MigrationService.h"
 #include "engine/Public/Playback/BackendPolicy.h"
 #include "engine/Public/Playback/PlaybackController.h"
 
@@ -121,5 +122,13 @@ namespace unsignedhx::Events {
     /** Offline download progress (Engine::DownloadTracks). v3. */
     struct DownloadProgressChanged {
         DownloadProgress Progress;
+    };
+    /**
+     * v17: the migration or the two-way sync changed (Spotify connection, source counts, job
+     * progress, review, sync pairs and their pending plans). Throttled to about 3 per second during
+     * a job. Never carries tokens; every title in it is untrusted plain text.
+     */
+    struct MigrationChanged {
+        MigrationSnapshot Snapshot;
     };
 } // namespace unsignedhx::Events

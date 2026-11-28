@@ -77,6 +77,10 @@ add_executable(ytm_engine_tests
         engine/Jam/JamSyncTests.cpp
         engine/Jam/JamFollowerTests.cpp
         engine/Update/UpdateCheckerTests.cpp
+        engine/Migration/PkceLoopbackTests.cpp
+        engine/Migration/SpotifyTests.cpp
+        engine/Migration/MatcherPlannerTests.cpp
+        engine/Migration/MigrationServiceTests.cpp
 )
 target_link_libraries(ytm_engine_tests PRIVATE ytm_engine GTest::gtest GTest::gtest_main unofficial::sqlite3::sqlite3)
 # Never the real profile unless a live test is selected (tests/common/TestHomeGuard.cpp).

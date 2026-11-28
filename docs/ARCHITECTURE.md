@@ -32,6 +32,7 @@ flowchart TB
             CACHE["Cache<br/>AES-256-GCM"]
             LYR["Lyrics<br/>YTM timed · LRCLIB"]
             JAM["Jam client<br/>clock sync · drift control"]
+            MIG["Migration<br/>Spotify → YTM · two-way sync"]
         end
         PB{{"IPlaybackBackend"}}
         PB --> NAT["NativeBackend"]
@@ -45,6 +46,7 @@ flowchart TB
     AUD -->|ranged HTTPS| GV[(googlevideo.com)]
     LYR -->|HTTPS| LRC[(lrclib.net)]
     JAM -->|WebSocket| JS[(Jam server)]
+    MIG -->|"HTTPS (user's own app, PKCE)"| SPA[(api.spotify.com)]
     AUD --> SPK[/"WASAPI device"/]
 ```
 

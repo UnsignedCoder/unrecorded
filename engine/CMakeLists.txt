@@ -104,6 +104,16 @@ add_library(ytm_engine STATIC
         Private/Assistant/SafeMarkdown.cpp
         Private/Assistant/SpendLedger.cpp
         Private/Assistant/AssistantSession.cpp
+        # --- Migration and two-way sync (ADR-0191 to ADR-0195) ---
+        Private/Migration/MigrationTypes.cpp
+        Private/Migration/TrackMatcher.cpp
+        Private/Migration/Pkce.cpp
+        Private/Migration/SpotifyClient.cpp
+        Private/Migration/SpotifyExport.cpp
+        Private/Migration/MatchCache.cpp
+        Private/Migration/MigrationJob.cpp
+        Private/Migration/SyncPlanner.cpp
+        Private/Migration/MigrationService.cpp
         # --- Liner Notes (13.8) ---
         Private/LinerNotes/LinerNotes.cpp
         # --- Update ---
@@ -136,7 +146,7 @@ add_library(ytm_engine STATIC
 if (WIN32)
     target_sources(ytm_engine PRIVATE Private/Platform/Win/LoginWindow.cpp Private/Platform/Win/MfDecoder.cpp Private/Platform/Win/NetworkMonitor.cpp Private/Platform/Win/JsSandbox.cpp Private/Platform/Win/FallbackBackend.cpp Private/Platform/Win/WebView2Runtime.cpp Private/Platform/Win/CrashReporter.cpp
             Private/Platform/Win/ProcessIdentity.cpp Private/Platform/Win/McpPipeServer.cpp)
-    target_sources(ytm_engine PRIVATE Private/Platform/Win/WinHttpJamTransport.cpp)
+    target_sources(ytm_engine PRIVATE Private/Platform/Win/WinHttpJamTransport.cpp Private/Platform/Win/OAuthLoopback.cpp)
     target_link_libraries(ytm_engine PRIVATE mfplat mfreadwrite mfuuid propsys)
     find_package(unofficial-webview2 CONFIG REQUIRED)
     target_link_libraries(ytm_engine PRIVATE unofficial::webview2::webview2)
@@ -199,7 +209,7 @@ target_link_libraries(ytm_engine
         PRIVATE valijson CURL::libcurl)
 
 if (WIN32)
-    target_link_libraries(ytm_engine PUBLIC shell32 ole32 PRIVATE bcrypt crypt32 ncrypt winhttp)
+    target_link_libraries(ytm_engine PUBLIC shell32 ole32 PRIVATE bcrypt crypt32 ncrypt winhttp ws2_32)
     # M9-08: system DLLs that aren't KnownDLLs would be resolved from the exe's folder first
     # (a planted copy wins). Every executable that links the engine delay-loads them instead,
     # and the delay-load hook in ProcessHardening.cpp loads them from System32 only.

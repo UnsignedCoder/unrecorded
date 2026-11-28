@@ -1,5 +1,7 @@
 #include "app/Public/Bridge/SettingsBridge.h"
 
+#include "app/Public/Bridge/MigrationBridge.h"
+
 #include <QClipboard>
 #include <QDesktopServices>
 #include <QDir>
@@ -102,6 +104,10 @@ const std::vector<SettingsBridge::Spec>& SettingsBridge::Specs() {
         // ADR-0190: optional pinned identity key(s) for the custom server (current and next,
         // base64url, comma separated). Empty: the custom server is unverified (TLS only).
         {"jam.server_key", K::String, QString()},
+        // ADR-0192: the user's own Spotify app (developer dashboard) and the loopback port its
+        // redirect URI names (http://127.0.0.1:<port>/callback). The client id is public, not a secret.
+        {"migration.spotify_client_id", K::String, QString()},
+        {"migration.spotify_port", K::Int, 43821, 1024, 65535},
         // ADR-0038: a playlist page's search with no match goes on to a YouTube Music search by itself.
         {"search.playlistFallbackToGlobal", K::Bool, false},
         // Phase 9 Windows integration (WindowsIntegration applies these live). Everything off by
@@ -313,6 +319,14 @@ QString SettingsBridge::setValue(const QString& Key, const QVariant& Value) {
                     return Why;
                 }
                 Clean = Text.trimmed();
+                break;
+            }
+            if (Key == QLatin1String("migration.spotify_client_id")) {
+                const QString Id = Text.trimmed().toLower();
+                if (!Id.isEmpty() && !MigrationBridge::isValidClientId(Id)) {
+                    return tr("A Spotify client id is 32 characters, 0-9 and a-f");
+                }
+                Clean = Id;
                 break;
             }
             if (Key == QLatin1String("jam.server_key")) {

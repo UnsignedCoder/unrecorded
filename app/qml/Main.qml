@@ -169,6 +169,7 @@ Window {
             case "themes": return themesPage
             case "settings": return settingsPage
             case "jam": return jamPage
+            case "migrate": return migratePage
             case "ai": return aiPage
             }
             return homePage
@@ -217,6 +218,11 @@ Window {
     Component { id: themesPage; ThemesPage {} }
     Component { id: settingsPage; SettingsPage { router: appRouter } }
     Component { id: aiPage; AiPage { router: appRouter } }
+    Component { id: migratePage; MigratePage { router: appRouter } }
+    Connections {
+        target: Migration
+        function onToast(text) { toasts.show(text) }
+    }
     Component { id: jamPage; JamPage { router: appRouter; joinToken: appRouter.current.props.joinToken || "" } }
     // Jam notices ("You're the DJ now", rate limits, the Jam ended) show on any page.
     Connections {

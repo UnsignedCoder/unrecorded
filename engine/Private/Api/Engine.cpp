@@ -208,6 +208,13 @@ struct Engine::Impl {
     std::unique_ptr<JamClient> Jam;
     /** Profile last handed to the Jam client. */
     std::string JamProfileName;
+    // --- Migration and two-way sync (v17, ADR-0191 to ADR-0195): created on first use; reset first in ~Engine ---
+    /** Guards the two below. */
+    std::mutex MigrationMutex;
+    /** The YouTube Music side the service writes through (this Engine's commands). */
+    std::unique_ptr<IYtmTarget> MigrationTarget;
+    /** The migration service (its own worker; waits on Pool commands, so it goes before Pool). */
+    std::unique_ptr<MigrationService> MigrationSvc;
     /** Last: destroyed first, so queued work never outlives what it touches. */
     TaskPool Pool{4};
 
@@ -759,6 +766,11 @@ struct Engine::Impl {
 Engine::Engine() : Pimpl(std::make_unique<Impl>()) {}
 
 Engine::~Engine() {
+    {
+        std::scoped_lock Lock(Pimpl->MigrationMutex);
+        Pimpl->MigrationSvc.reset(); // joins the migration worker while the pool can still finish its commands
+        Pimpl->MigrationTarget.reset();
+    }
     if (Pimpl->Scheduler) {
         Pimpl->Scheduler->Stop(); // a running sync stops at its next request
     }
@@ -1856,4 +1868,177 @@ bool Engine::GetAudioSpectrum(AudioSpectrum& Out) {
     return Out.bLive;
 }
 
+namespace {
+    /** Runs an asynchronous Engine command and waits for its completion (migration worker only). */
+    template <typename T, typename F>
+    Result<T> Await(F Start) {
+        auto Promise = std::make_shared<std::promise<Result<T>>>();
+        std::future<Result<T>> Future = Promise->get_future();
+        Start([Promise](Result<T> Outcome) { Promise->set_value(std::move(Outcome)); });
+        return Future.get();
+    }
+
+    /**
+     * The migration's YouTube Music side (ADR-0191): searches through MusicApi (account
+     * RateLimiter), writes through the Engine's mutation commands (the library follows each edit).
+     */
+    class EngineYtmTarget final : public IYtmTarget {
+    public:
+        EngineYtmTarget(Engine& InEngine, MusicApi& InApi, std::function<std::string()> InAccountKey, std::function<bool()> InSignedIn)
+            : E(InEngine), Api(InApi), KeyOf(std::move(InAccountKey)), SignedIn(std::move(InSignedIn)) {}
+
+        Result<std::vector<Track>> SearchSongs(const std::string& Query, const std::stop_token& Token) override {
+            Result<Pages::SearchResults> R = Filtered(Query, "Songs", Token);
+            if (!R) {
+                return std::unexpected(R.error());
+            }
+            std::vector<Track> Out;
+            for (const Shelf& S : R->Page.Shelves) {
+                Out.insert(Out.end(), S.Tracks.begin(), S.Tracks.end());
+            }
+            return Out;
+        }
+
+        Result<std::vector<Card>> SearchAlbums(const std::string& Query, const std::stop_token& Token) override { return Cards(Query, "Albums", Token); }
+        Result<std::vector<Card>> SearchArtists(const std::string& Query, const std::stop_token& Token) override { return Cards(Query, "Artists", Token); }
+        Result<Album> GetAlbum(const std::string& BrowseId, const std::stop_token& Token) override { return Api.GetAlbum(BrowseId, Token); }
+        Result<Artist> GetArtist(const std::string& ChannelId, const std::stop_token& Token) override { return Api.GetArtist(ChannelId, Token); }
+        Result<Playlist> GetPlaylist(const std::string& PlaylistId, const std::stop_token& Token) override { return Api.GetPlaylist(PlaylistId, 20'000, Token); }
+
+        std::vector<Track> LikedSongs() override {
+            const std::shared_ptr<const LibrarySnapshot> S = E.GetLibrary();
+            const Playlist* Liked = S ? S->FindPlaylist("LM") : nullptr;
+            return Liked ? Liked->Tracks : std::vector<Track>{};
+        }
+
+        std::vector<Playlist> OwnedPlaylists() override {
+            std::vector<Playlist> Out;
+            if (const std::shared_ptr<const LibrarySnapshot> S = E.GetLibrary()) {
+                for (const Playlist& P : S->Playlists) {
+                    if (P.bOwned && P.Id != "LM") {
+                        Out.push_back(P);
+                    }
+                }
+            }
+            return Out;
+        }
+
+        bool IsSignedIn() override { return SignedIn(); }
+
+        Result<void> RefreshLibrary(const std::stop_token&) override {
+            Result<int> R = Await<int>([this](Completion<int> Done) { E.SyncLibrary(std::move(Done)); });
+            return R ? Result<void>{} : Result<void>(std::unexpected(R.error()));
+        }
+
+        std::string AccountKey() override { return KeyOf(); }
+
+        Result<void> SetLiked(const std::string& VideoId, const bool bLiked, const std::stop_token&) override {
+            return Await<void>([&](Completion<void> Done) { E.RateTrack(VideoId, bLiked ? LikeStatus::Like : LikeStatus::Indifferent, std::move(Done)); });
+        }
+
+        Result<std::string> CreatePlaylist(const std::string& Title, const std::string& Description, const std::vector<std::string>& VideoIds,
+                                           const std::stop_token&) override {
+            return Await<std::string>([&](Completion<std::string> Done) { E.CreatePlaylist(Title, Description, "PRIVATE", VideoIds, std::move(Done)); });
+        }
+
+        Result<void> AddToPlaylist(const std::string& PlaylistId, const std::vector<std::string>& VideoIds, const std::stop_token&) override {
+            std::vector<PlaylistEdit> Edits;
+            for (const std::string& Id : VideoIds) {
+                Edits.push_back({.Action = PlaylistEdit::Kind::AddVideo, .VideoId = Id});
+            }
+            return Await<void>([&](Completion<void> Done) { E.EditPlaylist(PlaylistId, Edits, std::move(Done)); });
+        }
+
+        Result<void> RemoveFromPlaylist(const std::string& PlaylistId, const std::vector<Track>& Entries, const std::stop_token&) override {
+            std::vector<PlaylistEdit> Edits;
+            for (const Track& T : Entries) {
+                Edits.push_back({.Action = PlaylistEdit::Kind::RemoveVideo, .VideoId = T.VideoId, .SetVideoId = T.SetVideoId});
+            }
+            return Await<void>([&](Completion<void> Done) { E.EditPlaylist(PlaylistId, Edits, std::move(Done)); });
+        }
+
+        Result<void> SaveAlbum(const std::string& AudioPlaylistId, const std::string& AlbumBrowseId, const std::stop_token&) override {
+            return Await<void>([&](Completion<void> Done) { E.RatePlaylist(AudioPlaylistId, LikeStatus::Like, std::move(Done), AlbumBrowseId); });
+        }
+
+        Result<void> Subscribe(const std::string& ChannelId, const std::string& Params, const std::stop_token&) override {
+            return Await<void>([&](Completion<void> Done) { E.SetSubscribed(ChannelId, true, std::move(Done), Params); });
+        }
+
+    private:
+        /**
+         * A search filtered by the chip whose label is Label. The chip's params come from YouTube
+         * Music itself (learned from the first unfiltered search, then reused): never hardcoded.
+         * Without such a chip (another UI language) the unfiltered results are used.
+         */
+        Result<Pages::SearchResults> Filtered(const std::string& Query, const std::string& Label, const std::stop_token& Token) {
+            std::string Params;
+            {
+                std::scoped_lock Lock(ChipMutex);
+                if (const auto It = ChipParams.find(Label); It != ChipParams.end()) {
+                    Params = It->second;
+                }
+            }
+            if (Params.empty()) {
+                Result<Pages::SearchResults> Plain = Api.Search(Query, {}, Token);
+                if (!Plain) {
+                    return Plain;
+                }
+                std::scoped_lock Lock(ChipMutex);
+                for (const auto& [Name, ChipParam] : Plain->Page.Chips) {
+                    ChipParams.try_emplace(Name, ChipParam);
+                }
+                const auto It = ChipParams.find(Label);
+                if (It == ChipParams.end()) {
+                    return Plain;
+                }
+                Params = It->second;
+            }
+            return Api.Search(Query, Params, Token);
+        }
+
+        Result<std::vector<Card>> Cards(const std::string& Query, const std::string& Label, const std::stop_token& Token) {
+            Result<Pages::SearchResults> R = Filtered(Query, Label, Token);
+            if (!R) {
+                return std::unexpected(R.error());
+            }
+            std::vector<Card> Out;
+            if (R->TopResult) {
+                Out.push_back(*R->TopResult);
+            }
+            for (const Shelf& S : R->Page.Shelves) {
+                Out.insert(Out.end(), S.Cards.begin(), S.Cards.end());
+            }
+            return Out;
+        }
+
+        Engine& E;
+        MusicApi& Api;
+        std::function<std::string()> KeyOf;
+        std::function<bool()> SignedIn;
+        std::mutex ChipMutex;
+        std::map<std::string, std::string> ChipParams;
+    };
+} // namespace
+
+MigrationService& Engine::Migration() {
+    Impl& I = *Pimpl;
+    std::scoped_lock Lock(I.MigrationMutex);
+    if (!I.MigrationSvc) {
+        I.MigrationTarget = std::make_unique<EngineYtmTarget>(
+            *this, I.Api,
+            [&I] {
+                std::scoped_lock State(I.StateMutex);
+                return "account" + I.BoundSuffix;
+            },
+            [&I] { return I.InnerTube.HasSession(); });
+        MigrationServiceOptions Options;
+        Options.Directory = Paths::GetDataDir() / "migration";
+        Options.Ytm = I.MigrationTarget.get();
+        Options.SpotifySend = [&I](const HttpRequest& Request, const std::stop_token& Token) { return I.Http.Send(Request, Token); };
+        Options.OnChanged = [&I](const MigrationSnapshot& S) { I.Bus.Publish(Events::MigrationChanged{S}); };
+        I.MigrationSvc = std::make_unique<MigrationService>(std::move(Options));
+    }
+    return *I.MigrationSvc;
+}
 } // namespace unsignedhx

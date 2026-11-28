@@ -43,6 +43,8 @@ namespace {
         {"jam.server", [](const nlohmann::json& N) { return N.is_string(); }},
         {"jam.server_url", [](const nlohmann::json& N) { return N.is_string(); }},
         {"jam.server_key", [](const nlohmann::json& N) { return N.is_string(); }},
+        {"migration.spotify_client_id", [](const nlohmann::json& N) { return N.is_string(); }},
+        {"migration.spotify_port", [](const nlohmann::json& N) { return N.is_number_integer(); }},
         {"logs.levels", [](const nlohmann::json& N) {
              return N.is_object() && std::ranges::all_of(N, [](const nlohmann::json& E) { return E.is_string(); });
          }},

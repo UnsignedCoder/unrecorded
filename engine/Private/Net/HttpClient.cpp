@@ -155,6 +155,8 @@ namespace {
             case HttpMethod::Get:  return "GET";
             case HttpMethod::Post: return "POST";
             case HttpMethod::Head: return "HEAD";
+            case HttpMethod::Put:  return "PUT";
+            case HttpMethod::Delete: return "DELETE";
         }
         return "GET";
     }
@@ -384,6 +386,8 @@ Result<HttpResponse> HttpClient::PerformOnce(const HttpRequest& Request, const s
     } else if (!Proxy.empty()) {
         curl_easy_setopt(Curl, CURLOPT_PROXY, Proxy.c_str());
     }
+    // Handles are reused: clear a custom verb a previous PUT/DELETE left behind.
+    curl_easy_setopt(Curl, CURLOPT_CUSTOMREQUEST, nullptr);
     switch (Request.Method) {
         case HttpMethod::Get:
             curl_easy_setopt(Curl, CURLOPT_HTTPGET, 1L);
@@ -395,6 +399,14 @@ Result<HttpResponse> HttpClient::PerformOnce(const HttpRequest& Request, const s
             break;
         case HttpMethod::Head:
             curl_easy_setopt(Curl, CURLOPT_NOBODY, 1L);
+            break;
+        case HttpMethod::Put:
+        case HttpMethod::Delete:
+            // POST with the verb replaced: libcurl sends the body (possibly empty) with a Content-Length.
+            curl_easy_setopt(Curl, CURLOPT_POST, 1L);
+            curl_easy_setopt(Curl, CURLOPT_POSTFIELDS, Request.Body.c_str());
+            curl_easy_setopt(Curl, CURLOPT_POSTFIELDSIZE_LARGE, static_cast<curl_off_t>(Request.Body.size()));
+            curl_easy_setopt(Curl, CURLOPT_CUSTOMREQUEST, Request.Method == HttpMethod::Put ? "PUT" : "DELETE");
             break;
     }
 

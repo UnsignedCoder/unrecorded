@@ -237,3 +237,7 @@ Windows integration (9.1 to 9.6) uses only Win32, Qt and the C++/WinRT projectio
 - `unrecorded-mcp.exe` links nothing new: the already-pinned header-only **nlohmann/json** (see above) and Win32 system libraries only (`kernel32`, `advapi32`; `wintrust` and `crypt32` delay-loaded from System32). It is built with the static CRT, so it ships no VC runtime DLLs.
 - Input schemas use the already-pinned **valijson** through `SchemaValidator`, with schemas we ship only (no client-supplied schema is ever compiled: the ReDoS note above still holds).
 - The MCP Inspector / conformance suite (m8) was **not** installed; it stays a planned, sandboxed CI-only tool that must pass this gate first.
+
+### Migration and sync (2026-11-28, ADR-0191 to ADR-0195)
+
+No new dependency. PKCE uses CNG (`BCryptGenRandom`, SHA-256 via `Hash::Sha256`), the OAuth loopback listener uses Winsock (`ws2_32`, a KnownDLL that libcurl already links, so the M9-08 delay-load list is unchanged), Spotify calls use the existing libcurl `HttpClient` (now with PUT and DELETE), JSON the existing nlohmann_json through `ParseJson` limits.
