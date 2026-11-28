@@ -127,6 +127,25 @@ namespace {
             return Service->GetSnapshot();
         }
 
+        /**
+         * Waits until Done says the snapshot is what the test is after. WaitPhase alone can return
+         * in the moment before the worker picks the job up (not running yet, still in the start
+         * phase), which made the pause and account-switch checks flaky under load.
+         */
+        template <typename Pred>
+        MigrationSnapshot WaitFor(Pred Done, const std::chrono::seconds Limit = 30s) {
+            const auto Deadline = std::chrono::steady_clock::now() + Limit;
+            while (std::chrono::steady_clock::now() < Deadline) {
+                MigrationSnapshot S = Service->GetSnapshot();
+                if (Done(S)) {
+                    return S;
+                }
+                std::this_thread::sleep_for(10ms);
+            }
+            ADD_FAILURE() << "condition not reached; now " << MigrationPhaseName(Service->GetSnapshot().Phase);
+            return Service->GetSnapshot();
+        }
+
         void Connect() {
             Waiter<void> W;
             Service->ConnectSpotify(ClientId, 0, [](const std::string& Url) { return FakeBrowser(Url); }, W.Done());
@@ -284,7 +303,8 @@ TEST(MigrationService, AJobResumesAfterARestartWithoutDuplicates) {
         H.Service->StartMigration({}, Started.Done());
         ASSERT_TRUE(Started.Get());
         // Five transient failures in a row pause the job (it never spins against the account).
-        const MigrationSnapshot S = H.WaitPhase({MigrationPhase::Matching});
+        const MigrationSnapshot S = H.WaitFor([](const MigrationSnapshot& X) { return !X.bRunning && X.bPaused; });
+        EXPECT_EQ(S.Phase, MigrationPhase::Matching);
         EXPECT_TRUE(S.bPaused);
         EXPECT_FALSE(S.LastError.empty());
         EXPECT_LE(H.Ytm.Searches.load(), 5);
@@ -315,7 +335,10 @@ TEST(MigrationService, PauseCancelAndAccountSwitch) {
         std::scoped_lock Lock(H.Ytm.M);
         H.Ytm.Account = "account";
     }
-    MigrationSnapshot S = H.WaitPhase({MigrationPhase::Matching, MigrationPhase::Writing, MigrationPhase::Review, MigrationPhase::Done});
+    MigrationSnapshot S = H.WaitFor([](const MigrationSnapshot& X) {
+        return (X.bPaused && X.bAccountMismatch) ||
+               (!X.bRunning && (X.Phase == MigrationPhase::Review || X.Phase == MigrationPhase::Done));
+    });
     if (S.Phase == MigrationPhase::Matching || S.Phase == MigrationPhase::Writing) {
         EXPECT_TRUE(S.bPaused);
         EXPECT_TRUE(S.bAccountMismatch);
