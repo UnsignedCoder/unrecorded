@@ -18,6 +18,10 @@ namespace unsignedhx {
         Get,
         Post,
         Head,
+        /** v17 (Spotify Web API library writes): body sent like POST. */
+        Put,
+        /** v17 (Spotify Web API removals): body sent like POST when not empty. */
+        Delete,
     };
 
     /**
@@ -26,7 +30,7 @@ namespace unsignedhx {
      * Header names are case-insensitive on the wire; keep them in canonical case here.
      */
     struct HttpRequest {
-        /** GET, POST or HEAD. */
+        /** GET, POST, HEAD, PUT or DELETE. */
         HttpMethod Method = HttpMethod::Get;
         /** Absolute https:// URL (plain http is refused). */
         std::string Url;

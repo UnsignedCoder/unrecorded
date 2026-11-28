@@ -29,3 +29,4 @@ YTM_DECLARE_LOG_CATEGORY(LogUpdate);      ///< Update check against GitHub Relea
 YTM_DECLARE_LOG_CATEGORY(LogAssistant);   ///< Built-in AI assistant: provider requests (method and host only), caps, consent
 YTM_DECLARE_LOG_CATEGORY(LogMcp);        ///< MCP server, AI tools, ConsentGate, pairing (method and tool names only, never arguments)
 YTM_DECLARE_LOG_CATEGORY(LogStats);      ///< StatsService (listening statistics)
+YTM_DECLARE_LOG_CATEGORY(LogMigration);  ///< Spotify migration and two-way sync (method and host only; never tokens or codes)
