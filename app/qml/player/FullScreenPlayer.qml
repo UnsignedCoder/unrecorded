@@ -16,6 +16,8 @@ Item {
     readonly property bool hovered: hover.hovered
     /** The seek or volume slider is being dragged. */
     readonly property bool interacting: seek.pressed || volume.pressed
+    /** The background switch (tests). */
+    readonly property alias backgroundToggle: bgToggle
 
     implicitHeight: 64
     Accessible.role: Accessible.Pane
@@ -101,6 +103,11 @@ Item {
             hoverText: (v) => Math.round(v * 100) + "%"
             onMoved: PlayerBridge.volume = value
             Accessible.name: qsTr("Volume")
+        }
+        // Visualizer or cover art behind the card (ADR-0189): the same setting as Now Playing's.
+        BackgroundToggle {
+            id: bgToggle
+            framed: false
         }
         IconButton {
             iconName: "fullscreen-exit"

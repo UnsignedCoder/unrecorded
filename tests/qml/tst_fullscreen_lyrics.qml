@@ -168,6 +168,35 @@ TestCase {
         compare(panel.card.shownMark, "off")
     }
 
+    // Story background (ADR-0189): on by default for 1:1 and 4:5, a 9:16 frame around the card;
+    // the preview is the card item itself, so it is the export.
+    function test_storyBackgroundFrame() {
+        const panel = createTemporaryObject(panelComp, tc)
+        panel.snapshot({ lines: ["We were singing", "under neon rain"], title: "T", artist: "A" })
+        tryVerify(() => panel.card !== null)
+        compare(panel.story, true)
+        const toggle = findChild(panel, "storyToggle")
+        verify(toggle && toggle.visible && toggle.checked)
+        for (const aspect of ["1:1", "4:5"]) {
+            panel.aspect = aspect
+            verify(panel.card.storyFrame, aspect)
+            compare(panel.card.height, 640)
+            compare(panel.card.face.height, aspect === "1:1" ? 360 : 450)
+            verify(panel.card.face.scale < 1)
+        }
+        toggle.click() // as the user would (it may sit below the fold of the options list)
+        compare(panel.story, false)
+        verify(!panel.card.storyFrame)
+        compare(panel.card.height, 450)
+        compare(panel.card.face.scale, 1)
+        panel.story = true
+        panel.aspect = "9:16"
+        verify(!toggle.visible)
+        verify(!panel.card.storyFrame)
+        compare(panel.card.height, 640)
+        compare(panel.card.face.scale, 1)
+    }
+
     function test_cardIsASnapshot() {
         const np = createTemporaryObject(nowPlayingComp, tc, { track: { title: "First song", artistsText: "First artist", thumbnail: "" } })
         np.lyricsModel.showDocument(syncedDoc(12, "First"))

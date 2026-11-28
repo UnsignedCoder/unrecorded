@@ -42,6 +42,13 @@ Rectangle {
     /** The mark choices, in the order the control shows them. */
     readonly property var marks: ["off", "text", "icon", "both"]
     property int page: 0
+    /**
+     * Story background (ADR-0189): a 1:1 or 4:5 card exports as a 9:16 image, centred on a
+     * backdrop in its style. On by default; 9:16 and tall cards are always one layer.
+     */
+    property bool story: true
+    /** The story frame applies to the current size and layout. */
+    readonly property bool storyApplies: aspect !== "9:16" && !(overflowing && overflow === "tall")
     readonly property var swatches: ["#3a2b6b", "#0f4c5c", "#7a1f3d", "#1f5f3a", "#8a4b0f", "#23262e", String(paletteVibrant), String(paletteDominant)]
     readonly property var templates: [
         { id: "art", name: qsTr("Blurred art") },
@@ -113,6 +120,8 @@ Rectangle {
     Binding { target: cardLoader.item; property: "showMark"; value: panel.mark !== "off"; when: cardLoader.item !== null }
     // A skin's card may only know showMark: hand it `mark` only when it has one.
     Binding { target: cardLoader.item; property: "mark"; value: panel.mark; when: cardLoader.item !== null && ("mark" in cardLoader.item) }
+    // A skin's card may not know the story frame either.
+    Binding { target: cardLoader.item; property: "story"; value: panel.story; when: cardLoader.item !== null && ("story" in cardLoader.item) }
     Binding { target: cardLoader.item; property: "paletteDark"; value: panel.paletteDark; when: cardLoader.item !== null }
     Binding { target: cardLoader.item; property: "paletteVibrant"; value: panel.paletteVibrant; when: cardLoader.item !== null }
     Binding { target: cardLoader.item; property: "paletteMuted"; value: panel.paletteMuted; when: cardLoader.item !== null }
@@ -282,6 +291,27 @@ Rectangle {
                     accessibleName: qsTr("Card size")
                     currentIndex: panel.aspects.indexOf(panel.aspect)
                     onActivated: (i) => panel.aspect = panel.aspects[i]
+                }
+
+                // Story background (ADR-0189): 1:1 and 4:5 fill a 9:16 frame for story posts.
+                Toggle {
+                    id: storyToggle
+                    objectName: "storyToggle"
+                    visible: panel.aspect !== "9:16"
+                    width: parent.width
+                    text: qsTr("Story background")
+                    info: qsTr("Exports a 9:16 image: the card centred on a backdrop in its style, so a story fills the phone screen with no black around it.")
+                    enabled: panel.storyApplies
+                    checked: panel.story
+                    onToggled: panel.story = checked
+                }
+                Label {
+                    visible: panel.aspect !== "9:16" && !panel.storyApplies
+                    width: parent.width
+                    wrapMode: Text.Wrap
+                    role: "caption"
+                    secondary: true
+                    text: qsTr("A tall card exports at its own size.")
                 }
 
                 // Past the readability floor: tall card or pages, the user's pick.

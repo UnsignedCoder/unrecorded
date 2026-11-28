@@ -716,7 +716,8 @@ flowchart TB
 ```
 
 - **Full-screen lyrics (UI polish, ADR-0177):** the side panel morphs into a centred acrylic card over the full-screen background, the window goes really full screen, the title bar and player bar hide, and `FullScreenPlayer` (a slim floating bar that fades out while the pointer rests) replaces the player bar. Details and the state diagram in `docs/engine/LYRICS.md` "Full-screen lyrics card". The layer is parented to the window's content item from Now Playing, so `Main.qml` is untouched; TitleBar and PlayerBar read `PlayerUi.lyricsImmersive` themselves; `WindowChrome` answers HTCLIENT in full screen.
-- **Share editor (ADR-0178, ADR-0179):** the mark is a choice (Off / Text / Icon / Both); the editor works from a snapshot taken when it opens; closing it ends the share flow. The selection is one contiguous block (ADR-0183).
+- **Share editor (ADR-0178, ADR-0179):** the mark is a choice (Off / Text / Icon / Both); the editor works from a snapshot taken when it opens; closing it ends the share flow. The selection is one contiguous block (ADR-0183). "Story background" (ADR-0189, on by default) puts 1:1 and 4:5 cards on a 9:16 backdrop in their style for story posts; details and the layer diagram in `docs/engine/LYRICS.md` "Share cards as built".
+- **Background switch (ADR-0189):** the compact player has the same visualizer / cover art toggle as Now Playing (`BackgroundToggle`, see "Visualizer background").
 
 - One `LyricsModel` per Now Playing serves the side panel, full screen and the share editor; it fetches only while lyrics are on screen. `LyricsView` and `ShareCard` load through `SkinManager.componentUrl` (skin components).
 - Esc closes, innermost first: the share editor, full screen, then Now Playing (`Main.qml`'s shortcut).
@@ -968,6 +969,27 @@ flowchart TB
 
 **When it runs.** Minimised or hidden: no frames and the tap is off (the window also releases its graphics resources, 9.7.3). Covered by Now Playing: the window's instance pauses while Now Playing's own one runs. Paused or stopped: the levels ease to rest over about a second, then the animation stops. The WebView2 fallback has no PCM: the idle motion plays while music plays and Settings says why. Windows "Animation effects" off (or the app's own motion setting, through `Theme.motion`): a still palette gradient, tap off. High contrast: no visualizer at all.
 
+**Switching from the player (ADR-0189).** Now Playing (top corner over the artwork side) and full-screen lyrics (the compact player, next to exit full screen) carry a `BackgroundToggle`: two icon buttons, Visualizer (our new `visualizer` bars icon) and Cover art (`image`), with tooltips that are also their accessible names and `Accessible.checked` on the active one. They write `visualizer.fullscreen_background` through `AppSettings.setValue`, the same key as Settings, so all three stay in sync through `AppSettings.revision`. With the visualizer off in Settings or in high contrast, the first button becomes the album colours (`palette` icon) and its tooltip says why; with the fallback player it still offers the visualizer and explains that it shows its idle motion. It never sits dead.
+
+![Animated: the cover fades in over a fully drawn visualizer, then the visualizer starts under the opaque cover and the cover fades out, under one constant tint](../diagrams/background-crossfade.svg)
+
+```mermaid
+stateDiagram-v2
+    [*] --> showing: first appearance (instant)
+    showing --> loading: mode changes
+    loading --> fadingUp: incoming layer ready and above the shown one
+    loading --> underneath: incoming layer ready and below a shown one
+    underneath --> fadingDown: set to 1 under the opaque upper layer
+    fadingUp --> showing: upper layer opaque → lower layers unloaded
+    fadingDown --> showing: upper layer at 0 → unloaded
+    fadingUp --> fadingDown: toggled back mid-fade (reverses from its opacity)
+    fadingDown --> fadingUp: toggled back mid-fade
+```
+
+`FullScreenBackground` (`app/qml/visualizer/`) holds the three layers bottom to top: the host's palette layer (`paletteComponent`: Now Playing's wash, the lyrics mesh), the visualizer and the blurred cover, under one `Theme.visualizerAcrylic` tint (the visualizer's own `acrylic` and the cover's `tinted` are off), whose opacity is the larger of the two tinted layers so it holds still while they trade places. A switch waits until the incoming layer is ready: the cover decoded (`CoverBackdrop.ready`; its first artwork then appears without its own fade, later artwork changes still fade), the visualizer created and running for a frame. Then only the upper of the two layers moves, over twice `Theme.motion.slow` with `InOutCubic` (no front-loaded first frame); the duration scales with the distance left, so a second toggle reverses from wherever the fade is. Layers load only while wanted or visible. Animation off: instant. `FullScreenLyrics` uses it with `active: visible`, so its first appearance is instant too.
+
+Measured with frame captures across a switch (`ytm_lyrics_tests BackgroundToggleScreenshotsAndFrames`, debug build, 1280x720, 41 to 46 frames per switch): the largest frame-to-frame change is 8 % of the whole change in all four cases (Now Playing and full screen, each direction), and no frame is darker than both ends (no blank or black frame).
+
 **Skins** override `VisualizerBackground` like any component (`docs/ui/THEMING_AND_SKINS.md`); themes set `visualizerAcrylic` and the `visualizer` group (`opacity`, `resolution`). Skins can't bring shaders: the four `.qsb` files are compiled into the app.
 
-Tests: `ytm_visualizer_tests` (the model with a fake backend: tap on only while active, one signal per frame, bands in order, idle and time follow playback, settles after stop; every style compiles and draws in a real window; an unknown style falls back; not running hides it and turns the tap off; motion off is a still gradient with the tap never enabled). With `YTM_SCREENSHOT_DIR` set it also writes `visualizer-<style>.png` and measures frame times (`docs/PERFORMANCE.md`). `tst_visualizer.qml`: the settings allowlist (styles, intensity range, full-screen choice) and which background Now Playing picks for each combination.
+Tests: `ytm_visualizer_tests` (the model with a fake backend: tap on only while active, one signal per frame, bands in order, idle and time follow playback, settles after stop; every style compiles and draws in a real window; an unknown style falls back; not running hides it and turns the tap off; motion off is a still gradient with the tap never enabled). With `YTM_SCREENSHOT_DIR` set it also writes `visualizer-<style>.png` and measures frame times (`docs/PERFORMANCE.md`). `tst_visualizer.qml`: the settings allowlist (styles, intensity range, full-screen choice) and which background Now Playing picks for each combination. `tst_background_toggle.qml`: the toggle writes the setting both ways and follows Settings, accessible names, the visualizer-off variant, both layers present and drawn mid-fade in Now Playing and full screen with a constant tint, reversal mid-fade, palette to cover, animation off is instant. With `YTM_SCREENSHOT_DIR`, `ytm_lyrics_tests BackgroundToggleScreenshotsAndFrames` writes the toggle screenshots at 1280x720 and 1920x1080 and checks the frame captures.

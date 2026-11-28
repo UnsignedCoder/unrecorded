@@ -82,30 +82,24 @@ Rectangle {
             return "cover"
         return AppSettings.value("visualizer.enabled") === true && !A11y.highContrast ? "visualizer" : "palette"
     }
-    Loader {
-        id: visualizerBackground
+    /** The background layers (tests look inside): a cross-fade on every switch (ADR-0189). */
+    readonly property alias background: backgroundLayers
+    FullScreenBackground {
+        id: backgroundLayers
         anchors.fill: parent
-        active: root.backgroundMode === "visualizer"
-        source: SkinManager.revision >= 0 ? SkinManager.componentUrl("VisualizerBackground") : ""
-    }
-    Binding { target: visualizerBackground.item; property: "paletteSource"; value: palette; when: visualizerBackground.item !== null }
-    // Paused while full-screen lyrics cover the window (they draw their own background).
-    Binding { target: visualizerBackground.item; property: "running"; value: root.visible && !PlayerUi.lyricsImmersive; when: visualizerBackground.item !== null }
-    Loader {
-        anchors.fill: parent
-        active: root.backgroundMode === "cover"
-        sourceComponent: CoverBackdrop { url: PlayerBridge.track.thumbnail || "" }
-    }
-
-    // Palette wash: the artwork's dark tone at the top fading into the theme background.
-    Rectangle {
-        anchors.fill: parent
-        visible: root.backgroundMode === "palette"
-        opacity: palette.ready ? 1 : 0
-        Behavior on opacity { NumberAnimation { duration: Theme.motion.normal } }
-        gradient: Gradient {
-            GradientStop { position: 0.0; color: palette.dark }
-            GradientStop { position: 1.0; color: Theme.background }
+        mode: root.backgroundMode
+        // Paused while full-screen lyrics cover the window (they draw their own background).
+        running: root.visible && !PlayerUi.lyricsImmersive
+        paletteSource: palette
+        coverUrl: PlayerBridge.track.thumbnail || ""
+        // Palette wash: the artwork's dark tone at the top fading into the theme background.
+        paletteComponent: Rectangle {
+            opacity: palette.ready ? 1 : 0
+            Behavior on opacity { NumberAnimation { duration: Theme.motion.normal } }
+            gradient: Gradient {
+                GradientStop { position: 0.0; color: palette.dark }
+                GradientStop { position: 1.0; color: Theme.background }
+            }
         }
     }
 
@@ -118,7 +112,19 @@ Rectangle {
             PlayerUi.nowPlayingOpen = false
     }
 
+    // Visualizer or cover art behind (ADR-0189): the top corner over the artwork side, level with
+    // the close button (next to it, it would sit on the tab labels).
+    BackgroundToggle {
+        id: bgToggle
+        anchors.left: parent.left
+        anchors.leftMargin: Theme.spacing.l
+        anchors.verticalCenter: closeButton.verticalCenter
+        z: 2
+    }
+    /** The background switch (tests). */
+    readonly property alias backgroundToggle: bgToggle
     IconButton {
+        id: closeButton
         anchors.right: parent.right
         anchors.top: parent.top
         anchors.margins: Theme.spacing.l

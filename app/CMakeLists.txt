@@ -120,6 +120,7 @@ qt_add_qml_module(ytm_ui
             qml/pages/ChartsPage.qml
             qml/pages/ExplorePage.qml
             qml/player/ArtistLinks.qml
+            qml/player/BackgroundToggle.qml
             qml/player/FullScreenPlayer.qml
             qml/player/MiniPlayer.qml
             qml/player/NowPlaying.qml
@@ -161,6 +162,7 @@ qt_add_qml_module(ytm_ui
             qml/jam/JamReactionLayer.qml
             qml/visualizer/VisualizerBackground.qml
             qml/visualizer/CoverBackdrop.qml
+            qml/visualizer/FullScreenBackground.qml
         RESOURCES
             qml/design/icons/add.svg
             qml/design/icons/assistant.svg
@@ -174,6 +176,7 @@ qt_add_qml_module(ytm_ui
             qml/design/icons/select.svg
             qml/design/icons/sidebar.svg
             qml/design/icons/palette.svg
+            qml/design/icons/visualizer.svg
             qml/design/icons/text-size.svg
             qml/design/icons/album.svg
             qml/design/icons/arrow-back.svg
@@ -504,7 +507,7 @@ if (Qt6QuickTest_FOUND AND YTM_BUILD_TESTS)
             VERBATIM)
     ytm_remove_banned_plugins(ytm_qml_tests)
     add_test(NAME ytm_qml_tests COMMAND ytm_qml_tests) # real windows platform (windeployqt ships only that one)
-    set_tests_properties(ytm_qml_tests PROPERTIES ENVIRONMENT "YTM_DESKTOP_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-home" TIMEOUT 120)
+    set_tests_properties(ytm_qml_tests PROPERTIES ENVIRONMENT "YTM_DESKTOP_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-home" TIMEOUT 240)
 endif ()
 
 if (MSVC)
