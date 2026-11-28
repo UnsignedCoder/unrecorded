@@ -38,7 +38,7 @@ Nothing is written to disk on the server: a group exists in memory while a devic
 - **Group token** `T = HKDF-SHA256(G, salt "", "unrecorded-connect-v1 token")`, sent in `hello`; the server keeps `group_id = b64url(SHA-256("unrecorded-connect-gid\n" + T)[0..16])`.
 - **Box key** `K = HKDF-SHA256(G, salt "", "unrecorded-connect-v1 box")`, AES-256-GCM with a random 12-byte nonce and AAD `unrecorded-connect-box-v1\n{group_id}\n{from}\n{to or *}`. `from` is stamped by the server from the verified key, so a box can't be replayed as from someone else, to someone else, or as a broadcast.
 - **Device id** `b64url(SHA-256("connect-did\n" + group_id + "\n" + public_key)[0..16])`, computed by the server and derivable on devices.
-- **Inside a box**: an Envelope `{v, boot, n, t, kind, body}` (`connect_e2e.schema.json`). Receivers validate it like a server frame, then drop it if `n` doesn't grow within that sender's `boot`, if `boot` is one the sender already moved on from, or if `t` is more than 60 s off their server clock.
+- **Inside a box**: an Envelope `{v, boot, n, t, kind, body}` (`connect_e2e.schema.json`). Receivers validate it like a server frame, then drop it if `n` doesn't grow within that sender's `boot`, if `boot` is one the sender already moved on from, or if `t` is more than 60 s off their server clock. A receiver keeps a sender's counters until it has heard nothing from it for 3 minutes, **never dropping them because the server says the device went offline** (the server is who the guard is for, ADR-0230).
 
 The engine's `ConnectCrypto` and the phone's `connect-crypto.js` are twins. `tests/engine/Connect/ConnectTests.cpp` checks the C++ side against vectors made with the JS module, and the server tests use the JS module itself, so all three agree.
 
@@ -131,7 +131,7 @@ Both sides act on the same server time (each device runs `ClockSync` on pings to
 | 4007 | group full (10 devices online at once) |
 | 4008 | frame flood |
 
-Limits (`server/jam/src/config.ts`): 10 devices online per group, relay 60 burst / 20 per s per socket, frames as the Jam, `pair_start` 3 burst / 1 per 10 s, typed codes as above, 10,000 groups in memory, the Jam's per-IP connection cap.
+Limits (`server/jam/src/config.ts`): 10 devices online per group, relay 60 burst / 20 per s per socket plus a byte budget of 1 MiB burst / 256 KiB per s counted once per recipient (a broadcast to 9 devices costs 9 times its size; over it: `error rate_limited` "too much data", ADR-0230), at most 32 removed ids remembered per group (oldest first out), frames as the Jam, `pair_start` 3 burst / 1 per 10 s, typed codes as above, 10,000 groups in memory, the Jam's per-IP connection cap.
 
 ## Removing a device
 
@@ -172,6 +172,6 @@ New configuration: `JAM_CONNECT_ENABLED` (default on; `0` turns the socket and t
 
 ## Tests
 
-- Server: `server/jam/test/connect/connect.test.ts` (16 tests, real sockets, the remote's own crypto).
-- Engine: `tests/engine/Connect/ConnectTests.cpp` (20 unit tests), `ConnectIntegrationTests.cpp` (6 end-to-end tests against the real server, label `jam`).
+- Server: `server/jam/test/connect/connect.test.ts` (16 tests, real sockets, the remote's own crypto) and `attacks.test.ts` (9 tests: the attacks of the 2026-11-28 own-code exploit review, raw frames where a client library wouldn't send them).
+- Engine: `tests/engine/Connect/ConnectTests.cpp` (25 unit tests, including RFC 7748 iterated vectors, every low-order X25519 input and a timing check of the ladder), `ConnectIntegrationTests.cpp` (6 end-to-end tests against the real server, label `jam`).
 - App: `tests/qml/tst_connect.qml`.

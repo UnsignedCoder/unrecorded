@@ -194,6 +194,7 @@ bool ConnectReplayGuard::Accept(const std::string& From, const std::string& Boot
             return false;
         }
         S.N = N;
+        S.LastAcceptedMs = ServerNowMs;
         return true;
     }
     // A new boot of that device. A boot it already left behind is a replay: refuse it.
@@ -208,7 +209,14 @@ bool ConnectReplayGuard::Accept(const std::string& From, const std::string& Boot
     }
     S.Boot = Boot;
     S.N = N;
+    S.LastAcceptedMs = ServerNowMs;
     return true;
+}
+
+void ConnectReplayGuard::Prune(const std::int64_t ServerNowMs) {
+    // A message we accepted at A carried t <= A + MaxSkewMs, so a replay of it fails the clock check
+    // once now > A + 2 * MaxSkewMs. ForgetAfterMs (3x) leaves a margin for clock-sync corrections.
+    std::erase_if(Last, [ServerNowMs](const auto& Entry) { return ServerNowMs - Entry.second.LastAcceptedMs > ForgetAfterMs; });
 }
 
 } // namespace unsignedhx

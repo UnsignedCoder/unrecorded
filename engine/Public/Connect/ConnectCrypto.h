@@ -126,10 +126,22 @@ namespace unsignedhx {
          * @param ServerNowMs Our server-time estimate.
          */
         bool Accept(const std::string& From, const std::string& Boot, std::uint64_t N, std::int64_t T, std::int64_t ServerNowMs);
-        /** @brief Forgets a device (it left). */
-        void Forget(const std::string& From) { Last.erase(From); }
-        /** @brief Forgets everything (new group). */
+        /**
+         * @brief Forgets senders we have heard nothing from for ForgetAfterMs, the only state that is
+         *        safe to drop: anything they sent before then fails the clock check anyway.
+         * @note Never forget a sender because the server says it went offline: the server is who we
+         *       guard against, and a forged device_offline would reopen every box of the last
+         *       minute to a replay (own-code exploit review 2026-11-28, ADR-0230).
+         * @param ServerNowMs Our server-time estimate.
+         */
+        void Prune(std::int64_t ServerNowMs);
+        /** @brief Forgets everything (new group: the old group's boxes no longer open). */
         void Clear() { Last.clear(); }
+        /** @brief Senders remembered (tests). */
+        std::size_t Size() const { return Last.size(); }
+
+        /** Silence after which a sender's state may go: three times the clock window. */
+        static constexpr std::int64_t ForgetAfterMs = 3 * MaxSkewMs;
 
     private:
         /** What we know about one sender. */
@@ -140,6 +152,8 @@ namespace unsignedhx {
             std::uint64_t N = 0;
             /** Boots it has moved on from (oldest first). */
             std::vector<std::string> OldBoots;
+            /** Our server time when we last accepted one of its messages. */
+            std::int64_t LastAcceptedMs = 0;
         };
         /** Per sender device id. */
         std::map<std::string, Sender> Last;
