@@ -6,9 +6,12 @@
 // queue, history and cache key there (seen 2026-11-27). This runs before main(), so before Paths
 // is initialised:
 //   - YTM_DESKTOP_HOME already set: nothing changes.
-//   - The command line selects only LIVE_ tests (ctest runs each live test with
-//     --gtest_filter=Suite.LIVE_Name), or YTM_TESTS_USE_REAL_PROFILE=1: the real profile is used,
-//     as live tests need the signed-in session.
+//   - YTM_TESTS_USE_REAL_PROFILE=1 (set only by the `win-debug-live` test preset, or by hand): the
+//     real profile is used, as live tests need the signed-in session.
+//   - A command line that selects only LIVE_ tests is NOT enough on its own any more (2026-11-28):
+//     a `ctest -R` pattern can match a live test by accident (it happened: an agent's rerun played
+//     a song on the user's account). Without the opt-in, live tests get the temp home and fail
+//     signed out, which is the safe direction; a notice says how to opt in.
 //   - Anything else: YTM_DESKTOP_HOME is set to %TEMP%\ytm-tests-home and a notice is printed.
 #ifdef _WIN32
 #include <windows.h>
@@ -39,8 +42,13 @@ namespace {
                 return;
             }
             wchar_t Flag[8]{};
-            if ((GetEnvironmentVariableW(L"YTM_TESTS_USE_REAL_PROFILE", Flag, 8) > 0 && Flag[0] == L'1') || OnlyLiveTestsSelected()) {
+            if (GetEnvironmentVariableW(L"YTM_TESTS_USE_REAL_PROFILE", Flag, 8) > 0 && Flag[0] == L'1') {
                 return;
+            }
+            if (OnlyLiveTestsSelected()) {
+                std::fputs("TestHomeGuard: live test selected without YTM_TESTS_USE_REAL_PROFILE=1; running it against a temp home "
+                           "(use `ctest --preset win-debug-live` to run live tests deliberately)\n",
+                           stderr);
             }
             wchar_t Temp[MAX_PATH]{};
             const DWORD Length = GetTempPathW(MAX_PATH, Temp);

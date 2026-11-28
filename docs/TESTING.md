@@ -115,6 +115,7 @@ $env:YTM_UPDATE_GOLDEN = "1"; .\build\win-debug\app\ytm_lyrics_tests.exe GoldenC
 
 - Run with `ctest --preset win-debug-live` and only when needed. All traffic goes through the engine `RateLimiter`.
 - Mutating tests (like, playlist edits) must revert their change, even on failure (use a scope guard).
+- **Opt-in (2026-11-28):** live tests reach the real profile only with `YTM_TESTS_USE_REAL_PROFILE=1`, which the `win-debug-live` preset sets. A `ctest -R` pattern that happens to match a `.live` test no longer reaches the account: without the variable `TestHomeGuard` gives it the temp home, so it fails or skips signed out.
 - **Where the session comes from:** the live tests run without `YTM_DESKTOP_HOME`, so `Paths` resolves to the real profile and `LiveTest::Open` (`tests/engine/InnerTube/LiveSession.h`) loads the DPAPI-protected `cookies.bin` that `ytm-cli login` saved. Without it the InnerTube live tests skip. The cookies stay inside `InnerTubeClient` and are never printed.
 - Every InnerTube live test prints `[live] <test>: N request(s)` (from `InnerTubeClient::GetRequestCount`) and fails above its budget.
 
