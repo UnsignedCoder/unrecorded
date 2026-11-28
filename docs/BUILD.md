@@ -87,7 +87,10 @@ powershell -ExecutionPolicy Bypass -File tools\package.ps1 -SkipBuild # repackag
 #   -WebView2RuntimeDir <dir>   bundle a Microsoft-signed Fixed Version WebView2 runtime (~200 MB, ADR-0080)
 #   -Sign / -SignMode <mode>    Authenticode-sign dist, the uninstaller and setup.exe ("Signing" below; off by default)
 #   -SignDryRun                 list what would be signed or kept, then stop
+#   -SkipCveCheck               skip the known-vulnerability gate (offline packaging only)
 ```
+
+- **CVE gate first.** Before building, `package.ps1` runs `tools\cve-check.ps1`. It checks every pin (vcpkg ports at the baseline, Qt, Node, Caddy, the images, Inno Setup, DXC, the Jam server's npm packages) against OSV.dev and runs `npm audit --omit=dev`. Packaging stops if an advisory matches a pinned version and isn't reviewed in `docs/cve-allowlist.json`, or if the check couldn't run (offline, or a pin no longer matches `docs/dependencies.lock.json`). Run it on its own with `powershell -ExecutionPolicy Bypass -File tools\cve-check.ps1`; details and exit codes are in `docs/DEPENDENCIES.md` "Automated CVE check". The local CI runs it as its `cve` step.
 
 - Output in `out/`: `Unrecorded-<v>-setup.exe` (about 26 MB), `Unrecorded-<v>-portable.zip`, `Unrecorded-<v>-symbols.zip` (PDBs, never in the dist folder) and `SHA256SUMS`. The staged folder is `out/dist/Unrecorded/` (about 110 MB unpacked).
 - It reconfigures `build/win-release` with `YTM_RELEASE_BUILD=ON` and `YTM_BUILD_TESTS=OFF`; run `cmake --preset win-release -DYTM_RELEASE_BUILD=OFF -DYTM_BUILD_TESTS=ON` to go back to a dev release build.
@@ -151,6 +154,7 @@ powershell -ExecutionPolicy Bypass -File tools\signing-selftest.ps1
 2. Add it to `vcpkg.json` (versions come from `builtin-baseline`; use `overrides` only to pin past the baseline).
 3. Use `find_package(... CONFIG REQUIRED)` in the relevant `CMakeLists.txt`. Link PRIVATE unless it appears in a public header.
 4. Never vendor code without recording the exact commit and hash in `DEPENDENCIES.md`.
+5. Add it to `docs/dependencies.lock.json`: version, upstream tag and the tag's commit (`git ls-remote <repo> refs/tags/<tag>^{}`), or its OSV ecosystem and name. `tools\cve-check.ps1` fails while a vcpkg dependency has no entry, or when an entry no longer matches the pin.
 
 ## Gotchas
 

@@ -882,3 +882,34 @@ flowchart LR
 **Findings fixed during the pass:** `job.json`/`matches.json` were rewritten every 10 steps (quadratic in library size, 97 s for 1,500 songs in tests); now at most every 5 s. A reused curl handle could keep a custom PUT/DELETE verb for the next GET; `CURLOPT_CUSTOMREQUEST` is reset on every request (test: GET after DELETE over a real loopback socket).
 
 **Open:** a local process that grabs port 43821 *before* a sign-in makes the sign-in fail (it can't receive a usable code: PKCE); the user can change `migration.spotify_port`. The live check against the real Spotify and YouTube Music accounts is for the user (`docs/engine/MIGRATION.md` "Live check").
+
+### Dependency re-check and automated CVE gate (2026-11-28)
+
+**Scope:** every pinned component and exact version in `docs/DEPENDENCIES.md`. That covers the vcpkg ports at baseline `2ab92b4e` (curl, nghttp2, zlib, brotli, sqlite3, nlohmann-json, valijson, miniaudio, webview2, wil, gtest) and the quickjs-ng overlay commit. It also covers Qt 6.12.1, the Jam server's npm lockfile, Node 26.13.1, Caddy 2.11.9, the Phase 11 images, Inno Setup 7.1.1, the dev WebView2 runtime, the GitHub Actions, and DXC, which was shipped but had no row until today. Sources: OSV.dev (package and release-commit queries), NVD (CVEs published 2026-11-20 to 11-28), GitHub advisories (per repo and reviewed), the vendors' pages, `npm audit` / `npm audit signatures`. Full table: DEPENDENCIES.md "Re-check 2026-11-28".
+
+```mermaid
+flowchart LR
+    P["44 pins"] --> OSV["OSV.dev batch<br/>(42 queried)"]
+    P --> V["vendor pages,<br/>NVD, GHSA"]
+    OSV --> H1["1 match: CVE-2026-119586<br/>(SQLite CLI, not shipped)"]
+    V --> H2["new since last audit:<br/>2 Qt CVEs (fixed in 6.12.1),<br/>Redis TLS fix (8.12 only),<br/>ws 8.23.1 (no advisory)"]
+    H1 --> R["reviewed: allowlisted"]
+    H2 --> R2["not affected / mitigated"]
+```
+
+**Findings:**
+
+| Finding | Our exposure | Status |
+|---|---|---|
+| CVE-2026-119586: SQLite CLI `.recover` emits attacker dot-commands (through 3.54.1) | CLI only; we ship `sqlite3.dll` alone and never open user-supplied databases | Not affected (allowlisted) |
+| CVE-2026-123706: Qt Quick VectorImage OOB write; CVE-2026-118968: Qt Multimedia WAV DoS (both published 2026-11-27) | Both fixed in 6.12.1, which we pin; neither module is in the dist folder | Not affected |
+| Redis #16127: TLS session resumption not bound to listener and policy (security fix in 8.12 only) | 8.10.3 lacks it; one TLS listener per process, no cluster bus, TLS settings fixed at start, no `CONFIG` for the app user; Phase 11 stack only, not the AWS production nodes | Mitigated; take 8.10.4 when released |
+| Caddy advisories of 2026-11-04 (five, ≤ 2.11.7) | We run 2.11.9 and use none of the directives | Not affected |
+| ws 8.23.1 (2026-11-27), prom-client deprecated, Inno Setup 7.2.0-preview-1 | No advisories; hardening, a lifecycle notice, a pre-release | Watch, no change |
+| DXC (`dxcompiler.dll`/`dxil.dll` 1.8.2502.11) shipped but undocumented | Microsoft-signed, from Windows SDK 10.0.26100; no known CVEs; compiles only our shaders | Documented, added to the lock file |
+| Docs drift: the Phase 11 Redis row said "no TLS"; the Inno Setup "commit" was the tag object | Documentation only | Fixed |
+| OSV lags GitHub repository advisories (ws GHSA-37g9, the Caddy 11-04 batch not indexed; npm audit misses GHSA-37g9 too) | The automated check would miss such advisories for days to weeks | Accepted: the milestone pass keeps the vendor-page check |
+
+**Automation added:** `tools/cve-check.ps1` reads the pins from `vcpkg.json` and its baseline, the overlay portfiles, `docs/dependencies.lock.json` and `server/jam/package-lock.json`. Each pin is cross-checked against the file that sets it, so the list can't drift silently. The script sends one OSV `/v1/querybatch` (names, versions and commits only, validated before sending), runs `npm audit --omit=dev --json`, and fails on any advisory not reviewed in `docs/cve-allowlist.json` for that exact version. Nothing else goes over the network, and responses are treated as data: ids are pattern-checked and control characters stripped. `tools/package.ps1` runs it before the build (`-SkipCveCheck` to bypass), and the local CI runs it as the `cve` step. Tested: a clean run (exit 0), an emptied allowlist (exit 1), a stale lock entry and a stale image pin (exit 2), and a vulnerable `ws` 8.17.0 lockfile (npm audit and OSV both report it).
+
+**Open, accepted:** no scanner for OS packages inside the images (Alpine apk), since one would need its own gate pass; HAProxy and the WebView2 runtime have no OSV coverage and stay manual checks.

@@ -16,6 +16,78 @@ flowchart LR
     G --> H[Re-check every milestone]
 ```
 
+## Re-check 2026-11-28: every pin (nothing upgraded)
+
+**Result: no pinned component is affected by a known, unmitigated vulnerability.** One advisory matches a pinned version and is reviewed as not affecting us (SQLite CLI, below). One fix isn't released for our Redis line yet: we're exposed only in theory (mitigated, below). The table is the CVE result for every row in the older sections below, as of today; their own CVE columns record what was known at their audit date.
+
+**How it was checked.** OSV.dev `/v1/querybatch` for every pin: npm and NuGet packages, the Go module (Caddy), GitHub Actions, and **the release-tag commit** of every C/C++ project and runtime (resolved with `git ls-remote`; the method was validated with curl 8.11.0's commit, which returns 99 records). We also checked NVD (keyword search, CVEs published 2026-11-20 to 11-28), GitHub Security Advisories (each upstream repo's own advisories as well as the reviewed database), and the vendors' own pages: curl's `vuln.json`, sqlite.org/cves.html, qt.io/security-advisories, the Microsoft Edge security release notes, nodejs.org's release index (`security` flag), Caddy's and Redis's release notes, and the Docker Hub digests of every pinned image. In `server/jam` (Node 26.13.1, `npm ci --ignore-scripts` from the lockfile), `npm audit` found **0 vulnerabilities**, and `npm audit signatures` verified **10 registry signatures and 2 attestations**. The new `tools/cve-check.ps1` (next section) reproduces the OSV and npm part.
+
+**OSV lag, seen today:** OSV hasn't indexed GHSA-37g9-w4hg-h9qr (ws, 2026-11-12) or the five Caddy advisories of 2026-11-04 (GHSA-f278-mgc7-46j3 and others), and npm audit doesn't report GHSA-37g9 either: repository advisories reach the reviewed databases days to weeks later. Its Go and GitHub Actions data also misses known old advisories (Caddy 2.11.5, `actions/download-artifact` 4.1.2 both come back clean). So a clean automated run is a floor; the milestone re-check still reads the vendor pages.
+
+| Component | Pin | Last audit | 2026-11-28 result |
+|---|---|---|---|
+| curl (schannel, HTTP/HTTPS only) | 8.23.0 | 11-25 | **Not affected.** `vuln.json`: nothing published after 8.23.0 (2026-10-14); every record's fix is ≤ 8.23.0. Next release expected early December. OSV commit: 0 |
+| nghttp2 | 1.71.0 | 11-25 | Not affected. OSV commit: 0; newest repo GHSA is GHSA-6933-cjhr-5qg6 (fixed before 1.70) |
+| zlib | 1.4 | 11-25 | Not affected. OSV commit: 0; no newer release |
+| brotli | 1.2.1 | 11-25 | Not affected. OSV commit: 0; the two brotli NVD hits this week are in actix-http and MISP, not the library |
+| sqlite3 | 3.54.1 | 11-26 | **Reviewed, not affected: CVE-2026-119586** (published 2026-10-30, OSV `last_affected` = the 3.54.1 commit): command injection through the **CLI shell's** `.recover` output. sqlite.org: "not a bug in the core SQLite library". We ship only `sqlite3.dll` (no `tool` feature, checked in `out/dist`) and never open user-supplied databases. Allowlisted in `docs/cve-allowlist.json` |
+| quickjs-ng | master `e74f8971` | 11-26 | Not affected. OSV commit: 0. One upstream commit since the pin (`8e7b152c`, 2026-11-26: `ArrayBuffer.prototype.transfer` throws RangeError instead of TypeError), a spec fix, not memory safety; no new GHSA since 2026-07-31; no release after v0.18.0 |
+| nlohmann-json | 3.12.0 | 11-25 | Not affected. OSV: 0 |
+| valijson | 1.1.4 | 11-25 | Not affected. OSV: 0. 1.1.5 (2026-11-23) has no advisory; still aging |
+| miniaudio | 0.11.26 | 11-25 | Not affected. OSV: 0 |
+| webview2 SDK (NuGet) | 1.0.4370.26 | 11-25 | Not affected. OSV NuGet: 0 |
+| wil | 1.0.260126.7 | 11-25 | Not affected. OSV: 0 |
+| gtest (tests only) | 1.18.0 | 11-25 | Not affected. OSV: 0 |
+| Qt (qtbase, qtdeclarative, qtsvg, qtimageformats; qtshadertools build-only) | 6.12.1 | 11-25 | **Not affected.** Two new Qt CVEs were published on 2026-11-27, both fixed in 6.12.1 per qt.io. **CVE-2026-123706** is an out-of-bounds write in Quick VectorImage with certain SVGs, on GPUs without 32-bit index buffers (affects 6.9.0 to 6.12.0); we don't ship the VectorImage module either, since `qml/QtQuick/VectorImage` in dist holds only an empty `Helpers` folder and there's no `Qt6QuickVectorImage.dll`. **CVE-2026-118968** is a WAV decoding DoS in Qt Multimedia (6.11.0 to 6.12.0), a module we don't ship. No Qt advisory lists 6.12.1 as affected. OSV commit queries: 0 |
+| DirectX Shader Compiler (`dxcompiler.dll`, `dxil.dll`) | 1.8.2502.11 | **new row** | Not affected. Shipped by windeployqt from Windows SDK 10.0.26100 for Qt's D3D12 backend, Microsoft-signed (Authenticode valid). NVD: no records; OSV NuGet `Microsoft.Direct3D.DXC`: 0. It only compiles our own build-time shaders. It was never listed here, so it now has a row in the lock file |
+| WebView2 Fixed Version runtime (dev builds) | 158.0.4370.45 | 11-25 | Current. It *is* the newest Edge Stable security release (2026-11-25); the in-the-wild CVE-2026-125350 was fixed in 157.0.4341.46. Release builds use the Evergreen runtime |
+| Inno Setup (build tool) | 7.1.1 | 11-26 | Not affected. NVD/OSV: only CVE-2025-15595 (≤ 6.2.1). 7.2.0 (2026-11-23) is **7.2.0-preview-1, a pre-release**: stay on 7.1.1. Correction: `57f93bac` is the annotated tag object, and the release commit is `2527da77` (both resolve to the same release) |
+| Node.js (image + server dev) | 26.13.1 | 11-26 | Not affected. Still the newest 26.x and flagged `security` in nodejs.org's index; there's no release after it except 27.0.0 alphas |
+| ws | 8.23.0 | 11-26 | Not affected (OSV, npm audit: 0). **8.23.1 (2026-11-27)** is a bug-fix release with no advisory: it parses `permessage-deflate` window bits strictly (we turn compression off), checks `Sec-WebSocket-Version` strictly, handles errors from redirect requests (client side) and stops masking cross-realm ArrayBuffers in place. Optional; see the recommendations |
+| postgres, prom-client, @opentelemetry/api, tdigest, bintrees | 3.4.9, 15.1.3, 1.10.0, 0.1.3, 1.0.2 | 11-27 | Not affected (OSV, npm audit: 0). New: npm marks **prom-client 15.1.3 deprecated** ("replaced by @prometheus-io/client"). That's not a vulnerability, but the 15.x line may stop getting fixes: a watch item |
+| typescript, @types/node, undici-types, @types/ws (dev) | 6.0.3, 25.9.9, 7.24.6, 8.18.2 | 11-26 | Not affected. OSV: 0 |
+| Caddy | 2.11.9 (digest unchanged on Docker Hub) | 11-28 | Not affected. Five repo advisories of 2026-11-04 (php_fastcgi dot-segments, file_server key exposure through a `./caddy` data-dir fallback, rewrite re-decoding, `/file/./` matching, GHSA-r766-rf9f-588h) affect ≤ 2.11.7 and are fixed in 2.11.8; we run 2.11.9 and use none of those directives. OSV Go + commit: 0 |
+| Redis (Phase 11 stack) | 8.10.3 (digest unchanged) | 11-27 | **Affected in theory, mitigated.** Redis #16127 binds TLS session resumption to its listener and to the checks that admitted the client. It shipped as a *security fix* in 8.12-rc3/8.12.0 and isn't on the 8.10 branch. The attack is resuming a session on another listener (the cluster bus) or after `tls-auth-clients` / `tls-expected-peer-name` change at runtime. Our nodes have one TLS listener each (`--port 0 --tls-port 6379`; Sentinel is a separate process), no cluster mode, and TLS settings fixed at start; the `jam` ACL user has no `CONFIG`. The 8.10 branch also carries an unreleased ZRANGESTORE use-after-free fix (#16153); the `jam` ACL doesn't grant `ZRANGESTORE`. Correction to the Phase 11 row: Redis **does** use TLS (M11-26), it isn't "no TLS". OSV commit: 0 |
+| PostgreSQL | 18.7 (digest unchanged) | 11-27 | Not affected. This week's NVD Postgres hits are pgjdbc, PEM, psqlODBC and FDW extensions, none of which we use; OSV commit: 0 |
+| HAProxy | 3.2.27 (digest unchanged) | 11-27 | Not affected: no new NVD record; still the newest 3.2. Manual check (no OSV coverage) |
+| Prometheus, Grafana (OSS), Toxiproxy | 3.16.0, 13.2.7, 2.13.0 (digests unchanged) | 11-27 | Not affected. CVE-2026-10084 (Grafana, 2026-11-24) is Enterprise SAML single logout: we run the OSS image with no SAML. OSV commit: 0 |
+| AL2023 hosts (docker, containerd, runc, SSM agent, dnf-automatic) | as in the AWS table | 11-28 | No new NVD records for runc/containerd this week; `dnf-automatic` applies ALAS updates daily |
+| GitHub Actions (checkout, cache, upload/download-artifact, attest-build-provenance) | SHA-pinned | 11-26 | OSV GitHub Actions: 0, though coverage there is weak (see above) |
+
+**Recommended upgrades (for you to decide; nothing was changed):**
+
+| Component | Now | Recommend | Why | Provenance notes for the new pin |
+|---|---|---|---|---|
+| Redis (Phase 11 stack) | 8.10.3 | **8.10.4 when it ships**, or 8.12.x once it's two weeks old (8.12.0 GA was 2026-11-22, so not before 2026-12-06) | #16127 TLS resumption binding (mitigated for us) and #16153 ZRANGESTORE UAF (not reachable) | Docker Official Image `library/redis`, pin the `-alpine` index digest, built from docker-library/redis; release notes on github.com/redis/redis |
+| ws | 8.23.0 | Optional 8.23.1 after 2026-12-11 (two weeks old) | Hardening only: stricter header parsing; no advisory | Same sole maintainer (lpinca), registry `ws`; re-run `npm audit signatures`; diff `lib/` against 8.23.0 (four small fixes, #2355, #2358, #2359, #2367) |
+| prom-client | 15.1.3 | No change now. Evaluate `@prometheus-io/client` at the next server milestone | Upstream deprecation, not a vulnerability | New package name and new maintainers: run it through the full gate (owners, provenance, dependency tree) before switching |
+
+## Automated CVE check (`tools/cve-check.ps1`)
+
+```mermaid
+flowchart LR
+    VJ["vcpkg.json + baseline<br/>(git show in VCPKG_ROOT)"] --> X{"cross-check<br/>pins vs lock"}
+    OV["ports/*/portfile.cmake REF"] --> X
+    LK["docs/dependencies.lock.json<br/>(release commits, other pins)"] --> X
+    PIN["files that pin<br/>(Dockerfile, setup.sh, compose,<br/>build-qt.ps1, workflows)"] --> X
+    NL["server/jam/package-lock.json"] --> Q
+    X -- "drift: exit 2" --> E((fail))
+    X --> Q["one POST /v1/querybatch<br/>names, versions, commits only"]
+    Q --> OSV[("OSV.dev")]
+    NA["npm audit --omit=dev --json"] --> R
+    OSV --> R{"advisory ids<br/>vs docs/cve-allowlist.json"}
+    R -- "unreviewed: exit 1" --> E
+    R -- "all reviewed: exit 0" --> OK((pass))
+```
+
+- **What it reads:** `vcpkg.json` (direct and `tests` dependencies, `overrides`) and the port versions at its `builtin-baseline`. Those come from `versions/baseline.json` in the local vcpkg clone (`-VcpkgRoot`, else `VCPKG_ROOT`, else `C:\dev\vcpkg`). It also reads the overlay portfiles, `docs/dependencies.lock.json`, and every package in `server/jam/package-lock.json`, dev ones included.
+- **The lock file:** `docs/dependencies.lock.json` gives each vcpkg port its upstream release commit (the query OSV understands for C/C++ projects) and lists the pins that no manifest holds: Qt, Node, Caddy, the images, Inno Setup, DXC, the WebView2 runtime and the GitHub Actions. Each entry has a `check` (a file that must contain the exact pinned string) or is compared with the baseline or portfile, so **a pin changed without updating the lock file fails the check** (exit 2). When you bump a pin, update its version, tag and commit there in the same commit.
+- **Network:** two destinations only. One POST to `https://api.osv.dev/v1/querybatch` sends ecosystem, name and version, or a commit hash; names and versions are refused unless they match a strict pattern. `npm audit` sends the lockfile's names and versions to the npm registry. Nothing else is fetched (no `/v1/vulns` details, no GitHub). Responses are data: advisory ids must match `^[A-Za-z][A-Za-z0-9._:-]{2,63}$`, so anything else shows as `<malformed id>` and counts as unreviewed. Text is stripped of control characters, and nothing from a response is run.
+- **Allowlist:** `docs/cve-allowlist.json` holds reviewed advisories as `id` + `component` + `version` + `reason` + `reviewed`. An entry matches only that exact version, so a bump brings the advisory back. Entries that match nothing are printed as notes.
+- **Exit codes:** 0 means no unreviewed advisory; 1 means unreviewed advisories; 2 means the check couldn't run (network, parse error, lock drift, missing vcpkg clone or npm).
+- **Wired in:** `tools/package.ps1` runs it before the build and stops on exit 1 or 2 (`-SkipCveCheck` bypasses it, for offline packaging only). The local CI (`tools/ci/run-ci.ps1`) runs it as the `cve` step: a failure makes the run red but doesn't stop build and test.
+- **Limits:** OSV lags (see the re-check above). There's no coverage for HAProxy or the WebView2 runtime (both printed as `manual check`), and none for OS packages inside the images (no image scanner is installed: adding one, e.g. Trivy or Docker Scout, needs its own pass through this gate). Commit queries only match records that carry git ranges. Run it any time with `powershell -ExecutionPolicy Bypass -File tools\cve-check.ps1`.
+
 ## Audit 2026-11-26: Jam server npm packages (Phase 10, `server/jam`)
 
 **Runtime:** Node **26.13.1 LTS** ("Lithium", 2026-11-10, a security release and the newest 26.x on 2026-11-27), both locally and in the Docker image (pinned by digest). Local install (2026-11-27, M10-19): the official `node-v26.13.1-win-x64.zip` from nodejs.org/dist, SHA-256 matched against `SHASUMS256.txt.asc`, whose signature verified as Good with releaser key `5BE8 A3F6 C8A5 C01D 106C 0AD8 20B1 A390 B168 D356` (Antoine du Hamel, listed in the nodejs/node README), and `node.exe` Authenticode-signed by the OpenJS Foundation; unpacked to `C:\dev\node-26.13.1` and put first on PATH by `tools\dev-shell.ps1` only (the system Node 25.9.0, end of life, is not used by the project). `npm ci --ignore-scripts` from the lockfile, `npm audit`: 0 vulnerabilities; `npm test` on 26.13.1: 100 tests, 89 pass, 0 fail, 11 skipped (need the Redis/Postgres dev stack). Node runs `.ts` files directly (type stripping), so there is **no build step and no bundler**. Tests use the built-in `node:test`; HTTP, crypto (Ed25519, SHA-256, random tokens) and `fetch` in tests are built-ins too. Node 25 has a WebSocket *client* only (undici), no server, so one WebSocket server package is unavoidable.
@@ -87,7 +159,7 @@ Nothing new in the repo's build or in the app. The servers add one image and the
 
 | Tool | Pin | Source | CVE check | Provenance | Verdict |
 |---|---|---|---|---|---|
-| **Inno Setup** (build tool, not shipped) | **7.1.1** (tag `is-7_1_1`, commit `57f93bac`, released 2026-10-28) | `https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe` (linked from jrsoftware.org/isdl.php) | NVD keyword search: only **CVE-2025-15595** (DLL hijacking, Inno Setup **≤ 6.2.1**, fixed long before 7.x). OSV: same single record (`last_affected` 6.2.1). GHSA: no advisories on `jrsoftware/issrc`. 7.1.1 is not affected. | SHA-256 `8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0` matches GitHub's asset digest. `gh release verify-asset` checks the GitHub release attestation: **OK**. Authenticode **Valid**, signer `CN=Pyrsys B.V., O=Pyrsys B.V., Noord-Holland, NL` (the vendor's documented publisher since 6.4.2), issuer Sectigo Public Code Signing CA R36, thumbprint `E0AB19C8D38CBF9C44709925122A7A02F8C70CB7`, RFC 3161 timestamp. Downloaded into its own empty folder and run from another working directory. | **USE.** Installed **per user** without admin: `/VERYSILENT /CURRENTUSER /DIR="%LOCALAPPDATA%\Programs\Inno Setup 7" /NOICONS` (exit 0); `ISCC.exe` is signed by the same publisher. `tools/package.ps1` and the release workflow re-check the signer (and the workflow the hash) before every use. |
+| **Inno Setup** (build tool, not shipped) | **7.1.1** (tag `is-7_1_1`: tag object `57f93bac`, commit `2527da77`; released 2026-10-28) | `https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe` (linked from jrsoftware.org/isdl.php) | NVD keyword search: only **CVE-2025-15595** (DLL hijacking, Inno Setup **≤ 6.2.1**, fixed long before 7.x). OSV: same single record (`last_affected` 6.2.1). GHSA: no advisories on `jrsoftware/issrc`. 7.1.1 is not affected. | SHA-256 `8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0` matches GitHub's asset digest. `gh release verify-asset` checks the GitHub release attestation: **OK**. Authenticode **Valid**, signer `CN=Pyrsys B.V., O=Pyrsys B.V., Noord-Holland, NL` (the vendor's documented publisher since 6.4.2), issuer Sectigo Public Code Signing CA R36, thumbprint `E0AB19C8D38CBF9C44709925122A7A02F8C70CB7`, RFC 3161 timestamp. Downloaded into its own empty folder and run from another working directory. | **USE.** Installed **per user** without admin: `/VERYSILENT /CURRENTUSER /DIR="%LOCALAPPDATA%\Programs\Inno Setup 7" /NOICONS` (exit 0); `ISCC.exe` is signed by the same publisher. `tools/package.ps1` and the release workflow re-check the signer (and the workflow the hash) before every use. |
 
 Nothing else was installed. Brand assets are made by `tools/brand/make_brand.py` with the Python standard library only (no Pillow or ImageMagick). The release workflow adds three GitHub actions, pinned to full SHAs resolved through the GitHub API: `actions/upload-artifact` v7.0.2 (`cf430e03…`), `actions/download-artifact` v8.0.2 (`9000827c…`) and `actions/attest-build-provenance` v4.2.2 (`4d101475…`, released 2026-08-06). `actions/cache/restore` and `/save` use the same commit as the already pinned `actions/cache` v6.1.0.
 
@@ -129,7 +201,7 @@ flowchart LR
 
 | Image | Tag and digest | CVE / vendor check | Provenance | Verdict |
 |---|---|---|---|---|
-| Redis | `redis:8.10.3-alpine` `sha256:7958cfbb…911935c3` | Redis advisories 2026: CVE-2026-23479/25243 (RESTORE, reported exploited)/25588/25589/23631 fixed in 8.2.6 / 8.4.3 / 8.6.3; CVE-2026-81934 (TLS use-after-free, high) fixed per CCCS AV26-859 in 8.10.1 / 8.2.9; RediShell CVE-2025-49844 fixed 8.2.2. 8.10.3 is past all of them. 8.12.0 (2026-11-24) not chosen: two days old. | Docker Official Image (library/redis), built from docker-library/redis. | **USE**, ACL allowlists, no TLS, no modules (M11-01, -02, -05, -06). |
+| Redis | `redis:8.10.3-alpine` `sha256:7958cfbb…911935c3` | Redis advisories 2026: CVE-2026-23479/25243 (RESTORE, reported exploited)/25588/25589/23631 fixed in 8.2.6 / 8.4.3 / 8.6.3; CVE-2026-81934 (TLS use-after-free, high) fixed per CCCS AV26-859 in 8.10.1 / 8.2.9; RediShell CVE-2025-49844 fixed 8.2.2. 8.10.3 is past all of them. 8.12.0 (2026-11-24) not chosen: two days old. | Docker Official Image (library/redis), built from docker-library/redis. | **USE**, ACL allowlists, TLS on a single listener with client certificates (M11-26; corrected 2026-11-28, it isn't "no TLS"), no modules (M11-01, -02, -05, -06). Re-check 2026-11-28: #16127 TLS resumption fix not in 8.10.x yet, mitigated (see above). |
 | PostgreSQL | `postgres:18.7-alpine` `sha256:0115267a…5f360ee247e71` | 18.7 (2026-11-12) is the release that fixed 52 CVEs (CVE-2026-6460 and others); no later advisory. | Docker Official Image (library/postgres). | **USE** (M11-09). |
 | HAProxy | `haproxy:3.2.27-alpine` `sha256:7816a980…49ebcfeb` | 3.2 is LTS. 2026 advisories: QUIC CVE-2026-26080/26081 (fixed 3.2.12; QUIC not used), HPACK CVE-2026-55204, HTTP/3 CVE-2026-33555; 3.2.27 (2026-11-19) is the newest 3.2. | Docker Official Image (library/haproxy). | **USE**, no QUIC, nbthread 4 (M11-11). Envoy not chosen (ADR-0096). |
 | Prometheus | `prom/prometheus:v3.16.0` `sha256:e0498764…fddd0f06` | No open advisory for 3.16; admin API off by default. | Official Prometheus image (prometheus/prometheus, Docker Hub `prom`). | **USE**, loopback only. |
@@ -143,9 +215,12 @@ flowchart LR
 - **C++/WinRT headers** (`winrt/*.h`) and `windowsapp.lib`: part of the Windows SDK 10.0.26100 already used for the build (Microsoft, installed with Visual Studio). Used only in `app/Private/Lyrics/Platform/Win/ShareSheetWin.cpp` for the share sheet. No package, no NuGet, no generated projection.
 
 ## Ongoing watch items
-- **quickjs-ng** has no CVE feed: check upstream commits monthly and re-vendor.
+- **quickjs-ng** has no CVE feed: check upstream commits monthly and re-vendor (last checked 2026-11-28: one spec fix since the pin).
 - **libcurl**: track the next release (early December 2026).
-- Re-run the audit before every release and at every milestone.
+- **Redis 8.10.4** (TLS resumption fix #16127, ZRANGESTORE UAF #16153) for the Phase 11 stack.
+- **prom-client** is deprecated upstream in favour of `@prometheus-io/client`.
+- **OSV lag**: `tools/cve-check.ps1` misses advisories for days to weeks, so keep reading the vendor pages at every milestone.
+- Re-run the audit before every release and at every milestone; `tools/cve-check.ps1` runs automatically in packaging and local CI.
 
 ---
 

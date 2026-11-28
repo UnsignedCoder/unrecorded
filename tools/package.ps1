@@ -3,8 +3,11 @@
 #   powershell -ExecutionPolicy Bypass -File tools\package.ps1 [-SkipBuild] [-NoInstaller]
 #                [-WebView2RuntimeDir <extracted Fixed Version runtime>] [-Iscc <path to ISCC.exe>]
 #                [-Sign] [-SignMode store|pfx|trusted-signing] [-SignThumbprint <sha1>]
-#                [-SignTimestampUrl <url>] [-SignDryRun]
+#                [-SignTimestampUrl <url>] [-SignDryRun] [-SkipCveCheck]
 #
+# 0. Known-vulnerability gate (tools\cve-check.ps1, on by default): every pin against OSV.dev plus
+#    npm audit for the Jam server. Unreviewed advisories (not in docs\cve-allowlist.json) or a
+#    check that couldn't run stop the packaging before the build. -SkipCveCheck bypasses it.
 # 1. Configures win-release with YTM_RELEASE_BUILD=ON (plain version, no -dev+sha) and builds
 #    ytm-desktop + ytm-jsbox.
 # 2. Stages out\dist\Unrecorded\: the exe, the JS sandbox and its scripts, non-Qt runtime DLLs
@@ -37,7 +40,9 @@ param(
     [string]$SignThumbprint = '',
     [string]$SignTimestampUrl = '',
     # Prints what would be signed or kept, then stops (no archives, no installer).
-    [switch]$SignDryRun
+    [switch]$SignDryRun,
+    # Skips the known-vulnerability gate (step 0); for offline packaging only.
+    [switch]$SkipCveCheck
 )
 
 $ErrorActionPreference = 'Stop'
@@ -60,6 +65,16 @@ if ($bSigning) {
     Write-Host "Authenticode signing: $($Signing.Mode), timestamps from $($Signing.TimestampUrl), $SignTool"
 } else {
     Write-Host 'Authenticode signing: off (unsigned build; see docs/BUILD.md "Signing")'
+}
+
+# --- 0. Known-vulnerability gate, before the long build (docs/DEPENDENCIES.md "Automated CVE check") ---
+if ($SkipCveCheck) {
+    Write-Warning 'CVE check skipped (-SkipCveCheck): run tools\cve-check.ps1 before publishing this build'
+} else {
+    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'cve-check.ps1') -Root $Root
+    $cveExit = $LASTEXITCODE
+    if ($cveExit -eq 1) { throw 'CVE check: unreviewed advisories match pinned versions (see the table above). Upgrade the pin, or review it and add it to docs\cve-allowlist.json with a reason' }
+    if ($cveExit -ne 0) { throw "CVE check could not complete (exit $cveExit, see the errors above). Fix it, or pass -SkipCveCheck when packaging offline" }
 }
 
 # --- Version: the one source is project(VERSION) in CMakeLists.txt (9.10.5) ---
