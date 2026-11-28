@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "commands.schema.json",
   "title": "Jam protocol v1: client to server command payloads",
-  "description": "Each key under definitions is an envelope type; its schema is that command's payload. The first command on a connection must be hello; anything else before it closes the socket (4001). Host-only commands from a non-host get error forbidden.",
+  "description": "Each key under definitions is an envelope type; its schema is that command's payload. The first command on a connection must be hello, optionally preceded by one server_auth; anything else before hello closes the socket (4001). Host-only commands from a non-host get error forbidden.",
   "definitions": {
     "hello": {
       "description": "Answers challenge. signature is Ed25519 over the UTF-8 bytes of \"unrecorded-jam-v1\\nhello\\n\" + session_id + \"\\n\" + nonce + \"\\n\" + public_key (all as sent). Binding the room and the single-use nonce stops replay across connections and rooms. host_token is presented only by the room creator on its first connection, to claim the host seat.",
@@ -26,6 +26,15 @@
         "avatar_url": { "type": "string", "maxLength": 1024 },
         "channel_id": { "type": "string", "maxLength": 64 },
         "host_token": { "$ref": "common.schema.json#/definitions/B64Secret" }
+      }
+    },
+    "server_auth": {
+      "description": "Optional, before hello, at most once per connection (ADR-0190). Asks the server to prove its identity key: it answers server_proof. nonce is 32 fresh random bytes from the client. A server without an identity key, or one from before this command, closes the socket (4001) instead, and a client that pinned a key treats that as a failed verification.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["nonce"],
+      "properties": {
+        "nonce": { "$ref": "common.schema.json#/definitions/B64Secret" }
       }
     },
     "ping": {

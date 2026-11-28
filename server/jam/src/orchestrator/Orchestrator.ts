@@ -710,6 +710,7 @@ export class Orchestrator {
       case 'rotate_join_token': r = this.RotateJoinToken(room, actor); break;
       case 'leave': this.Leave(room, p); this.Observe(message.type, 'ok', receivedAtMs); return;
       case 'hello':
+      case 'server_auth':
       case 'ping':
         return; // handled by the gateway
     }

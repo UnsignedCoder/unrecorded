@@ -109,6 +109,16 @@ export interface Limits {
   transition_lead_ms: number;
 }
 
+/** The server proves it holds its identity key (ADR-0190; JAM_PROTOCOL.md "Server authentication"). signature is Ed25519 over the UTF-8 bytes of "unrecorded-jam-server-auth-v1\n" + context + "\n" + server_id + "\n" + session_id + "\n" + nonce + "\n" + tls_cert_sha256 joined with "," (all as sent; context is "rest" with session_id "" for POST /v1/server-auth, "ws" with the room's session_id on the socket; nonce is the client's). tls_cert_sha256 lists the SHA-256 (lower-case hex) of the DER of every TLS leaf certificate the server's front end may present right now (empty when the server can't see its certificates); the client checks the certificate it actually got is in the list. */
+export interface ServerProof {
+  server_id: string;
+  /** The signing key: raw 32-byte Ed25519 public key, base64url (43 characters). The client accepts it only if it is pinned for this server. */
+  public_key: string;
+  tls_cert_sha256: Array<string>;
+  /** 64-byte Ed25519 signature, base64url (86 characters). */
+  signature: string;
+}
+
 // ---- envelope.schema.json ----
 
 /** seq is the room's broadcast counter, assigned by the gateway. State broadcasts advance it by exactly one. Volatile broadcasts (playhead, reaction_burst) and private messages (challenge, welcome, ack, pong, error, host_granted, join_token_rotated, and a resync state_snapshot) carry the latest broadcast seq without advancing it. The first state_snapshot sets the baseline; after it, a client that sees seq > last_seq + 1 has missed a state broadcast and sends resync. ts is server time (common ServerTimeMs) when the message was sent. */
@@ -135,6 +145,9 @@ export interface ChallengeEvent {
   protocol: 1;
   server_time_ms: ServerTimeMs;
 }
+
+/** Private. Answers server_auth (ADR-0190), before hello: the server's signature over the client's nonce, context "ws", this room's session_id and its TLS certificates (common ServerProof). A client that pinned a key for this server sends nothing personal until this checks out. */
+export type ServerProofEvent = ServerProof;
 
 /** Private. The handshake was accepted. participant_token authorises REST calls (AddToQueue) as this participant; it is rotated on every connection. */
 export interface WelcomeEvent {
@@ -280,6 +293,11 @@ export interface HelloCommand {
   avatar_url?: string;
   channel_id?: string;
   host_token?: B64Secret;
+}
+
+/** Optional, before hello, at most once per connection (ADR-0190). Asks the server to prove its identity key: it answers server_proof. nonce is 32 fresh random bytes from the client. A server without an identity key, or one from before this command, closes the socket (4001) instead, and a client that pinned a key treats that as a failed verification. */
+export interface ServerAuthCommand {
+  nonce: B64Secret;
 }
 
 /** Clock sync. client_ts is the client's local monotonic time in ms when sent; it is echoed back. */
@@ -430,6 +448,14 @@ export interface MetaResponse {
   reactions: Array<ReactionEmoji>;
 }
 
+/** POST /v1/server-auth (ADR-0190): a client with a pinned key for this server asks it to sign a fresh nonce before it sends anything else (CreateRoom, ResolveJoin). A server without an identity key answers 404, as servers from before this call do. */
+export interface ServerAuthRequest {
+  nonce: B64Secret;
+}
+
+/** The signed statement, context "rest", session_id "". */
+export type ServerAuthResponse = ServerProof;
+
 export interface ErrorResponse {
   error: {
     code: ErrorCode;
@@ -442,6 +468,7 @@ export interface ErrorResponse {
 
 export interface ServerEventMap {
   challenge: ChallengeEvent;
+  server_proof: ServerProofEvent;
   welcome: WelcomeEvent;
   host_granted: HostGrantedEvent;
   state_snapshot: StateSnapshotEvent;
@@ -461,6 +488,7 @@ export interface ServerEventMap {
 
 export interface ClientCommandMap {
   hello: HelloCommand;
+  server_auth: ServerAuthCommand;
   ping: PingCommand;
   resync: ResyncCommand;
   queue_add: QueueAddCommand;
@@ -485,5 +513,5 @@ export type ServerMessage = { [K in ServerEventType]: { type: K; seq: number; ts
 /** A client to server frame, discriminated by type. */
 export type ClientMessage = { [K in ClientCommandType]: { type: K; seq: number; ts: number; payload: ClientCommandMap[K] } }[ClientCommandType];
 
-export const SERVER_EVENT_TYPES = ["challenge","welcome","host_granted","state_snapshot","state_delta","playhead","reaction_burst","chat_message","host_changed","participant_joined","participant_left","ack","pong","error","room_closed","join_token_rotated"] as const;
-export const CLIENT_COMMAND_TYPES = ["hello","ping","resync","queue_add","queue_remove","queue_move","playback","playhead","reaction","chat","transfer_host","kick","rotate_join_token","leave"] as const;
+export const SERVER_EVENT_TYPES = ["challenge","server_proof","welcome","host_granted","state_snapshot","state_delta","playhead","reaction_burst","chat_message","host_changed","participant_joined","participant_left","ack","pong","error","room_closed","join_token_rotated"] as const;
+export const CLIENT_COMMAND_TYPES = ["hello","server_auth","ping","resync","queue_add","queue_remove","queue_move","playback","playhead","reaction","chat","transfer_host","kick","rotate_join_token","leave"] as const;

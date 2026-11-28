@@ -13,6 +13,7 @@
 #include "engine/Public/Jam/JamLink.h"
 #include "engine/Public/Jam/JamProtocol.h"
 #include "engine/Public/Jam/JamRoom.h"
+#include "engine/Public/Jam/JamServerAuth.h"
 #include "engine/Public/Jam/JamServers.h"
 #include "engine/Public/Jam/JamTransport.h"
 #include "engine/Public/Jam/SeqTracker.h"
@@ -50,6 +51,8 @@ namespace {
         Idle,
         /** Waiting for challenge. */
         Handshake,
+        /** server_auth sent to a pinned server, waiting for server_proof (ADR-0190). */
+        AwaitProof,
         /** hello sent, waiting for welcome. */
         AwaitWelcome,
         /** welcome received. */
@@ -94,6 +97,14 @@ struct JamClient::State {
     // --- Session ---
     JamServerAddress Address;
     std::string ServerUrl;
+    /** The server and what it must prove (ADR-0190). */
+    JamServerTarget Target;
+    /** The last proof that checked out (REST pre-flight or this room's socket). */
+    std::optional<JamServerAuthResult> Verified;
+    /** The nonce of the server_auth in flight on this socket. */
+    std::string PendingNonce;
+    /** The server's challenge nonce on this socket (what hello signs). */
+    std::string ChallengeNonce;
     std::string SessionId;
     std::string JoinToken;
     std::string WsPath;
@@ -208,6 +219,7 @@ void JamClient::Run(std::stop_token Token) {
         switch (St.Stage) {
             case Phase::Idle: Snap.Connection = JamConnectionState::Idle; break;
             case Phase::Handshake:
+            case Phase::AwaitProof:
             case Phase::AwaitWelcome: Snap.Connection = St.bEverConnected ? JamConnectionState::Reconnecting : JamConnectionState::Connecting; break;
             case Phase::Live: Snap.Connection = JamConnectionState::Connected; break;
             case Phase::Backoff: Snap.Connection = JamConnectionState::Reconnecting; break;
@@ -219,6 +231,16 @@ void JamClient::Run(std::stop_token Token) {
         Snap.bIsHost = St.bIsHost;
         Snap.ShareLink = St.JoinToken.empty() ? std::string{} : JamLink::BuildShareLink(St.JoinToken);
         Snap.ServerUrl = St.ServerUrl;
+        Snap.ServerLabel = St.Target.Label;
+        if (St.Stage != Phase::Idle) {
+            Snap.ServerTrust = !St.Target.Trust.IsPinned() ? JamServerTrustState::Unverified
+                               : St.Verified          ? JamServerTrustState::Verified
+                                                      : JamServerTrustState::Verifying;
+        }
+        if (St.Verified) {
+            Snap.ServerKeyFingerprint = JamServerAuth::Fingerprint(St.Verified->PublicKey);
+            Snap.bServerChannelBound = St.Verified->bChannelBound;
+        }
         Snap.Sync = Sync;
         Snap.bResyncing = St.Seq.IsAwaitingSnapshot() || Sync.State == JamSyncState::Resyncing || Snap.Connection == JamConnectionState::Reconnecting;
         Snap.Limits = St.Limits;
@@ -374,6 +396,30 @@ void JamClient::Run(std::stop_token Token) {
         return true;
     };
 
+    // hello: the first frame that carries anything about us (name, avatar, channel, our key).
+    const auto SendHello = [&] {
+        nlohmann::json Hello = {{"protocol", JamProtocol::Version},
+                                {"join_token", St.JoinToken},
+                                {"public_key", Options.Identity->GetPublicKey()},
+                                {"signature", Options.Identity->SignHello(St.SessionId, St.ChallengeNonce)},
+                                {"display_name", St.Profile.DisplayName.empty() ? std::string("Listener") : St.Profile.DisplayName.substr(0, 200)}};
+        if (!St.Profile.AvatarUrl.empty() && St.Profile.AvatarUrl.size() <= 1024) {
+            Hello["avatar_url"] = St.Profile.AvatarUrl;
+        }
+        if (!St.Profile.ChannelId.empty() && St.Profile.ChannelId.size() <= 64) {
+            Hello["channel_id"] = St.Profile.ChannelId;
+        }
+        if (!St.HostTokenToClaim.empty()) {
+            Hello["host_token"] = St.HostTokenToClaim;
+        }
+        if (!Send("hello", Hello)) {
+            ScheduleReconnect();
+            return;
+        }
+        St.Stage = Phase::AwaitWelcome;
+        bDirty = true;
+    };
+
     // --- inbound frame handling ---
     const auto HandleFrame = [&](const std::string& Text) {
         Result<JamServerFrame> Parsed = JamProtocol::ParseServerFrame(Text);
@@ -386,6 +432,12 @@ void JamClient::Run(std::stop_token Token) {
         JamServerFrame& F = *Parsed;
         const nlohmann::json& P = F.Payload;
         St.LastReceiveMs = SteadyMs();
+        // Before hello only the handshake frames mean anything; for a pinned server nothing it
+        // says is taken in until it has proven its key (ADR-0190).
+        if ((St.Stage == Phase::Handshake || St.Stage == Phase::AwaitProof) && F.Type != "challenge" && F.Type != "server_proof" && F.Type != "error") {
+            YTM_LOG(LogJam, Info, "Ignored {} before the handshake", F.Type);
+            return;
+        }
 
         if (F.Type == "state_snapshot") {
             St.Seq.OnSnapshot(F.Seq);
@@ -411,29 +463,49 @@ void JamClient::Run(std::stop_token Token) {
             if (St.Stage != Phase::Handshake) {
                 return;
             }
-            const std::string Nonce = P["nonce"].get<std::string>();
-            nlohmann::json Hello = {{"protocol", JamProtocol::Version},
-                                    {"join_token", St.JoinToken},
-                                    {"public_key", Options.Identity->GetPublicKey()},
-                                    {"signature", Options.Identity->SignHello(St.SessionId, Nonce)},
-                                    {"display_name", St.Profile.DisplayName.empty() ? std::string("Listener") : St.Profile.DisplayName.substr(0, 200)}};
-            if (!St.Profile.AvatarUrl.empty() && St.Profile.AvatarUrl.size() <= 1024) {
-                Hello["avatar_url"] = St.Profile.AvatarUrl;
-            }
-            if (!St.Profile.ChannelId.empty() && St.Profile.ChannelId.size() <= 64) {
-                Hello["channel_id"] = St.Profile.ChannelId;
-            }
-            if (!St.HostTokenToClaim.empty()) {
-                Hello["host_token"] = St.HostTokenToClaim;
-            }
-            if (!Send("hello", Hello)) {
-                ScheduleReconnect();
+            St.ChallengeNonce = P["nonce"].get<std::string>();
+            if (St.Target.Trust.IsPinned()) {
+                // ADR-0190: the server proves its key on this socket before anything personal goes out.
+                Result<std::string> Nonce = JamServerAuth::NewNonce();
+                if (!Nonce) {
+                    YTM_LOG(LogJam, Error, "No random nonce for server verification: {}", Nonce.error().Message);
+                    EndJam(std::string(JamServerAuth::FailureText), true);
+                    return;
+                }
+                St.PendingNonce = *Nonce;
+                if (!Send("server_auth", {{"nonce", St.PendingNonce}})) {
+                    ScheduleReconnect();
+                    return;
+                }
+                St.Stage = Phase::AwaitProof;
+                bDirty = true;
                 return;
             }
-            St.Stage = Phase::AwaitWelcome;
+            SendHello();
+            return;
+        }
+        if (F.Type == "server_proof") {
+            if (St.Stage != Phase::AwaitProof || !St.Socket) {
+                return; // unasked-for: ignore
+            }
+            Result<JamServerAuthResult> Proven = JamServerAuth::Verify(St.Target.Trust, JamServerAuth::ContextWs, St.SessionId, St.PendingNonce,
+                                                                       St.Socket->GetTlsCertSha256(), St.Address.bSecure, P);
+            St.PendingNonce.clear();
+            if (!Proven) {
+                YTM_LOG(LogJam, Warning, "Jam server {} failed verification on the socket: {}", St.Target.Label, Proven.error().Message);
+                EndJam(std::string(JamServerAuth::FailureText), true);
+                return;
+            }
+            YTM_LOG(LogJam, Info, "Jam server {} verified (key {}{})", St.Target.Label, JamServerAuth::Fingerprint(Proven->PublicKey),
+                    Proven->bChannelBound ? ", bound to its TLS certificate" : "");
+            St.Verified = std::move(*Proven);
+            SendHello();
             return;
         }
         if (F.Type == "welcome") {
+            if (St.Stage != Phase::AwaitWelcome) {
+                return; // never before our hello (a pinned server must prove itself first)
+            }
             St.Stage = Phase::Live;
             St.SelfId = P["participant_id"].get<std::string>();
             St.ParticipantToken = P["participant_token"].get<std::string>();
@@ -553,6 +625,13 @@ void JamClient::Run(std::stop_token Token) {
 
     const auto HandleClose = [&](const std::uint16_t Code) {
         YTM_LOG(LogJam, Info, "Jam socket closed ({})", Code);
+        // A pinned server that answers server_auth by refusing (a server without a key, or one
+        // from before server auth: 4001) failed verification. Never fall back to a plain hello.
+        if (St.Stage == Phase::AwaitProof && (Code >= 4000 || Code == 1002 || Code == 1003 || Code == 1008 || Code == 1009)) {
+            YTM_LOG(LogJam, Warning, "Jam server {} failed verification on the socket: closed ({}) instead of proving its key", St.Target.Label, Code);
+            EndJam(std::string(JamServerAuth::FailureText), true);
+            return;
+        }
         switch (Code) {
             case 4001:
             case 4003:
@@ -610,7 +689,7 @@ void JamClient::Run(std::stop_token Token) {
 
         const double Now = SteadyMs();
         // --- connection upkeep ---
-        if ((St.Stage == Phase::Handshake || St.Stage == Phase::AwaitWelcome) && Now > St.HandshakeDeadlineMs) {
+        if ((St.Stage == Phase::Handshake || St.Stage == Phase::AwaitProof || St.Stage == Phase::AwaitWelcome) && Now > St.HandshakeDeadlineMs) {
             ScheduleReconnect();
         }
         if (St.Stage == Phase::Backoff && Now >= St.ReconnectAtMs) {
@@ -643,7 +722,7 @@ void JamClient::Run(std::stop_token Token) {
         }
 
         // --- sync ---
-        if (St.bHasRoom && (St.Stage == Phase::Live || St.Stage == Phase::Backoff || St.Stage == Phase::Handshake || St.Stage == Phase::AwaitWelcome)) {
+        if (St.bHasRoom && (St.Stage == Phase::Live || St.Stage == Phase::Backoff || St.Stage == Phase::Handshake || St.Stage == Phase::AwaitProof || St.Stage == Phase::AwaitWelcome)) {
             JamFollowInput In;
             In.Room = &St.Room;
             In.Playhead = St.Playhead;
@@ -695,36 +774,72 @@ void JamClient::Run(std::stop_token Token) {
 
 // --- Public commands (queued) ---
 
-std::vector<std::string> JamClient::OrderServers(const JamServerPlan& Plan) {
-    if (!Plan.bByLatency || Plan.Urls.size() < 2) {
-        return Plan.Urls;
+std::vector<JamServerTarget> JamClient::OrderServers(const JamServerPlan& Plan) {
+    if (!Plan.bByLatency || Plan.Servers.size() < 2) {
+        return Plan.Servers;
     }
     std::string Key;
-    for (const std::string& Url : Plan.Urls) {
-        Key += Url;
+    for (const JamServerTarget& One : Plan.Servers) {
+        Key += One.Url;
         Key += '\n';
     }
+    std::vector<std::string> Order;
     if (Key == LatencyKey) {
-        return LatencyOrder;
+        Order = LatencyOrder;
+    } else {
+        // Once per JamClient (so once per app run): one /meta round-trip pair per server, in turn.
+        // Unsigned (ADR-0190): it sends nothing about us and only orders servers that must each
+        // still prove their key.
+        std::vector<JamServerProbe> Probes;
+        bool bAnyAnswered = false;
+        for (const JamServerTarget& One : Plan.Servers) {
+            Probes.push_back({.Url = One.Url, .RttMs = JamServers::MeasureRtt(*Options.Transport, One.Url, std::chrono::seconds(3))});
+            bAnyAnswered = bAnyAnswered || Probes.back().RttMs.has_value();
+            YTM_LOG(LogJam, Info, "Jam server {}: {}", One.Url, Probes.back().RttMs ? std::format("{:.0f} ms", *Probes.back().RttMs) : std::string("no answer"));
+        }
+        Order = JamServers::OrderByLatency(Probes);
+        if (bAnyAnswered) {
+            // Nothing answered (offline): measure again next time instead of keeping a meaningless order.
+            LatencyKey = Key;
+            LatencyOrder = Order;
+        }
     }
-    // Once per JamClient (so once per app run): one /meta round-trip pair per server, in turn.
-    std::vector<JamServerProbe> Probes;
-    bool bAnyAnswered = false;
-    for (const std::string& Url : Plan.Urls) {
-        Probes.push_back({.Url = Url, .RttMs = JamServers::MeasureRtt(*Options.Transport, Url, std::chrono::seconds(3))});
-        bAnyAnswered = bAnyAnswered || Probes.back().RttMs.has_value();
-        YTM_LOG(LogJam, Info, "Jam server {}: {}", Url, Probes.back().RttMs ? std::format("{:.0f} ms", *Probes.back().RttMs) : std::string("no answer"));
+    std::vector<JamServerTarget> Out;
+    for (const std::string& Url : Order) {
+        if (const auto It = std::ranges::find(Plan.Servers, Url, &JamServerTarget::Url); It != Plan.Servers.end()) {
+            Out.push_back(*It);
+        }
     }
-    std::vector<std::string> Order = JamServers::OrderByLatency(Probes);
-    if (bAnyAnswered) {
-        // Nothing answered (offline): measure again next time instead of keeping a meaningless order.
-        LatencyKey = Key;
-        LatencyOrder = Order;
-    }
-    return Order;
+    return Out;
 }
 
-void JamClient::Create(const std::string& ServerUrl, const std::string& RoomName) { Create(JamServerPlan{.Urls = {ServerUrl}}, RoomName); }
+Result<JamServerAuthResult> JamClient::AuthenticateRest(const JamServerTarget& Target, const JamServerAddress& Address) {
+    Result<std::string> Nonce = JamServerAuth::NewNonce();
+    if (!Nonce) {
+        return MakeError(ErrorCode::CryptoError, "no random nonce");
+    }
+    const nlohmann::json Body = {{"nonce", *Nonce}};
+    Result<JamHttpResponse> Response = Options.Transport->Request("POST", Address.HttpUrl("/v1/server-auth"), Body.dump(), std::chrono::seconds(10));
+    if (!Response) {
+        return std::unexpected(Response.error());
+    }
+    if (Response->Status == 429 || Response->Status == 503) {
+        return MakeError(ErrorCode::RateLimited, "server busy");
+    }
+    if (Response->Status != 200) {
+        // 404: a server without an identity key, or one from before server auth.
+        return MakeError(ErrorCode::CryptoError, std::format("no signed answer (HTTP {})", Response->Status));
+    }
+    Result<nlohmann::json> Json = ParseJson(Response->Body, JsonLimits{.MaxDepth = 8, .MaxBytes = IJamTransport::MaxBodyBytes});
+    if (!Json || !JamProtocol::Validate("rest", "ServerAuthResponse", *Json)) {
+        return MakeError(ErrorCode::CryptoError, "malformed proof");
+    }
+    return JamServerAuth::Verify(Target.Trust, JamServerAuth::ContextRest, "", *Nonce, Response->TlsCertSha256, Address.bSecure, *Json);
+}
+
+void JamClient::Create(const std::string& ServerUrl, const std::string& RoomName) {
+    Create(JamServerPlan{.Servers = {{.Url = ServerUrl, .Label = ServerUrl, .Trust = {}}}}, RoomName);
+}
 
 void JamClient::Create(JamServerPlan Plan, const std::string& RoomName) {
     Post([this, Plan = std::move(Plan), RoomName] {
@@ -739,11 +854,11 @@ void JamClient::Create(JamServerPlan Plan, const std::string& RoomName) {
             Snapshot.Connection = JamConnectionState::Ended;
             Snapshot.EndReason = Why;
         };
-        if (Plan.Urls.empty()) {
+        if (Plan.Servers.empty()) {
             Fail("No Jam server is set. Add one in Settings.");
             return;
         }
-        if (St.Stage == Phase::Live || St.Stage == Phase::Backoff || St.Stage == Phase::Handshake || St.Stage == Phase::AwaitWelcome) {
+        if (St.Stage == Phase::Live || St.Stage == Phase::Backoff || St.Stage == Phase::Handshake || St.Stage == Phase::AwaitProof || St.Stage == Phase::AwaitWelcome) {
             if (Options.Events.OnNotice) {
                 Options.Events.OnNotice({.Type = JamNotice::Kind::Error, .Text = "Leave the current Jam first."});
             }
@@ -754,15 +869,39 @@ void JamClient::Create(JamServerPlan Plan, const std::string& RoomName) {
             Body["room_name"] = RoomName.substr(0, 80);
         }
         std::string LastError = "Couldn't reach the Jam server. Check the server URL in Settings.";
-        for (const std::string& ServerUrl : OrderServers(Plan)) {
-            Result<JamServerAddress> Address = JamLink::ParseServerUrl(ServerUrl);
+        bool bVerifyFailed = false;
+        for (const JamServerTarget& Target : OrderServers(Plan)) {
+            Result<JamServerAddress> Address = JamLink::ParseServerUrl(Target.Url);
             if (!Address) {
                 LastError = Address.error().Message;
                 continue;
             }
+            // ADR-0190: a pinned server proves its key before it hears anything from us (the
+            // room name included). A failure moves on to the next server, never to an unverified
+            // request to this one.
+            std::optional<JamServerAuthResult> Verified;
+            if (Target.Trust.IsPinned()) {
+                Result<JamServerAuthResult> Auth = AuthenticateRest(Target, *Address);
+                if (!Auth) {
+                    if (Auth.error().Code == ErrorCode::CryptoError) {
+                        YTM_LOG(LogJam, Warning, "Jam server {} failed verification: {}", Target.Label, Auth.error().Message);
+                        bVerifyFailed = true;
+                    } else {
+                        LastError = Auth.error().Code == ErrorCode::RateLimited ? "The Jam server is busy: try again in a minute."
+                                                                                : "Couldn't reach the Jam server. Check the server URL in Settings.";
+                    }
+                    continue;
+                }
+                Verified = std::move(*Auth);
+            }
             Result<JamHttpResponse> Response = Options.Transport->Request("POST", Address->HttpUrl("/v1/rooms"), Body.dump(), std::chrono::seconds(10));
             if (!Response) {
                 LastError = "Couldn't reach the Jam server. Check the server URL in Settings.";
+                continue;
+            }
+            if (Verified && !JamServerAuth::CertificateMatches(*Verified, Response->TlsCertSha256, Address->bSecure)) {
+                YTM_LOG(LogJam, Warning, "Jam server {} failed verification: CreateRoom came from a certificate its key didn't vouch for", Target.Label);
+                bVerifyFailed = true;
                 continue;
             }
             if (Response->Status == 429) {
@@ -782,7 +921,9 @@ void JamClient::Create(JamServerPlan Plan, const std::string& RoomName) {
             St = State(Options.Drift);
             St.Profile = Options.Profile;
             St.Address = *Address;
-            St.ServerUrl = ServerUrl;
+            St.ServerUrl = Target.Url;
+            St.Target = Target;
+            St.Verified = std::move(Verified);
             St.SessionId = (*Json)["session_id"].get<std::string>();
             St.JoinToken = (*Json)["join_token"].get<std::string>();
             St.HostTokenToClaim = (*Json)["host_token"].get<std::string>();
@@ -792,11 +933,13 @@ void JamClient::Create(JamServerPlan Plan, const std::string& RoomName) {
             St.DisconnectedAtMs = SteadyMs();
             return;
         }
-        Fail(LastError);
+        Fail(bVerifyFailed ? std::string(JamServerAuth::FailureText) : LastError);
     });
 }
 
-void JamClient::Join(const std::string& ServerUrl, const std::string& LinkOrToken) { Join(JamServerPlan{.Urls = {ServerUrl}}, LinkOrToken); }
+void JamClient::Join(const std::string& ServerUrl, const std::string& LinkOrToken) {
+    Join(JamServerPlan{.Servers = {{.Url = ServerUrl, .Label = ServerUrl, .Trust = {}}}}, LinkOrToken);
+}
 
 void JamClient::Join(JamServerPlan Plan, const std::string& LinkOrToken) {
     Post([this, Plan = std::move(Plan), LinkOrToken] {
@@ -811,7 +954,7 @@ void JamClient::Join(JamServerPlan Plan, const std::string& LinkOrToken) {
             Snapshot.Connection = JamConnectionState::Ended;
             Snapshot.EndReason = Why;
         };
-        if (Plan.Urls.empty()) {
+        if (Plan.Servers.empty()) {
             Fail("No Jam server is set. Add one in Settings.");
             return;
         }
@@ -820,7 +963,7 @@ void JamClient::Join(JamServerPlan Plan, const std::string& LinkOrToken) {
             Fail(Token.error().Message);
             return;
         }
-        if (St.Stage == Phase::Live || St.Stage == Phase::Backoff || St.Stage == Phase::Handshake || St.Stage == Phase::AwaitWelcome) {
+        if (St.Stage == Phase::Live || St.Stage == Phase::Backoff || St.Stage == Phase::Handshake || St.Stage == Phase::AwaitProof || St.Stage == Phase::AwaitWelcome) {
             if (Options.Events.OnNotice) {
                 Options.Events.OnNotice({.Type = JamNotice::Kind::Error, .Text = "Leave the current Jam first."});
             }
@@ -828,16 +971,37 @@ void JamClient::Join(JamServerPlan Plan, const std::string& LinkOrToken) {
         }
         // Share links carry no server (ADR-0048): ask each candidate until one knows the token.
         bool bUnreachable = false;
+        bool bVerifyFailed = false;
         std::string LastError;
-        for (const std::string& ServerUrl : OrderServers(Plan)) {
-            Result<JamServerAddress> Address = JamLink::ParseServerUrl(ServerUrl);
+        for (const JamServerTarget& Target : OrderServers(Plan)) {
+            Result<JamServerAddress> Address = JamLink::ParseServerUrl(Target.Url);
             if (!Address) {
                 LastError = Address.error().Message;
                 continue;
             }
+            // ADR-0190: the join token is a room secret; a pinned server proves its key first.
+            std::optional<JamServerAuthResult> Verified;
+            if (Target.Trust.IsPinned()) {
+                Result<JamServerAuthResult> Auth = AuthenticateRest(Target, *Address);
+                if (!Auth) {
+                    if (Auth.error().Code == ErrorCode::CryptoError) {
+                        YTM_LOG(LogJam, Warning, "Jam server {} failed verification: {}", Target.Label, Auth.error().Message);
+                        bVerifyFailed = true;
+                    } else {
+                        bUnreachable = true;
+                    }
+                    continue;
+                }
+                Verified = std::move(*Auth);
+            }
             Result<JamHttpResponse> Response = Options.Transport->Request("GET", Address->HttpUrl("/v1/join/" + *Token), {}, std::chrono::seconds(10));
             if (!Response) {
                 bUnreachable = true;
+                continue;
+            }
+            if (Verified && !JamServerAuth::CertificateMatches(*Verified, Response->TlsCertSha256, Address->bSecure)) {
+                YTM_LOG(LogJam, Warning, "Jam server {} failed verification: ResolveJoin came from a certificate its key didn't vouch for", Target.Label);
+                bVerifyFailed = true;
                 continue;
             }
             if (Response->Status == 404) {
@@ -856,7 +1020,9 @@ void JamClient::Join(JamServerPlan Plan, const std::string& LinkOrToken) {
             St = State(Options.Drift);
             St.Profile = Options.Profile;
             St.Address = *Address;
-            St.ServerUrl = ServerUrl;
+            St.ServerUrl = Target.Url;
+            St.Target = Target;
+            St.Verified = std::move(Verified);
             St.SessionId = (*Json)["session_id"].get<std::string>();
             St.JoinToken = *Token;
             St.WsPath = WsPath;
@@ -865,7 +1031,9 @@ void JamClient::Join(JamServerPlan Plan, const std::string& LinkOrToken) {
             St.DisconnectedAtMs = SteadyMs();
             return;
         }
-        if (!LastError.empty()) {
+        if (bVerifyFailed) {
+            Fail(std::string(JamServerAuth::FailureText));
+        } else if (!LastError.empty()) {
             Fail(LastError);
         } else if (bUnreachable) {
             Fail("Couldn't reach the Jam server. Check the server URL in Settings.");

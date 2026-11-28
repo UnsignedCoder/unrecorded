@@ -1744,6 +1744,44 @@ private slots:
         QCOMPARE(Reloaded.jamServerChoice(), QStringLiteral("auto"));
     }
 
+    void JamServerKeySettingIsValidatedAndCanonical() {
+        // ADR-0190: one or two base64url Ed25519 keys for a custom server; empty = unverified.
+        QTemporaryDir Dir;
+        const std::filesystem::path File = Dir.filePath("settings.json").toStdWString();
+        SettingsBridge Bridge(File, nullptr);
+        QVERIFY(Bridge.setValue("jam.server_key", "").isEmpty());
+        QVERIFY(!Bridge.setValue("jam.server_key", "not a key").isEmpty());
+        QVERIFY(!Bridge.setValue("jam.server_key", "6kpsY+KcUgq/9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw").isEmpty()); // standard base64
+        QVERIFY(Bridge.setValue("jam.server_key", " 6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw  AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA ").isEmpty());
+        Settings Saved;
+        QVERIFY(Saved.Load(File));
+        QCOMPARE(Saved.Get<std::string>("jam.server_key", ""), std::string("6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw,AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"));
+    }
+
+    void JamBridgeShowsTheServerLine() {
+        JamBridge Bridge(nullptr);
+        JamClientSnapshot S;
+        S.Connection = JamConnectionState::Connected;
+        S.ServerUrl = "https://52.19.60.1";
+        S.ServerLabel = "Europe (Ireland)";
+        S.ServerTrust = JamServerTrustState::Verified;
+        S.ServerKeyFingerprint = "fe81 2c12 f3ab 4ce6";
+        Bridge.ApplySnapshot(S);
+        QCOMPARE(Bridge.GetServerLabel(), QStringLiteral("Europe (Ireland)"));
+        QCOMPARE(Bridge.GetServerTrust(), QStringLiteral("verified"));
+        QCOMPARE(Bridge.GetServerKeyFingerprint(), QStringLiteral("fe81 2c12 f3ab 4ce6"));
+        S.ServerLabel.clear();
+        S.ServerUrl = "wss://jam.example.org";
+        S.ServerTrust = JamServerTrustState::Unverified;
+        S.ServerKeyFingerprint.clear();
+        Bridge.ApplySnapshot(S);
+        QCOMPARE(Bridge.GetServerLabel(), QStringLiteral("wss://jam.example.org"));
+        QCOMPARE(Bridge.GetServerTrust(), QStringLiteral("unverified"));
+        S.ServerTrust = JamServerTrustState::None;
+        Bridge.ApplySnapshot(S);
+        QVERIFY(Bridge.GetServerTrust().isEmpty());
+    }
+
     void HandEditedOutOfRangeSettingsReadAsDefaults() {
         QTemporaryDir Dir;
         const QString Path = Dir.filePath("settings.json");

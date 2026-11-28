@@ -1,4 +1,5 @@
 [
+  { "type": "server_auth", "seq": 1, "ts": 1795725546855, "payload": { "nonce": "32qtdL5idpX87vt6NxpvXvm_nNYLd5rHyY1y_tyKdkw" } },
   { "type": "hello", "seq": 1, "ts": 1795725546855, "payload": { "protocol": 1, "join_token": "2flzG2b_lvlpJcFGnwALMA", "public_key": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo", "signature": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "display_name": "Ada", "avatar_url": "https://yt3.ggpht.com/abc=s88", "channel_id": "UCabcdefghijklmnopqrstuv" } },
   { "type": "ping", "seq": 2, "ts": 1795725546900, "payload": { "ping_id": 7, "client_ts": 1234.5 } },
   { "type": "resync", "seq": 3, "ts": 1795725546900, "payload": {} },

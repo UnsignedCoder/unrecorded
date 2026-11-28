@@ -9,7 +9,9 @@
 #include "engine/Public/Api/EngineApi.h"
 #include "engine/Public/Core/Paths.h"
 #include "engine/Public/Core/Settings.h"
+#include "engine/Public/Core/LogCategories.h"
 #include "engine/Public/Jam/JamLink.h"
+#include "engine/Public/Jam/JamServerAuth.h"
 #include "engine/Public/Jam/JamServers.h"
 
 using namespace unsignedhx;
@@ -97,7 +99,15 @@ JamServerPlan JamBridge::ServerPlan(const bool bJoin) const {
     (void)Store.Load(Paths::GetSettingsFile());
     const std::string Custom = Store.Get<std::string>("jam.server_url", "");
     const std::string Choice = JamServers::EffectiveChoice(Store.Get<std::string>("jam.server", ""), Custom);
-    return bJoin ? JamServers::PlanJoin(Choice, Custom) : JamServers::PlanCreate(Choice, Custom);
+    // ADR-0190: an optional pinned key for a custom server. A stored value that doesn't parse
+    // (SettingsBridge refuses those) pins nothing: the server line then says "unverified".
+    std::vector<std::string> Keys;
+    if (Result<std::vector<std::string>> Parsed = JamServerAuth::ParsePinnedKeys(Store.Get<std::string>("jam.server_key", "")); Parsed) {
+        Keys = std::move(*Parsed);
+    } else {
+        YTM_LOG(LogJam, Warning, "jam.server_key is not a valid key; the custom server stays unverified");
+    }
+    return bJoin ? JamServers::PlanJoin(Choice, Custom, Keys) : JamServers::PlanCreate(Choice, Custom, Keys);
 }
 
 QString JamBridge::NameOf(const std::string& ParticipantId) const {
@@ -114,7 +124,7 @@ void JamBridge::start(const QString& RoomName) {
         return;
     }
     JamServerPlan Plan = ServerPlan(false);
-    if (Plan.Urls.empty()) {
+    if (Plan.Servers.empty()) {
         emit toast(tr("Set a Jam server in Settings first"));
         return;
     }
@@ -126,7 +136,7 @@ void JamBridge::join(const QString& LinkOrToken) {
         return;
     }
     JamServerPlan Plan = ServerPlan(true);
-    if (Plan.Urls.empty()) {
+    if (Plan.Servers.empty()) {
         emit toast(tr("Set a Jam server in Settings first"));
         return;
     }
@@ -294,6 +304,20 @@ QString JamBridge::GetSyncState() const {
 }
 
 QString JamBridge::GetEndReason() const { return Q(Snap.EndReason); }
+
+QString JamBridge::GetServerLabel() const { return Q(Snap.ServerLabel.empty() ? Snap.ServerUrl : Snap.ServerLabel); }
+
+QString JamBridge::GetServerTrust() const {
+    switch (Snap.ServerTrust) {
+        case JamServerTrustState::None: return {};
+        case JamServerTrustState::Unverified: return QStringLiteral("unverified");
+        case JamServerTrustState::Verifying: return QStringLiteral("verifying");
+        case JamServerTrustState::Verified: return QStringLiteral("verified");
+    }
+    return {};
+}
+
+QString JamBridge::GetServerKeyFingerprint() const { return Q(Snap.ServerKeyFingerprint); }
 
 QStringList JamBridge::GetReactionSet() const {
     QStringList Out;

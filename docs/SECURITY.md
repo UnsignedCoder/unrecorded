@@ -801,4 +801,44 @@ flowchart LR
 
 - OS patches: `dnf-automatic` applies security updates daily; reboots for kernel updates are manual (`dnf needs-restarting -r` through SSM).
 - The deploy bucket name contains a mistyped account id; harmless, but don't read meaning into it.
-- The built-in addresses are bare IPs: if an Elastic IP is ever released, a stranger could get the address and serve a valid certificate for it to old app builds. Never release them while builds that ship them are in use; move to a domain name before changing servers.
+- The built-in addresses are bare IPs: if an Elastic IP is ever released, a stranger could get the address and serve a valid certificate for it. **Since ADR-0190 (server authentication, below) builds that pin the server keys refuse such a server and send it nothing**; builds from before it still trust TLS alone and would talk to it. So: never release the Elastic IPs while pre-ADR-0190 builds are in use, and don't terminate the instances (their disks hold the only copies of the identity keys). Moving to a domain name is still the way to change addresses.
+
+### M10 server authentication: the Jam servers prove their key, pass (2026-11-28, ADR-0190)
+
+**Scope:** the server identity keys and their handling on the nodes (`server/jam/deploy/aws/setup.sh`), `server/jam/src/identity/ServerIdentity.ts`, the `/v1/server-auth` route and `server_auth` in the gateway, the new schemas, and on the client `engine/*/Jam/JamServerAuth`, the pre-flight and `AwaitProof` phase in `JamClient`, the certificate hash in `WinHttpJamTransport`, `jam.server_key`, and the server line in the Jam page. No new dependency (node:crypto, our own Ed25519, CNG, WinHTTP, openssl on the node from the OS).
+
+```mermaid
+flowchart LR
+    APP["app (pinned keys)"] -- "1 nonce" --> X{"who answers at<br/>52.19.60.1?"}
+    X -- "our node" --> OK["signature by the pinned key,<br/>over our nonce + the cert we got:<br/>verified, then hello"]
+    X -- "new owner of the IP<br/>(valid LE certificate)" --> NO1["no pinned key:<br/>refused, nothing sent"]
+    X -- "relay to our node<br/>(forwards the nonce)" --> NO2["signature valid, but the cert<br/>list isn't the relay's cert:<br/>refused, nothing sent"]
+```
+
+**How comparable handshakes have been attacked, and where we stand:**
+
+| Attack seen in the wild or in the literature | Our exposure | Status |
+|---|---|---|
+| Takeover of released cloud IPs, then a valid certificate for them: studies of cloud IP reuse found hundreds of thousands of domains pointing at free cloud addresses, and in a reported case the new holder of an address got a Let's Encrypt certificate right away (SANS ISC "The Danger of IP Volatility", 2025; APNIC "stale DNS records"; Agwa on IP certificates). Let's Encrypt limits IP certificates to about 6 days, which bounds *our* old certificate but not the newcomer's fresh one, and other CAs issue IP certificates too | The client requires a signature by a key that exists only on our node's disk. A new IP owner can have any certificate it likes and still can't produce it. Old builds (before ADR-0190) remain exposed; the Elastic-IP rule above stays for them | Mitigated (new builds) |
+| Relay ("man in the middle that forwards the challenge"): the attacker passes the client's nonce to the real server and the valid answer back. 2026 IETF analyses of attested TLS (draft-intra-handshake-fail, CVE-2026-33697) found relay attacks against every binding that didn't tie the proof to the client's own TLS channel | The server signs the SHA-256 of the certificates it serves; the client compares it with the certificate *it* got. A relay presents its own certificate, which isn't in the list, and can't present ours without Caddy's private key. Tested: a socket redirected to another server is refused (integration test `SocketRedirectedToAnImpostorIsRefusedBeforeHello`). Binding is by certificate, not TLS exporter (RFC 9266): WinHTTP exposes no exporter and Caddy terminates TLS; for an attacker who has neither our TLS key nor our identity key the two are equivalent | Mitigated |
+| Downgrade to the unsigned path (Logjam/FREAK-style: the attacker makes both sides use the weaker mode; a signature that doesn't cover the negotiation doesn't help) | Whether to verify is decided by the client from its own pins, never from anything the server says: no capability flag in `/meta`, no "verification optional" answer. A pinned server that answers 404, closes 4001 or sends garbage is refused; there is no fallback to a plain hello (tested against the 0.2.0 image and a keyless 0.3.0) | Not exposed |
+| Signature replay across sessions, rooms or contexts | Fresh 32-byte nonce from `BCryptGenRandom` per pre-flight and per socket; the signature covers the nonce, the context (`rest`/`ws`), the room id and the server id. Unit tests flip each one | Not exposed |
+| Cross-protocol signature reuse (a signature made for one purpose accepted for another) | Distinct prefix `unrecorded-jam-server-auth-v1` vs the client's `unrecorded-jam-v1\nhello`; the server key signs nothing else; pure Ed25519 (no prehash), fields from fixed alphabets without the `\n` and `,` separators, so the encoding is unambiguous | Not exposed |
+| Nonce reuse leaking the key (ECDSA: PS3, Android Bitcoin wallets) | Ed25519 nonces are deterministic (RFC 8032), so there is no per-signature randomness to repeat | Not exposed |
+| Ed25519 "double public key" signing oracle (arXiv 2308.15009; ed25519-dalek CVE-2022-50237): an API that signs with a caller-supplied public key leaks the private key | The server signs with `node:crypto`'s `sign(null, data, privateKeyObject)`, which derives the public key from the private key; nothing caller-supplied reaches the key. Our C++ signer (ADR-0071) is never used by the server | Not exposed |
+| Signing oracle abuse (making the server sign chosen data) | Anyone can get a signature over a nonce of their choice, but only in the fixed format with our id and our certificates; it is useful only to a client who chose that same random nonce. Rate limited by the REST bucket and one `server_auth` per socket | Accepted (by design) |
+| Malleable or non-canonical signatures | `Ed25519::Verify` rejects S ≥ L; keys are compared as exact base64url strings against the pins, and decoding is canonical (re-encode check) | Not exposed |
+| Key theft from the server | Private keys only on the node: root-only directory on the encrypted volume; the container sees only `current.pem`, read-only, and has no route out; `next.pem` is never mounted, so a container compromise can be answered with `--rotate-key` without breaking installed apps. No key in S3, logs, images or on the dev PC | Mitigated |
+| TLS-inspecting proxies or antivirus (legitimate MITM) | They re-sign the TLS session, so the certificate isn't the one the server vouched for: built-in servers fail verification. Intended; documented in JAM_CLIENT_SYNC | Accepted |
+
+**Review findings, fixed during the pass:**
+
+- A pinned client must not take in anything the server says before it has proven its key: frames other than `challenge`, `server_proof` and `error` are now ignored before hello, and `welcome` counts only after our hello.
+- The CreateRoom / ResolveJoin answers travel on other TLS connections than the pre-flight: their certificate is checked against the verified list too.
+- A server that can't read its certificates would be refused by every client, silently: the in-node health check now requires a signed `/v1/server-auth` that lists the served certificate, so that state alarms as `service-down`.
+- A configured but unreadable key file stops the server at startup instead of running unsigned.
+
+**Live (2026-11-28):** both production nodes run with their own keys (fingerprints in JAM_OPERATIONS.md, "Server identity keys"); verified create and join on each, and a wrong pinned key refused on each, with `ytm-cli jam-client`. Local Docker run of the same image: right key verified, wrong key and a keyless container refused, unpinned clients still connect; the previous 0.2.0 image refuses `server_auth` and a pinned client stops there. Integration tests: 13/13 including the impostor-socket case.
+
+**Open, accepted:** a lost disk loses both keys (that region is refused until an app update; the other carries the Jam); the custom-server key has no Settings field yet (`jam.server_key` is set in the settings file); builds from before ADR-0190 stay TLS-only.
+

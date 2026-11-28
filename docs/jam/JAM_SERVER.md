@@ -141,6 +141,9 @@ sequenceDiagram
 | `JAM_SWEEP_INTERVAL_MS` | 60000 | idle sweeper period |
 | `JAM_TRANSITION_LEAD_MS` | 750 | scheduled-start lead (≥ 500) |
 | `JAM_LOG_LEVEL` | info | debug, info, warn, error |
+| `JAM_SERVER_KEY_FILE` | none | the server's Ed25519 identity key (PKCS#8 PEM) for server authentication (ADR-0190); a set but unreadable file stops startup. Without it, `/v1/server-auth` is 404 and `server_auth` closes 4001, so clients that pinned a key refuse the server |
+| `JAM_SERVER_ID` | `JAM_REGION` | the id signed into every proof (`eu-1`, `us-1`) |
+| `JAM_TLS_CERT_DIR` | none | the TLS front end's certificate folder, read-only (Caddy's `certificates`); the SHA-256 of each `*.crt` leaf goes into the proofs (rescanned every 30 s, a replaced certificate stays listed for 24 h) |
 
 Other limits (see `config.ts`): 16 KiB frames and bodies, 50 participants per room, 1,000 rooms, 20 sockets per IP, 5,000 sockets total, 1 MiB unsent buffer per socket, heartbeat every 15 s, 10 s handshake, 10 s headers / 15 s request timeouts.
 

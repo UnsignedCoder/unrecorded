@@ -42,6 +42,7 @@ namespace {
         {"startup.page", [](const nlohmann::json& N) { return N.is_string(); }},
         {"jam.server", [](const nlohmann::json& N) { return N.is_string(); }},
         {"jam.server_url", [](const nlohmann::json& N) { return N.is_string(); }},
+        {"jam.server_key", [](const nlohmann::json& N) { return N.is_string(); }},
         {"logs.levels", [](const nlohmann::json& N) {
              return N.is_object() && std::ranges::all_of(N, [](const nlohmann::json& E) { return E.is_string(); });
          }},

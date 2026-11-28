@@ -68,6 +68,12 @@ namespace unsignedhx {
         Q_PROPERTY(bool hardSeekOnly READ IsHardSeekOnly NOTIFY changed)
         /** Why the Jam ended (user-facing), when connection is "ended". */
         Q_PROPERTY(QString endReason READ GetEndReason NOTIFY changed)
+        /** The server's name ("Europe (Ireland)") or URL (custom). */
+        Q_PROPERTY(QString serverLabel READ GetServerLabel NOTIFY changed)
+        /** ADR-0190: "verified" (signed with a pinned key), "verifying", "unverified" (no pinned key: TLS only) or "". */
+        Q_PROPERTY(QString serverTrust READ GetServerTrust NOTIFY changed)
+        /** Public fingerprint of the server key that signed ("a1b2 c3d4 e5f6 0718"), when verified. */
+        Q_PROPERTY(QString serverKeyFingerprint READ GetServerKeyFingerprint NOTIFY changed)
         /** The 12 reactions. */
         Q_PROPERTY(QStringList reactionSet READ GetReactionSet CONSTANT)
         /** Chat cap (characters). */
@@ -127,6 +133,9 @@ namespace unsignedhx {
         bool IsUnavailableHere() const { return Snap.Sync.bUnavailableHere; }
         bool IsHardSeekOnly() const { return Snap.Sync.bHardSeekOnly; }
         QString GetEndReason() const;
+        QString GetServerLabel() const;
+        QString GetServerTrust() const;
+        QString GetServerKeyFingerprint() const;
         QStringList GetReactionSet() const;
         int GetChatMaxChars() const { return Snap.Limits.ChatMaxChars; }
 

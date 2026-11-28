@@ -14,6 +14,8 @@
 
 #include "engine/Public/Jam/DriftController.h"
 #include "engine/Public/Jam/JamFollower.h"
+#include "engine/Public/Jam/JamLink.h"
+#include "engine/Public/Jam/JamServerAuth.h"
 #include "engine/Public/Jam/JamServers.h"
 #include "engine/Public/Jam/JamTypes.h"
 
@@ -43,6 +45,18 @@ namespace unsignedhx {
         Reconnecting,
         /** Over for good (left, kicked, room closed, replaced, failed): see EndReason. */
         Ended,
+    };
+
+    /** @brief How far the Jam server has proven who it is (ADR-0190). */
+    enum class JamServerTrustState : std::uint8_t {
+        /** Not in a Jam. */
+        None,
+        /** No pinned key (a custom server without `jam.server_key`): TLS only. */
+        Unverified,
+        /** Pinned, and the current connection hasn't proven the key yet (nothing personal sent). */
+        Verifying,
+        /** The server signed our nonce with a pinned key. */
+        Verified,
     };
 
     /** @brief Something the UI should tell the user. */
@@ -83,6 +97,14 @@ namespace unsignedhx {
         std::string ShareLink;
         /** The server (display only). */
         std::string ServerUrl;
+        /** Its name ("Europe (Ireland)"), or the URL for a custom server. */
+        std::string ServerLabel;
+        /** Whether it proved its identity key (ADR-0190). */
+        JamServerTrustState ServerTrust = JamServerTrustState::None;
+        /** Public fingerprint of the key that signed (when Verified), "a1b2 c3d4 e5f6 0718". */
+        std::string ServerKeyFingerprint;
+        /** The proof was bound to the TLS certificate this connection got. */
+        bool bServerChannelBound = false;
         /** Follower status (drift, region, hard-seek-only). */
         JamSyncStatus Sync;
         /** Show the "Resyncing" pill (seq gap, reconnecting, or open loop past 10 s). */
@@ -139,8 +161,11 @@ namespace unsignedhx {
      * hands complete frames to the Jam thread. The audio thread is never touched: the follower
      * talks to IJamPlayer, which queues commands for the playback worker.
      *
-     * **Protocol (JAM_PROTOCOL.md).** challenge → hello signed with the install key (the
-     * creator also presents host_token, once) → welcome + state_snapshot. Every inbound frame is
+     * **Protocol (JAM_PROTOCOL.md).** challenge → (pinned server: server_auth with a fresh nonce →
+     * server_proof, verified against the pinned key, the room and the TLS certificate; any failure
+     * ends the Jam before hello, ADR-0190) → hello signed with the install key (the creator also
+     * presents host_token, once) → welcome + state_snapshot. A pinned server also signs a REST
+     * pre-flight (`POST /v1/server-auth`) before CreateRoom or ResolveJoin. Every inbound frame is
      * size-capped and schema-validated (JamProtocol) before it is looked at; unknown types are
      * dropped. seq gaps trigger `resync` (SeqTracker). Clock sync: 8 pings 100 ms apart on
      * connect, 4 every 30 s, minimum-RTT of the last 16 (ClockSync), plus a keep-alive ping
@@ -173,14 +198,14 @@ namespace unsignedhx {
         JamClient& operator=(const JamClient&) = delete;
 
         // --- Session ---
-        /** @brief Creates a room on ServerUrl and joins it as host. */
+        /** @brief Creates a room on ServerUrl (unverified: no pinned key) and joins it as host. */
         void Create(const std::string& ServerUrl, const std::string& RoomName);
         /**
          * @brief Creates a room on the first server of Plan that takes it (the fastest first when
          *        Plan.bByLatency; the round trips are measured once per JamClient).
          */
         void Create(JamServerPlan Plan, const std::string& RoomName);
-        /** @brief Joins by share link or bare join token on ServerUrl. */
+        /** @brief Joins by share link or bare join token on ServerUrl (unverified: no pinned key). */
         void Join(const std::string& ServerUrl, const std::string& LinkOrToken);
         /**
          * @brief Joins on the first server of Plan that knows the join token (404 moves on to the
@@ -240,8 +265,14 @@ namespace unsignedhx {
         /** Jam thread: validates and sends one command. */
         void SendNow(std::string_view Type, const nlohmann::json& Payload);
         void Run(std::stop_token Token);
-        /** Jam thread: Plan's URLs in the order to try them (measures and caches the round trips for "Auto"). */
-        std::vector<std::string> OrderServers(const JamServerPlan& Plan);
+        /** Jam thread: Plan's servers in the order to try them (measures and caches the round trips for "Auto"). */
+        std::vector<JamServerTarget> OrderServers(const JamServerPlan& Plan);
+        /**
+         * Jam thread: the REST pre-flight for a pinned server (POST /v1/server-auth, ADR-0190).
+         * @return The verified proof; CryptoError when the server failed verification (Message
+         *         names the check), another code when it was unreachable or busy.
+         */
+        Result<JamServerAuthResult> AuthenticateRest(const JamServerTarget& Target, const JamServerAddress& Address);
 
         JamClientOptions Options;
 

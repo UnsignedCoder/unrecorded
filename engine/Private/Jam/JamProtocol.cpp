@@ -26,8 +26,9 @@ namespace {
     };
 
     /** The fixed event table (SERVER_EVENT_TYPES in jam-types.ts). */
-    constexpr std::array<EventKind, 16> Events = {{
+    constexpr std::array<EventKind, 17> Events = {{
         {"challenge", JamSeqKind::Private},
+        {"server_proof", JamSeqKind::Private},
         {"welcome", JamSeqKind::Private},
         {"host_granted", JamSeqKind::Private},
         {"state_snapshot", JamSeqKind::Private},
@@ -46,8 +47,8 @@ namespace {
     }};
 
     /** Client commands (CLIENT_COMMAND_TYPES). */
-    constexpr std::array<std::string_view, 14> Commands = {"hello",  "ping",     "resync", "queue_add",     "queue_remove", "queue_move",        "playback",
-                                                           "playhead", "reaction", "chat",   "transfer_host", "kick",         "rotate_join_token", "leave"};
+    constexpr std::array<std::string_view, 15> Commands = {"hello",    "server_auth", "ping", "resync",        "queue_add", "queue_remove",      "queue_move", "playback",
+                                                           "playhead", "reaction",    "chat", "transfer_host", "kick",      "rotate_join_token", "leave"};
 
     /**
      * The embedded schema documents, parsed once, plus compiled per-definition validators.

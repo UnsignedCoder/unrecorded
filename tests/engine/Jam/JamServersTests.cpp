@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <functional>
 #include <string>
@@ -57,27 +58,27 @@ TEST(JamServers, EffectiveChoice) {
 TEST(JamServers, PlanCreate) {
     const JamServerPlan Auto = JamServers::PlanCreate("auto", "https://ignored.example");
     EXPECT_TRUE(Auto.bByLatency);
-    EXPECT_EQ(Auto.Urls, (std::vector<std::string>{Eu(), Us()}));
+    EXPECT_EQ(Auto.Urls(), (std::vector<std::string>{Eu(), Us()}));
 
     const JamServerPlan One = JamServers::PlanCreate("us-1", "");
     EXPECT_FALSE(One.bByLatency);
-    EXPECT_EQ(One.Urls, std::vector<std::string>{Us()});
+    EXPECT_EQ(One.Urls(), std::vector<std::string>{Us()});
 
-    EXPECT_EQ(JamServers::PlanCreate("custom", "https://jam.example.org").Urls, std::vector<std::string>{"https://jam.example.org"});
-    EXPECT_TRUE(JamServers::PlanCreate("custom", "").Urls.empty());
+    EXPECT_EQ(JamServers::PlanCreate("custom", "https://jam.example.org").Urls(), std::vector<std::string>{"https://jam.example.org"});
+    EXPECT_TRUE(JamServers::PlanCreate("custom", "").Urls().empty());
 }
 
 TEST(JamServers, PlanJoinTriesEveryBuiltinChosenFirst) {
     const JamServerPlan Auto = JamServers::PlanJoin("auto", "");
     EXPECT_TRUE(Auto.bByLatency);
-    EXPECT_EQ(Auto.Urls.size(), 2u);
+    EXPECT_EQ(Auto.Urls().size(), 2u);
 
     const JamServerPlan Us1 = JamServers::PlanJoin("us-1", "");
     EXPECT_FALSE(Us1.bByLatency);
-    EXPECT_EQ(Us1.Urls, (std::vector<std::string>{Us(), Eu()}));
+    EXPECT_EQ(Us1.Urls(), (std::vector<std::string>{Us(), Eu()}));
 
     // A custom server never leaks the token to the built-in ones.
-    EXPECT_EQ(JamServers::PlanJoin("custom", "https://jam.example.org").Urls, std::vector<std::string>{"https://jam.example.org"});
+    EXPECT_EQ(JamServers::PlanJoin("custom", "https://jam.example.org").Urls(), std::vector<std::string>{"https://jam.example.org"});
 }
 
 TEST(JamServers, OrderByLatency) {
@@ -133,8 +134,54 @@ TEST(JamServers, AutoPicksTheFasterServer) {
     };
     const JamServerPlan Plan = JamServers::PlanCreate("auto", "");
     std::vector<JamServerProbe> Probes;
-    for (const std::string& Url : Plan.Urls) {
+    for (const std::string& Url : Plan.Urls()) {
         Probes.push_back({.Url = Url, .RttMs = JamServers::MeasureRtt(Net, Url, std::chrono::seconds(3))});
     }
     EXPECT_EQ(JamServers::OrderByLatency(Probes).front(), Eu());
+}
+
+TEST(JamServers, EveryBuiltinServerIsPinnedWithTwoDistinctKeys) {
+    // ADR-0190: a built-in server without a pinned key would silently be TLS-only again.
+    std::vector<std::string_view> Seen;
+    for (const JamBuiltinServer& One : JamServers::Builtins()) {
+        for (const std::string_view Key : One.Keys) {
+            ASSERT_EQ(Key.size(), 43u) << One.Id;
+            EXPECT_EQ(std::ranges::find(Seen, Key), Seen.end()) << "key reused: " << Key;
+            Seen.push_back(Key);
+        }
+        EXPECT_EQ(JamServers::TrustFor(One).PinnedKeys.size(), 2u);
+    }
+    EXPECT_EQ(JamServerAuth::Fingerprint(JamServers::FindBuiltin("eu-1")->Keys[0]), "bd33 3305 50d4 4d73");
+    EXPECT_EQ(JamServerAuth::Fingerprint(JamServers::FindBuiltin("us-1")->Keys[0]), "526c 3b5d e3de 7428");
+}
+
+TEST(JamServers, BuiltinTrustNamesTheServerAndRequiresBinding) {
+    for (const JamBuiltinServer& One : JamServers::Builtins()) {
+        const JamServerTrust Trust = JamServers::TrustFor(One);
+        EXPECT_EQ(Trust.ServerId, One.Id);
+        EXPECT_TRUE(Trust.bRequireChannelBinding);
+        for (const std::string& Key : Trust.PinnedKeys) {
+            EXPECT_EQ(JamServerAuth::ParsePinnedKeys(Key)->size(), 1u) << Key;
+        }
+    }
+    for (const JamServerTarget& T : JamServers::PlanJoin("auto", "").Servers) {
+        EXPECT_FALSE(T.Label.empty());
+        EXPECT_EQ(T.Trust.ServerId, T.Url == Eu() ? "eu-1" : "us-1");
+    }
+}
+
+TEST(JamServers, CustomServerCarriesItsOwnPinOrNone) {
+    const std::vector<std::string> Keys{"6kpsY-KcUgq-9VB7Ey7F-ZVHdq6-vnuSQh7qaRRG0iw"};
+    const JamServerPlan Pinned = JamServers::PlanCreate("custom", "https://jam.example.org", Keys);
+    ASSERT_EQ(Pinned.Servers.size(), 1u);
+    EXPECT_EQ(Pinned.Servers[0].Trust.PinnedKeys, Keys);
+    EXPECT_TRUE(Pinned.Servers[0].Trust.ServerId.empty());
+    EXPECT_FALSE(Pinned.Servers[0].Trust.bRequireChannelBinding);
+    EXPECT_EQ(JamServers::PlanJoin("custom", "https://jam.example.org", Keys).Servers[0].Trust.PinnedKeys, Keys);
+    // Without a key the custom server is unverified (TLS only), as before.
+    EXPECT_FALSE(JamServers::PlanCreate("custom", "https://jam.example.org").Servers[0].Trust.IsPinned());
+    // A custom key never applies to the built-in servers.
+    for (const JamServerTarget& T : JamServers::PlanCreate("auto", "", Keys).Servers) {
+        EXPECT_NE(T.Trust.PinnedKeys, Keys);
+    }
 }

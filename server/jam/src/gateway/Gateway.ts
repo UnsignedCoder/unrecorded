@@ -3,7 +3,8 @@
  * who is attached where; every decision is the orchestrator's, including each frame's seq
  * (ADR-0090).
  *
- * Per connection: challenge → hello (Ed25519 over the nonce, verified here) → flags check → room
+ * Per connection: challenge → (server_auth → server_proof, ADR-0190) → hello (Ed25519 over the
+ * nonce, verified here) → flags check → room
  * subscription → join request on the Bus → attach (from the orchestrator) → commands. Pings are
  * answered here for the lowest latency (10.5).
  */
@@ -45,6 +46,8 @@ interface Conn {
   sessionId: string;
   phase: Phase;
   nonce: string | null;
+  /** server_auth was answered on this connection (at most once). */
+  bProved: boolean;
   participantId: string | null;
   frames: TokenBucket;
   pings: TokenBucket;
@@ -198,6 +201,7 @@ export class Gateway {
       sessionId,
       phase: 'handshake',
       nonce: randomSecret(),
+      bProved: false,
       participantId: null,
       frames: new TokenBucket(this.Config.frameBucket[0], this.Config.frameBucket[1]),
       pings: new TokenBucket(this.Config.pingBucket[0], this.Config.pingBucket[1]),
@@ -253,6 +257,13 @@ export class Gateway {
     const msg = parsed.message;
 
     if (c.phase === 'handshake') {
+      // ADR-0190: the client may first ask the server to prove its identity key, once. Without a
+      // key the server behaves like one from before server_auth: the frame isn't a hello, so 4001.
+      if (msg.type === 'server_auth' && !c.bProved && this.Config.serverIdentity) {
+        c.bProved = true;
+        this.SendPrivate(c, { type: 'server_proof', payload: this.Config.serverIdentity.Prove('ws', c.sessionId, msg.payload.nonce) });
+        return;
+      }
       if (msg.type !== 'hello') {
         this.CloseConn(c, CLOSE.handshakeFailed, 'hello expected');
         return;
@@ -285,7 +296,7 @@ export class Gateway {
 
     if (c.phase === 'joining') return; // the client must wait for welcome; extra frames are dropped
 
-    if (msg.type === 'hello') {
+    if (msg.type === 'hello' || msg.type === 'server_auth') {
       this.SendPrivate(c, { type: 'error', payload: { code: 'bad_request', message: 'already joined', re_seq: msg.seq } });
       return;
     }
