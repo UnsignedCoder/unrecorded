@@ -1525,14 +1525,14 @@ private slots:
     // --- M6: Qt.openUrlExternally can't reach arbitrary protocol handlers ---
     void ExternalUrlsAreAllowlisted() {
         for (const char* Ok : {"https://music.youtube.com/watch?v=abc", "https://www.youtube.com/", "https://youtube.com/channel/x",
-                               "https://github.com/blackingg/ytm-desktop", "https://github.com/blackingg/ytm-desktop/releases/tag/v1.0.0",
+                               "https://github.com/UnsignedCoder/unrecorded", "https://github.com/UnsignedCoder/unrecorded/releases/tag/v1.0.0",
                                "https://MUSIC.youtube.com:443/x", "https://accounts.spotify.com/authorize?client_id=x&state=y",
                                "https://developer.spotify.com/dashboard", "https://www.spotify.com/account/privacy/"}) {
             QVERIFY2(ExternalUrlGuard::IsAllowedWebUrl(QUrl(QString::fromLatin1(Ok))), Ok);
         }
         for (const char* Bad : {"http://music.youtube.com/", "https://music.youtube.com.evil.example/", "https://evil.example/music.youtube.com",
                                 "https://user:pw@music.youtube.com/", "https://music.youtube.com:8443/", "https://github.com/attacker/repo",
-                                "https://github.com/blackingg/ytm-desktop-evil", "ms-msdt:/id PCWDiagnostic /skip force /param x",
+                                "https://github.com/UnsignedCoder/unrecorded-evil", "ms-msdt:/id PCWDiagnostic /skip force /param x",
                                 "search-ms:query=x&crumb=location:\\\\attacker.example\\share", "file://attacker.example/share/x.exe",
                                 "file:///C:/Windows/System32/calc.exe", "C:/Windows/System32/calc.exe", "ms-officecmd:{}",
                                 "ms-appinstaller:?source=https://evil.example/x.appx", "javascript:alert(1)", "calc.exe",

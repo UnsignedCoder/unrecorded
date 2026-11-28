@@ -25,7 +25,7 @@ namespace unsignedhx {
 
 namespace {
     /** The app's own repository on GitHub (About, release notes, issues). */
-    constexpr QLatin1StringView AppRepositoryPath("/blackingg/ytm-desktop");
+    constexpr QLatin1StringView AppRepositoryPath("/UnsignedCoder/unrecorded");
 
     /** Schemes always guarded, registered or not (and the ones exploit chains used). */
     const QStringList& FixedSchemes() {

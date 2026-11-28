@@ -1,5 +1,5 @@
 {
-  "url": "https://api.github.com/repos/blackingg/ytm-desktop/releases/1",
+  "url": "https://api.github.com/repos/UnsignedCoder/unrecorded/releases/1",
   "html_url": "https://evil.example/not-the-release-page",
   "id": 1,
   "author": { "login": "blackingg", "id": 2, "type": "User" },
@@ -16,7 +16,7 @@
       "size": 31457280,
       "browser_download_url": "https://evil.example/payload.exe"
     },
-    { "name": "SHA256SUMS", "size": 160, "browser_download_url": "https://github.com/blackingg/ytm-desktop/releases/download/v1.2.0/SHA256SUMS" }
+    { "name": "SHA256SUMS", "size": 160, "browser_download_url": "https://github.com/UnsignedCoder/unrecorded/releases/download/v1.2.0/SHA256SUMS" }
   ],
   "body": "Release notes are untrusted text and are never shown or acted on."
 }

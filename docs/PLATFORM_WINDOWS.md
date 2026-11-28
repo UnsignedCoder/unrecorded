@@ -234,7 +234,7 @@ sequenceDiagram
     UI->>B: check(force)
     B->>E: Engine::CheckForUpdate
     E->>E: scheduled and last check < 24 h? skip
-    E->>G: GET /repos/blackingg/ytm-desktop/releases/latest (HTTPS, no redirects, 256 KB)
+    E->>G: GET /repos/UnsignedCoder/unrecorded/releases/latest (HTTPS, no redirects, 256 KB)
     G-->>E: JSON
     E->>E: tag_name = v<strict semver>, not draft/prerelease, newer than this build?
     E-->>B: version + page URL rebuilt from the tag

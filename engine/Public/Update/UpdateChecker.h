@@ -56,7 +56,7 @@ namespace unsignedhx {
         std::string Tag;
         /**
          * The release page to open in the browser, built by us from the validated tag
-         * (`https://github.com/blackingg/ytm-desktop/releases/tag/<tag>`); the response's own
+         * (`https://github.com/UnsignedCoder/unrecorded/releases/tag/<tag>`); the response's own
          * URLs are never used.
          */
         std::string PageUrl;
@@ -74,7 +74,7 @@ namespace unsignedhx {
      * @brief Asks GitHub Releases whether a newer Unrecorded exists. It only ever reports:
      *        nothing is downloaded or run (9.10.3, ADR-0081).
      *
-     * One GET to the pinned URL `https://api.github.com/repos/blackingg/ytm-desktop/releases/latest`:
+     * One GET to the pinned URL `https://api.github.com/repos/UnsignedCoder/unrecorded/releases/latest`:
      * HTTPS only (HttpClient refuses http), no redirects followed (a 3xx is an error), 10 s
      * timeout, 256 KB response cap, JSON depth 16. From the answer only `tag_name`, `draft` and
      * `prerelease` are read; the tag must be a strict semver with a "v" prefix, and the page URL
@@ -91,9 +91,9 @@ namespace unsignedhx {
         using SendFn = std::function<Result<HttpResponse>(const HttpRequest& Request, const std::stop_token& Token)>;
 
         /** The only URL the checker contacts. */
-        static constexpr const char* LatestReleaseUrl = "https://api.github.com/repos/blackingg/ytm-desktop/releases/latest";
+        static constexpr const char* LatestReleaseUrl = "https://api.github.com/repos/UnsignedCoder/unrecorded/releases/latest";
         /** Release pages live under this prefix (the app's ExternalUrlGuard allows it). */
-        static constexpr const char* ReleasePagePrefix = "https://github.com/blackingg/ytm-desktop/releases/tag/";
+        static constexpr const char* ReleasePagePrefix = "https://github.com/UnsignedCoder/unrecorded/releases/tag/";
         /** Response size cap: a real answer is a few KB. */
         static constexpr std::size_t MaxResponseBytes = 256 * 1024;
         /** Minimum time between scheduled checks. */

@@ -65,7 +65,7 @@ TEST(UpdateChecker, ParsesARealShapedReleaseAndIgnoresItsUrls) {
     EXPECT_EQ(Info->Version, "1.2.0");
     EXPECT_EQ(Info->Tag, "v1.2.0");
     // The fixture's html_url and asset URLs point at evil.example: the page is rebuilt from the tag.
-    EXPECT_EQ(Info->PageUrl, "https://github.com/blackingg/ytm-desktop/releases/tag/v1.2.0");
+    EXPECT_EQ(Info->PageUrl, "https://github.com/UnsignedCoder/unrecorded/releases/tag/v1.2.0");
 }
 
 TEST(UpdateChecker, RefusesDraftsPrereleasesAndOddTags) {
@@ -79,7 +79,7 @@ TEST(UpdateChecker, RefusesDraftsPrereleasesAndOddTags) {
     // A build-metadata '+' is encoded in the page URL.
     const Result<UpdateInfo> Plus = UpdateChecker::ParseLatestRelease(R"({"tag_name":"v2.0.0+win"})");
     ASSERT_TRUE(Plus);
-    EXPECT_EQ(Plus->PageUrl, "https://github.com/blackingg/ytm-desktop/releases/tag/v2.0.0%2Bwin");
+    EXPECT_EQ(Plus->PageUrl, "https://github.com/UnsignedCoder/unrecorded/releases/tag/v2.0.0%2Bwin");
 }
 
 TEST(UpdateChecker, SendsOnePinnedNoRedirectRequestWithACap) {
@@ -90,7 +90,7 @@ TEST(UpdateChecker, SendsOnePinnedNoRedirectRequestWithACap) {
     ASSERT_TRUE(R->Update);
     EXPECT_EQ(R->Update->Version, "1.2.0");
     EXPECT_EQ(GitHub.Calls, 1);
-    EXPECT_EQ(GitHub.Last.Url, "https://api.github.com/repos/blackingg/ytm-desktop/releases/latest");
+    EXPECT_EQ(GitHub.Last.Url, "https://api.github.com/repos/UnsignedCoder/unrecorded/releases/latest");
     EXPECT_EQ(GitHub.Last.Method, HttpMethod::Get);
     EXPECT_FALSE(GitHub.Last.bFollowRedirects);
     EXPECT_EQ(GitHub.Last.MaxRetries, 0);

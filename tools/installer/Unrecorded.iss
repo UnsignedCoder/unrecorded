@@ -19,6 +19,11 @@
 #ifndef RepoRoot
   #define RepoRoot "..\.."
 #endif
+; Plain-text licence made by tools\installer\license-to-text.ps1 (package.ps1 passes it); the
+; repository's LICENSE is Markdown, which the licence page would show with its marks.
+#ifndef LicenseText
+  #define LicenseText RepoRoot + "\LICENSE"
+#endif
 #define AppName "Unrecorded"
 #define AppExe "Unrecorded.exe"
 ; Must match kAppUserModelId in app/Private/Main.cpp.
@@ -48,7 +53,7 @@ MinVersion=10.0.17763
 ; Close a running copy (Restart Manager) before replacing its files.
 CloseApplications=yes
 RestartApplications=no
-LicenseFile={#RepoRoot}\LICENSE
+LicenseFile={#LicenseText}
 SetupIconFile={#Brand}\unrecorded.ico
 UninstallDisplayIcon={app}\{#AppExe}
 UninstallDisplayName={#AppName}

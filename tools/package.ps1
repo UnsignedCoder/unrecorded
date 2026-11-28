@@ -157,6 +157,13 @@ foreach ($conf in Get-ChildItem -Recurse $Dist -Filter qt.conf) {
 if ($problems) { throw "dist check failed:`n  $($problems -join "`n  ")" }
 Write-Host 'dist check passed (no PDBs, imageformats allowlist, no qmltooling, no debug Qt, no absolute qt.conf)'
 
+# The licence in plain text: the installer's licence page and the app folder show files verbatim, and the
+# repository's LICENSE is Markdown. Generated from LICENSE every time, so they never drift. Every copy
+# carries the terms (PolyForm "Notices"), so it also goes into dist (and so into the portable zip).
+$LicenseText = Join-Path $Out 'LICENSE.txt'
+& (Join-Path $Root 'tools\installer\license-to-text.ps1') -Source (Join-Path $Root 'LICENSE') -Destination $LicenseText
+Copy-Item -Force $LicenseText (Join-Path $Dist 'LICENSE.txt')
+
 # --- 3b. Authenticode (optional) ---
 $SignedSubject = ''
 if ($bSigning) {
@@ -185,7 +192,7 @@ if (-not $NoInstaller) {
     # The compiler runs our script with the user's rights: make sure it is the signed original.
     $sig = Get-AuthenticodeSignature $Iscc
     if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'O=Pyrsys B\.V\.') { throw "ISCC.exe signature check failed: $($sig.Status) $($sig.SignerCertificate.Subject)" }
-    $isccArgs = @('/Q', "/DAppVersion=$Version", "/DSourceDir=$Dist", "/DOutputDir=$Out", "/DRepoRoot=$Root")
+    $isccArgs = @('/Q', "/DAppVersion=$Version", "/DSourceDir=$Dist", "/DOutputDir=$Out", "/DRepoRoot=$Root", "/DLicenseText=$LicenseText")
     if ($bSigning) { $isccArgs += Get-IsccSignArguments }
     & $Iscc @isccArgs (Join-Path $Root 'tools\installer\Unrecorded.iss')
     if ($LASTEXITCODE -ne 0) { throw "ISCC failed ($LASTEXITCODE)" }
