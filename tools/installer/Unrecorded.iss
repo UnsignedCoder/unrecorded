@@ -87,6 +87,13 @@ Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs 
 ; Builds before 2026-11-27 named the exe ytm-desktop.exe; an upgrade removes it.
 Type: files; Name: "{app}\ytm-desktop.exe"
 
+[UninstallDelete]
+; An app-local WebView2 runtime the user (or a package built with -WebView2RuntimeDir) put next to the
+; exe: the engine prefers it over the system copy (docs/engine/FALLBACK_PLAYER.md). Files added after
+; installation aren't in the uninstall log, so name the folder; it lives inside {app}, and Inno's
+; filesandordirs doesn't follow reparse points.
+Type: filesandordirs; Name: "{app}\WebView2Runtime"
+
 [Icons]
 ; One Start-menu entry, no folder, no desktop icon. The AppUserModelID ties the taskbar button,
 ; jump list and notifications to this shortcut.
