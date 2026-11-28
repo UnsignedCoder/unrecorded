@@ -18,6 +18,15 @@ Item {
     property real t: 0
     /** True once it has finished or was skipped (then the item hides itself). */
     property bool done: false
+    /**
+     * The window's content is complete underneath (ADR-0210). Until it is, the animation holds
+     * where its fade would begin, so the fade reveals the first page, never an empty window.
+     */
+    property bool contentReady: true
+    /** Where the fade begins (0..1). */
+    readonly property real fadeFrom: 0.79
+    /** The longest it waits for the content before fading anyway (ms of wall time). */
+    property int maxHoldMs: 8000
 
     /** Ends it now (a key or click). */
     function skip() {
@@ -34,7 +43,7 @@ Item {
     }
 
     visible: !done
-    opacity: t < 0.79 ? 1 : Math.max(0, 1 - (t - 0.79) / 0.21) // fade over the last ~21 %
+    opacity: t < fadeFrom ? 1 : Math.max(0, 1 - (t - fadeFrom) / (1 - fadeFrom)) // fade over the last ~21 %
     Accessible.ignored: true // decoration only: screen readers go straight to the window
 
     Rectangle {
@@ -100,6 +109,9 @@ Item {
                 elapsedMs += ms
                 worstMs = Math.max(worstMs, ms)
                 animMs += Math.min(ms, 100)
+                // Hold before the fade while the content is still being built (ADR-0210).
+                if (!root.contentReady && waited.elapsed() < root.maxHoldMs)
+                    animMs = Math.min(animMs, root.fadeFrom * root.duration)
             }
             root.t = Math.min(1, animMs / root.duration)
             if (root.t >= 1)
@@ -109,10 +121,20 @@ Item {
 
     // Safety net on the wall clock: frames stop when the window isn't exposed (locked session,
     // display off, minimised), and the overlay must never outlive its time because of that.
+    // While holding for the content it re-arms itself, up to maxHoldMs in all.
     Timer {
         interval: root.duration + 1000
         running: !root.done
-        onTriggered: root.finish(false)
+        repeat: true
+        onTriggered: {
+            if (root.contentReady || waited.elapsed() >= root.maxHoldMs)
+                root.finish(false)
+        }
+    }
+    QtObject {
+        id: waited
+        property real startedAt: Date.now()
+        function elapsed() { return Date.now() - startedAt }
     }
 
     Connections {

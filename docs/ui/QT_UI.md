@@ -34,6 +34,37 @@ flowchart LR
     IP --> PE --> QML
 ```
 
+## Startup: the window first, the engine after (ADR-0210)
+
+```mermaid
+sequenceDiagram
+    participant W as engine worker
+    participant R as registry worker
+    participant G as GUI thread
+    participant L as type loader thread
+    W->>W: Engine::Create (TPM unwraps, library, page caches)
+    R->>R: ExternalUrlGuard::RegisteredSchemes
+    G->>G: QGuiApplication, URL guard (fixed schemes), theme, skins
+    G->>G: Main.qml: window, chrome, startup animation
+    Note over G: first frame (input accepted)
+    W-->>G: Engine ready (a waiter thread posts AttachEngine)
+    G->>G: AppContext::SetEngine, registry schemes guarded, Desktop.Attach
+    G->>G: Startup.engineReady = true
+    G->>L: Loader.setSource(AppShell.qml)
+    L-->>G: types compiled
+    G->>G: StartupIncubation: 10 ms slices between animation frames
+    Note over G: shell + cached Home complete ("Shell ready")
+    G->>G: animation fades over the page, incubation handed to the window
+```
+
+`Main.qml` is only the window: its colour, `WindowChrome`, the shell `Loader` and the startup animation. Everything that reads the engine (every bridge, model, page, the title bar, the player bar) lives in `shell/AppShell.qml`, which the Loader creates from its URL once `Startup.engineReady` is true. So **no QML ever touches a null engine**: the singletons that need `AppContext::GetEngine()` are first referenced from inside the shell. Loading by URL (not an inline `AppShell {}`) keeps the shell's whole type tree out of Main.qml's own load, so the first frame doesn't wait for it either.
+
+- `main()` decides `Startup.startHidden` (autostart with close-to-tray, 9.6) from settings.json before QML exists, by the same rule as `Desktop.startHidden`.
+- `StartupIncubation` is the engine's incubation controller until the shell's first page is complete: it incubates in 10 ms slices from a zero timer, so the shell is built at about two thirds of the GUI thread while the animation keeps its frames (Qt's window controller would give it a third of a frame, about 5 ms, and stretch the build over seconds). Then `HandOver` installs the window's controller, which builds pages as before (ADR-0039).
+- The animation holds where its fade would begin until `contentReady` (at most 8 s), so the fade reveals the cached Home, never an empty window. A key or click still skips it.
+- The window has no caption until the shell's title bar registers with `WindowChrome` (the whole window is client area for those frames). A shell that fails to load quits, like a Main.qml that fails.
+- Log lines (9.7.1): `First frame` (the window with the animation), `Engine attached`, `Shell ready` (the first page complete). Numbers in `docs/PERFORMANCE.md` "Startup without waiting for the engine".
+
 ## Routing
 
 ```mermaid

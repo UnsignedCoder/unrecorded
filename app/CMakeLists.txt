@@ -60,6 +60,7 @@ qt_add_qml_module(ytm_ui
             Private/Shell/WindowChrome.cpp         Public/Shell/WindowChrome.h
             Private/Shell/UiStallWatchdog.cpp      Public/Shell/UiStallWatchdog.h
             Private/Shell/StartupInfo.cpp          Public/Shell/StartupInfo.h
+            Private/Shell/StartupIncubation.cpp    Public/Shell/StartupIncubation.h
             Private/Shell/ExternalUrlGuard.cpp     Public/Shell/ExternalUrlGuard.h
             Private/Platform/WindowsIntegration.cpp Public/Platform/WindowsIntegration.h
             Private/Lyrics/LyricsBackend.cpp       Public/Lyrics/LyricsBackend.h
@@ -138,6 +139,7 @@ qt_add_qml_module(ytm_ui
             qml/pages/ThemesPage.qml
             qml/pages/TrackListPage.qml
             qml/shell/AccountMenu.qml
+            qml/shell/AppShell.qml
             qml/shell/AutoScroll.qml
             qml/shell/Banner.qml
             qml/shell/NavItem.qml

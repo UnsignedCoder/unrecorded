@@ -1518,6 +1518,28 @@ private slots:
         QCOMPARE(Guard.GetBlockedCount(), 6);
     }
 
+    /**
+     * ADR-0210: startup installs the fixed schemes at once and the registry's from a worker
+     * before the shell exists; installing in two steps guards the same set, each scheme once.
+     */
+    void UrlGuardInstallsInTwoStepsWithoutDuplicates() {
+        ExternalUrlGuard Guard;
+        const QStringList Base = ExternalUrlGuard::BaseSchemes();
+        for (const char* Must : {"", "c", "file", "http", "https", "ms-msdt", "search-ms", "ms-appinstaller"}) {
+            QVERIFY2(Base.contains(QString::fromLatin1(Must)), Must); // the abused ones never wait for the registry
+        }
+        QCOMPARE(Guard.Install(Base), static_cast<int>(Base.size()));
+        QCOMPARE(Guard.Install(Base), static_cast<int>(Base.size())); // again: nothing new
+        QStringList Registered;
+        std::thread Worker([&Registered] { Registered = ExternalUrlGuard::RegisteredSchemes(); });
+        Worker.join();
+        const int All = Guard.Install(Registered);
+        QCOMPARE(All, static_cast<int>(ExternalUrlGuard::SchemesToGuard().size()));
+        QSignalSpy Blocked(&Guard, &ExternalUrlGuard::blocked);
+        QVERIFY(QDesktopServices::openUrl(QUrl(QStringLiteral("ms-msdt:/id PCWDiagnostic"))));
+        QCOMPARE(Blocked.count(), 1);
+    }
+
     // --- M6: only jpeg/png/webp decoders see network bytes ---
     void ArtworkDecoderTakesOnlyJpegPngWebp() {
         QImage Small(32, 32, QImage::Format_RGB32);

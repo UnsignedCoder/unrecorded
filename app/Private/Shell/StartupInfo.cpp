@@ -15,7 +15,7 @@
 
 namespace unsignedhx {
 
-StartupInfo::StartupInfo(QObject* Parent) : QObject(Parent) {
+StartupInfo::StartupInfo(QObject* Parent) : QObject(Parent), bStartHidden(bLaunchStartsHidden) {
 #ifdef Q_OS_WIN
     BOOL bAnimations = TRUE;
     if (SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &bAnimations, 0)) {
@@ -61,6 +61,39 @@ bool StartupInfo::eventFilter(QObject* Watched, QEvent* Event) {
         }
     }
     return QObject::eventFilter(Watched, Event);
+}
+
+void StartupInfo::SetEngineReady() {
+    if (bEngineReady) {
+        return;
+    }
+    bEngineReady = true;
+    emit engineReadyChanged();
+}
+
+long long StartupInfo::MsSinceProcessStart() {
+#ifdef Q_OS_WIN
+    FILETIME Created{}, Exited{}, Kernel{}, User{}, Now{};
+    if (!GetProcessTimes(GetCurrentProcess(), &Created, &Exited, &Kernel, &User)) {
+        return 0;
+    }
+    GetSystemTimePreciseAsFileTime(&Now);
+    const auto Ticks = [](const FILETIME& T) { return (static_cast<unsigned long long>(T.dwHighDateTime) << 32) | T.dwLowDateTime; };
+    return static_cast<long long>((Ticks(Now) - Ticks(Created)) / 10'000);
+#else
+    return 0;
+#endif
+}
+
+void StartupInfo::markShellReady() {
+    if (bShellReported) {
+        return;
+    }
+    bShellReported = true;
+    // 9.7.1 / ADR-0210: the first frame is the window with the startup animation; this is when the
+    // first page (the cached Home) is complete under it. docs/PERFORMANCE.md reads both lines.
+    YTM_LOG(LogUI, Info, "Shell ready {} ms after process start", MsSinceProcessStart());
+    emit shellReady();
 }
 
 void StartupInfo::report(const int Frames, const double ElapsedMs, const double WorstFrameMs, const bool bSkipped) const {

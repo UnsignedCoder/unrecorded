@@ -99,11 +99,17 @@ bool ExternalUrlGuard::IsAllowedWebUrl(const QUrl& Url) {
     return false;
 }
 
-QStringList ExternalUrlGuard::SchemesToGuard() {
+QStringList ExternalUrlGuard::BaseSchemes() {
     QStringList Schemes = FixedSchemes();
     for (char Letter = 'a'; Letter <= 'z'; ++Letter) {
         Schemes << QString(QLatin1Char(Letter)); // "C:/Windows/x.exe" parses as scheme "c"
     }
+    Schemes.removeDuplicates();
+    return Schemes;
+}
+
+QStringList ExternalUrlGuard::RegisteredSchemes() {
+    QStringList Schemes;
 #ifdef Q_OS_WIN
     static const QRegularExpression ValidScheme(QStringLiteral("^[a-z][a-z0-9+.-]*$"));
     for (const QString& Scheme : RegisteredUrlProtocols()) {
@@ -112,6 +118,12 @@ QStringList ExternalUrlGuard::SchemesToGuard() {
         }
     }
 #endif
+    Schemes.removeDuplicates();
+    return Schemes;
+}
+
+QStringList ExternalUrlGuard::SchemesToGuard() {
+    QStringList Schemes = BaseSchemes() + RegisteredSchemes();
     Schemes.removeDuplicates();
     return Schemes;
 }
@@ -140,7 +152,14 @@ bool ExternalUrlGuard::IsAllowed(const QUrl& Url) const {
 }
 
 int ExternalUrlGuard::Install() {
-    for (const QString& Scheme : SchemesToGuard()) {
+    return Install(SchemesToGuard());
+}
+
+int ExternalUrlGuard::Install(const QStringList& Schemes) {
+    for (const QString& Scheme : Schemes) {
+        if (Guarded.contains(Scheme)) {
+            continue;
+        }
         QDesktopServices::setUrlHandler(Scheme, this, "OpenUrl");
         Guarded << Scheme;
     }
