@@ -89,6 +89,9 @@ const std::vector<SettingsBridge::Spec>& SettingsBridge::Specs() {
         {"library.sync_interval_minutes", K::Int, 60, 0, 1440,
          {QStringLiteral("0"), QStringLiteral("15"), QStringLiteral("30"), QStringLiteral("60"), QStringLiteral("180"), QStringLiteral("360"), QStringLiteral("1440")}},
         {"startup.page", K::String, QStringLiteral("home"), 0, 0, {QStringLiteral("home"), QStringLiteral("explore"), QStringLiteral("library")}},
+        // The tab the Library page opens on, every time it opens.
+        {"library.default_tab", K::String, QStringLiteral("playlists"), 0, 0,
+         {QStringLiteral("playlists"), QStringLiteral("songs"), QStringLiteral("albums"), QStringLiteral("artists"), QStringLiteral("subscriptions")}},
         // ADR-0186: "auto" (lowest latency), a built-in server id, or "custom" (jam.server_url). Absent ("")
         // means custom when a URL is set (installs from before the built-in servers), else auto.
         {"jam.server", K::String, QString(), 0, 0, {QStringLiteral("auto"), QStringLiteral("eu-1"), QStringLiteral("us-1"), QStringLiteral("custom")}},

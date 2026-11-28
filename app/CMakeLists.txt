@@ -491,6 +491,24 @@ if (Qt6Test_FOUND AND YTM_BUILD_TESTS)
     set_tests_properties(ytm_visualizer_tests PROPERTIES ENVIRONMENT "YTM_DESKTOP_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-home" TIMEOUT 120)
 endif ()
 
+# Frame evidence for cached pages (ADR-0188): a real ShelfPage in a window, frames grabbed and
+# compared across opening, an identical refresh and a changed one. Needs a real window.
+if (Qt6Test_FOUND AND YTM_BUILD_TESTS)
+    qt_add_executable(ytm_page_frame_tests ${PROJECT_SOURCE_DIR}/tests/app/PageFrameTests.cpp)
+    target_link_libraries(ytm_page_frame_tests PRIVATE ytm_ui ytm_uiplugin Qt6::Test)
+    if (MSVC)
+        target_compile_options(ytm_page_frame_tests PRIVATE /wd4702)
+    endif ()
+    add_dependencies(ytm_page_frame_tests ytm_visualizer_tests) # windeployqt runs one at a time
+    add_custom_command(TARGET ytm_page_frame_tests POST_BUILD
+            COMMAND "${YTM_WINDEPLOYQT}" --qmldir "${CMAKE_CURRENT_SOURCE_DIR}/qml" --no-translations --no-system-d3d-compiler
+                    --no-opengl-sw --no-compiler-runtime ${YTM_DEPLOY_EXCLUDES} $<IF:$<CONFIG:Debug>,--debug,--release> "$<TARGET_FILE:ytm_page_frame_tests>"
+            VERBATIM)
+    ytm_remove_banned_plugins(ytm_page_frame_tests)
+    add_test(NAME ytm_page_frame_tests COMMAND ytm_page_frame_tests)
+    set_tests_properties(ytm_page_frame_tests PROPERTIES ENVIRONMENT "YTM_DESKTOP_HOME=${CMAKE_CURRENT_BINARY_DIR}/test-home" TIMEOUT 120)
+endif ()
+
 # QML tests (Qt Quick Test): components, router, window chrome against the real module.
 find_package(Qt6 6.12 QUIET COMPONENTS QuickTest)
 if (Qt6QuickTest_FOUND AND YTM_BUILD_TESTS)
@@ -518,7 +536,7 @@ if (MSVC)
 endif ()
 
 # Every app test runner keeps away from the real profile when run by hand (tests/common/TestHomeGuard.cpp).
-foreach (TestTarget ytm_app_tests ytm_page_tests ytm_platform_tests ytm_shell_tests ytm_lyrics_tests ytm_visualizer_tests ytm_qml_tests)
+foreach (TestTarget ytm_app_tests ytm_page_tests ytm_platform_tests ytm_shell_tests ytm_lyrics_tests ytm_visualizer_tests ytm_page_frame_tests ytm_qml_tests)
     if (TARGET ${TestTarget})
         target_sources(${TestTarget} PRIVATE ${PROJECT_SOURCE_DIR}/tests/common/TestHomeGuard.cpp)
     endif ()

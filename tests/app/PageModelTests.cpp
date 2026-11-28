@@ -1,7 +1,9 @@
 #include <atomic>
 #include <chrono>
+#include <memory>
 #include <set>
 #include <thread>
+#include <vector>
 
 #include <QAbstractItemModelTester>
 #include <QElapsedTimer>
@@ -819,6 +821,79 @@ private slots:
         Other.SetBrowseId(QStringLiteral("FEmusic_home"));
         QCOMPARE(ShelfTitles(Other), (QStringList{"New releases", "Quick picks", "Brand new shelf", "Mixed for you"}));
         QCOMPARE(Other.GetSavedScroll(), qreal(0));
+    }
+
+    // ADR-0188: YouTube signs i.ytimg.com thumbnails per fetch; the path names the picture.
+    void SameArtworkIgnoresOnlyTheSignatureOfYtimgUrls() {
+        const QString A = "https://i.ytimg.com/pl_c/PLx/studio_square_thumbnail.jpg?sqp=CJulotgG-1&rs=AMzJL3a";
+        const QString B = "https://i.ytimg.com/pl_c/PLx/studio_square_thumbnail.jpg?sqp=CKuxotgG-2&rs=AMzJL3b";
+        QVERIFY(ShelfPageModel::SameArtwork(A, A));
+        QVERIFY(ShelfPageModel::SameArtwork(A, B));
+        QVERIFY(!ShelfPageModel::SameArtwork(A, "https://i.ytimg.com/pl_c/PLy/studio_square_thumbnail.jpg?sqp=CJulotgG-1&rs=AMzJL3a"));
+        QVERIFY(!ShelfPageModel::SameArtwork(A, "https://i9.ytimg.com/pl_c/PLx/studio_square_thumbnail.jpg?sqp=x"));     // another host
+        QVERIFY(!ShelfPageModel::SameArtwork("https://music.youtube.com/image/mixart?r=AAA", "https://music.youtube.com/image/mixart?r=BBB")); // the query is the picture
+        QVERIFY(!ShelfPageModel::SameArtwork("https://lh3.googleusercontent.com/a=w226", "https://lh3.googleusercontent.com/b=w226"));
+        QVERIFY(!ShelfPageModel::SameArtwork("https://evil.example/ytimg.com/x.jpg?a", "https://evil.example/ytimg.com/x.jpg?b"));
+    }
+
+    // ADR-0188: a background refresh that brings the same page changes nothing on screen, even
+    // though every playlist thumbnail URL came back with a new signature.
+    void AnIdenticalRefreshEmitsNothing() {
+        ShelfPageModel::ClearMemory();
+        const auto Home = [](const int Fetch) {
+            ShelfPage Page = HomeV1();
+            for (Shelf& Row : Page.Shelves) {
+                for (Card& C : Row.Cards) {
+                    C.ThumbnailUrl = "https://i.ytimg.com/pl_c/" + C.BrowseId + "/studio_square_thumbnail.jpg?sqp=CJulotgG-" + std::to_string(Fetch) + "&rs=s" + std::to_string(Fetch);
+                }
+                for (Track& T : Row.Tracks) {
+                    T.ThumbnailUrl = "https://i.ytimg.com/vi/" + T.VideoId + "/sddefault.jpg?sqp=" + std::to_string(Fetch);
+                }
+            }
+            return Page;
+        };
+        const qint64 Now = 20'000'000;
+        ShelfPageModel Model;
+        Model.SetClock([&] { return Now; });
+        Model.SetCacheLookup([&](const QString&, const QString&) { return std::optional<CachedShelfPage>(CachedShelfPage{Home(1), Now - 10 * 60 * 1000}); });
+        std::function<void(Result<ShelfPageModel::Loaded>)> Pending;
+        Model.SetLoader([&](const QString&, const QString&, const QString&, bool, std::function<void(Result<ShelfPageModel::Loaded>)> Done) { Pending = std::move(Done); });
+        Model.SetBrowseId(QStringLiteral("FEmusic_home"));
+        QVERIFY(Pending);
+        const QString ShownThumb = Model.get(1).value("cards").toList().front().toMap().value("thumbnail").toString();
+
+        std::vector<std::unique_ptr<QSignalSpy>> Spies;
+        const auto Watch = [&](QAbstractItemModel* M) {
+            Spies.push_back(std::make_unique<QSignalSpy>(M, &QAbstractItemModel::modelReset));
+            Spies.push_back(std::make_unique<QSignalSpy>(M, &QAbstractItemModel::rowsInserted));
+            Spies.push_back(std::make_unique<QSignalSpy>(M, &QAbstractItemModel::rowsRemoved));
+            Spies.push_back(std::make_unique<QSignalSpy>(M, &QAbstractItemModel::rowsMoved));
+            Spies.push_back(std::make_unique<QSignalSpy>(M, &QAbstractItemModel::dataChanged));
+        };
+        Watch(&Model);
+        for (int I = 0; I < Model.rowCount(); ++I) {
+            Watch(qobject_cast<QAbstractItemModel*>(Model.itemsAt(I)));
+        }
+        Pending(ShelfPageModel::Loaded{Home(2), std::nullopt});
+        QTRY_VERIFY(!Model.IsFromCache()); // the answer landed
+        for (const auto& Spy : Spies) {
+            QCOMPARE(Spy->count(), 0);
+        }
+        // The URL already shown stays (it is still valid and already in the caches).
+        QCOMPARE(Model.get(1).value("cards").toList().front().toMap().value("thumbnail").toString(), ShownThumb);
+
+        // A real new picture for the same card is taken: one dataChanged on that shelf and on its item.
+        ShelfPage Changed = Home(3);
+        Changed.Shelves[1].Cards[0].ThumbnailUrl = "https://lh3.googleusercontent.com/new=w226-h226";
+        QSignalSpy ShelfChanged(&Model, &QAbstractItemModel::dataChanged);
+        QSignalSpy ItemChanged(qobject_cast<QAbstractItemModel*>(Model.itemsAt(1)), &QAbstractItemModel::dataChanged);
+        Model.reload();
+        QVERIFY(Pending);
+        Pending(ShelfPageModel::Loaded{Changed, std::nullopt});
+        QTRY_COMPARE(ItemChanged.count(), 1);
+        QCOMPARE(ShelfChanged.count(), 1);
+        QCOMPARE(Model.get(1).value("cards").toList().front().toMap().value("thumbnail").toString(), QStringLiteral("https://lh3.googleusercontent.com/new=w226-h226"));
+        QVERIFY(Model.get(1).value("cards").toList().at(1).toMap().value("thumbnail").toString().contains(QStringLiteral("-1&"))); // the others kept fetch 1's URL
     }
 
     void OpeningACachedHomeTakesAFewMilliseconds() {
