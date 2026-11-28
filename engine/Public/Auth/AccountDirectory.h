@@ -95,7 +95,7 @@ namespace unsignedhx {
          */
         static Result<AccountDirectory> FromJson(const nlohmann::json& Document);
 
-        /** @brief The JSON form `{"version":1,"legacy_owner":"…","known":[{"auth_user","page_id","key"}]}`. */
+        /** @brief The JSON form `{"version":1,"legacy_owner":"…","known":[{"auth_user","page_id","key"}],"removed":["…"]}`. */
         nlohmann::json ToJson() const;
 
         /**
@@ -139,6 +139,26 @@ namespace unsignedhx {
 
         /** @brief The known rows. */
         const std::vector<AccountDirectoryEntry>& GetKnown() const { return Known; }
+        /**
+         * @brief v16: the account was removed from Unrecorded by the user (it stays in Google's
+         *        session, but the app never lists it as switchable, opens it, or keeps its files).
+         */
+        bool IsRemoved(std::string_view Key) const;
+        /** @brief v16: marks Key removed. @return True if it changed (a valid key not yet removed). */
+        bool MarkRemoved(std::string_view Key);
+        /** @brief v16: takes Key off the removed list ("Add back"). @return True if it was there. */
+        bool Restore(std::string_view Key);
+        /** @brief v16: forgets every removal (a full sign-out: the next session starts clean). */
+        void ClearRemoved() { Removed.clear(); }
+        /** @brief v16: the removed keys. */
+        const std::vector<std::string>& GetRemoved() const { return Removed; }
+        /**
+         * @brief v16: the storage suffix of a key's files: empty for the legacy owner, "-<key>"
+         *        otherwise; empty for an invalid key or while the legacy owner is undecided
+         *        (callers must not treat that empty result as "delete the unsuffixed files"
+         *        unless Key is the legacy owner).
+         */
+        std::string SuffixOfKey(std::string_view Key) const;
 
         /**
          * @brief The startup rule (pure, for tests). In order:
@@ -161,5 +181,7 @@ namespace unsignedhx {
         std::string LegacyOwner;
         /** Rows from the last list. */
         std::vector<AccountDirectoryEntry> Known;
+        /** v16: keys the user removed from Unrecorded. */
+        std::vector<std::string> Removed;
     };
 } // namespace unsignedhx

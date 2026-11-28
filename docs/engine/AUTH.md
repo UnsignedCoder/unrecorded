@@ -156,6 +156,26 @@ flowchart TD
 
 **Default account.** `account.default_key` in settings.json (`EngineOptions::DefaultAccountKey`, Engine API v13), written only by `EngineBridge::setDefaultAccount(row)` / `clearDefaultAccount()` (or `ytm-cli accounts --set-default <authuser>[:<pageid>]` / `--clear-default`). It wins over the remembered identity at every start while it is in the session (listed and enabled). If it isn't, the remembered account opens and `Events::DefaultAccountUnavailable{OpenedName}` produces the toast; a user switch during the session is still remembered as before, the default only applies at the next start. The startup check replaces 1.7.3's `VerifyIdentity` and costs one accounts-list request on every signed-in start (1.7.3 skipped it for the first account).
 
+### Removing an account (v16, ADR-0220)
+
+```mermaid
+flowchart LR
+    S["Settings > Switch account<br/>Remove (not the active row)"] --> C["Confirm dialog<br/>(says Google keeps it signed in)"]
+    C --> B["EngineBridge::removeAccount(row)<br/>clears the default first if it was this one"]
+    B --> E["Engine::RemoveAccount(key)<br/>IdentityMutex held"]
+    E --> D["accounts.json: removed += key"]
+    E --> F["delete metadata / queue / listening(.db, -wal, -shm) / cache/pages<br/>named by that key (unsuffixed only for the legacy owner;<br/>never the files in use, never through a link)"]
+    D --> L["ListAccounts marks bRemoved<br/>menu hides it, Settings lists it under<br/>Removed from Unrecorded (Add back)"]
+    D --> R["ResolveIdentity / SwitchIdentity<br/>never pick a removed account"]
+```
+
+Google has no per-account sign-out on the web: every account signed in to one browser session goes out together ("Sign out of all accounts"). So "signing out of another profile" in Unrecorded means removing it from the app:
+
+- **What happens:** the key is added to `accounts.json` `"removed"`; the account leaves the title bar's account menu and the switcher (Settings lists it under "Removed from Unrecorded" with **Add back**); its per-account files on this PC are deleted (library copy, queue, listening history, cached pages). Shared caches (audio, thumbnails, lyrics) stay. If it was the default account, the default is cleared.
+- **What it can't do:** the account stays in Google's session inside `cookies.bin` and the login profile. The dialog and the Settings note say so; a full **Sign out** (all accounts) ends it, and then the user signs back in with only the accounts they want.
+- **Guards:** the active account can't be removed (sign out instead); rows without a key can't be removed (nothing stable to remember them by); `SwitchIdentity` refuses a removed identity; at start, `ResolveIdentity` chooses among the remaining accounts only, and if the fallback rule lands on a removed first account it takes the first remaining one.
+- **Lifetime:** removals survive a new list and adding another account (sign-in); a full sign-out clears them, so the next session starts clean. Only keys (hashes) are stored; names never.
+
 ## Design decisions
 
 | Decision | Detail |

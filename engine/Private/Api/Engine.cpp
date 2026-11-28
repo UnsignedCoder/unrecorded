@@ -274,7 +274,7 @@ struct Engine::Impl {
      * Takes a fresh accounts list into the directory and saves accounts.json if anything changed.
      * @return The directory as it was before (who was where last time), for ChooseStartIdentity.
      */
-    AccountDirectory LearnAccounts(const std::vector<AccountListEntry>& List) {
+    AccountDirectory LearnAccounts(std::vector<AccountListEntry>& List) {
         std::scoped_lock Lock(DirectoryMutex);
         AccountDirectory Before = Directory;
         if (Directory.Update(List)) {
@@ -282,7 +282,21 @@ struct Engine::Impl {
                 YTM_LOG(LogAuth, Warning, "accounts.json not saved: {}", Saved.error().ToString());
             }
         }
+        for (AccountListEntry& E : List) {
+            E.bRemoved = Directory.IsRemoved(E.AccountKey); // v16
+        }
         return Before;
+    }
+
+    /** v16: the rows the engine may act as (not removed by the user). */
+    static std::vector<AccountListEntry> Usable(const std::vector<AccountListEntry>& List) {
+        std::vector<AccountListEntry> Out;
+        for (const AccountListEntry& E : List) {
+            if (!E.bRemoved) {
+                Out.push_back(E);
+            }
+        }
+        return Out;
     }
 
     /** Opens the listening history at File (a missing or broken one leaves history off, as at startup). */
@@ -438,7 +452,17 @@ struct Engine::Impl {
         const AccountDirectory Before = LearnAccounts(*List);
         const AccountIdentity Basis = Cause == ResolveCause::Startup ? RememberedIdentity : Cause == ResolveCause::SignIn ? AccountIdentity{} : Active;
         const std::string DefaultKey = Cause == ResolveCause::Startup ? DefaultAccountKey : std::string();
-        const StartIdentityChoice Choice = AccountDirectory::ChooseStartIdentity(DefaultKey, Basis, Before, *List);
+        const std::vector<AccountListEntry> Allowed = Usable(*List); // v16: never open a removed account
+        StartIdentityChoice Choice = AccountDirectory::ChooseStartIdentity(DefaultKey, Basis, Before, Allowed);
+        if (const auto Chosen = std::ranges::find_if(*List, [&Choice](const AccountListEntry& E) { return E.Identity == Choice.Target; });
+            Chosen != List->end() && Chosen->bRemoved) {
+            // The fallback rule landed on the session's first account, which the user removed: use the first one left.
+            const auto First = std::ranges::find_if(Allowed, [](const AccountListEntry& E) { return !E.bDisabled; });
+            if (First != Allowed.end()) {
+                Choice.Target = First->Identity;
+                Choice.Why = StartIdentityChoice::Rule::Fallback;
+            }
+        }
 
         const std::string TargetSuffix = SuffixOf(Choice.Target);
         std::string Bound;
@@ -891,7 +915,7 @@ void Engine::SwitchIdentity(const AccountIdentity& Target, Completion<AccountInf
                 return std::unexpected(List.error());
             }
             (void)I.LearnAccounts(*List); // the target's files are named by its account key
-            const bool bListed = std::ranges::any_of(*List, [&Valid](const AccountListEntry& E) { return E.Identity == *Valid && !E.bDisabled; });
+            const bool bListed = std::ranges::any_of(*List, [&Valid](const AccountListEntry& E) { return E.Identity == *Valid && !E.bDisabled && !E.bRemoved; });
             if (!bListed) {
                 return MakeError(ErrorCode::NotFound, "that account is not available in this session any more");
             }
@@ -902,6 +926,79 @@ void Engine::SwitchIdentity(const AccountIdentity& Target, Completion<AccountInf
             return MakeError(ErrorCode::Unknown, "switched, but the account could not be read");
         }
         return *I.Account;
+    });
+}
+
+void Engine::RemoveAccount(const std::string& Key, Completion<void> Done) {
+    Impl& I = *Pimpl;
+    I.Run<void>(std::move(Done), [&I, Key](const std::stop_token&) -> Result<void> {
+        if (!AccountDirectory::IsValidKey(Key)) {
+            return MakeError(ErrorCode::InvalidArgument, "not an account key");
+        }
+        if (!I.InnerTube.HasSession()) {
+            return MakeError(ErrorCode::NotSignedIn, "removing an account needs a signed-in session");
+        }
+        std::scoped_lock Lock(I.IdentityMutex); // no switch can start while the files go
+        std::string Bound;
+        {
+            std::scoped_lock StateLock(I.StateMutex);
+            Bound = I.BoundSuffix;
+        }
+        std::string Suffix;
+        {
+            std::scoped_lock DirLock(I.DirectoryMutex);
+            if (I.Directory.KeyOf(I.InnerTube.GetIdentity()) == Key) {
+                return MakeError(ErrorCode::InvalidState, "that is the account in use; sign out instead");
+            }
+            if (I.Directory.IsRemoved(Key)) {
+                return {};
+            }
+            if (!I.Directory.MarkRemoved(Key)) {
+                return MakeError(ErrorCode::InvalidState, "too many removed accounts");
+            }
+            if (Result<void> Saved = I.Directory.Save(Impl::DirectoryFile()); !Saved) {
+                (void)I.Directory.Restore(Key);
+                return Saved;
+            }
+            // Only files named by this key: the unsuffixed ones only when it owns them (legacy owner).
+            Suffix = I.Directory.GetLegacyOwner() == Key ? std::string() : "-" + Key;
+        }
+        if (Suffix == Bound) {
+            // Those are the files in use (an offline, index-named start): never delete them.
+            YTM_LOG(LogAuth, Warning, "The removed account's files are the ones in use; keeping them");
+            return {};
+        }
+        int Deleted = 0;
+        const std::filesystem::path Files[] = {Impl::IdentityFile(Suffix, "metadata", ".json"),  Impl::IdentityFile(Suffix, "queue", ".json"),
+                                               Impl::IdentityFile(Suffix, "listening", ".db"),   Impl::IdentityFile(Suffix, "listening", ".db-wal"),
+                                               Impl::IdentityFile(Suffix, "listening", ".db-shm"), Impl::PageCacheFile(Suffix)};
+        for (const std::filesystem::path& File : Files) {
+            std::error_code Ec;
+            if (std::filesystem::is_symlink(File, Ec)) {
+                continue; // never follow a link out of the data folder
+            }
+            if (std::filesystem::remove(File, Ec)) {
+                ++Deleted;
+            } else if (Ec) {
+                YTM_LOG(LogAuth, Warning, "Could not delete a removed account's file: {}", Ec.message());
+            }
+        }
+        YTM_LOG(LogAuth, Info, "Removed an account from Unrecorded ({} file(s) deleted)", Deleted); // no names, no keys
+        return {};
+    });
+}
+
+void Engine::RestoreAccount(const std::string& Key, Completion<void> Done) {
+    Impl& I = *Pimpl;
+    I.Run<void>(std::move(Done), [&I, Key](const std::stop_token&) -> Result<void> {
+        if (!AccountDirectory::IsValidKey(Key)) {
+            return MakeError(ErrorCode::InvalidArgument, "not an account key");
+        }
+        std::scoped_lock DirLock(I.DirectoryMutex);
+        if (I.Directory.Restore(Key)) {
+            return I.Directory.Save(Impl::DirectoryFile());
+        }
+        return {};
     });
 }
 
@@ -964,6 +1061,13 @@ void Engine::SignOut(Completion<void> Done) {
         I.Scheduler->DropPendingRefreshes();
         I.Bootstrap.Invalidate();
         I.ForgetAccounts();
+        {
+            std::scoped_lock DirLock(I.DirectoryMutex); // v16: a full sign-out starts the next session clean
+            if (!I.Directory.GetRemoved().empty()) {
+                I.Directory.ClearRemoved();
+                (void)I.Directory.Save(Impl::DirectoryFile());
+            }
+        }
         I.Pages.Clear(); // v14: the account's cached pages (a personal Home) go with the session
         I.ResetIdentity(Token, /*bThenDecide*/ false); // nothing of another identity outlives the session
 

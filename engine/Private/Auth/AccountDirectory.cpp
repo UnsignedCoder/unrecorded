@@ -103,6 +103,21 @@ Result<AccountDirectory> AccountDirectory::FromJson(const nlohmann::json& Docume
     } else if (Known != Document.end()) {
         ++Dropped;
     }
+    // v16: accounts the user removed from Unrecorded (keys only).
+    if (const auto Removed = Document.find("removed"); Removed != Document.end() && Removed->is_array()) {
+        for (const nlohmann::json& Row : *Removed) {
+            if (!Row.is_string() || !IsValidKey(Row.get<std::string>()) || Out.Removed.size() >= MaxEntries) {
+                ++Dropped;
+                continue;
+            }
+            std::string KeyText = Row.get<std::string>();
+            if (std::ranges::find(Out.Removed, KeyText) == Out.Removed.end()) {
+                Out.Removed.push_back(std::move(KeyText));
+            }
+        }
+    } else if (Removed != Document.end()) {
+        ++Dropped;
+    }
     if (Dropped > 0) {
         YTM_LOG(LogAuth, Warning, "accounts.json: ignored {} invalid value(s)", Dropped); // values deliberately not logged
     }
@@ -117,6 +132,9 @@ nlohmann::json AccountDirectory::ToJson() const {
     nlohmann::json Out = {{"version", FormatVersion}, {"known", std::move(Rows)}};
     if (!LegacyOwner.empty()) {
         Out["legacy_owner"] = LegacyOwner;
+    }
+    if (!Removed.empty()) {
+        Out["removed"] = Removed;
     }
     return Out;
 }
@@ -190,6 +208,34 @@ std::optional<AccountIdentity> AccountDirectory::IdentityOf(const std::string_vi
         return std::nullopt;
     }
     return It->Identity;
+}
+
+bool AccountDirectory::IsRemoved(const std::string_view Key) const {
+    return !Key.empty() && std::ranges::find(Removed, Key) != Removed.end();
+}
+
+bool AccountDirectory::MarkRemoved(const std::string_view Key) {
+    if (!IsValidKey(Key) || IsRemoved(Key) || Removed.size() >= MaxEntries) {
+        return false;
+    }
+    Removed.emplace_back(Key);
+    return true;
+}
+
+bool AccountDirectory::Restore(const std::string_view Key) {
+    const auto It = std::ranges::find(Removed, Key);
+    if (It == Removed.end()) {
+        return false;
+    }
+    Removed.erase(It);
+    return true;
+}
+
+std::string AccountDirectory::SuffixOfKey(const std::string_view Key) const {
+    if (!IsValidKey(Key) || LegacyOwner.empty()) {
+        return {};
+    }
+    return Key == LegacyOwner ? std::string() : "-" + std::string(Key);
 }
 
 std::string AccountDirectory::StorageSuffix(const AccountIdentity& Identity) const {

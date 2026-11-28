@@ -198,7 +198,9 @@ QVariantList EngineBridge::GetAccounts() const {
             {"disabled", Row.bDisabled},
             {"authUser", Row.Identity.AuthUser},
             {"isDefault", !DefaultKey.empty() && Row.AccountKey == DefaultKey},
-            {"canBeDefault", AccountDirectory::IsValidKey(Row.AccountKey)},
+            {"canBeDefault", AccountDirectory::IsValidKey(Row.AccountKey) && !Row.bRemoved},
+            {"removed", Row.bRemoved},
+            {"canRemove", AccountDirectory::IsValidKey(Row.AccountKey) && !Row.bSelected},
         });
     }
     return Out;
@@ -259,6 +261,46 @@ void EngineBridge::clearDefaultAccount() {
     emit toast(tr("No default account: Unrecorded opens the account you used last"));
 }
 
+void EngineBridge::removeAccount(const int Row) {
+    if (!EngineRef || bSwitchingAccount || Row < 0 || Row >= static_cast<int>(AccountRows.size())) {
+        return;
+    }
+    const AccountListEntry& Target = AccountRows[static_cast<std::size_t>(Row)];
+    if (Target.bSelected || Target.bRemoved || !AccountDirectory::IsValidKey(Target.AccountKey)) {
+        return;
+    }
+    if (Target.AccountKey == DefaultKey) {
+        // The default can't be an account Unrecorded never opens.
+        if (!SettingsFile.empty() && !PersistDefaultAccount(SettingsFile, {})) {
+            emit toast(tr("Couldn't save the default account"));
+            return;
+        }
+        DefaultKey.clear();
+    }
+    EngineRef->RemoveAccount(Target.AccountKey, [this, Self = QPointer<QObject>(this), Name = Target.Name](Result<void> R) {
+        PostToGui(Self, [this, bOk = R.has_value(), Name, Message = R ? std::string() : R.error().Message] {
+            emit toast(bOk ? tr("Removed %1 from Unrecorded").arg(Q(Name)) : tr("Couldn't remove the account: %1").arg(Q(Message)));
+            refreshAccounts();
+        });
+    });
+}
+
+void EngineBridge::restoreAccount(const int Row) {
+    if (!EngineRef || Row < 0 || Row >= static_cast<int>(AccountRows.size())) {
+        return;
+    }
+    const AccountListEntry& Target = AccountRows[static_cast<std::size_t>(Row)];
+    if (!Target.bRemoved) {
+        return;
+    }
+    EngineRef->RestoreAccount(Target.AccountKey, [this, Self = QPointer<QObject>(this), Name = Target.Name](Result<void> R) {
+        PostToGui(Self, [this, bOk = R.has_value(), Name, Message = R ? std::string() : R.error().Message] {
+            emit toast(bOk ? tr("%1 is back in Unrecorded").arg(Q(Name)) : tr("Couldn't add the account back: %1").arg(Q(Message)));
+            refreshAccounts();
+        });
+    });
+}
+
 void EngineBridge::SetAccountRows(std::vector<AccountListEntry> Rows) {
     AccountRows = std::move(Rows);
     bAccountsLoading = false;
@@ -297,7 +339,7 @@ void EngineBridge::switchAccount(const int Row) {
         return;
     }
     const AccountListEntry& Target = AccountRows[static_cast<std::size_t>(Row)];
-    if (Target.bSelected || Target.bDisabled) {
+    if (Target.bSelected || Target.bDisabled || Target.bRemoved) {
         return;
     }
     bSwitchingAccount = true;

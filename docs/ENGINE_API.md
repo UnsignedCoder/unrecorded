@@ -2,7 +2,7 @@
 
 > **When to read this:** adding or changing a command or event that a UI uses, or syncing the `ui/web` branch after an API change.
 
-**Status:** **v1 frozen 2026-11-26, now v15** (`EngineApiVersion = 15`, tag `engine-api-v1`). Headers: `engine/Public/Api/EngineApi.h` and `engine/Public/Api/Events.h`, plus the model, queue and playback types they use. Implementation: `engine/Private/Api/Engine.cpp`.
+**Status:** **v1 frozen 2026-11-26, now v16** (`EngineApiVersion = 16`, tag `engine-api-v1`). Headers: `engine/Public/Api/EngineApi.h` and `engine/Public/Api/Events.h`, plus the model, queue and playback types they use. Implementation: `engine/Private/Api/Engine.cpp`.
 
 ## Contract shape
 
@@ -119,6 +119,16 @@ sequenceDiagram
 ## Changelog
 
 > **Version numbers on parallel branches:** `phase/13-assistant` adds v10 on top of mainline v9; the numbers are reconciled when branches merge.
+
+### v16 (2026-11-28: remove another account from Unrecorded, ADR-0220)
+
+Additive. See `docs/engine/AUTH.md` "Removing an account".
+
+| Change | What for |
+|---|---|
+| `Engine::RemoveAccount(key, done)`, `Engine::RestoreAccount(key, done)` | Sign out of a profile that isn't the active one without switching to it ("Remove" in Settings) and add it back |
+| `AccountListEntry::bRemoved` | The list still carries removed accounts (for "Add back"); the engine never switches to or opens them |
+| `AccountDirectory::IsRemoved`, `MarkRemoved`, `Restore`, `ClearRemoved`, `GetRemoved`, `SuffixOfKey`; `accounts.json` gains `"removed": [keys]` | Persisting removals as account keys (hashes) only |
 
 ### v15 (2026-11-28: Jam server authentication, ADR-0190)
 
@@ -293,6 +303,7 @@ Additions only (no signature changes), for the settings page and error UX (plan 
 
 | Version | Date | Change |
 |---|---|---|
+| v16 | 2026-11-28 | Remove another account from Unrecorded (ADR-0220): `RemoveAccount`, `RestoreAccount`, `AccountListEntry::bRemoved`, `"removed"` in accounts.json |
 | v15 | 2026-11-28 | Jam server authentication (ADR-0190): server-trust fields in `JamClientSnapshot`, `JamServerPlan::Servers` with per-server `JamServerTrust`, TLS certificate hashes from the transport |
 | v13 | 2026-11-27 | Default account and stable account keys (ADR-0173, ADR-0174): `AccountListEntry::AccountKey`, `EngineOptions::DefaultAccountKey`, `Events::DefaultAccountUnavailable`, `Auth/AccountDirectory.h`; startup resolves the identity with one accounts-list request |
 | v12 | 2026-11-27 | Audio spectrum for the visualizer (ADR-0160): `SetAudioSpectrumEnabled`, `GetAudioSpectrum`, `AudioSpectrum` (`Audio/SpectrumAnalyzer.h`), `PlaybackController::IsNativeLive`. Was v8 on the visualizer branch (based on v7); renumbered on top of v11 when it merged |

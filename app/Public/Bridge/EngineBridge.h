@@ -149,6 +149,15 @@ namespace unsignedhx {
         /** @brief Removes the default account: the next start opens the remembered account again. */
         Q_INVOKABLE void clearDefaultAccount();
         /**
+         * @brief v16: removes the account at Row (not the active one) from Unrecorded: it leaves
+         *        the switcher and the account menu and its files on this PC are deleted. Google keeps
+         *        it in the browser session (no per-account sign-out exists); a full sign-out ends that.
+         *        Clears the default account first if it was this one.
+         */
+        Q_INVOKABLE void removeAccount(int Row);
+        /** @brief v16: "Add back" for a removed account at Row. */
+        Q_INVOKABLE void restoreAccount(int Row);
+        /**
          * @brief Writes `account.default_key` (empty clears it): re-read, set, save, like
          *        PersistIdentity. Only a valid 16-hex key or empty is written. Public for tests.
          */

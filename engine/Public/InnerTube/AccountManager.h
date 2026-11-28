@@ -56,6 +56,12 @@ namespace unsignedhx {
          * no valid user id. The raw ids are never kept; only this hash is.
          */
         std::string AccountKey;
+        /**
+         * v16: the user removed this account from Unrecorded (Engine::RemoveAccount). It is still
+         * in Google's session, so the list carries it (for "Add back"), but the engine never
+         * switches to it or opens it at start.
+         */
+        bool bRemoved = false;
     };
 
     /**

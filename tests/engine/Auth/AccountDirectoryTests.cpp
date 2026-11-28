@@ -219,3 +219,68 @@ TEST(StartIdentity, WithoutAMappingTheIndexRuleOf173Applies) {
     EXPECT_EQ(Drift.Target, *AccountIdentity::Make(1));
     EXPECT_FALSE(Drift.bDegraded);
 }
+
+// --- v16: accounts removed from Unrecorded ---
+
+TEST(AccountDirectory, RemovedAccountsRoundTripAndSurviveForgetting) {
+    AccountDirectory D;
+    ASSERT_TRUE(D.Update(BeforeReorder()));
+    const std::string BenKey = AccountDirectory::MakeAccountKey(Ben, {});
+    EXPECT_TRUE(D.MarkRemoved(BenKey));
+    EXPECT_FALSE(D.MarkRemoved(BenKey)) << "already removed";
+    EXPECT_FALSE(D.MarkRemoved("not-a-key"));
+    EXPECT_TRUE(D.IsRemoved(BenKey));
+    EXPECT_FALSE(D.IsRemoved(AccountDirectory::MakeAccountKey(Ann, {})));
+    EXPECT_FALSE(D.IsRemoved(""));
+
+    // A new session forgets who sat where, but not what the user removed.
+    D.ForgetKnown();
+    EXPECT_TRUE(D.IsRemoved(BenKey));
+
+    auto Back = AccountDirectory::FromJson(D.ToJson());
+    ASSERT_TRUE(Back);
+    EXPECT_TRUE(Back->IsRemoved(BenKey));
+    EXPECT_TRUE(Back->Restore(BenKey));
+    EXPECT_FALSE(Back->IsRemoved(BenKey));
+    EXPECT_FALSE(Back->Restore(BenKey));
+    EXPECT_FALSE(Back->ToJson().contains("removed")) << "nothing written when nothing is removed";
+
+    Back->MarkRemoved(BenKey);
+    Back->ClearRemoved();
+    EXPECT_TRUE(Back->GetRemoved().empty());
+}
+
+TEST(AccountDirectory, HostileRemovedEntriesAreDropped) {
+    const std::string Good = AccountDirectory::MakeAccountKey(Ann, {});
+    json Doc = {{"version", 1}, {"removed", json::array({Good, Good, "../../evil", 7, "ABCDEF0123456789", nullptr})}};
+    auto D = AccountDirectory::FromJson(Doc);
+    ASSERT_TRUE(D);
+    ASSERT_EQ(D->GetRemoved().size(), 1u) << "one valid key, duplicates and junk dropped";
+    EXPECT_EQ(D->GetRemoved()[0], Good);
+
+    json NotArray = {{"version", 1}, {"removed", "x"}};
+    auto E = AccountDirectory::FromJson(NotArray);
+    ASSERT_TRUE(E);
+    EXPECT_TRUE(E->GetRemoved().empty());
+}
+
+TEST(AccountDirectory, SuffixOfKeyNamesOnlyThatAccountsFiles) {
+    AccountDirectory D;
+    EXPECT_EQ(D.SuffixOfKey(AccountDirectory::MakeAccountKey(Ann, {})), "") << "owner undecided: no claim";
+    ASSERT_TRUE(D.Update(BeforeReorder())); // Ann at 0 becomes the legacy owner
+    EXPECT_EQ(D.SuffixOfKey(AccountDirectory::MakeAccountKey(Ann, {})), "");
+    const std::string BenKey = AccountDirectory::MakeAccountKey(Ben, {});
+    EXPECT_EQ(D.SuffixOfKey(BenKey), "-" + BenKey);
+    EXPECT_EQ(D.SuffixOfKey("nope"), "");
+}
+
+TEST(StartIdentity, ARemovedAccountIsNeverChosenWhenTheCallerFiltersIt) {
+    // The engine passes only the usable rows; a removed default is then "missing", never opened.
+    AccountDirectory Cached;
+    ASSERT_TRUE(Cached.Update(BeforeReorder()));
+    const std::string BenKey = AccountDirectory::MakeAccountKey(Ben, {});
+    const std::vector<AccountListEntry> Usable = {Row(0, Ann, {}, "Ann"), Row(0, Ann, Page, "Ann's channel")};
+    const StartIdentityChoice C = AccountDirectory::ChooseStartIdentity(BenKey, AccountIdentity{}, Cached, Usable);
+    EXPECT_TRUE(C.bDefaultMissing);
+    EXPECT_EQ(C.Target, AccountIdentity{});
+}

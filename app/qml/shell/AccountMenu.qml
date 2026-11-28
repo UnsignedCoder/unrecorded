@@ -28,6 +28,9 @@ ContextMenu {
             // v13: the account Unrecorded opens at every start (set in Settings).
             badge: modelData.isDefault === true ? qsTr("Default") : ""
             enabled: !modelData.disabled && !EngineBridge.switchingAccount
+            // v16: accounts removed from Unrecorded (Settings) are not offered here.
+            visible: modelData.removed !== true
+            height: visible ? implicitHeight : 0
             Accessible.name: (modelData.selected ? qsTr("%1, current account").arg(modelData.name)
                                                  : modelData.brand ? qsTr("Switch to the brand account %1").arg(modelData.name)
                                                                    : qsTr("Switch to %1").arg(modelData.name))

@@ -32,7 +32,7 @@ namespace unsignedhx {
     class ThumbnailCache;
 
     /** @brief Engine API level. Bumped on every change to this header or Events.h (ENGINE_API.md changelog). */
-    inline constexpr int EngineApiVersion = 15;
+    inline constexpr int EngineApiVersion = 16;
 
     /** @brief Completion of an async command. Runs on an engine worker thread, never the caller's. */
     template <typename T>
@@ -193,6 +193,19 @@ namespace unsignedhx {
          *        NotSignedIn without a session, InvalidArgument for an invalid identity.
          */
         void SwitchIdentity(const AccountIdentity& Target, Completion<AccountInfo> Done);
+        /**
+         * @brief v16: removes an account that isn't the active one from Unrecorded ("sign out of
+         *        another profile"). Google offers no per-account sign-out on the web, so the account
+         *        stays in the browser session; Unrecorded marks its key removed in accounts.json,
+         *        never switches to it or opens it at start, and deletes its files on this PC
+         *        (library copy, queue, listening history, page cache). Shared caches stay.
+         * @param Key The account's stable key (AccountListEntry::AccountKey).
+         * @param Done InvalidArgument for an invalid key, InvalidState for the active account
+         *        (sign out instead), NotSignedIn without a session.
+         */
+        void RemoveAccount(const std::string& Key, Completion<void> Done);
+        /** @brief v16: "Add back": takes a removed account off the list (its library syncs again when opened). */
+        void RestoreAccount(const std::string& Key, Completion<void> Done);
 
         // --- Browse ---
         /** @brief Any shelf page by browse id (Pages::BrowseIds: home, explore, charts, moods, library, history). */

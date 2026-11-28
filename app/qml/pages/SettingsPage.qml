@@ -341,7 +341,9 @@ Flickable {
                         required property var modelData
                         required property int index
                         width: accountSwitcher.width
-                        height: 52
+                        // v16: removed accounts are listed under "Removed from Unrecorded" below.
+                        visible: modelData.removed !== true
+                        height: visible ? 52 : 0
                         Artwork {
                             id: rowAvatar
                             x: modelData.brand ? Theme.spacing.xl : 0
@@ -413,6 +415,65 @@ Flickable {
                                 enabled: !modelData.disabled && !EngineBridge.switchingAccount
                                 Accessible.name: qsTr("Switch to %1").arg(modelData.name)
                                 onClicked: EngineBridge.switchAccount(index)
+                            }
+                            // v16: sign out of an account without switching to it first.
+                            Button {
+                                objectName: "removeAccountButton"
+                                visible: modelData.canRemove === true
+                                anchors.verticalCenter: parent.verticalCenter
+                                variant: "text"
+                                text: qsTr("Remove")
+                                enabled: !EngineBridge.switchingAccount
+                                Accessible.name: qsTr("Remove %1 from Unrecorded").arg(modelData.name)
+                                onClicked: {
+                                    removeAccountConfirm.row = index
+                                    removeAccountConfirm.accountName = modelData.name
+                                    removeAccountConfirm.open()
+                                }
+                            }
+                        }
+                    }
+                }
+                // v16: accounts removed from Unrecorded, with "Add back".
+                Column {
+                    id: removedAccounts
+                    objectName: "removedAccounts"
+                    width: parent.width
+                    spacing: Theme.spacing.xs
+                    visible: EngineBridge.accounts.some((a) => a.removed === true)
+                    Label { role: "title"; text: qsTr("Removed from Unrecorded"); topPadding: Theme.spacing.s }
+                    Label {
+                        width: parent.width
+                        wrapMode: Text.Wrap
+                        role: "caption"
+                        secondary: true
+                        text: qsTr("Google keeps these signed in to this PC's browser session (it has no way to sign out of only one account). Unrecorded doesn't use them. To end Google's session for them too, sign out above and sign back in with only the accounts you want.")
+                    }
+                    Repeater {
+                        model: EngineBridge.accounts
+                        delegate: Item {
+                            required property var modelData
+                            required property int index
+                            width: removedAccounts.width
+                            visible: modelData.removed === true
+                            height: visible ? 44 : 0
+                            Label {
+                                anchors.left: parent.left
+                                anchors.right: addBack.left
+                                anchors.rightMargin: Theme.spacing.m
+                                anchors.verticalCenter: parent.verticalCenter
+                                elide: Text.ElideRight
+                                secondary: true
+                                text: modelData.name + (modelData.handle !== "" ? "  " + modelData.handle : "")
+                            }
+                            Button {
+                                id: addBack
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                variant: "text"
+                                text: qsTr("Add back")
+                                Accessible.name: qsTr("Add %1 back to Unrecorded").arg(modelData.name)
+                                onClicked: EngineBridge.restoreAccount(index)
                             }
                         }
                     }
@@ -980,11 +1041,26 @@ Flickable {
     }
 
     Dialog {
+        id: removeAccountConfirm
+        objectName: "removeAccountConfirm"
+        property int row: -1
+        property string accountName: ""
+        title: qsTr("Remove %1?").arg(accountName)
+        acceptText: qsTr("Remove")
+        destructive: true
+        Label {
+            width: 440
+            wrapMode: Text.Wrap
+            text: qsTr("%1 leaves Unrecorded: it won't be in the account menu, and its library copy, queue and listening history on this PC are deleted. You stay in the account you're using.\n\nGoogle can't sign out of a single account, so it stays signed in to this PC's browser session until you sign out of all accounts. You can add it back any time.").arg(removeAccountConfirm.accountName)
+        }
+        onAccepted: EngineBridge.removeAccount(row)
+    }
+    Dialog {
         id: signOutConfirm
         title: qsTr("Sign out?")
         acceptText: qsTr("Sign out")
         destructive: true
-        Label { width: 420; wrapMode: Text.Wrap; text: qsTr("This deletes the stored session from this PC. Downloads stay, but full songs need you to sign in again.") }
+        Label { width: 420; wrapMode: Text.Wrap; text: qsTr("This signs out every account in this session and deletes it from this PC (Google signs them all out together). Downloads stay, but full songs need you to sign in again.") }
         onAccepted: EngineBridge.signOut()
     }
     FolderDialog {

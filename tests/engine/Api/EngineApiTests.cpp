@@ -282,6 +282,26 @@ TEST(EngineApi, SwitchingNeedsASessionAndAValidIdentity) {
     EXPECT_EQ(L.error().Code, ErrorCode::NotSignedIn);
 }
 
+TEST(EngineApi, RemovingAnAccountNeedsASessionAndAValidKey) {
+    auto Created = Engine::Create(Headless());
+    ASSERT_TRUE(Created);
+    std::promise<Result<void>> Bad;
+    (*Created)->RemoveAccount("../accounts", [&](Result<void> R) { Bad.set_value(std::move(R)); });
+    const auto B = Bad.get_future().get();
+    ASSERT_FALSE(B);
+    EXPECT_EQ(B.error().Code, ErrorCode::InvalidArgument);
+
+    std::promise<Result<void>> SignedOut;
+    (*Created)->RemoveAccount("0123456789abcdef", [&](Result<void> R) { SignedOut.set_value(std::move(R)); });
+    const auto S = SignedOut.get_future().get();
+    ASSERT_FALSE(S);
+    EXPECT_EQ(S.error().Code, ErrorCode::NotSignedIn);
+
+    std::promise<Result<void>> Restore;
+    (*Created)->RestoreAccount("0123456789abcdef", [&](Result<void> R) { Restore.set_value(std::move(R)); });
+    EXPECT_TRUE(Restore.get_future().get()) << "restoring something not removed is a no-op";
+}
+
 // Whole stack through the facade: browse home, then play a track (null audio) and see the
 // playback + play-instance events.
 TEST(EngineApi, LIVE_BrowsesAndPlaysThroughTheFacade) {

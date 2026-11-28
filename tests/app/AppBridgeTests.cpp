@@ -1981,6 +1981,43 @@ private slots:
         QVERIFY(Hostile.PageId.empty());
     }
 
+    // v16: a non-active account can be removed; the active one and keyless rows can't; removed
+    // rows are flagged (QML hides them from the menu) and can't be switched to or made default.
+    void RemovedAccountsAreFlaggedAndGuarded() {
+        AccountListEntry Main;
+        Main.Name = "Main";
+        Main.bSelected = true;
+        Main.AccountKey = AccountDirectory::MakeAccountKey("200000000000000000001", "");
+        AccountListEntry Other;
+        Other.Identity = *AccountIdentity::Make(1);
+        Other.Name = "Other";
+        Other.AccountKey = AccountDirectory::MakeAccountKey("200000000000000000002", "");
+        AccountListEntry Gone = Other;
+        Gone.Identity = *AccountIdentity::Make(2);
+        Gone.Name = "Gone";
+        Gone.AccountKey = AccountDirectory::MakeAccountKey("200000000000000000003", "");
+        Gone.bRemoved = true;
+        AccountListEntry Keyless;
+        Keyless.Identity = *AccountIdentity::Make(3);
+        Keyless.Name = "Keyless";
+        EngineBridge Bridge(nullptr, nullptr, {});
+        Bridge.SetAccountRows({Main, Other, Gone, Keyless});
+        const QVariantList Rows = Bridge.GetAccounts();
+        QVERIFY(!Rows[0].toMap().value("canRemove").toBool()); // the active one: sign out instead
+        QVERIFY(Rows[1].toMap().value("canRemove").toBool());
+        QVERIFY(!Rows[1].toMap().value("removed").toBool());
+        QVERIFY(Rows[2].toMap().value("removed").toBool());
+        QVERIFY(!Rows[2].toMap().value("canBeDefault").toBool());
+        QVERIFY(!Rows[3].toMap().value("canRemove").toBool()); // no key: nothing to remember it by
+        QSignalSpy Toast(&Bridge, &EngineBridge::toast);
+        Bridge.removeAccount(0);  // active: ignored
+        Bridge.removeAccount(9);  // out of range
+        Bridge.switchAccount(2);  // removed: never switched to
+        Bridge.restoreAccount(1); // not removed: ignored
+        QCOMPARE(Toast.count(), 0);
+        QVERIFY(!Bridge.IsSwitchingAccount());
+    }
+
     // v13: the default account is chosen by row, stored as its account key (a hash) and never
     // shown to QML; rows without a key can't be the default; a hand-edited bad key is ignored.
     void DefaultAccountIsSetByRowAndPersistedAsAKey() {
