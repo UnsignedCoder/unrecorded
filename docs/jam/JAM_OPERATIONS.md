@@ -38,7 +38,7 @@ Two independent single-node servers (the Phase 10 process: orchestrator and gate
 | Security group | `sg-0521e432707138606` | `sg-04102df0dc7ffb657` |
 | Measured from Lagos (TCP connect, median of 10) | 128 ms | 200 ms |
 
-Account-wide pieces: the IAM role and instance profile `unrecorded-jam-node` (`AmazonSSMManagedInstanceCore` plus an inline policy allowing `s3:GetObject` and `s3:ListBucket` on the deploy bucket only) and the bucket `unrecorded-jam-deploy-037467549205` in eu-west-1 (the digits in the name are a typo of the account id; bucket names are only names). No key pair, no IAM user, no access key.
+Account-wide pieces: the IAM role and instance profile `unrecorded-jam-node` (`AmazonSSMManagedInstanceCore` plus an inline policy allowing `s3:GetObject` and `s3:ListBucket` on the deploy bucket only) and the bucket `unrecorded-jam-deploy-<account-id>` in eu-west-1 (the digits in the name are a typo of the account id; bucket names are only names). No key pair, no IAM user, no access key.
 
 **Why x86 and not Graviton (t4g):** the arm64 image crashed under QEMU on the build laptop inside Node's WebAssembly TypeScript stripper (`ERR_INTERNAL_ASSERTION: memory access out of bounds`), so it couldn't be verified before shipping. Real Graviton hardware almost certainly runs it, but t3.micro runs the amd64 image whose test stage passed natively, for about $1.50 a month more per server. Revisit with a native arm64 test run.
 
@@ -79,7 +79,7 @@ sequenceDiagram
     Note over C,LE: renewed automatically about every 2-3 days (ARI-aware)
 ```
 
-Files: [`server/jam/deploy/aws/setup.sh`](../../server/jam/deploy/aws/setup.sh) (idempotent: first boot and every update) and [`user-data.sh`](../../server/jam/deploy/aws/user-data.sh) (template). setup.sh saves its inputs to `/etc/unrecorded-jam/node.env`, so an update only names what changes.
+Files: [`server/jam/deploy/aws/setup.sh`](../../server/jam/deploy/aws/setup.sh) (idempotent: first boot and every update) and [`user-data.sh`](../../server/jam/deploy/aws/user-data.sh) (template: fill in `@ELASTIC_IP@`, `@REGION_NAME@`, `@DEPLOY_BUCKET@` and `@DEPLOY_BUCKET_REGION@` (your private deploy bucket, e.g. `unrecorded-jam-deploy-<account-id>`), `@IMAGE_SHA256@` and `@SETUP_SHA256@` before launching). setup.sh saves its inputs to `/etc/unrecorded-jam/node.env`, so an update only names what changes.
 
 | Container | Hardening |
 |---|---|
@@ -96,7 +96,7 @@ Files: [`server/jam/deploy/aws/setup.sh`](../../server/jam/deploy/aws/setup.sh) 
 
    ```bash
    export IMAGE_TAG=unrecorded-jam:<version> IMAGE_SHA256=<sha256>
-   aws s3 cp s3://unrecorded-jam-deploy-037467549205/setup.sh /opt/unrecorded-jam/setup.sh --region eu-west-1 --only-show-errors
+   aws s3 cp s3://unrecorded-jam-deploy-<account-id>/setup.sh /opt/unrecorded-jam/setup.sh --region eu-west-1 --only-show-errors
    echo "<setup.sh sha256>  /opt/unrecorded-jam/setup.sh" | sha256sum -c && bash /opt/unrecorded-jam/setup.sh 2>&1 | tail -4
    ```
 

@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.28)
 
 project(ytm_desktop
-        VERSION 0.1.0
+        VERSION 1.0.0
         DESCRIPTION "Unrecorded: a lightweight native desktop client for YouTube Music"
         LANGUAGES CXX)
 

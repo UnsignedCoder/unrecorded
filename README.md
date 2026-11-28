@@ -41,6 +41,16 @@ Releases are drafted on [GitHub Releases](https://github.com/blackingg/ytm-deskt
 
 The TypeScript/CSS web UI lives on the `ui/web` branch.
 
+## Run your own Jam server
+
+The Jam (listen together) and Connect (control your own devices) use a small server. The app has two built in, but anyone can run their own:
+
+- **What it is:** `server/jam`, a single Node.js process (no database needed), shipped as a Docker image behind Caddy for TLS.
+- **How:** `docs/jam/JAM_OPERATIONS.md` walks through a VPS, Fly.io, a home server, or AWS (`server/jam/deploy/aws/`).
+- **In the app:** Settings > Jam server > Custom server, then paste the server's public key into **Server key** (`setup.sh --print-keys` prints it) so the app verifies the server before it sends anything.
+
+Everyone in a Jam must use the same server.
+
 ## License
 
 Copyright (c) 2026 Unsigned Hub. [PolyForm Noncommercial 1.0.0](LICENSE). You may use, fork, modify and share it for any **noncommercial** purpose (personal use, study, hobby projects, research, nonprofits). **Commercial use is not permitted.** Third-party components keep their own licenses (see `docs/DEPENDENCIES.md`).

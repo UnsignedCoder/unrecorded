@@ -5,7 +5,7 @@
 set -euo pipefail
 export JAM_PUBLIC_IP="@ELASTIC_IP@"
 export JAM_REGION_NAME="@REGION_NAME@"
-export BUCKET="unrecorded-jam-deploy-037467549205" BUCKET_REGION="eu-west-1"
+export BUCKET="@DEPLOY_BUCKET@" BUCKET_REGION="@DEPLOY_BUCKET_REGION@"  # your private deploy bucket (JAM_OPERATIONS.md)
 export IMAGE_KEY="jam" IMAGE_TAG="unrecorded-jam:0.2.0"
 export IMAGE_SHA256="@IMAGE_SHA256@"
 SETUP_SHA256="@SETUP_SHA256@"
