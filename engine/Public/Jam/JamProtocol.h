@@ -27,7 +27,7 @@ namespace unsignedhx {
         State,
         /** Carries the current seq (playhead, reaction_burst). */
         Volatile,
-        /** Carries the current seq (challenge, welcome, state_snapshot, ack, pong, error, ...). */
+        /** Carries the current seq (challenge, server_proof, welcome, state_snapshot, ack, pong, error, ...). */
         Private,
     };
 

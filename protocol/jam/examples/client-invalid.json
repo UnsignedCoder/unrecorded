@@ -1,4 +1,6 @@
 [
+  { "why": "server_auth nonce too short", "frame": { "type": "server_auth", "seq": 1, "ts": 0, "payload": { "nonce": "abc" } } },
+  { "why": "server_auth extra field", "frame": { "type": "server_auth", "seq": 1, "ts": 0, "payload": { "nonce": "32qtdL5idpX87vt6NxpvXvm_nNYLd5rHyY1y_tyKdkw", "context": "rest" } } },
   { "why": "unknown command type", "frame": { "type": "eval", "seq": 1, "ts": 0, "payload": {} } },
   { "why": "extra envelope field", "frame": { "type": "resync", "seq": 1, "ts": 0, "payload": {}, "admin": true } },
   { "why": "missing seq", "frame": { "type": "resync", "ts": 0, "payload": {} } },

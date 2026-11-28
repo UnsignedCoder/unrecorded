@@ -2,7 +2,7 @@
 
 > **When to read this:** adding or changing a command or event that a UI uses, or syncing the `ui/web` branch after an API change.
 
-**Status:** **v1 frozen 2026-11-26, now v14** (`EngineApiVersion = 14`, tag `engine-api-v1`). Headers: `engine/Public/Api/EngineApi.h` and `engine/Public/Api/Events.h`, plus the model, queue and playback types they use. Implementation: `engine/Private/Api/Engine.cpp`.
+**Status:** **v1 frozen 2026-11-26, now v15** (`EngineApiVersion = 15`, tag `engine-api-v1`). Headers: `engine/Public/Api/EngineApi.h` and `engine/Public/Api/Events.h`, plus the model, queue and playback types they use. Implementation: `engine/Private/Api/Engine.cpp`.
 
 ## Contract shape
 
@@ -119,6 +119,19 @@ sequenceDiagram
 ## Changelog
 
 > **Version numbers on parallel branches:** `phase/13-assistant` adds v10 on top of mainline v9; the numbers are reconciled when branches merge.
+
+### v15 (2026-11-28: Jam server authentication, ADR-0190)
+
+Additive in the snapshot, one changed struct. See `docs/jam/JAM_PROTOCOL.md` "Server authentication" and `docs/jam/JAM_CLIENT_SYNC.md` "Verifying the server".
+
+| Change | What for |
+|---|---|
+| `JamClientSnapshot::ServerLabel`, `ServerTrust` (`JamServerTrustState`: None, Unverified, Verifying, Verified), `ServerKeyFingerprint`, `bServerChannelBound` | The Jam page's server line. Public data only (a fingerprint of a public key) |
+| `JamServerPlan::Servers` (`JamServerTarget{Url, Label, Trust}`) replaces `JamServerPlan::Urls` (now a method, `Urls()`) | Each server carries what it must prove (`JamServerTrust{ServerId, PinnedKeys, bRequireChannelBinding}`, `Jam/JamServerAuth.h`) |
+| `JamServers::PlanCreate` / `PlanJoin(choice, url, customKeys = {})`, `TrustFor(builtin)`, `JamBuiltinServer::Keys` | Built-in pins, and `jam.server_key` for a custom server |
+| `JamHttpResponse::TlsCertSha256`, `IJamWebSocket::GetTlsCertSha256()` (default "") | Channel binding: the certificate the transport was served |
+
+Behaviour: a pinned server that fails verification ends the attempt with `EndReason` "Couldn't verify the Jam server. It may have moved or been replaced, so nothing was sent." For `ui/web`: the four snapshot fields map one to one in `jamChanged`.
 
 ### v14 (UI polish 2026-11-28: cached shelf pages)
 
@@ -280,6 +293,7 @@ Additions only (no signature changes), for the settings page and error UX (plan 
 
 | Version | Date | Change |
 |---|---|---|
+| v15 | 2026-11-28 | Jam server authentication (ADR-0190): server-trust fields in `JamClientSnapshot`, `JamServerPlan::Servers` with per-server `JamServerTrust`, TLS certificate hashes from the transport |
 | v13 | 2026-11-27 | Default account and stable account keys (ADR-0173, ADR-0174): `AccountListEntry::AccountKey`, `EngineOptions::DefaultAccountKey`, `Events::DefaultAccountUnavailable`, `Auth/AccountDirectory.h`; startup resolves the identity with one accounts-list request |
 | v12 | 2026-11-27 | Audio spectrum for the visualizer (ADR-0160): `SetAudioSpectrumEnabled`, `GetAudioSpectrum`, `AudioSpectrum` (`Audio/SpectrumAnalyzer.h`), `PlaybackController::IsNativeLive`. Was v8 on the visualizer branch (based on v7); renumbered on top of v11 when it merged |
 | v11 | 2026-11-27 | Built-in assistant (`Assistant()`) and Liner Notes (`GetLinerNotes`, `NarrateLinerNotes`). On top of mainline v9 (MCP); reconcile with other branches on merge |

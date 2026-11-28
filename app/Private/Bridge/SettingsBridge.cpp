@@ -93,6 +93,9 @@ const std::vector<SettingsBridge::Spec>& SettingsBridge::Specs() {
         // means custom when a URL is set (installs from before the built-in servers), else auto.
         {"jam.server", K::String, QString(), 0, 0, {QStringLiteral("auto"), QStringLiteral("eu-1"), QStringLiteral("us-1"), QStringLiteral("custom")}},
         {"jam.server_url", K::String, QString()},
+        // ADR-0190: optional pinned identity key(s) for the custom server (current and next,
+        // base64url, comma separated). Empty: the custom server is unverified (TLS only).
+        {"jam.server_key", K::String, QString()},
         // ADR-0038: a playlist page's search with no match goes on to a YouTube Music search by itself.
         {"search.playlistFallbackToGlobal", K::Bool, false},
         // Phase 9 Windows integration (WindowsIntegration applies these live). Everything off by
@@ -304,6 +307,18 @@ QString SettingsBridge::setValue(const QString& Key, const QVariant& Value) {
                     return Why;
                 }
                 Clean = Text.trimmed();
+                break;
+            }
+            if (Key == QLatin1String("jam.server_key")) {
+                Result<std::vector<std::string>> Keys = JamServerAuth::ParsePinnedKeys(Text.toStdString());
+                if (!Keys) {
+                    return QString::fromStdString(Keys.error().Message);
+                }
+                QStringList Canonical;
+                for (const std::string& One : *Keys) {
+                    Canonical.push_back(QString::fromStdString(One));
+                }
+                Clean = Canonical.join(QLatin1Char(','));
                 break;
             }
             if (Key.startsWith(QLatin1String("hotkeys.")) && !Text.trimmed().isEmpty()) {

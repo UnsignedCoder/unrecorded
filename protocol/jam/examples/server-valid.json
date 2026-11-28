@@ -1,4 +1,5 @@
 [
+  { "type": "server_proof", "seq": 0, "ts": 1795725546856, "payload": { "server_id": "eu-1", "public_key": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo", "tls_cert_sha256": ["9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"], "signature": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" } },
   { "type": "challenge", "seq": 0, "ts": 1795725546855, "payload": { "nonce": "32qtdL5idpX87vt6NxpvXvm_nNYLd5rHyY1y_tyKdkw", "protocol": 1, "server_time_ms": 1795725546855 } },
   { "type": "state_delta", "seq": 4, "ts": 1795725546900, "payload": { "op": "queue_add", "index": 0, "item": { "item_id": "q1", "added_by": "abcdefghijklmnopqrstuv", "added_at_ms": 1795725546900, "track": { "video_id": "dQw4w9WgXcQ", "title": "Song", "artist": "Artist", "duration_ms": 213000 } } } },
   { "type": "state_delta", "seq": 5, "ts": 1795725546900, "payload": { "op": "now_playing", "now_playing": null, "playback": { "status": "stopped", "item_id": null, "pos_ms": 0, "at_server_ms": 1795725546900 } } },

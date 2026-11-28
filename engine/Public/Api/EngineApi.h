@@ -32,7 +32,7 @@ namespace unsignedhx {
     class ThumbnailCache;
 
     /** @brief Engine API level. Bumped on every change to this header or Events.h (ENGINE_API.md changelog). */
-    inline constexpr int EngineApiVersion = 14;
+    inline constexpr int EngineApiVersion = 15;
 
     /** @brief Completion of an async command. Runs on an engine worker thread, never the caller's. */
     template <typename T>

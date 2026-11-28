@@ -13,6 +13,7 @@
 
 #include "engine/Public/Jam/JamClient.h"
 #include "engine/Public/Jam/JamIdentity.h"
+#include "engine/Public/Jam/JamServerAuth.h"
 #include "engine/Public/Jam/JamServers.h"
 #include "engine/Public/Jam/JamTransport.h"
 #include "engine/Public/Jam/SimulatedJamPlayer.h"
@@ -29,6 +30,16 @@ namespace {
             case JamConnectionState::Connected: return "connected";
             case JamConnectionState::Reconnecting: return "reconnecting";
             case JamConnectionState::Ended: return "ended";
+        }
+        return "?";
+    }
+
+    const char* TrustName(const JamServerTrustState S) {
+        switch (S) {
+            case JamServerTrustState::None: return "none";
+            case JamServerTrustState::Unverified: return "unverified";
+            case JamServerTrustState::Verifying: return "verifying";
+            case JamServerTrustState::Verified: return "verified";
         }
         return "?";
     }
@@ -80,6 +91,9 @@ int RunJamClientCommand(const std::vector<std::string_view>& Argv) {
     double SkewPpm = 0.0;
     double CrashAfter = -1.0;
     std::vector<std::string> Unavailable;
+    // ADR-0190: --server-key pins a key for a custom server, or replaces the built-in pins (to
+    // check that a wrong key is refused). Repeatable (current and next).
+    std::vector<std::string> ServerKeys;
     for (std::size_t I = 2; I < Argv.size(); ++I) {
         const std::string_view A = Argv[I];
         const bool bHasValue = I + 1 < Argv.size();
@@ -111,13 +125,20 @@ int RunJamClientCommand(const std::vector<std::string_view>& Argv) {
             CrashAfter = std::stod(std::string(Argv[++I]));
         } else if (A == "--unavailable" && bHasValue) {
             Unavailable.emplace_back(Argv[++I]);
+        } else if (A == "--server-key" && bHasValue) {
+            Result<std::vector<std::string>> Keys = JamServerAuth::ParsePinnedKeys(Argv[++I]);
+            if (!Keys || Keys->empty()) {
+                std::fprintf(stderr, "bad --server-key: %s\n", Keys ? "empty" : Keys.error().Message.c_str());
+                return 2;
+            }
+            ServerKeys.insert(ServerKeys.end(), Keys->begin(), Keys->end());
         } else {
             std::fprintf(stderr, "unknown option: %.*s\n", static_cast<int>(A.size()), A.data());
             return 2;
         }
     }
     if (Server.empty() || (bCreate == !JoinLink.empty())) {
-        std::fprintf(stderr, "usage: ytm-cli jam-client --server <url|auto|eu-1|us-1> (--create [name] | --join <link>) [options]\n");
+        std::fprintf(stderr, "usage: ytm-cli jam-client --server <url|auto|eu-1|us-1> (--create [name] | --join <link>) [--server-key <key>] [options]\n");
         return 2;
     }
 
@@ -150,10 +171,19 @@ int RunJamClientCommand(const std::vector<std::string_view>& Argv) {
     // "auto" or a built-in id: the app's own server choice (ADR-0186); anything else is a URL.
     const bool bChoice = Server == JamServers::Auto || JamServers::FindBuiltin(Server) != nullptr;
     const std::string Choice = bChoice ? Server : std::string(JamServers::Custom);
+    JamServerPlan Plan = bCreate ? JamServers::PlanCreate(Choice, Server, ServerKeys) : JamServers::PlanJoin(Choice, Server, ServerKeys);
+    if (!ServerKeys.empty()) {
+        for (JamServerTarget& One : Plan.Servers) {
+            One.Trust.PinnedKeys = ServerKeys;
+        }
+    }
+    for (const JamServerTarget& One : Plan.Servers) {
+        std::printf("plan %s %s\n", One.Url.c_str(), One.Trust.IsPinned() ? "pinned" : "unpinned");
+    }
     if (bCreate) {
-        Client.Create(JamServers::PlanCreate(Choice, Server), RoomName);
+        Client.Create(std::move(Plan), RoomName);
     } else {
-        Client.Join(JamServers::PlanJoin(Choice, Server), JoinLink);
+        Client.Join(std::move(Plan), JoinLink);
     }
     std::signal(SIGINT, [](int) { bInterrupted = 1; });
     std::fflush(stdout);
@@ -168,6 +198,8 @@ int RunJamClientCommand(const std::vector<std::string_view>& Argv) {
         if (S.Connection == JamConnectionState::Connected && S.bHasRoom) {
             if (!bPrintedLink && !S.ShareLink.empty()) {
                 std::printf("link %s\nserver %s\n", S.ShareLink.c_str(), S.ServerUrl.c_str());
+                std::printf("server-trust %s%s%s%s\n", TrustName(S.ServerTrust), S.ServerKeyFingerprint.empty() ? "" : " key ", S.ServerKeyFingerprint.c_str(),
+                            S.bServerChannelBound ? " tls-bound" : "");
                 bPrintedLink = true;
             }
             if (!bAdded) {

@@ -124,6 +124,7 @@ add_library(ytm_engine STATIC
         Private/Jam/JamClient.cpp
         Private/Jam/JamLink.cpp
         Private/Jam/JamServers.cpp
+        Private/Jam/JamServerAuth.cpp
         Private/Jam/EngineJamPlayer.cpp
         Private/Jam/SimulatedJamPlayer.cpp
         # --- Diagnostics (9.9) ---

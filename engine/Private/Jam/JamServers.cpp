@@ -10,25 +10,37 @@ namespace unsignedhx {
 
 namespace {
     // One single-node server per region (JAM_OPERATIONS.md, "Production: AWS"). The addresses are
-    // Elastic IPs; their certificates are Let's Encrypt IP certificates (ADR-0185).
+    // Elastic IPs; their certificates are Let's Encrypt IP certificates (ADR-0185). The keys are
+    // each server's own identity keys (ADR-0190), current then next, fetched through SSM.
     constexpr std::array<JamBuiltinServer, 2> BuiltinList{{
-        {"eu-1", "Europe (Ireland)", "https://52.19.60.1"},
-        {"us-1", "US East (Virginia)", "https://34.224.92.182"},
+        {"eu-1", "Europe (Ireland)", "https://52.19.60.1", {"", ""}},
+        {"us-1", "US East (Virginia)", "https://34.224.92.182", {"", ""}},
     }};
 
-    std::vector<std::string> AllBuiltinUrls(std::string_view First) {
-        std::vector<std::string> Out;
-        if (!First.empty()) {
-            Out.emplace_back(First);
+    JamServerTarget TargetFor(const JamBuiltinServer& One) { return {.Url = std::string(One.Url), .Label = std::string(One.Label), .Trust = JamServers::TrustFor(One)}; }
+
+    std::vector<JamServerTarget> AllBuiltins(const JamBuiltinServer* First) {
+        std::vector<JamServerTarget> Out;
+        if (First) {
+            Out.push_back(TargetFor(*First));
         }
         for (const JamBuiltinServer& One : BuiltinList) {
-            if (One.Url != First) {
-                Out.emplace_back(One.Url);
+            if (&One != First) {
+                Out.push_back(TargetFor(One));
             }
         }
         return Out;
     }
 } // namespace
+
+std::vector<std::string> JamServerPlan::Urls() const {
+    std::vector<std::string> Out;
+    Out.reserve(Servers.size());
+    for (const JamServerTarget& One : Servers) {
+        Out.push_back(One.Url);
+    }
+    return Out;
+}
 
 namespace JamServers {
 
@@ -39,6 +51,20 @@ const JamBuiltinServer* FindBuiltin(const std::string_view Id) {
     return It == BuiltinList.end() ? nullptr : &*It;
 }
 
+JamServerTrust TrustFor(const JamBuiltinServer& Server) {
+    JamServerTrust Trust;
+    Trust.ServerId = std::string(Server.Id);
+    for (const std::string_view Key : Server.Keys) {
+        if (!Key.empty()) {
+            Trust.PinnedKeys.emplace_back(Key);
+        }
+    }
+    // Our own servers always see their certificates (Caddy's storage, mounted read-only), so a
+    // proof that isn't bound to the TLS connection is refused: it would let a relay through.
+    Trust.bRequireChannelBinding = true;
+    return Trust;
+}
+
 std::string EffectiveChoice(const std::string_view StoredChoice, const std::string_view CustomUrl) {
     if (StoredChoice == Auto || StoredChoice == Custom || FindBuiltin(StoredChoice)) {
         return std::string(StoredChoice);
@@ -46,25 +72,28 @@ std::string EffectiveChoice(const std::string_view StoredChoice, const std::stri
     return std::string(CustomUrl.empty() ? Auto : Custom);
 }
 
-JamServerPlan PlanCreate(const std::string_view Choice, const std::string_view CustomUrl) {
+JamServerPlan PlanCreate(const std::string_view Choice, const std::string_view CustomUrl, const std::vector<std::string>& CustomKeys) {
     if (Choice == Custom) {
-        return CustomUrl.empty() ? JamServerPlan{} : JamServerPlan{.Urls = {std::string(CustomUrl)}};
+        if (CustomUrl.empty()) {
+            return {};
+        }
+        return {.Servers = {{.Url = std::string(CustomUrl), .Label = std::string(CustomUrl), .Trust = {.ServerId = {}, .PinnedKeys = CustomKeys, .bRequireChannelBinding = false}}}};
     }
     if (const JamBuiltinServer* One = FindBuiltin(Choice)) {
-        return {.Urls = {std::string(One->Url)}};
+        return {.Servers = {TargetFor(*One)}};
     }
-    return {.Urls = AllBuiltinUrls({}), .bByLatency = true};
+    return {.Servers = AllBuiltins(nullptr), .bByLatency = true};
 }
 
-JamServerPlan PlanJoin(const std::string_view Choice, const std::string_view CustomUrl) {
+JamServerPlan PlanJoin(const std::string_view Choice, const std::string_view CustomUrl, const std::vector<std::string>& CustomKeys) {
     if (Choice == Custom) {
-        return PlanCreate(Choice, CustomUrl);
+        return PlanCreate(Choice, CustomUrl, CustomKeys);
     }
     if (const JamBuiltinServer* One = FindBuiltin(Choice)) {
         // The friend's room may be on the other region: the chosen server first, then the rest.
-        return {.Urls = AllBuiltinUrls(One->Url)};
+        return {.Servers = AllBuiltins(One)};
     }
-    return {.Urls = AllBuiltinUrls({}), .bByLatency = true};
+    return {.Servers = AllBuiltins(nullptr), .bByLatency = true};
 }
 
 std::vector<std::string> OrderByLatency(const std::vector<JamServerProbe>& Probes) {
@@ -88,6 +117,8 @@ std::vector<std::string> OrderByLatency(const std::vector<JamServerProbe>& Probe
 }
 
 std::optional<double> MeasureRtt(IJamTransport& Net, const std::string& ServerUrl, const std::chrono::milliseconds Timeout) {
+    // Unsigned on purpose (ADR-0190): the probe carries nothing about the user, and its answer only
+    // orders the built-in servers, each of which must still prove its key before anything is sent.
     const Result<JamServerAddress> Address = JamLink::ParseServerUrl(ServerUrl);
     if (!Address) {
         return std::nullopt;

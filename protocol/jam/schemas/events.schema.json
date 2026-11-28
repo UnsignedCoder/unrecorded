@@ -26,6 +26,10 @@
         }
       }
     },
+    "server_proof": {
+      "description": "Private. Answers server_auth (ADR-0190), before hello: the server's signature over the client's nonce, context \"ws\", this room's session_id and its TLS certificates (common ServerProof). A client that pinned a key for this server sends nothing personal until this checks out.",
+      "$ref": "common.schema.json#/definitions/ServerProof"
+    },
     "welcome": {
       "description": "Private. The handshake was accepted. participant_token authorises REST calls (AddToQueue) as this participant; it is rotated on every connection.",
       "type": "object",

@@ -390,6 +390,30 @@
           "minimum": 0
         }
       }
+    },
+    "ServerProof": {
+      "description": "The server proves it holds its identity key (ADR-0190; JAM_PROTOCOL.md \"Server authentication\"). signature is Ed25519 over the UTF-8 bytes of \"unrecorded-jam-server-auth-v1\\n\" + context + \"\\n\" + server_id + \"\\n\" + session_id + \"\\n\" + nonce + \"\\n\" + tls_cert_sha256 joined with \",\" (all as sent; context is \"rest\" with session_id \"\" for POST /v1/server-auth, \"ws\" with the room's session_id on the socket; nonce is the client's). tls_cert_sha256 lists the SHA-256 (lower-case hex) of the DER of every TLS leaf certificate the server's front end may present right now (empty when the server can't see its certificates); the client checks the certificate it actually got is in the list.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["server_id", "public_key", "tls_cert_sha256", "signature"],
+      "properties": {
+        "server_id": { "type": "string", "pattern": "^[a-z0-9-]{1,32}$" },
+        "public_key": {
+          "description": "The signing key: raw 32-byte Ed25519 public key, base64url (43 characters). The client accepts it only if it is pinned for this server.",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{43}$"
+        },
+        "tls_cert_sha256": {
+          "type": "array",
+          "maxItems": 4,
+          "items": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+        },
+        "signature": {
+          "description": "64-byte Ed25519 signature, base64url (86 characters).",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{86}$"
+        }
+      }
     }
   }
 }

@@ -5,9 +5,11 @@
 #include <vector>
 
 #include <windows.h>
+#include <wincrypt.h>
 #include <winhttp.h>
 
 #include "engine/Public/Core/LogCategories.h"
+#include "engine/Public/Crypto/Hash.h"
 
 // WinHTTP transport for the Jam (ADR-0072). curl is built without WebSockets on purpose
 // (triplets/x64-windows-ytm.cmake), and WinHTTP's WebSocket API is part of Windows, so the Jam
@@ -77,6 +79,28 @@ namespace {
         }
     };
 
+    /**
+     * Hex SHA-256 of the DER of the leaf certificate the server presented on this request (after
+     * WinHttpReceiveResponse), for the server-key channel binding (ADR-0190). "" if not TLS or
+     * WinHTTP can't say.
+     */
+    std::string PeerCertSha256(HINTERNET Request, const bool bSecure) {
+        if (!bSecure) {
+            return {};
+        }
+        PCCERT_CONTEXT Cert = nullptr;
+        DWORD Size = sizeof(Cert);
+        if (!WinHttpQueryOption(Request, WINHTTP_OPTION_SERVER_CERT_CONTEXT, &Cert, &Size) || !Cert) {
+            return {};
+        }
+        std::string Out;
+        if (Cert->pbCertEncoded && Cert->cbCertEncoded > 0) {
+            Out = Hash::ToHex(Hash::Sha256(std::span<const std::uint8_t>(Cert->pbCertEncoded, Cert->cbCertEncoded)));
+        }
+        CertFreeCertificateContext(Cert);
+        return Out;
+    }
+
     void Harden(HINTERNET Request) {
         DWORD Features = WINHTTP_DISABLE_COOKIES | WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_AUTHENTICATION;
         WinHttpSetOption(Request, WINHTTP_OPTION_DISABLE_FEATURE, &Features, sizeof(Features));
@@ -87,7 +111,7 @@ namespace {
     /** One upgraded socket. */
     class WinHttpJamWebSocket final : public IJamWebSocket {
     public:
-        explicit WinHttpJamWebSocket(HINTERNET InSocket) : Socket(InSocket) {}
+        WinHttpJamWebSocket(HINTERNET InSocket, std::string InCertSha256) : Socket(InSocket), CertSha256(std::move(InCertSha256)) {}
         ~WinHttpJamWebSocket() override { Abort(); }
 
         Result<void> SendText(const std::string_view Text) override {
@@ -169,9 +193,13 @@ namespace {
             }
         }
 
+        std::string GetTlsCertSha256() const override { return CertSha256; }
+
     private:
         /** The WebSocket handle; null once aborted. */
         std::atomic<HINTERNET> Socket;
+        /** The TLS leaf the upgrade request saw (immutable). */
+        const std::string CertSha256;
     };
 
     class WinHttpJamTransport final : public IJamTransport {
@@ -234,6 +262,7 @@ namespace {
             WinHttpQueryHeaders(Req.Handle, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &Status, &Size, WINHTTP_NO_HEADER_INDEX);
             JamHttpResponse Out;
             Out.Status = static_cast<int>(Status);
+            Out.TlsCertSha256 = PeerCertSha256(Req.Handle, T->bSecure);
             for (;;) {
                 DWORD Available = 0;
                 if (!WinHttpQueryDataAvailable(Req.Handle, &Available) || Available == 0) {
@@ -288,11 +317,13 @@ namespace {
             if (Status != 101) {
                 return MakeError(ErrorCode::HttpError, std::format("WebSocket upgrade refused ({})", Status), static_cast<int>(Status));
             }
+            // Read before the upgrade: the request handle is what knows the TLS session.
+            std::string CertSha256 = PeerCertSha256(Req.Handle, T->bSecure);
             HINTERNET Socket = WinHttpWebSocketCompleteUpgrade(Req.Handle, 0);
             if (!Socket) {
                 return MakeError(ErrorCode::NetworkUnavailable, "WebSocket upgrade failed");
             }
-            return std::unique_ptr<IJamWebSocket>(std::make_unique<WinHttpJamWebSocket>(Socket));
+            return std::unique_ptr<IJamWebSocket>(std::make_unique<WinHttpJamWebSocket>(Socket, std::move(CertSha256)));
         }
 
     private:

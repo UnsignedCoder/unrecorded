@@ -163,6 +163,43 @@ Item {
                 Button { variant: "tonal"; iconName: "close"; text: qsTr("Leave"); onClicked: Jam.leave() }
                 IconButton { iconName: "lyrics"; toolTip: qsTr("Chat"); Accessible.name: qsTr("Open chat"); onClicked: chat.open = !chat.open }
             }
+            // The server line (ADR-0190): built-in servers prove their key before anything is sent;
+            // a custom server without a pinned key is TLS only, and the page says so plainly.
+            Row {
+                spacing: Theme.spacing.s
+                visible: Jam.serverLabel !== ""
+                Label {
+                    anchors.verticalCenter: parent.verticalCenter
+                    role: "caption"
+                    secondary: true
+                    text: qsTr("Server: %1").arg(Jam.serverLabel)
+                }
+                JamPill {
+                    anchors.verticalCenter: parent.verticalCenter
+                    visible: Jam.serverTrust === "verified"
+                    text: qsTr("Verified")
+                    HoverHandler { id: verifiedHover }
+                    ToolTip {
+                        visible: verifiedHover.hovered
+                        text: qsTr("This server proved it holds the key built into Unrecorded (key %1).").arg(Jam.serverKeyFingerprint)
+                    }
+                }
+                JamPill {
+                    anchors.verticalCenter: parent.verticalCenter
+                    visible: Jam.serverTrust === "verifying"
+                    text: qsTr("Verifying server…")
+                }
+                JamPill {
+                    anchors.verticalCenter: parent.verticalCenter
+                    visible: Jam.serverTrust === "unverified"
+                    text: qsTr("Unverified server")
+                    HoverHandler { id: unverifiedHover }
+                    ToolTip {
+                        visible: unverifiedHover.hovered
+                        text: qsTr("No key is pinned for this custom server, so only its TLS certificate is checked. Pin its key (setting jam.server_key) to verify it.")
+                    }
+                }
+            }
         }
 
         // Now playing + host transport + reactions.

@@ -61,6 +61,28 @@ stateDiagram-v2
 | `SimulatedJamPlayer` | `Jam/SimulatedJamPlayer.h` | A silent player with a virtual sample clock, clock skew in ppm, load and seek latency, and region-blocked ids |
 | `JamLink` | `Jam/JamLink.h` | Server URL rules (https/wss; http/ws only for loopback), share links, and the `ws_path` check |
 
+## Verifying the server (ADR-0190)
+
+```mermaid
+stateDiagram-v2
+    [*] --> Preflight: Create / Join (pinned server)
+    [*] --> Rest: unpinned (custom, no key)
+    Preflight --> Rest: POST /v1/server-auth verified
+    Preflight --> NextServer: CryptoError (wrong key, 404, bad cert)
+    NextServer --> Preflight: another server in the plan
+    NextServer --> Ended: none left: "Couldn't verify the Jam server..."
+    Rest --> Handshake: CreateRoom / ResolveJoin (cert re-checked)
+    Handshake --> AwaitProof: challenge, pinned: send server_auth
+    Handshake --> AwaitWelcome: challenge, unpinned: hello
+    AwaitProof --> AwaitWelcome: server_proof verified: hello
+    AwaitProof --> Ended: bad proof, or closed 4001 instead
+    AwaitWelcome --> Live: welcome
+```
+
+`JamServerTarget` carries each server's `JamServerTrust` (pinned keys, expected server id, whether the proof must be bound to the TLS certificate). `JamClient::AuthenticateRest` runs the REST pre-flight; the socket path adds the `AwaitProof` phase before hello, and every reconnect proves the key again. Frames other than `challenge`, `server_proof` and `error` are ignored before hello, and `welcome` counts only after our hello. `JamServerAuth` (pure functions) builds the signed input, verifies proofs, makes nonces (`BCryptGenRandom` through `AesGcm::RandomBytes`) and fingerprints. The WinHTTP transport reports the SHA-256 of the leaf certificate it was served (`WINHTTP_OPTION_SERVER_CERT_CONTEXT`, read on the request handle before the WebSocket upgrade), which is what the proof is bound to. A TLS-inspecting proxy or antivirus that re-signs traffic therefore makes built-in servers fail verification: that is a man in the middle, and refusing it is the point.
+
+The snapshot carries `ServerLabel`, `ServerTrust` (`Unverified`, `Verifying`, `Verified`), `ServerKeyFingerprint` and `bServerChannelBound`; the Jam page shows them in the server line ("Server: Europe (Ireland)", Verified with the key fingerprint as a tooltip, or "Unverified server" for a custom server without `jam.server_key`). `ytm-cli jam-client` prints `server-trust ...` and takes `--server-key <key>` (repeatable) to pin a custom server or to replace the built-in pins, so a wrong key can be shown to be refused.
+
 ## Choosing the server (ADR-0186)
 
 ```mermaid

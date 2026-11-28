@@ -169,6 +169,14 @@ export async function startEdge(o: EdgeOptions): Promise<Edge> {
     if (path === '/healthz' && method === 'GET') return healthy() ? send(res, 200, { ok: true }) : send(res, 503, { ok: false });
     const wait = restBuckets.Take(ip);
     if (wait !== 0) return sendError(res, 'rate_limited', 'too many requests', wait);
+    // ADR-0190: any role that faces clients signs; without an identity key the route doesn't
+    // exist (404, the same answer a server from before it gives).
+    if (path === '/v1/server-auth' && config.serverIdentity) {
+      if (method !== 'POST') return sendError(res, 'bad_request', 'method not allowed');
+      const body = await readJson(req);
+      validated('ServerAuthRequest', body);
+      return send(res, 200, config.serverIdentity.Prove('rest', '', (body as { nonce: string }).nonce));
+    }
     if (!orchestrator) return sendError(res, 'not_found', 'no such route');
 
     if (path === '/meta' && method === 'GET') return send(res, 200, orchestrator.Meta());
@@ -208,7 +216,7 @@ export async function startEdge(o: EdgeOptions): Promise<Edge> {
   /** A closed set of route names for the metric label (never the raw path). */
   const routeOf = (req: IncomingMessage): string => {
     const path = (req.url ?? '/').split('?')[0]!;
-    if (path === '/healthz' || path === '/meta' || path === '/v1/rooms') return path;
+    if (path === '/healthz' || path === '/meta' || path === '/v1/rooms' || path === '/v1/server-auth') return path;
     if (ROUTE_JOIN.test(path)) return '/v1/join';
     const m = ROUTE_ROOM.exec(path);
     return m ? `/v1/rooms/${m[2]}` : 'other';

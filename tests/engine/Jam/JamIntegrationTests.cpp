@@ -7,13 +7,17 @@
 
 #include <chrono>
 #include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <memory>
 #include <mutex>
 #include <thread>
 
 #include "engine/Public/Jam/JamClient.h"
+#include "engine/Public/Crypto/Ed25519.h"
 #include "engine/Public/Jam/JamIdentity.h"
+#include "engine/Public/Jam/JamServerAuth.h"
 #include "engine/Public/Jam/JamTransport.h"
 #include "engine/Public/Jam/SimulatedJamPlayer.h"
 #include "tests/engine/Jam/JamServerProcess.h"
@@ -36,6 +40,73 @@ namespace {
         return Condition();
     }
 
+    /** An unpinned server (TLS only, as before ADR-0190). */
+    JamServerTarget Open(const std::string& Url) { return {.Url = Url, .Label = Url, .Trust = {}}; }
+
+    /** A server whose identity key must be Key (ADR-0190); loopback, so no TLS binding. */
+    JamServerTarget PinnedTo(const std::string& Url, const std::string& Key, const std::string& ServerId = "test-1") {
+        return {.Url = Url, .Label = "Test server", .Trust = {.ServerId = ServerId, .PinnedKeys = {Key}, .bRequireChannelBinding = false}};
+    }
+
+    std::string StdBase64(const std::vector<std::uint8_t>& Bytes) {
+        static constexpr char Alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        std::string Out;
+        for (std::size_t I = 0; I < Bytes.size(); I += 3) {
+            const std::uint32_t V = (std::uint32_t{Bytes[I]} << 16) | (I + 1 < Bytes.size() ? std::uint32_t{Bytes[I + 1]} << 8 : 0u) | (I + 2 < Bytes.size() ? Bytes[I + 2] : 0u);
+            Out += Alphabet[(V >> 18) & 63];
+            Out += Alphabet[(V >> 12) & 63];
+            Out += I + 1 < Bytes.size() ? Alphabet[(V >> 6) & 63] : '=';
+            Out += I + 2 < Bytes.size() ? Alphabet[V & 63] : '=';
+        }
+        return Out;
+    }
+
+    /** A server identity key as the server's setup makes it (PKCS#8 PEM), in a temp file; returns the public key. */
+    struct ServerKeyFile {
+        std::filesystem::path Path;
+        std::string PublicKey;
+
+        explicit ServerKeyFile(const std::uint8_t Fill) {
+            Ed25519::Seed Seed{};
+            Seed.fill(Fill);
+            std::vector<std::uint8_t> Der = {0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20};
+            Der.insert(Der.end(), Seed.begin(), Seed.end());
+            PublicKey = Base64UrlEncode(Ed25519::DerivePublicKey(Seed));
+            Path = std::filesystem::temp_directory_path() / ("ytm-jam-server-key-" + std::to_string(Fill) + "-" + std::to_string(::testing::UnitTest::GetInstance()->random_seed()) + ".pem");
+            std::ofstream(Path, std::ios::binary) << "-----BEGIN PRIVATE KEY-----\n" << StdBase64(Der) << "\n-----END PRIVATE KEY-----\n";
+        }
+        ~ServerKeyFile() {
+            std::error_code Ignored;
+            std::filesystem::remove(Path, Ignored);
+        }
+        ServerKeyFile(const ServerKeyFile&) = delete;
+        ServerKeyFile& operator=(const ServerKeyFile&) = delete;
+    };
+
+    /**
+     * REST to one server, sockets to another: an impostor that relays the REST pre-flight to the
+     * real server but serves the socket itself.
+     */
+    class SplitTransport final : public IJamTransport {
+    public:
+        SplitTransport(std::string InFrom, std::string InTo) : From(std::move(InFrom)), To(std::move(InTo)) {}
+        Result<JamHttpResponse> Request(const std::string_view Method, const std::string& Url, const std::string& Body, const std::chrono::milliseconds Timeout) override {
+            return Real->Request(Method, Url, Body, Timeout);
+        }
+        Result<std::unique_ptr<IJamWebSocket>> Connect(const std::string& Url, const std::chrono::milliseconds Timeout) override {
+            std::string Swapped = Url;
+            if (const std::size_t At = Swapped.find(From); At != std::string::npos) {
+                Swapped.replace(At, From.size(), To);
+            }
+            return Real->Connect(Swapped, Timeout);
+        }
+
+    private:
+        std::unique_ptr<IJamTransport> Real = CreateJamTransport();
+        std::string From;
+        std::string To;
+    };
+
     JamTrack MakeTrack(const std::string& Video, std::int64_t DurationMs, const std::string& Title = "Track") {
         JamTrack T;
         T.VideoId = Video;
@@ -47,7 +118,7 @@ namespace {
 
     /** One headless participant: transport, key, simulated player, client, collected events. */
     struct Participant {
-        std::unique_ptr<IJamTransport> Net = CreateJamTransport();
+        std::unique_ptr<IJamTransport> Net;
         SimulatedJamPlayer Player;
         std::mutex Mutex;
         std::vector<JamChatMessage> Chats;
@@ -55,7 +126,7 @@ namespace {
         std::vector<JamNotice> Notices;
         std::unique_ptr<JamClient> Client;
 
-        explicit Participant(const std::string& Name) {
+        explicit Participant(const std::string& Name, std::unique_ptr<IJamTransport> InNet = nullptr) : Net(InNet ? std::move(InNet) : CreateJamTransport()) {
             JamClientOptions O;
             O.Transport = Net.get();
             O.Player = &Player;
@@ -395,18 +466,128 @@ TEST_F(JamIntegration, JoinFindsTheRoomOnTheSecondServerAndAutoCreates) {
     ASSERT_TRUE(WaitFor([&] { return Host.Connected() && !Host.Snap().ShareLink.empty(); }));
 
     Participant Guest("Guest");
-    Guest.Client->Join(JamServerPlan{.Urls = {Server.Url(), Other.Url()}}, Host.Snap().ShareLink);
+    Guest.Client->Join(JamServerPlan{.Servers = {Open(Server.Url()), Open(Other.Url())}}, Host.Snap().ShareLink);
     ASSERT_TRUE(WaitFor([&] { return Guest.Connected(); })) << Guest.Snap().EndReason;
     EXPECT_EQ(Guest.Snap().ServerUrl, Other.Url());
     EXPECT_EQ(Guest.Snap().Room.SessionId, Host.Snap().Room.SessionId);
 
     Participant Lost("Lost");
-    Lost.Client->Join(JamServerPlan{.Urls = {Server.Url()}}, Host.Snap().ShareLink);
+    Lost.Client->Join(JamServerPlan{.Servers = {Open(Server.Url())}}, Host.Snap().ShareLink);
     ASSERT_TRUE(WaitFor([&] { return Lost.Snap().Connection == JamConnectionState::Ended; }));
     EXPECT_NE(Lost.Snap().EndReason.find("ended"), std::string::npos) << Lost.Snap().EndReason;
 
     Participant Auto("Auto");
-    Auto.Client->Create(JamServerPlan{.Urls = {Server.Url(), Other.Url()}, .bByLatency = true}, "Auto");
+    Auto.Client->Create(JamServerPlan{.Servers = {Open(Server.Url()), Open(Other.Url())}, .bByLatency = true}, "Auto");
     ASSERT_TRUE(WaitFor([&] { return Auto.Connected(); })) << Auto.Snap().EndReason;
     EXPECT_TRUE(Auto.Snap().ServerUrl == Server.Url() || Auto.Snap().ServerUrl == Other.Url());
+}
+
+// ADR-0190: a server with an identity key proves it (REST pre-flight and socket) before the
+// client sends anything personal; a wrong key, a server without a key and a socket redirected to
+// an impostor are all refused with the same message, and nothing is sent.
+TEST_F(JamIntegration, PinnedServerProvesItsKeyBeforeHello) {
+    ServerKeyFile Key(0x21);
+    StartServer({{"JAM_SERVER_KEY_FILE", Key.Path.string()}, {"JAM_SERVER_ID", "test-1"}});
+    if (IsSkipped()) {
+        return;
+    }
+    Participant Host("Host");
+    Host.Client->Create(JamServerPlan{.Servers = {PinnedTo(Server.Url(), Key.PublicKey)}}, "Verified room");
+    ASSERT_TRUE(WaitFor([&] { return Host.Connected() && !Host.Snap().ShareLink.empty(); })) << Host.Snap().EndReason;
+    EXPECT_EQ(Host.Snap().ServerTrust, JamServerTrustState::Verified);
+    EXPECT_EQ(Host.Snap().ServerKeyFingerprint, JamServerAuth::Fingerprint(Key.PublicKey));
+    EXPECT_FALSE(Host.Snap().bServerChannelBound); // plain ws on loopback: nothing to bind to
+    EXPECT_EQ(Host.Snap().ServerLabel, "Test server");
+
+    Participant Guest("Guest");
+    Guest.Client->Join(JamServerPlan{.Servers = {PinnedTo(Server.Url(), Key.PublicKey)}}, Host.Snap().ShareLink);
+    ASSERT_TRUE(WaitFor([&] { return Guest.Connected(); })) << Guest.Snap().EndReason;
+    EXPECT_EQ(Guest.Snap().ServerTrust, JamServerTrustState::Verified);
+    ASSERT_TRUE(WaitFor([&] { return Host.Snap().Room.Participants.size() == 2; }));
+
+    // A reconnect proves the key again on the new socket.
+    Guest.Client->DropConnectionForTest();
+    ASSERT_TRUE(WaitFor([&] { return Guest.HasNotice(JamNotice::Kind::Info) && Guest.Connected(); })) << Guest.Snap().EndReason;
+    EXPECT_EQ(Guest.Snap().ServerTrust, JamServerTrustState::Verified);
+
+    // An old-style client (no pin) still joins the same server.
+    Participant Old("Old build");
+    Old.Client->Join(Server.Url(), Host.Snap().ShareLink);
+    ASSERT_TRUE(WaitFor([&] { return Old.Connected(); })) << Old.Snap().EndReason;
+    EXPECT_EQ(Old.Snap().ServerTrust, JamServerTrustState::Unverified);
+}
+
+TEST_F(JamIntegration, WrongKeyOrUnsignedServerIsRefusedAndNothingIsSent) {
+    ServerKeyFile Key(0x22);
+    ServerKeyFile Wrong(0x23);
+    StartServer({{"JAM_SERVER_KEY_FILE", Key.Path.string()}, {"JAM_SERVER_ID", "test-1"}});
+    if (IsSkipped()) {
+        return;
+    }
+    Participant Host("Host");
+    Host.Client->Create(Server.Url(), "Room");
+    ASSERT_TRUE(WaitFor([&] { return Host.Connected() && !Host.Snap().ShareLink.empty(); }));
+    const std::string Link = Host.Snap().ShareLink;
+
+    // Wrong pinned key: refused at the REST pre-flight, before the join token is sent.
+    Participant A("Should not appear");
+    A.Client->Join(JamServerPlan{.Servers = {PinnedTo(Server.Url(), Wrong.PublicKey)}}, Link);
+    ASSERT_TRUE(WaitFor([&] { return A.Snap().Connection == JamConnectionState::Ended; }));
+    EXPECT_EQ(A.Snap().EndReason, JamServerAuth::FailureText);
+    // The right key under another server id is refused too.
+    Participant B("Should not appear");
+    B.Client->Create(JamServerPlan{.Servers = {PinnedTo(Server.Url(), Key.PublicKey, "eu-1")}}, "Nope");
+    ASSERT_TRUE(WaitFor([&] { return B.Snap().Connection == JamConnectionState::Ended; }));
+    EXPECT_EQ(B.Snap().EndReason, JamServerAuth::FailureText);
+
+    // A server without any key (like one from before ADR-0190), for a client that pinned one.
+    Testing::JamServerProcess Unsigned;
+    if (std::string Why; !Unsigned.Start({}, Why)) {
+        GTEST_SKIP() << "second Jam server not available: " << Why;
+    }
+    Participant C("Should not appear");
+    C.Client->Create(JamServerPlan{.Servers = {PinnedTo(Unsigned.Url(), Key.PublicKey)}}, "Nope");
+    ASSERT_TRUE(WaitFor([&] { return C.Snap().Connection == JamConnectionState::Ended; }));
+    EXPECT_EQ(C.Snap().EndReason, JamServerAuth::FailureText);
+
+    // Auto-style plan: the impostor fails, the next server takes the room (nothing went to the first).
+    Participant D("Falls through");
+    D.Client->Create(JamServerPlan{.Servers = {PinnedTo(Unsigned.Url(), Key.PublicKey), PinnedTo(Server.Url(), Key.PublicKey)}}, "Second");
+    ASSERT_TRUE(WaitFor([&] { return D.Connected(); })) << D.Snap().EndReason;
+    EXPECT_EQ(D.Snap().ServerUrl, Server.Url());
+
+    // Only Host, the unpinned room, and D's room exist; nobody refused ever reached a room.
+    std::this_thread::sleep_for(300ms);
+    EXPECT_EQ(Host.Snap().Room.Participants.size(), 1u);
+}
+
+TEST_F(JamIntegration, SocketRedirectedToAnImpostorIsRefusedBeforeHello) {
+    ServerKeyFile Key(0x24);
+    ServerKeyFile ImpostorKey(0x25);
+    StartServer({{"JAM_SERVER_KEY_FILE", Key.Path.string()}, {"JAM_SERVER_ID", "test-1"}});
+    if (IsSkipped()) {
+        return;
+    }
+    Participant Host("Host");
+    Host.Client->Create(JamServerPlan{.Servers = {PinnedTo(Server.Url(), Key.PublicKey)}}, "Room");
+    ASSERT_TRUE(WaitFor([&] { return Host.Connected() && !Host.Snap().ShareLink.empty(); }));
+
+    for (const bool bImpostorHasKey : {false, true}) {
+        Testing::JamServerProcess Impostor;
+        std::map<std::string, std::string> Env;
+        if (bImpostorHasKey) {
+            Env = {{"JAM_SERVER_KEY_FILE", ImpostorKey.Path.string()}, {"JAM_SERVER_ID", "test-1"}};
+        }
+        if (std::string Why; !Impostor.Start(Env, Why)) {
+            GTEST_SKIP() << "second Jam server not available: " << Why;
+        }
+        // The REST pre-flight and ResolveJoin reach the real server; the socket reaches the impostor.
+        const auto Port = [](const std::string& Url) { return Url.substr(Url.rfind(':')); };
+        Participant Guest("Should not appear", std::make_unique<SplitTransport>(Port(Server.Url()), Port(Impostor.Url())));
+        Guest.Client->Join(JamServerPlan{.Servers = {PinnedTo(Server.Url(), Key.PublicKey)}}, Host.Snap().ShareLink);
+        ASSERT_TRUE(WaitFor([&] { return Guest.Snap().Connection == JamConnectionState::Ended; })) << (bImpostorHasKey ? "keyed impostor" : "keyless impostor");
+        EXPECT_EQ(Guest.Snap().EndReason, JamServerAuth::FailureText);
+        EXPECT_FALSE(Guest.Snap().bHasRoom);
+    }
+    EXPECT_EQ(Host.Snap().Room.Participants.size(), 1u);
 }

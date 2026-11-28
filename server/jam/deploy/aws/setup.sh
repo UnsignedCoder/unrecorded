@@ -15,6 +15,10 @@
 #
 # `setup.sh --monitor-only` installs or updates only the health check (section 5) and leaves
 # Docker and the containers alone, so the rooms on the node keep running.
+# `setup.sh --print-keys` prints the server's public identity keys and changes nothing.
+# `setup.sh --rotate-key` promotes the next identity key to current, makes a new next key, then
+# runs the full setup (the container restarts with the new key). See JAM_OPERATIONS.md,
+# "Server identity keys" (ADR-0190).
 #
 # Layout: Caddy (TLS on 443, Let's Encrypt IP certificate, shortlived profile, TLS-ALPN-01 only)
 # reverse-proxies to the Jam container over an internal Docker network; the Jam container has no
@@ -24,7 +28,49 @@ set -euo pipefail
 umask 077
 
 MODE=full
-[ "${1:-}" = "--monitor-only" ] && MODE=monitor
+ROTATE=0
+case "${1:-}" in
+    --monitor-only) MODE=monitor ;;
+    --print-keys) MODE=keys ;;
+    --rotate-key) ROTATE=1 ;;
+esac
+
+# ---- Server identity keys (ADR-0190) ----
+# Two Ed25519 keys made here, on the node, never anywhere else: current.pem signs (mounted
+# read-only into the Jam container, which can read it as uid 1000) and next.pem waits on the
+# host (root only, never mounted), pinned in the app beside current so a rotation doesn't break
+# installed apps. The directory is root-only on the encrypted EBS volume. Only the public halves
+# leave the node: printed below, fetched through SSM, pinned in engine/*/Jam/JamServers.
+ID_DIR=/etc/unrecorded-jam/identity
+make_key() {
+    [ -s "$1" ] && return 0
+    openssl genpkey -algorithm ed25519 -out "$1.tmp" 2>/dev/null
+    chmod 0400 "$1.tmp"
+    mv -f "$1.tmp" "$1"
+}
+public_key() {
+    # Raw 32-byte public key, base64url without padding (what the app pins).
+    openssl pkey -in "$1" -pubout -outform DER 2>/dev/null | tail -c 32 | base64 -w0 | tr '+/' '-_' | tr -d '='
+}
+print_keys() {
+    echo "[jam-setup] jam-server-keys server=${JAM_REGION_NAME:-?} current=$(public_key "$ID_DIR/current.pem") next=$(public_key "$ID_DIR/next.pem")"
+}
+ensure_keys() {
+    install -d -m 0700 -o root -g root /etc/unrecorded-jam "$ID_DIR"
+    if [ "$ROTATE" = 1 ] && [ -s "$ID_DIR/current.pem" ] && [ -s "$ID_DIR/next.pem" ]; then
+        echo "[jam-setup] rotating the identity key: next becomes current, a new next is made"
+        shred -u "$ID_DIR/current.pem" 2>/dev/null || rm -f "$ID_DIR/current.pem"
+        mv -f "$ID_DIR/next.pem" "$ID_DIR/current.pem"
+    fi
+    make_key "$ID_DIR/current.pem"
+    make_key "$ID_DIR/next.pem"
+    # current: readable by the container's user (uid/gid 1000) through the bind mount only, since
+    # the directories above it are root-only; next: root only.
+    chown root:1000 "$ID_DIR/current.pem"
+    chmod 0440 "$ID_DIR/current.pem"
+    chown root:root "$ID_DIR/next.pem"
+    chmod 0400 "$ID_DIR/next.pem"
+}
 
 NODE_ENV_FILE=/etc/unrecorded-jam/node.env
 if [ -f "$NODE_ENV_FILE" ]; then
@@ -86,15 +132,27 @@ if [ -n "$PEM" ]; then
 fi
 
 # The service through Caddy, by the public name (the certificate is CertValid's job, hence -k).
+# Up means /meta answers AND the server signs /v1/server-auth with the certificate it serves in
+# its list (ADR-0190): if the Jam container can't read Caddy's certificates, installed apps refuse
+# the server, so that counts as down.
 UP=0
 META=$(curl -sk -m 10 --connect-to "$JAM_PUBLIC_IP:443:127.0.0.1:443" "https://$JAM_PUBLIC_IP/meta" || true)
 case "$META" in *'"service":"unrecorded-jam"'*) UP=1 ;; esac
+BOUND=0
+if [ "$UP" = 1 ] && [ -n "$PEM" ]; then
+    SERVED=$(printf '%s\n' "$PEM" | openssl x509 -outform DER 2>/dev/null | sha256sum | cut -d' ' -f1)
+    NONCE=$(head -c 32 /dev/urandom | base64 -w0 | tr '+/' '-_' | tr -d '=')
+    AUTH=$(curl -sk -m 10 --connect-to "$JAM_PUBLIC_IP:443:127.0.0.1:443" -X POST -H 'Content-Type: application/json' \
+           -d "{\"nonce\":\"$NONCE\"}" "https://$JAM_PUBLIC_IP/v1/server-auth" || true)
+    case "$AUTH" in *"\"$SERVED\""*) BOUND=1 ;; esac
+    [ "$BOUND" = 1 ] || UP=0
+fi
 
 DIM="[{\"Name\":\"Server\",\"Value\":\"$JAM_REGION_NAME\"}]"
 DATA="[{\"MetricName\":\"CertDaysLeft\",\"Dimensions\":$DIM,\"Value\":$DAYS,\"Unit\":\"None\"},"
 DATA+="{\"MetricName\":\"CertValid\",\"Dimensions\":$DIM,\"Value\":$VALID,\"Unit\":\"Count\"},"
 DATA+="{\"MetricName\":\"JamUp\",\"Dimensions\":$DIM,\"Value\":$UP,\"Unit\":\"Count\"}]"
-echo "server=$JAM_REGION_NAME cert_valid=$VALID cert_days_left=$DAYS jam_up=$UP"
+echo "server=$JAM_REGION_NAME cert_valid=$VALID cert_days_left=$DAYS jam_up=$UP signed=$BOUND"
 aws cloudwatch put-metric-data --region "$REGION" --namespace Unrecorded/Jam --metric-data "$DATA"
 HEALTH_SCRIPT
     chmod 0755 /usr/local/libexec/unrecorded-jam/jam-health.sh
@@ -133,6 +191,11 @@ UNIT
     systemctl enable --now unrecorded-jam-health.timer >/dev/null
     log "health check timer installed (Unrecorded/Jam, Server=$JAM_REGION_NAME)"
 }
+
+if [ "$MODE" = keys ]; then
+    print_keys
+    exit 0
+fi
 
 if [ "$MODE" = monitor ]; then
     install_monitor
@@ -183,7 +246,12 @@ for _ in $(seq 1 180); do
 done
 [ "${IP:-}" = "$JAM_PUBLIC_IP" ] || { log "Elastic IP $JAM_PUBLIC_IP not associated after 30 min"; exit 1; }
 
-# ---- 4. Networks and containers ----
+# ---- 4. Identity keys, networks and containers ----
+ensure_keys
+print_keys
+# Caddy's certificate storage, made now (owned by Caddy's uid) so the Jam container can mount it
+# read-only before Caddy's first order: the server signs the hashes of the certificates in it.
+install -d -o 1000 -g 1000 -m 0700 "$STATE/caddy/data" "$STATE/caddy/config" "$STATE/caddy/data/caddy" "$STATE/caddy/data/caddy/certificates"
 docker network inspect jam-int >/dev/null 2>&1 || docker network create --internal jam-int >/dev/null
 docker rm -f jam caddy >/dev/null 2>&1 || true
 
@@ -191,10 +259,12 @@ docker run -d --name jam --restart unless-stopped \
     --network jam-int --network-alias jam \
     --read-only --cap-drop ALL --security-opt no-new-privileges \
     --memory 256m --memory-swap 256m --pids-limit 100 --cpus 1.5 \
+    -v "$ID_DIR/current.pem:/run/jam-identity/server-key.pem:ro" \
+    -v "$STATE/caddy/data/caddy/certificates:/run/jam-tls-certs:ro" \
     -e JAM_TRUST_PROXY=1 -e JAM_LOG_LEVEL=info -e JAM_REGION="$JAM_REGION_NAME" \
+    -e JAM_SERVER_KEY_FILE=/run/jam-identity/server-key.pem -e JAM_SERVER_ID="$JAM_REGION_NAME" \
+    -e JAM_TLS_CERT_DIR=/run/jam-tls-certs \
     "$IMAGE_TAG" >/dev/null
-
-install -d -o 1000 -g 1000 -m 0700 "$STATE/caddy/data" "$STATE/caddy/config"
 cat > "$STATE/Caddyfile" <<EOF
 {
 	admin off

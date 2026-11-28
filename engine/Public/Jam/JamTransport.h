@@ -14,6 +14,8 @@ namespace unsignedhx {
         int Status = 0;
         /** Body (capped at MaxBodyBytes). */
         std::string Body;
+        /** Lower-case hex SHA-256 of the DER of the TLS leaf certificate served; "" for plain http (ADR-0190). */
+        std::string TlsCertSha256;
     };
 
     /** @brief One WebSocket receive result. */
@@ -46,6 +48,11 @@ namespace unsignedhx {
         virtual void Close(std::uint16_t Code) = 0;
         /** @brief Tears the connection down at once; a blocked Receive returns closed (1006). */
         virtual void Abort() = 0;
+        /**
+         * @brief Lower-case hex SHA-256 of the DER of the TLS leaf certificate this socket was
+         *        upgraded over; "" for plain ws (ADR-0190 channel binding).
+         */
+        virtual std::string GetTlsCertSha256() const { return {}; }
     };
 
     /**

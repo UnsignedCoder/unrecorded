@@ -1,3 +1,5 @@
+import { ServerIdentity } from './identity/ServerIdentity.ts';
+
 /**
  * Server configuration. Every limit the FRs and doc §13 name lives here, so tests can shrink the
  * timers (grace, idle expiry) without touching the logic.
@@ -71,6 +73,12 @@ export interface JamConfig {
   bDefaultMetrics: boolean;
   /** Connection draining on SIGTERM: sockets are closed over this window (11.5). */
   drainWindowMs: number;
+  /**
+   * The server's signing identity (ADR-0190): answers POST /v1/server-auth and server_auth on the
+   * socket. Null: no identity key, so clients that pinned one refuse this server (custom servers
+   * without a key, tests).
+   */
+  serverIdentity: ServerIdentity | null;
 }
 
 /** Production defaults. */
@@ -115,6 +123,7 @@ export function defaultConfig(): JamConfig {
     metricsPort: -1,
     bDefaultMetrics: false,
     drainWindowMs: 20000,
+    serverIdentity: null,
   };
 }
 
@@ -170,5 +179,13 @@ export function configFromEnv(): JamConfig {
   c.maxRooms = int('JAM_MAX_ROOMS', c.maxRooms, 1, 1000000);
   c.restBucket = pair('JAM_REST_BUCKET', c.restBucket);
   c.createRoomBucket = pair('JAM_CREATE_ROOM_BUCKET', c.createRoomBucket);
+  // ADR-0190: JAM_SERVER_KEY_FILE (PKCS#8 PEM, Ed25519, generated on the server), JAM_SERVER_ID
+  // (defaults to JAM_REGION), JAM_TLS_CERT_DIR (the front end's certificate storage, read-only).
+  const keyFile = process.env['JAM_SERVER_KEY_FILE'];
+  if (keyFile) {
+    const serverId = process.env['JAM_SERVER_ID'] || c.region;
+    if (!/^[a-z0-9-]{1,32}$/.test(serverId)) throw new Error('JAM_SERVER_ID must be 1 to 32 of a-z, 0-9, -');
+    c.serverIdentity = ServerIdentity.FromPemFile(keyFile, serverId, process.env['JAM_TLS_CERT_DIR'] || undefined);
+  }
   return c;
 }

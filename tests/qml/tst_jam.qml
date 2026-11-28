@@ -54,6 +54,12 @@ TestCase {
         compare(Jam.reactionSet.length, 12)
     }
 
+    function test_serverLineStrings() {
+        // ADR-0190: no Jam, no server line state.
+        compare(Jam.serverTrust, "")
+        compare(Jam.serverKeyFingerprint, "")
+    }
+
     function test_reactionsAreCapped() {
         const fl = createTemporaryObject(layerComponent, tc)
         verify(fl)

@@ -101,9 +101,38 @@ Files: [`server/jam/deploy/aws/setup.sh`](../../server/jam/deploy/aws/setup.sh) 
    ```
 
    The container restart ends the rooms on that server (in-memory state); clients see the Jam end and can start a new one. Update one region at a time, at a quiet hour.
-5. Check: `curl https://<ip>/meta` and a `ytm-cli jam-client --server <ip-url>` pair (below).
+5. Check: `curl https://<ip>/meta` and a `ytm-cli jam-client --server <ip-url>` pair (below). Since ADR-0190 the output must say `server-trust verified key <fingerprint> tls-bound`, and a run with `--server-key <any other key>` must end with "Couldn't verify the Jam server".
 
 Look at a node: SSM Session Manager (browser shell) or Run Command with `docker ps`, `docker logs --tail 50 jam`, `docker logs --tail 50 caddy`, `tail /var/log/unrecorded-jam-setup.log`. Restarting only Caddy (`docker restart caddy`) keeps the rooms: clients reconnect within seconds.
+
+### Server identity keys (ADR-0190)
+
+```mermaid
+flowchart LR
+    subgraph NODE["each node, /etc/unrecorded-jam/identity (root only, encrypted EBS)"]
+        CUR["current.pem<br/>root:1000 0440"] -- "bind mount, read-only" --> J["jam container<br/>signs proofs"]
+        NEXT["next.pem<br/>root 0400<br/>never mounted"]
+        CADDY["caddy certificates<br/>(read-only mount)"] -- "leaf SHA-256s" --> J
+    end
+    SETUP["setup.sh<br/>(openssl genpkey, first run)"] --> CUR & NEXT
+    SETUP -- "public halves only:<br/>jam-server-keys current=... next=..." --> SSM["SSM Run Command output"]
+    SSM --> PIN["engine/*/Jam/JamServers<br/>Keys = {current, next}"]
+    J -- "server_proof / server-auth" --> APP["app: verifies against the pins"]
+```
+
+Each server has its own Ed25519 identity key, so an address that ever changes hands (a released Elastic IP, for example) can't impersonate it even with a valid certificate (JAM_PROTOCOL.md, "Server authentication").
+
+- **Where it is made and lives.** `setup.sh` makes two keys on the node on its first run (`openssl genpkey -algorithm ed25519`): `current.pem` and `next.pem` in `/etc/unrecorded-jam/identity/` (directory root-only, 0700, on the encrypted root volume). `current.pem` is bind-mounted read-only into the Jam container at `/run/jam-identity/server-key.pem` (`JAM_SERVER_KEY_FILE`; readable by the container's uid 1000 through the mount only, since the directories above it are root-only). `next.pem` is never mounted: a compromise of the internet-facing container can't reach it. Neither private key is ever in the repository, the app, the logs (the server logs only the public fingerprint), the S3 bucket, an EBS snapshot we make, or the dev PC.
+- **Public keys.** Every full `setup.sh` run prints `[jam-setup] jam-server-keys server=<id> current=<base64url> next=<base64url>`; `bash /opt/unrecorded-jam/setup.sh --print-keys` prints it alone (SSM Run Command). Those two values go into `JamBuiltinServer::Keys` (current, next). The node also mounts Caddy's certificate folder read-only (`JAM_TLS_CERT_DIR=/run/jam-tls-certs`) so its proofs list the certificate it serves.
+- **Health.** The in-node health check counts the node as up only if `POST /v1/server-auth` answers with the certificate it is serving in its list (`jam_up=1 signed=1` in the journal). A node that lost its key or can't read Caddy's certificates is refused by every installed app, so `service-down` alarms on it like any other outage.
+
+**Rotation (planned, or after a suspected leak of the container).**
+
+1. Through SSM: `bash /opt/unrecorded-jam/setup.sh --rotate-key`. It shreds `current.pem`, moves `next.pem` into its place, makes a new `next.pem`, restarts the containers (rooms on that node end) and prints the new pair.
+2. Installed apps keep working at once: they pinned the old next key, which is now current.
+3. Ship an app update that pins the new pair (current = the old next, next = the new one). Until that update reaches people, the node has no spare.
+
+**Losing a node's disk** (instance terminated with its volume, volume failure): both keys are gone and can't be rebuilt, so installed apps refuse that server ("Couldn't verify the Jam server…"). Nothing is sent to it, and Auto and joins fall through to the other region, so the Jam keeps working on one server. Recovery: a new instance on the same Elastic IP, `setup.sh` makes new keys, and an app update pins them. We deliberately keep **no offline copy** of either private key: for a solo developer without an HSM, a copy on a laptop or in a password manager is easier to steal than a key on an SSM-only instance with no SSH, and the second region already covers the outage. The rule that makes this bearable: **never terminate a Jam instance or release its Elastic IP** while app builds that pin it are in use (termination protection on both instances is cheap insurance).
 
 ### Verified (2026-11-28, from Lagos)
 

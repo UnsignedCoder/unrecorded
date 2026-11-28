@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include <chrono>
 #include <optional>
 #include <span>
@@ -6,6 +7,7 @@
 #include <string_view>
 #include <vector>
 
+#include "engine/Public/Jam/JamServerAuth.h"
 #include "engine/Public/Jam/JamTransport.h"
 
 namespace unsignedhx {
@@ -13,22 +15,42 @@ namespace unsignedhx {
      * @brief A Jam server that ships with the app (JAM_OPERATIONS.md, "Production: AWS"; ADR-0186).
      */
     struct JamBuiltinServer {
-        /** Value stored in the `jam.server` setting ("eu-1"). */
+        /** Value stored in the `jam.server` setting ("eu-1"); also the id its proofs name. */
         std::string_view Id;
         /** Name shown in Settings. */
         std::string_view Label;
         /** https URL (TLS with a Let's Encrypt IP-address certificate). */
         std::string_view Url;
+        /**
+         * The server's pinned identity keys (ADR-0190): raw Ed25519, base64url. [0] is the key the
+         * server signs with, [1] the pre-provisioned next key (kept on the host, never mounted into
+         * the container), so a rotation doesn't break installed apps. Both were generated on the
+         * server; only these public halves ever left it (JAM_OPERATIONS.md, "Server identity keys").
+         */
+        std::array<std::string_view, 2> Keys;
+    };
+
+    /** @brief One server a Create or Join may use, with what it must prove. */
+    struct JamServerTarget {
+        /** Server URL. */
+        std::string Url;
+        /** Name for the UI ("Europe (Ireland)"), or the URL for a custom server. */
+        std::string Label;
+        /** Pinned keys (or none: unverified, TLS only). */
+        JamServerTrust Trust;
     };
 
     /**
      * @brief Where a Create or Join may go, in the order to try them.
      */
     struct JamServerPlan {
-        /** Server URLs; empty when nothing is configured. */
-        std::vector<std::string> Urls;
+        /** The servers; empty when nothing is configured. */
+        std::vector<JamServerTarget> Servers;
         /** Measure the round trip to each `/meta` once and try the fastest first ("Auto"). */
         bool bByLatency = false;
+
+        /** @brief The servers' URLs, in order. */
+        std::vector<std::string> Urls() const;
     };
 
     /** @brief The result of one round-trip probe. */
@@ -64,10 +86,15 @@ namespace unsignedhx {
          *         from before the built-in servers), else "auto".
          */
         std::string EffectiveChoice(std::string_view StoredChoice, std::string_view CustomUrl);
-        /** @brief Servers for a new room. */
-        JamServerPlan PlanCreate(std::string_view Choice, std::string_view CustomUrl);
+        /** @brief What a built-in server must prove: its id, its pinned keys, channel binding. */
+        JamServerTrust TrustFor(const JamBuiltinServer& Server);
+        /**
+         * @brief Servers for a new room.
+         * @param CustomKeys `jam.server_key` for a custom server (empty: unverified, TLS only).
+         */
+        JamServerPlan PlanCreate(std::string_view Choice, std::string_view CustomUrl, const std::vector<std::string>& CustomKeys = {});
         /** @brief Servers to look a join token up on. */
-        JamServerPlan PlanJoin(std::string_view Choice, std::string_view CustomUrl);
+        JamServerPlan PlanJoin(std::string_view Choice, std::string_view CustomUrl, const std::vector<std::string>& CustomKeys = {});
         /**
          * @brief Orders probed servers: answering ones by round trip (ties keep their order), then
          *        the silent ones in their original order.

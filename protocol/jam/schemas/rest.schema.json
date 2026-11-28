@@ -139,6 +139,19 @@
         "reactions": { "type": "array", "items": { "$ref": "common.schema.json#/definitions/ReactionEmoji" } }
       }
     },
+    "ServerAuthRequest": {
+      "description": "POST /v1/server-auth (ADR-0190): a client with a pinned key for this server asks it to sign a fresh nonce before it sends anything else (CreateRoom, ResolveJoin). A server without an identity key answers 404, as servers from before this call do.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["nonce"],
+      "properties": {
+        "nonce": { "$ref": "common.schema.json#/definitions/B64Secret" }
+      }
+    },
+    "ServerAuthResponse": {
+      "description": "The signed statement, context \"rest\", session_id \"\".",
+      "$ref": "common.schema.json#/definitions/ServerProof"
+    },
     "ErrorResponse": {
       "type": "object",
       "additionalProperties": false,

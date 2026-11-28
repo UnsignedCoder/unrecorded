@@ -18,6 +18,78 @@ flowchart LR
     SCH -. "gen-types.ts" .-> TS["jam-types.ts"]
 ```
 
+## Server authentication (ADR-0190)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant C as Client (pinned keys for this server)
+    participant S as Jam server (identity key on its own disk)
+    Note over C,S: TLS first (Let's Encrypt IP certificate). The client hashes the leaf it was served.
+    C->>S: POST /v1/server-auth {nonce: 32 fresh random bytes}
+    S-->>C: {server_id, public_key, tls_cert_sha256[], signature}
+    C->>C: key pinned? id matches? Ed25519 over "...\nrest\n{id}\n\n{nonce}\n{certs}"? served cert in certs?
+    alt any check fails (or 404: no key / older server)
+        C-->>C: stop. Nothing sent. "Couldn't verify the Jam server..."
+    else verified
+        C->>S: CreateRoom {room_name} or GET /v1/join/{token} (cert checked against the list again)
+        S-->>C: session_id, ws_path
+        C->>S: WebSocket upgrade /v1/rooms/{session_id}/ws
+        S-->>C: challenge {nonce_s}
+        C->>S: server_auth {nonce: new 32 random bytes}
+        S-->>C: server_proof (context "ws", this session_id, certs)
+        C->>C: same checks, against this socket's certificate
+        alt fails, or the server closes (4001) instead
+            C-->>S: close. No hello: name, avatar, channel and key never sent
+        else verified
+            C->>S: hello {join_token, public_key, signature over nonce_s, display_name, ...}
+            S-->>C: welcome + state_snapshot
+        end
+    end
+```
+
+A client that has **pinned keys** for a server (the built-in servers always; a custom server when `jam.server_key` is set) makes the server prove it holds one of them before anything about the user reaches it. Without pinned keys (a custom server with no key) the client skips all of this and the server is shown as **unverified**: TLS only, exactly as before.
+
+**Signed input** (UTF-8, `\n` = 0x0A), Ed25519 by the server's identity key:
+
+```
+unrecorded-jam-server-auth-v1\n{context}\n{server_id}\n{session_id}\n{nonce}\n{cert1,cert2,...}
+```
+
+| Field | REST pre-flight | Socket |
+|---|---|---|
+| context | `rest` | `ws` |
+| session_id | `""` | the room's `session_id` (from the socket URL) |
+| nonce | the client's, from `ServerAuthRequest` | the client's, from `server_auth` (not the server's challenge nonce) |
+| server_id | the server's configured id (`eu-1`, `us-1`); the client requires its pinned id for built-in servers, any id for a custom server | same |
+| certs | lower-case hex SHA-256 of the DER of each TLS leaf certificate the front end may serve now (0 to 4, newest first), read from Caddy's certificate storage | same |
+
+**What the client checks**, in `JamServerAuth::Verify`, every failure fatal for that server: the proof is schema-valid; `public_key` is one of the pinned keys (current or next); `server_id` is the expected one; the signature verifies over the input rebuilt from *our* nonce, context and room; and on TLS the certificate we were actually served is in `tls_cert_sha256`. Built-in servers must also bind (an empty list is refused); a custom server may send an empty list (it can't see its certificates), and is then verified by key only. After a verified pre-flight, the CreateRoom or ResolveJoin response must come from a certificate in the same list.
+
+**Domain separation.** The prefix differs from the hello's (`unrecorded-jam-v1\nhello\n`), so a server signature can never pass as a client hello or the reverse, the server key signs nothing else, and the context and room fields keep a REST proof from standing in for a socket proof or one room's for another's.
+
+**Messages.** `POST /v1/server-auth` (`ServerAuthRequest` → `ServerAuthResponse`, both in `rest.schema.json`), the command `server_auth {nonce}` and the private event `server_proof` (both `$ref` `common.schema.json#/definitions/ServerProof`). `server_auth` is allowed once per socket, only before hello; a second one, or one after the handshake, gets the usual treatment (close 4001 before hello, `error bad_request` after).
+
+**Compatibility (no protocol version bump):**
+
+| Client | Server | Result |
+|---|---|---|
+| new, pinned | new, with key | verified |
+| new, pinned | new without a key, or any server from before 0.3.0 | REST: 404; socket: close 4001 on `server_auth`. **Refused** ("Couldn't verify the Jam server…"), nothing sent. Never a fallback to plain hello |
+| new, unpinned (custom server, no key) | any | unverified, TLS only, as before |
+| old (before ADR-0190) | new, with key | works as before: it never sends `server_auth`, so it never sees `server_proof` (which its closed schemas would drop). It verifies nothing, as it never did |
+
+Events are added only when the client asks for them, so no old client ever receives a field or type it doesn't know.
+
+**The REST calls before the socket.**
+
+| Call | Personal data | Protection |
+|---|---|---|
+| `GET /meta` (Auto's latency probe) | none | not signed: its answer only orders the built-in servers, and each still has to prove its key before it gets anything. A forged `/meta` can at worst make the client try the other built-in server first |
+| `POST /v1/server-auth` | none (a random nonce) | it *is* the proof |
+| `POST /v1/rooms` (room name), `GET /v1/join/{token}` (a room secret) | yes | only after a verified pre-flight on that server; the response's certificate must be one the proof vouched for. A failed server is skipped (Auto moves on to the next built-in one) |
+| `ws_path` in those answers | | still checked by `JamLink::IsSafeWsPath`, and the socket is re-verified anyway |
+
 ## Join and late-join snapshot
 
 ```mermaid
@@ -95,7 +167,7 @@ Every WebSocket text frame, in both directions, is one JSON object `{type, seq, 
 |---|---|---|
 | State broadcast | `state_delta`, `chat_message`, `host_changed`, `participant_joined`, `participant_left`, `room_closed` | **+1** per message, per room |
 | Volatile broadcast | `playhead`, `reaction_burst` | current value, not advanced |
-| Private | `challenge`, `welcome`, `host_granted`, `state_snapshot`, `ack`, `pong`, `error`, `join_token_rotated` | current value, not advanced |
+| Private | `challenge`, `server_proof`, `welcome`, `host_granted`, `state_snapshot`, `ack`, `pong`, `error`, `join_token_rotated` | current value, not advanced |
 
 The client's first `state_snapshot` sets its baseline. After that, a message with `seq > last + 1` means a state broadcast was missed: send `resync` and replace local state with the snapshot that comes back.
 
@@ -104,6 +176,7 @@ The client's first `state_snapshot` sets its baseline. After that, a message wit
 | Event | Kind | Payload (see `events.schema.json` for every field) |
 |---|---|---|
 | `challenge` | private | `nonce` (32 bytes, base64url), `protocol: 1`, `server_time_ms` |
+| `server_proof` | private | answers `server_auth` (ADR-0190): `server_id`, `public_key`, `tls_cert_sha256` (0 to 4 hex SHA-256), `signature` |
 | `welcome` | private | `session_id`, `participant_id`, `participant_token`, `is_host`, `server_time_ms`, `limits` |
 | `host_granted` | private | `host_token` (new; the old one is revoked), `reason`, `message` ("You're the DJ now") |
 | `state_snapshot` | private | `room`: `session_id`, `name`, `host_id`, `participants`, `now_playing`, `queue` (≤ 200), `playback`, `recent_chat` (≤ 50, oldest first), `created_at_ms` |
@@ -126,7 +199,8 @@ The client's first `state_snapshot` sets its baseline. After that, a message wit
 
 | Command | Who | Payload | Answer |
 |---|---|---|---|
-| `hello` | first frame only | `protocol`, `join_token`, `public_key`, `signature`, `display_name`, `avatar_url?`, `channel_id?`, `host_token?` | `welcome` + `state_snapshot`, or `error` + close |
+| `server_auth` | optional, before hello, once (ADR-0190) | `nonce` (32 fresh random bytes, base64url) | `server_proof`; a server without an identity key closes 4001 |
+| `hello` | first frame (after `server_auth` if any) | `protocol`, `join_token`, `public_key`, `signature`, `display_name`, `avatar_url?`, `channel_id?`, `host_token?` | `welcome` + `state_snapshot`, or `error` + close |
 | `ping` | anyone | `ping_id`, `client_ts` (local monotonic ms) | `pong` (answered by the gateway) |
 | `resync` | anyone | `{}` | `state_snapshot` |
 | `queue_add` | anyone (FR-04) | `track: {video_id, title, artist, album?, duration_ms, thumbnail_url?}` | `ack`; `queue_full` at 200 (FR-13) |
@@ -150,7 +224,7 @@ Host-only commands from anyone else get `error forbidden`. A frame that fails va
 | 1000 | left |
 | 1009 | frame over 16 KiB |
 | 4000 | no hello within the handshake timeout (10 s) |
-| 4001 | handshake failed (bad signature, wrong host token, room full, unsupported protocol, invalid hello) |
+| 4001 | handshake failed (bad signature, wrong host token, room full, unsupported protocol, invalid hello; also `server_auth` to a server without an identity key, or a second `server_auth`) |
 | 4002 | protocol violation (binary frame) |
 | 4003 | kicked, or denylisted on rejoin |
 | 4004 | room closed or not found (also a wrong join token: the two are indistinguishable on purpose) |
@@ -170,6 +244,7 @@ JSON over HTTPS, bodies at most 16 KiB, `Content-Type: application/json`, `Autho
 | `POST /v1/rooms/{id}/transfer-host` | host token | `{to_participant_id}` → `{host_id}` | 200 / 404 |
 | `POST /v1/rooms/{id}/drift` (11.6.4, optional, added 2026-11-27) | participant or host token, 3 burst / 1 per 5 s | `DriftReportRequest {samples: [{item_id, drift_ms, applied_skew_ms?, sampled_at_server_ms}]}` (1 to 20) → `{accepted}` (samples about the current track) | 202 / 401 / 429 |
 | `GET /meta` (FR-15) | none | → `{service, server_version, protocol_versions, server_time_ms, limits, reactions}` | 200 |
+| `POST /v1/server-auth` (ADR-0190) | none, REST bucket | `{nonce}` → `ServerProof` (context `rest`) | 200 / 404 without an identity key |
 | `GET /healthz` | none | → `{ok: true}` | 200 |
 
 Share links are `unrecorded://jam/{join_token}` (ADR-0048). The `session_id` is not a secret but is useless without the join token.
@@ -230,6 +305,7 @@ The engine already links valijson. The plan for `JamClient`:
 - [x] 10.1.2 REST contracts
 - [x] 10.1.3 TS type generation (`gen-types.ts`); valijson validation in C++ (`JamProtocol`, 10.6), tested on every example frame
 - [x] 10.3 Identity and security (keypair handshake, `host_token`, join tokens, denylist, rate limits, ADR-0063)
+- [x] Server authentication (2026-11-28, ADR-0190): per-server Ed25519 identity keys pinned in the app, REST pre-flight and `server_auth`/`server_proof` before hello, bound to the TLS certificate
 
 ## Open questions
 
