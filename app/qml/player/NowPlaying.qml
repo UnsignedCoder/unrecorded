@@ -37,7 +37,7 @@ Rectangle {
         id: lyricsModel
         videoId: PlayerBridge.videoId
         playing: PlayerBridge.playing
-        active: root.visible && (tabs.currentIndex === 1 || PlayerUi.lyricsFullScreen)
+        active: root.visible && (tabs.selectedIndex === 1 || PlayerUi.lyricsFullScreen)
     }
 
     /** Hands a LyricsView (built-in or a skin's) the model and the palette. */
@@ -189,12 +189,15 @@ Rectangle {
                 id: tabs
                 Layout.fillWidth: true
                 model: [qsTr("Up next"), qsTr("Lyrics"), qsTr("Related")]
-                currentIndex: PlayerUi.nowPlayingTab
-                onCurrentIndexChanged: PlayerUi.nowPlayingTab = currentIndex
+                // ADR-0187: the bar picks its first tab itself once every button exists; after that
+                // it follows PlayerUi both ways (a Binding, so the bar's own pick doesn't break it).
+                initialIndex: PlayerUi.nowPlayingTab
+                onCurrentIndexChanged: if (populated) PlayerUi.nowPlayingTab = currentIndex
             }
+            Binding { target: tabs; property: "currentIndex"; value: PlayerUi.nowPlayingTab; when: tabs.populated }
             Label {
                 Layout.fillWidth: true
-                visible: tabs.currentIndex === 0 && text !== ""
+                visible: tabs.selectedIndex === 0 && text !== ""
                 role: "caption"
                 secondary: true
                 text: PlayerUi.contextLabel(PlayerBridge.queueContext)
@@ -203,7 +206,7 @@ Rectangle {
                 id: tabPages
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                currentIndex: tabs.currentIndex
+                currentIndex: tabs.selectedIndex
                 // The shown tab fades in (opacity only: the pages stay laid out).
                 onCurrentIndexChanged: tabIn.restart()
                 NumberAnimation { id: tabIn; target: tabPages; property: "opacity"; from: 0; to: 1; duration: Theme.motion.normal; easing.type: Easing.OutCubic }
@@ -229,7 +232,7 @@ Rectangle {
                     model: RelatedModel {
                         id: related
                         videoId: PlayerBridge.videoId
-                        active: root.visible && tabs.currentIndex === 2
+                        active: root.visible && tabs.selectedIndex === 2
                     }
                     delegate: Column {
                         id: shelf

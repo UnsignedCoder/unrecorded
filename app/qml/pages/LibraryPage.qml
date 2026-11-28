@@ -12,7 +12,9 @@ Item {
     signal trackMenu(var track, real x, real y)
 
     readonly property var sections: ["playlists", "songs", "albums", "artists", "subscriptions"]
-    readonly property string section: sections[tabs.currentIndex]
+    // ADR-0187: the tab the page opens on is a setting (Settings > General), applied on every open.
+    readonly property int defaultTab: Math.max(0, sections.indexOf(String(AppSettings.value("library.default_tab"))))
+    readonly property string section: sections[tabs.selectedIndex] || "playlists"
     readonly property bool signedOut: !EngineBridge.signedIn && library.totalCount === 0
     // Sort choices per tab: [key, label].
     readonly property var sortOptions: section === "songs"
@@ -90,6 +92,7 @@ Item {
             objectName: "libraryTabs"
             width: Math.min(640, parent.width)
             model: [qsTr("Playlists"), qsTr("Songs"), qsTr("Albums"), qsTr("Artists"), qsTr("Subscriptions")]
+            initialIndex: page.defaultTab
         }
     }
 

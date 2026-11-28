@@ -66,6 +66,58 @@ TestCase {
         verify(page.sortOptions.some(o => o[0] === "artist"))
     }
 
+    // Main.qml builds pages through an asynchronous Loader (ADR-0039): the tab buttons are then
+    // incubated over several frames, in whatever order they finish.
+    Component {
+        id: asyncLibraryComp
+        Loader {
+            width: 1000
+            height: 700
+            asynchronous: true
+            sourceComponent: libraryComp
+        }
+    }
+
+    function test_libraryOpensOnPlaylistsWhenBuiltAsynchronously() {
+        for (let round = 0; round < 5; ++round) {
+            const loader = createTemporaryObject(asyncLibraryComp, tc)
+            tryVerify(() => loader.status === Loader.Ready, 5000)
+            const tabs = findByName(loader.item, "libraryTabs")
+            verify(tabs)
+            wait(50) // let late incubations and the ListView settle
+            compare(tabs.count, 5)
+            compare(tabs.currentIndex, 0, "round " + round)
+            compare(loader.item.section, "playlists")
+            compare(tabs.itemAt(0).checked, true)
+            compare(tabs.contentItem.highlightItem.x, tabs.itemAt(0).x) // the underline starts under it, no slide
+            loader.destroy()
+        }
+    }
+
+    // Settings > General > "Library opens on" (library.default_tab), built both ways.
+    function test_libraryOpensOnTheConfiguredTab() {
+        try {
+            const tabsBySection = { playlists: 0, songs: 1, albums: 2, artists: 3, subscriptions: 4 }
+            for (const section of ["albums", "subscriptions", "songs", "playlists"]) {
+                compare(AppSettings.setValue("library.default_tab", section), "")
+                const loader = createTemporaryObject(asyncLibraryComp, tc)
+                tryVerify(() => loader.status === Loader.Ready, 5000)
+                wait(50)
+                const tabs = findByName(loader.item, "libraryTabs")
+                compare(tabs.currentIndex, tabsBySection[section], section)
+                compare(loader.item.section, section)
+                loader.destroy()
+                const page = createTemporaryObject(libraryComp, tc)
+                compare(findByName(page, "libraryTabs").currentIndex, tabsBySection[section], section + " (synchronous)")
+                compare(page.section, section)
+                page.destroy()
+            }
+            verify(AppSettings.setValue("library.default_tab", "history") !== "") // not a tab: refused
+        } finally {
+            AppSettings.setValue("library.default_tab", "playlists")
+        }
+    }
+
     function test_historyEmptyStateWorksSignedOut() {
         const page = createTemporaryObject(historyComp, tc)
         const state = findByName(page, "historyEmpty")

@@ -1627,6 +1627,21 @@ private slots:
 
     // --- 7.12 settings ---
 
+    void LibraryDefaultTabIsOneOfTheTabs() {
+        QTemporaryDir Dir;
+        SettingsBridge Bridge(Dir.filePath("settings.json").toStdWString(), nullptr);
+        QCOMPARE(Bridge.value("library.default_tab").toString(), QStringLiteral("playlists"));
+        QVERIFY(!Bridge.setValue("library.default_tab", "history").isEmpty()); // not a tab
+        QVERIFY(!Bridge.setValue("library.default_tab", "").isEmpty());
+        QVERIFY(!Bridge.setValue("library.default_tab", 2).isEmpty()); // wrong type
+        QCOMPARE(Bridge.value("library.default_tab").toString(), QStringLiteral("playlists"));
+        for (const char* Tab : {"songs", "albums", "artists", "subscriptions", "playlists"}) {
+            QVERIFY(Bridge.setValue("library.default_tab", QString::fromLatin1(Tab)).isEmpty());
+            QCOMPARE(Bridge.value("library.default_tab").toString(), QString::fromLatin1(Tab));
+        }
+        QCOMPARE(Bridge.choices("library.default_tab").size(), 5);
+    }
+
     void SettingsValidateEveryKeyBeforeSaving() {
         QTemporaryDir Dir;
         const std::filesystem::path File = Dir.filePath("settings.json").toStdWString();

@@ -639,6 +639,17 @@ Flickable {
                     onPicked: (v) => page.save("startup.page", v)
                 }
             }
+            Row2 {
+                title: qsTr("Library opens on")
+                info: qsTr("The tab the Library page shows each time you open it.")
+                Select {
+                    objectName: "libraryDefaultTabSelect"
+                    model: [{ value: "playlists", label: qsTr("Playlists") }, { value: "songs", label: qsTr("Songs") }, { value: "albums", label: qsTr("Albums") },
+                            { value: "artists", label: qsTr("Artists") }, { value: "subscriptions", label: qsTr("Subscriptions") }]
+                    selectedValue: page.setting("library.default_tab")
+                    onPicked: (v) => page.save("library.default_tab", v)
+                }
+            }
             // On a playlist or album page the title-bar search filters that list (ADR-0038).
             Toggle {
                 objectName: "playlistFallbackToggle"
