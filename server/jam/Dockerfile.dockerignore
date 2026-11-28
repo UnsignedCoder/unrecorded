@@ -6,6 +6,7 @@
 !server/jam/.npmrc
 !server/jam/tsconfig.json
 !server/jam/src/**
+!server/jam/web/**
 !server/jam/test/**
 !server/jam/db/**
 !server/jam/deploy/make-tls.ts

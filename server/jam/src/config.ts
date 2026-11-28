@@ -153,7 +153,7 @@ export function defaultConfig(): JamConfig {
     createRoomBucket: [5, 1 / 60],
     restBucket: [30, 5],
     validateOutgoing: false,
-    serverVersion: '0.3.0',
+    serverVersion: '0.4.0',
     region: 'local',
     jamEnabled: true,
     jamRegionEnabled: true,
