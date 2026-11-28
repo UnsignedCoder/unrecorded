@@ -232,3 +232,13 @@ h1 { font-size: 22px; font-weight: 650; }
 .needs-done { margin-top: 10px; }
 .needs-done summary { cursor: pointer; color: var(--muted); font-size: 13px; margin-bottom: 8px; }
 #needs-count.needs-hot { color: var(--amber); border-color: var(--amber); }
+
+/* Future considerations: parked work under the roadmap channels */
+.future { margin-top: 14px; border-top: 1px dashed var(--line); padding-top: 12px; }
+.future h3 { margin: 0 0 2px; font-size: 13px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+.future .hint { margin: 0 0 8px; }
+.future-list { list-style: none; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.future-item { display: flex; gap: 10px; align-items: baseline; border: 1px dashed var(--line); border-radius: 8px; padding: 8px 12px; background: var(--panel); }
+.future-item .num { font-family: var(--font-mono); color: var(--info); }
+.future-item .name { color: var(--text); }
+.future-item .state { font-size: 12px; color: var(--muted); }

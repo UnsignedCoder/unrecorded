@@ -21,8 +21,8 @@ Status is `open`, `waiting` (the user started it, something else is pending) or 
 | open | key | A code-signing certificate (or decide to stay unsigned) | No SmartScreen warning for people you send the installer to | Packaging | 2026-11-27 |
 | open | hardware | Two signed-in copies of the app (ideally two PCs, or the Sandbox plus this PC) playing in one Jam while I run the drift meter | 10.8.2 real audio drift measurement, Exit M10 | Jam | 2026-11-27 |
 | open | test | 3 or more clients on different machines in one Jam, listening for audible sync | Exit M10 | Jam | 2026-11-27 |
-| open | hardware | A second machine to run the 10,000-client load harness (the laptop tops out near 8,000) | 11.8, Exit M11 | Jam scale-out | 2026-11-27 |
-| open | decision | Whether to deploy the scaled-out Jam (Redis, several gateways) anywhere; the two single-node servers are enough today | Phase 11 deployment | Jam scale-out | 2026-11-27 |
+| done | hardware | A second machine to run the 10,000-client load harness (the laptop tops out near 8,000). Not needed: parked with the scale-out (F1), 2026-11-28 | 11.8 | Jam scale-out | 2026-11-27 |
+| done | decision | Whether to deploy the scaled-out Jam (Redis, several gateways) anywhere. Decided 2026-11-28: not now; moved to future considerations (F1) | Scale-out deployment | Jam scale-out | 2026-11-27 |
 | open | key | An Anthropic or OpenAI-compatible API key for an optional live red-team run against the built-in assistant | 13.10 (optional part) | AI | 2026-11-27 |
 | open | test | Pair Claude Desktop with the app and add a song to the queue through the consent prompt | Exit M13 | AI / MCP | 2026-11-27 |
 | open | account | Create your own Spotify developer app and paste its client id into the app (the Migrate page will walk you through it step by step); then sign in to Spotify yourself | Spotify migration against your real account (sync stays off) | Migration | 2026-11-28 |

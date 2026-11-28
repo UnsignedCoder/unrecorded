@@ -178,6 +178,29 @@ def export_roadmap():
     return rows
 
 
+def export_future():
+    """Future considerations (`## Future consideration F<n>: …`): parked work, not counted as progress."""
+    out, cur = [], None
+    heading = re.compile(r'^## Future consideration (F\d+):\s*(.+?)(?:\s*→.*)?$')
+    for raw in (ROOT / "docs" / "ROADMAP.md").read_text(encoding="utf-8").splitlines():
+        line = demojibake(raw)
+        if h := heading.match(line):
+            cur = {"id": h.group(1), "title": re.sub(r"[*`]", "", h.group(2)).strip()[:120], "done": 0, "total": 0, "note": ""}
+            out.append(cur)
+            continue
+        if line.startswith("## ") or line.startswith("# "):
+            cur = None
+            continue
+        if cur is None:
+            continue
+        if line.startswith("> ") and not cur["note"]:
+            cur["note"] = re.sub(r"[*`]", "", line[2:]).strip()[:300]
+        if c := re.match(r"^\s*- \[([ xX])\]", line):
+            cur["total"] += 1
+            cur["done"] += c.group(1).lower() == "x"
+    return out
+
+
 # --- Commits and in-flight work --------------------------------------------------
 
 def export_commits():
@@ -287,6 +310,7 @@ def export_once(run_tests):
         "tests": tests,
         "findings": [{k: f.get(k, "") for k in keys} for f in findings],
         "roadmap": export_roadmap(),
+        "future": export_future(),
         "commits": export_commits(),
         "work": export_work(),
         "dependencies": export_dependencies(),

@@ -199,6 +199,15 @@
       ch.addEventListener('mouseleave', hideTip);
       host.append(ch);
     });
+    const future = d.future || [];
+    $('#future').hidden = future.length === 0;
+    $('#future-list').replaceChildren(...future.map((f) => {
+      const li = el('li', 'future-item');
+      li.append(el('span', 'num', f.id), el('span', 'name', f.title.split(/\s[(;]/)[0]),
+                el('span', 'state', `parked · ${f.done} of ${f.total} built`));
+      if (f.note) li.title = f.note;
+      return li;
+    }));
     const detail = $('#phase-detail');
     const open = ps.list.find((p) => p.phase === ui.phase);
     detail.hidden = !open;

@@ -17,7 +17,7 @@
 | P8 Lyrics + share cards | **Code complete (2026-11-26)**: providers (YTM timed, LRCLIB, YTM plain), LRC parser, cursor, cache, view, share mode and cards; M8 exit (30-track drift check, share sheet opening) pending | `phase/08-lyrics` |
 | P9 Windows + v1.0 | **Code complete (2026-11-27)**: 9.1 to 9.11 ticked (9.7 budget revised by ADR-0058); Exit M9 clean-VM install test pending, for the user | `phase/09-windows` |
 | P10 Jam core | **Code complete, deployed** (2026-11-28): the protocol and single-node server (76 tests) and the C++ client, Jam UI and verification (10.6 to 10.8) are done. 10.9 is live on AWS (two servers, Europe and US, built into the app). Still open, for the user: the 10.8.2 measurement on two real instances | `phase/10-jam-server`, `phase/10-jam-client` |
-| P11 Jam scale-out | **In progress** | `phase/11-jam-scale` |
+| F1 Jam scale-out (future consideration) | **Parked 2026-11-28**: built and tested, not deployed; the two single-node servers are enough today (see "Future considerations") | `phase/11-jam-scale` |
 | P12 ui/web | **Scaffold done**: web shell, JSON-RPC bridge, generated TS client, Vite placeholder; 12.3 is the collaborator's | `ui/web` |
 | P13 AI & MCP | **In progress** (5.9.6, MCP, consent, assistant, Liner Notes) | `phase/13-mcp`, `phase/13-assistant` |
 
@@ -27,7 +27,7 @@ flowchart LR
     P2 --> P3[P3 Stream resolver] --> P4[P4 Audio] --> P5[P5 Queue/Library/Cache]
     P2 --> P6[P6 Qt foundations]
     P5 & P6 --> P7[P7 Pages] --> P8[P8 Lyrics] --> P9[P9 Windows + v1.0]
-    P9 --> P10[P10 Jam core] --> P11[P11 Jam scale-out]
+    P9 --> P10[P10 Jam core] -.-> F1[F1 Jam scale-out<br/>future consideration]
     P6 -. API freeze .-> P12[P12 ui/web branch]
     classDef active fill:#1f6feb,stroke:#58a6ff,color:#fff
     class P10 active
@@ -589,7 +589,7 @@ These came out of the work and could be released on their own for other projects
   - [x] 10.1.2 REST contracts (CreateRoom, AddToQueue, Skip, TransferHost, Meta). `rest.schema.json`, plus ResolveJoin (`GET /v1/join/{token}`).
   - [x] 10.1.3 Generate TS types; validate in C++ with valijson. Own generator `protocol/jam/tools/gen-types.ts` and subset validator (ADR-0065). The valijson side is implemented in `JamProtocol` (10.6).
 - [x] 10.2 **Server (`server/jam`, TypeScript on Node with uWebSockets.js, vitest):** **Done 2026-11-26**: `ws` 8.23.0 and `node:test` instead (uWebSockets.js failed the dependency gate, ADR-0064).
-  - [x] 10.2.1 Modules mirror the doc's split from day one: `orchestrator/` (authority, validation, queue rules) and `gateway/` (sockets, per-room `seq`, fan-out), talking over a `Bus` interface (in-process implementation now, Redis in Phase 11). In-process Bus: FIFO, asynchronous (ADR-0067).
+  - [x] 10.2.1 Modules mirror the doc's split from day one: `orchestrator/` (authority, validation, queue rules) and `gateway/` (sockets, per-room `seq`, fan-out), talking over a `Bus` interface (in-process implementation now, Redis in the scale-out, future consideration F1). In-process Bus: FIFO, asynchronous (ADR-0067).
   - [x] 10.2.2 `StateStore` interface with an in-memory implementation.
   - [x] 10.2.3 The single process runs both. `node src/main.ts`, no build step.
 - [x] 10.3 **Identity and security:** **Server side done 2026-11-26**; M10 (server) mini pass in SECURITY.md, findings M10-01 to M10-24.
@@ -645,7 +645,48 @@ These came out of the work and could be released on their own for other projects
 
 ---
 
-## Phase 11: The Jam, scale-out (full doc architecture) → M11 "Doc SLOs under load"
+## Phase 12: `ui/web` branch (collaborator's TS/CSS UI); starts after M6, runs in parallel
+
+- [ ] 12.1 Branch `ui/web` from `main` at `engine-api-v1`.
+- [ ] 12.2 **What I build (scaffold only):**
+  - [ ] 12.2.1 `web-shell/`: a C++ Win32 host with WebView2 showing **only local UI assets** (virtual host `https://app.local/`, no remote navigation).
+  - [ ] 12.2.2 A JSON-RPC 2.0 bridge over `postMessage`: commands in, engine events pushed out.
+  - [ ] 12.2.3 A **generated TypeScript client and types** from the engine API.
+  - [ ] 12.2.4 Vite + TS project, seeded from the `legacy-electron` React/Tailwind scaffold.
+  - [ ] 12.2.5 `docs/ui/WEB_UI_BRANCH.md`.
+- [ ] 12.3 **What the collaborator owns:** all UI pages and CSS theming (`.ytmtheme` CSS variables with an allowlist, per doc §5.3). The Qt pages serve as the parity checklist.
+- [ ] 12.4 **Sync policy:** merge `main` into `ui/web` after every engine-API change. API changes are versioned, with a changelog in `ENGINE_API.md`.
+
+---
+
+---
+
+## Phase 13: AI & MCP listening intelligence → M13 "Your music, your AI"
+
+Plan v2 (audited): `docs/ai/AI_AND_MCP.md`. Depends on P5 (recorder, queue), P2 (InnerTube search/related), P6 (API events), P8 (card renderer), P9 (signing), P10 (Jam rules).
+
+- [x] 13.1 StatsService (rollup-based stats, discovery rate, streaks, personality) + perf budget (Done 2026-11-27 on `phase/13-mcp`: own read-only connection, one rollup scan aggregated in C++; year over 100k plays 44 ms release, budget 200 ms; ADR-0111)
+- [x] 13.2 MCP core: own JSON-RPC 2.0, pinned spec revision, negotiation, ping, cancel, progress, pagination, structuredContent/outputSchema, limits, no sampling/elicitation/roots (ADR-0012), fuzzed + golden transcripts (Done: pinned **2025-11-25**, ADR-0110; golden transcript + 20k-message mutation fuzz in ctest. Open: libFuzzer target and the MCP Inspector CI job, m8)
+- [x] 13.3 Transport: named pipe (FIRST_PIPE_INSTANCE, DACL, reject remote, squat alert) + `unrecorded-mcp.exe` shim (server PID/image/signer verification, hardened, static CRT) + per-client pairing UI (ADR-0013) (Done: ADR-0114; dev builds accept "both unsigned" only behind `YTM_MCP_ALLOW_UNSIGNED_DEV`, refused with `YTM_RELEASE_BUILD`; real Claude Code paired and called tools end to end)
+- [x] 13.4 Tools (MVP read + queue writes), valijson input schemas, id resolution, output sanitisation, AI-specific InnerTube buckets, `exclude_known` (Done: 13 tools, 4 prompts, 2 resource templates; ADR-0112. Open: history-free search, M13-09)
+- [x] 13.5 ConsentGate: app-computed diff, Deny default, 700ms lock, timeouts, budgets, no `queue_replace` grants, prompt-spam lockout, queue revisions, undo snapshots, Jam rules, tray toasts (Done: engine-enforced lock and grants; Jam rules from `Events::JamChanged` (Phase 10 client) through `IJamRoleSource`; tray notice never approves; ADR-0113)
+- [x] 13.6 AI activity panel + "Disconnect all AI" + per-client switches + "AI doesn't train my recommendations" (Done: Settings > AI. Activity in memory for now: `ai_actions` persistence open, M13-20)
+- [x] 13.7 Built-in assistant: Anthropic + OpenAI-compatible adapters, per-provider data consent, local-only mode, DPAPI keys + redaction, HTTPS/loopback only + no redirects, own fuzzed SSE parser, tool/token/spend caps, safe Markdown (no remote images). Done on `phase/13-assistant` (ADR-0121 to ADR-0125): own HTTP/SSE stack (libFuzzer 331k runs clean), keys sealed with SecretProtector, tools only through the shared ToolRegistry + ConsentGate (tested against the real ones), tested against a loopback fake provider. Tools attached from the `Ai` singleton's registry (AiBridge::Shared). Live use needs the user's key
+- [x] 13.8 Liner Notes: local stats + optional AI narrative + animated QML story cards + share images (name cleared with 9.11.1). Done on `phase/13-assistant` (ADR-0126): StatsService summary to plain-text cards, optional narrative through the assistant, animated cards (reduced-motion aware), Save/Copy/Share through ShareCardRenderer. Layout tested without rendering (locked dev box); the 3x export test skips without an exposed window
+- [x] 13.9 Client setup UI (config snippets for Claude Desktop / Claude Code / generic MCP clients, absolute shim path) (Done: snippets from `McpClientConfig`, absolute shim path, copy button)
+- [ ] 13.10 M13 security pass incl. prompt-injection fixture catalogue, pipe-squatting/wrong-signer tests, optional LIVE red-team scoring (MCP half done 2026-11-27: SECURITY.md "M13 (MCP)" M13-01 to M13-21, injection catalogue, squat/wrong-signer/remote tests; assistant half done 2026-11-27 on `phase/13-assistant`: SECURITY.md "M13 (assistant)" M13-40 to M13-55, injection catalogue through the real gate, SSE fuzzing (libFuzzer + ctest), key redaction tests. Remaining: the optional LIVE red-team run, which needs a real key)
+
+**Exit M13:** an external client (e.g. Claude Desktop) pairs, reads stats, discovers artists, and adds to the queue through consent with undo. The built-in assistant does the same with a local model. Liner Notes render and share. Every invariant test passes.
+
+---
+
+# Future considerations
+
+Built or designed, deliberately not scheduled. They don't count toward roadmap progress.
+
+## Future consideration F1: The Jam, scale-out (full doc architecture) → "Doc SLOs under load"
+
+> **Parked 2026-11-28 (the user's decision).** Built and tested (gateways, Redis, Postgres, observability, chaos; SLOs met up to 8,000 clients on the laptop), but not a planned phase and not deployed: the two single-node servers carry today's load with plenty of room. Revisit if Jam usage outgrows one server per region, or zero-downtime server updates become necessary. Item numbers (11.x) are kept so commits and ADRs still match.
 
 - [x] 11.1 **Split** into `jam-orchestrator` (stateless) and `jam-gateway` (sockets) as separate deployables, swapping in the Redis Bus implementation (same interfaces as Phase 10). **Done 2026-11-27** on branch `phase/11-jam-scale`: plus `jam-persist`; one image, four entry points; the single process still works and its 76 tests stay green; the FR and security suites also pass on 2 gateways + 2 orchestrators (`npm run test:split`). The orchestrator now stamps seq (ADR-0090); ownership by rendezvous hashing, room lease, shared timers, gateway reaper (ADR-0091); own RESP2 client (ADR-0092).
 - [x] 11.2 **Redis** (doc §12.1): JAM_SERVER.md, "Redis layout"; keys hash-tagged per room.
@@ -682,46 +723,11 @@ These came out of the work and could be released on their own for other projects
 
 ---
 
-## Phase 12: `ui/web` branch (collaborator's TS/CSS UI); starts after M6, runs in parallel
-
-- [ ] 12.1 Branch `ui/web` from `main` at `engine-api-v1`.
-- [ ] 12.2 **What I build (scaffold only):**
-  - [ ] 12.2.1 `web-shell/`: a C++ Win32 host with WebView2 showing **only local UI assets** (virtual host `https://app.local/`, no remote navigation).
-  - [ ] 12.2.2 A JSON-RPC 2.0 bridge over `postMessage`: commands in, engine events pushed out.
-  - [ ] 12.2.3 A **generated TypeScript client and types** from the engine API.
-  - [ ] 12.2.4 Vite + TS project, seeded from the `legacy-electron` React/Tailwind scaffold.
-  - [ ] 12.2.5 `docs/ui/WEB_UI_BRANCH.md`.
-- [ ] 12.3 **What the collaborator owns:** all UI pages and CSS theming (`.ytmtheme` CSS variables with an allowlist, per doc §5.3). The Qt pages serve as the parity checklist.
-- [ ] 12.4 **Sync policy:** merge `main` into `ui/web` after every engine-API change. API changes are versioned, with a changelog in `ENGINE_API.md`.
-
----
-
----
-
-## Phase 13: AI & MCP listening intelligence → M13 "Your music, your AI"
-
-Plan v2 (audited): `docs/ai/AI_AND_MCP.md`. Depends on P5 (recorder, queue), P2 (InnerTube search/related), P6 (API events), P8 (card renderer), P9 (signing), P10 (Jam rules).
-
-- [x] 13.1 StatsService (rollup-based stats, discovery rate, streaks, personality) + perf budget (Done 2026-11-27 on `phase/13-mcp`: own read-only connection, one rollup scan aggregated in C++; year over 100k plays 44 ms release, budget 200 ms; ADR-0111)
-- [x] 13.2 MCP core: own JSON-RPC 2.0, pinned spec revision, negotiation, ping, cancel, progress, pagination, structuredContent/outputSchema, limits, no sampling/elicitation/roots (ADR-0012), fuzzed + golden transcripts (Done: pinned **2025-11-25**, ADR-0110; golden transcript + 20k-message mutation fuzz in ctest. Open: libFuzzer target and the MCP Inspector CI job, m8)
-- [x] 13.3 Transport: named pipe (FIRST_PIPE_INSTANCE, DACL, reject remote, squat alert) + `unrecorded-mcp.exe` shim (server PID/image/signer verification, hardened, static CRT) + per-client pairing UI (ADR-0013) (Done: ADR-0114; dev builds accept "both unsigned" only behind `YTM_MCP_ALLOW_UNSIGNED_DEV`, refused with `YTM_RELEASE_BUILD`; real Claude Code paired and called tools end to end)
-- [x] 13.4 Tools (MVP read + queue writes), valijson input schemas, id resolution, output sanitisation, AI-specific InnerTube buckets, `exclude_known` (Done: 13 tools, 4 prompts, 2 resource templates; ADR-0112. Open: history-free search, M13-09)
-- [x] 13.5 ConsentGate: app-computed diff, Deny default, 700ms lock, timeouts, budgets, no `queue_replace` grants, prompt-spam lockout, queue revisions, undo snapshots, Jam rules, tray toasts (Done: engine-enforced lock and grants; Jam rules from `Events::JamChanged` (Phase 10 client) through `IJamRoleSource`; tray notice never approves; ADR-0113)
-- [x] 13.6 AI activity panel + "Disconnect all AI" + per-client switches + "AI doesn't train my recommendations" (Done: Settings > AI. Activity in memory for now: `ai_actions` persistence open, M13-20)
-- [x] 13.7 Built-in assistant: Anthropic + OpenAI-compatible adapters, per-provider data consent, local-only mode, DPAPI keys + redaction, HTTPS/loopback only + no redirects, own fuzzed SSE parser, tool/token/spend caps, safe Markdown (no remote images). Done on `phase/13-assistant` (ADR-0121 to ADR-0125): own HTTP/SSE stack (libFuzzer 331k runs clean), keys sealed with SecretProtector, tools only through the shared ToolRegistry + ConsentGate (tested against the real ones), tested against a loopback fake provider. Tools attached from the `Ai` singleton's registry (AiBridge::Shared). Live use needs the user's key
-- [x] 13.8 Liner Notes: local stats + optional AI narrative + animated QML story cards + share images (name cleared with 9.11.1). Done on `phase/13-assistant` (ADR-0126): StatsService summary to plain-text cards, optional narrative through the assistant, animated cards (reduced-motion aware), Save/Copy/Share through ShareCardRenderer. Layout tested without rendering (locked dev box); the 3x export test skips without an exposed window
-- [x] 13.9 Client setup UI (config snippets for Claude Desktop / Claude Code / generic MCP clients, absolute shim path) (Done: snippets from `McpClientConfig`, absolute shim path, copy button)
-- [ ] 13.10 M13 security pass incl. prompt-injection fixture catalogue, pipe-squatting/wrong-signer tests, optional LIVE red-team scoring (MCP half done 2026-11-27: SECURITY.md "M13 (MCP)" M13-01 to M13-21, injection catalogue, squat/wrong-signer/remote tests; assistant half done 2026-11-27 on `phase/13-assistant`: SECURITY.md "M13 (assistant)" M13-40 to M13-55, injection catalogue through the real gate, SSE fuzzing (libFuzzer + ctest), key redaction tests. Remaining: the optional LIVE red-team run, which needs a real key)
-
-**Exit M13:** an external client (e.g. Claude Desktop) pairs, reads stats, discovers artists, and adds to the queue through consent with undo. The built-in assistant does the same with a local model. Liner Notes render and share. Every invariant test passes.
-
----
-
 ## Phase dependencies and parallelism
 
 ```
 P0 â†’ P1 â†’ P2 â”€â”¬â†’ P3 â†’ P4 â†’ P5 â”€â”
-              └→ P6 (against a mock EngineApi) ─┴→ P7 → P8 → P9 → P10 → P11
+              └→ P6 (against a mock EngineApi) ─┴→ P7 → P8 → P9 → P10 (→ F1, parked)
                          P6 (API freeze) → P12 (parallel, collaborator)
 ```
 - P2 parsers: 3–4 parallel subagents (home/explore, library/playlist/album/artist, search/next/queue/lyrics, mutations).
