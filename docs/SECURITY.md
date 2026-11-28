@@ -838,5 +838,7 @@ flowchart LR
 - A server that can't read its certificates would be refused by every client, silently: the in-node health check now requires a signed `/v1/server-auth` that lists the served certificate, so that state alarms as `service-down`.
 - A configured but unreadable key file stops the server at startup instead of running unsigned.
 
+**Live (2026-11-28):** both production nodes run with their own keys (fingerprints in JAM_OPERATIONS.md, "Server identity keys"); verified create and join on each, and a wrong pinned key refused on each, with `ytm-cli jam-client`. Local Docker run of the same image: right key verified, wrong key and a keyless container refused, unpinned clients still connect; the previous 0.2.0 image refuses `server_auth` and a pinned client stops there. Integration tests: 13/13 including the impostor-socket case.
+
 **Open, accepted:** a lost disk loses both keys (that region is refused until an app update; the other carries the Jam); the custom-server key has no Settings field yet (`jam.server_key` is set in the settings file); builds from before ADR-0190 stay TLS-only.
 

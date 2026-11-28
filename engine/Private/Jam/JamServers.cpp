@@ -11,10 +11,11 @@ namespace unsignedhx {
 namespace {
     // One single-node server per region (JAM_OPERATIONS.md, "Production: AWS"). The addresses are
     // Elastic IPs; their certificates are Let's Encrypt IP certificates (ADR-0185). The keys are
-    // each server's own identity keys (ADR-0190), current then next, fetched through SSM.
+    // each server's own identity keys (ADR-0190), current then next, made on the node and fetched
+    // through SSM on 2026-11-28 (fingerprints in JAM_OPERATIONS.md, "Server identity keys").
     constexpr std::array<JamBuiltinServer, 2> BuiltinList{{
-        {"eu-1", "Europe (Ireland)", "https://52.19.60.1", {"", ""}},
-        {"us-1", "US East (Virginia)", "https://34.224.92.182", {"", ""}},
+        {"eu-1", "Europe (Ireland)", "https://52.19.60.1", {"9P0fePnVzYZjHViekHxLpZblsXl2qcULCUxjvKOxgWA", "_dEzWMrnGmbofHSVA_3BKa1QutyX3Umy6GfmNBIsWzw"}},
+        {"us-1", "US East (Virginia)", "https://34.224.92.182", {"k5SV8BerRGDRJ9KxQtAoDZGTHzd_qSWJFoCkAOVyTCs", "Lcd7pUqWDB8XCee68yPwGEnYjiZeEbkocEkrsXbHMsk"}},
     }};
 
     JamServerTarget TargetFor(const JamBuiltinServer& One) { return {.Url = std::string(One.Url), .Label = std::string(One.Label), .Trust = JamServers::TrustFor(One)}; }

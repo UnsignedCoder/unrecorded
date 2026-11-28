@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <functional>
 #include <string>
@@ -137,6 +138,21 @@ TEST(JamServers, AutoPicksTheFasterServer) {
         Probes.push_back({.Url = Url, .RttMs = JamServers::MeasureRtt(Net, Url, std::chrono::seconds(3))});
     }
     EXPECT_EQ(JamServers::OrderByLatency(Probes).front(), Eu());
+}
+
+TEST(JamServers, EveryBuiltinServerIsPinnedWithTwoDistinctKeys) {
+    // ADR-0190: a built-in server without a pinned key would silently be TLS-only again.
+    std::vector<std::string_view> Seen;
+    for (const JamBuiltinServer& One : JamServers::Builtins()) {
+        for (const std::string_view Key : One.Keys) {
+            ASSERT_EQ(Key.size(), 43u) << One.Id;
+            EXPECT_EQ(std::ranges::find(Seen, Key), Seen.end()) << "key reused: " << Key;
+            Seen.push_back(Key);
+        }
+        EXPECT_EQ(JamServers::TrustFor(One).PinnedKeys.size(), 2u);
+    }
+    EXPECT_EQ(JamServerAuth::Fingerprint(JamServers::FindBuiltin("eu-1")->Keys[0]), "bd33 3305 50d4 4d73");
+    EXPECT_EQ(JamServerAuth::Fingerprint(JamServers::FindBuiltin("us-1")->Keys[0]), "526c 3b5d e3de 7428");
 }
 
 TEST(JamServers, BuiltinTrustNamesTheServerAndRequiresBinding) {

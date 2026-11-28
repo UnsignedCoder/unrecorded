@@ -1,6 +1,6 @@
 {
   "name": "unrecorded-jam-server",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Unrecorded Jam server: single process (Phase 10) or split gateway/orchestrator deployables on Redis and Postgres (Phase 11).",
   "license": "SEE LICENSE IN ../../LICENSE",
