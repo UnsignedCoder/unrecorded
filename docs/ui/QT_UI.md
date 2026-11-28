@@ -707,6 +707,25 @@ sequenceDiagram
 | `ArtistPageModel` shelves | title + "More" target | a refresh of a shown artist | first fill |
 | `QueueListModel` | queue item id | every edit (ADR-0153) | more than 32 steps (a shuffle) |
 
+**Drag reordering an owned playlist (ADR-0212).**
+
+```mermaid
+stateDiagram-v2
+    [*] --> Idle
+    Idle --> Dragging: press on a row's handle (edit mode, owned, no filter)
+    Dragging --> Dragging: pointer moves (rows slide aside, ghost follows; model untouched)
+    Dragging --> Idle: release in place / cancel
+    Dragging --> Committed: release elsewhere: CollectionPageModel.move(from, to)
+    Committed --> Sent: store edited at once (no slide: the rows already show it)
+    Sent --> Idle: engine EditPlaylist(MoveBefore by setVideoId) succeeds
+    Sent --> RolledBack: it fails and nothing else is in flight
+    RolledBack --> Idle: the track slides back (a diff move), toast says why
+    Sent --> Reloaded: it fails with other edits in flight
+    Reloaded --> Idle: the list is fetched again
+```
+
+In edit mode each row of an owned playlist gets a drag handle (the queue's `DragReorder`, ADR-0153): the model isn't touched while dragging, the rows make room, a ghost follows the pointer and the drop commits one `move(from, to)`. The store changes at once (`NotifyReset`, which the page applies as a keyed diff, ADR-0180, so the row is moved, not rebuilt), and one `MoveBefore` edit goes through `Engine::EditPlaylist` (one InnerTube request through the RateLimiter, rule 6). If the edit fails, `MoveBack` puts the track back where it was by its `setVideoId` (another diff move: it slides back) and a toast says why; if other edits are still unanswered the page reloads instead, since the server's order is then unknown. The arrows stay for the keyboard; a typed filter turns reordering off.
+
 **No jitter (ADR-0188).** Three things made pages twitch even with the diffs in place, found by grabbing frames (`ytm_page_frame_tests`):
 
 ```mermaid

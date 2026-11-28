@@ -710,19 +710,50 @@ void CollectionPageModel::removeDownload() {
 
 // --- Owner edits ---
 
-void CollectionPageModel::SendEdits(std::vector<PlaylistEdit> Edits, const QString& What) {
+void CollectionPageModel::SendEdits(std::vector<PlaylistEdit> Edits, const QString& What, std::function<bool()> Rollback) {
     const QString PlaylistId = GetHeader().value("playlistId").toString();
     if (!Mutator || PlaylistId.isEmpty()) {
         return;
     }
-    Mutator(PlaylistId, std::move(Edits), [this, Self = QPointer<QObject>(this), What](Result<void> R) {
-        PostToGui(Self, [this, What, bOk = R.has_value(), M = R ? std::string() : R.error().Message] {
-            if (!bOk) {
-                emit toast(tr("Couldn't %1: %2").arg(What, Q(M)));
+    ++PendingEdits;
+    Mutator(PlaylistId, std::move(Edits), [this, Self = QPointer<QObject>(this), What, Rollback = std::move(Rollback)](Result<void> R) {
+        PostToGui(Self, [this, What, Rollback, bOk = R.has_value(), M = R ? std::string() : R.error().Message] {
+            PendingEdits = std::max(0, PendingEdits - 1);
+            if (bOk) {
+                return;
+            }
+            emit toast(tr("Couldn't %1: %2").arg(What, Q(M)));
+            // Undo just this change when it is the only one in flight; otherwise ask the server.
+            if (!(Rollback && PendingEdits == 0 && Rollback())) {
                 reload(); // drop the optimistic change
             }
         });
     });
+}
+
+bool CollectionPageModel::MoveBack(const std::string& SetVideoId, const int Index) {
+    CollectionStore::Entry* E = Current();
+    if (!E || SetVideoId.empty()) {
+        return false;
+    }
+    const auto It = std::ranges::find_if(E->Tracks, [&](const Track& T) { return T.SetVideoId == SetVideoId; });
+    if (It == E->Tracks.end()) {
+        return false;
+    }
+    const int From = static_cast<int>(It - E->Tracks.begin());
+    const int To = std::clamp(Index, 0, static_cast<int>(E->Tracks.size()) - 1);
+    if (From != To) {
+        const Track Moved = *It;
+        E->Tracks.erase(It);
+        E->Tracks.insert(E->Tracks.begin() + To, Moved);
+        if (E->Folded.size() == E->Tracks.size()) {
+            QString Text = E->Folded[static_cast<std::size_t>(From)];
+            E->Folded.erase(E->Folded.begin() + From);
+            E->Folded.insert(E->Folded.begin() + To, std::move(Text));
+        }
+        Store->NotifyReset(Key); // a diff: the row slides back
+    }
+    return true;
 }
 
 void CollectionPageModel::rename(const QString& Title) {
@@ -788,7 +819,8 @@ void CollectionPageModel::move(const int From, const int To) {
     // YTM moves "before" an entry: the one now after the moved track (none = to the end).
     const std::string Before = To + 1 < static_cast<int>(E->Tracks.size()) ? E->Tracks[static_cast<std::size_t>(To + 1)].SetVideoId : std::string();
     Store->NotifyReset(Key);
-    SendEdits({PlaylistEdit{.Action = PlaylistEdit::Kind::MoveBefore, .SetVideoId = Moved.SetVideoId, .BeforeSetVideoId = Before}}, tr("move the track"));
+    SendEdits({PlaylistEdit{.Action = PlaylistEdit::Kind::MoveBefore, .SetVideoId = Moved.SetVideoId, .BeforeSetVideoId = Before}}, tr("move the track"),
+              [this, Id = Moved.SetVideoId, From] { return MoveBack(Id, From); });
 }
 
 } // namespace unsignedhx

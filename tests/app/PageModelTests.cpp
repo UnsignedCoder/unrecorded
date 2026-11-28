@@ -231,6 +231,58 @@ private slots:
         QCOMPARE(Loads, LoadsBefore + 1);
     }
 
+    // ADR-0212: a drag-reorder is optimistic and a move on the diff path; a failed edit moves the
+    // track back as a move too (no reload, no reset), and says why.
+    void AFailedMoveSlidesBackWithoutAReload() {
+        CollectionStore Store;
+        CollectionPageModel Model;
+        Model.SetStore(&Store);
+        Model.SetSignedInCheck([] { return true; });
+        int Loads = 0;
+        Store.SetLoader([&](const QString&, const QString&, std::function<void(Result<CollectionLoaded>)> Done) {
+            ++Loads;
+            Done(CollectionLoaded{OwnedHeader(), Playlist4(), {}});
+        });
+        std::function<void(Result<void>)> Pending;
+        std::vector<PlaylistEdit> Sent;
+        Model.SetMutator([&](const QString&, std::vector<PlaylistEdit> Edits, std::function<void(Result<void>)> Done) {
+            Sent.push_back(Edits.at(0));
+            Pending = std::move(Done);
+        });
+        Store.Put("playlist", "PL123", OwnedHeader(), Playlist4());
+        Model.SetKind(QStringLiteral("playlist"));
+        Model.SetSourceId(QStringLiteral("PL123"));
+        QAbstractItemModelTester Tester(&Model, QAbstractItemModelTester::FailureReportingMode::QtTest);
+        QSignalSpy Resets(&Model, &QAbstractItemModel::modelReset);
+        QSignalSpy Moved(&Model, &QAbstractItemModel::rowsMoved);
+        QSignalSpy Toasts(&Model, &CollectionPageModel::toast);
+        const int LoadsBefore = Loads;
+
+        Model.move(0, 2); // the drop
+        QCOMPARE(Titles(Model), (QStringList{"Halo", "Umbrella", "Crazy in Love", "Énergie"}));
+        QCOMPARE(Moved.count(), 1);
+        QCOMPARE(Model.GetPendingEdits(), 1);
+        QCOMPARE(Sent.at(0).Action, PlaylistEdit::Kind::MoveBefore);
+        QCOMPARE(Sent.at(0).SetVideoId, std::string("S1"));
+        QCOMPARE(Sent.at(0).BeforeSetVideoId, std::string("S4")); // Crazy in Love before Énergie
+        std::thread([Done = Pending] { Done(MakeError(ErrorCode::HttpError, "409")); }).detach(); // a worker, like the engine
+        QTRY_COMPARE(Toasts.count(), 1);
+        QVERIFY(Toasts.at(0).at(0).toString().contains(QStringLiteral("409")));
+        QCOMPARE(Titles(Model), (QStringList{"Crazy in Love", "Halo", "Umbrella", "Énergie"})); // back where it was
+        QCOMPARE(Moved.count(), 2);   // and back as a move
+        QCOMPARE(Resets.count(), 0);  // never a rebuild
+        QCOMPARE(Loads, LoadsBefore); // nor a request
+        QCOMPARE(Model.GetPendingEdits(), 0);
+
+        // A success leaves the order alone.
+        Model.move(3, 0);
+        QCOMPARE(Titles(Model).first(), QStringLiteral("Énergie"));
+        Pending({});
+        QCoreApplication::processEvents();
+        QCOMPARE(Titles(Model).first(), QStringLiteral("Énergie"));
+        QCOMPARE(Model.GetPendingEdits(), 0);
+    }
+
     void EditsNeedOwnershipSignInAndNoFilterForMoves() {
         int Calls = 0;
         const auto Count = [&](const QString&, std::vector<PlaylistEdit>, std::function<void(Result<void>)> Done) {

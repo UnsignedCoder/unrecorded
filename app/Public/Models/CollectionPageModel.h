@@ -161,7 +161,12 @@ namespace unsignedhx {
         Q_INVOKABLE void setPrivacy(const QString& Privacy);
         /** @brief Removes the track at visible row Row. */
         Q_INVOKABLE void removeAt(int Row);
-        /** @brief Moves visible row From to before row To's position (no filter active). */
+        /**
+         * @brief Moves visible row From to To (no filter active): at once in the store (the page
+         *        animates it as a move), then one MoveBefore edit by setVideoId through the engine's
+         *        rate-limited path. If the edit fails the track moves back (ADR-0212) and a toast
+         *        says why; with other edits still in flight the page reloads instead.
+         */
         Q_INVOKABLE void move(int From, int To);
 
         // --- Test seams ---
@@ -173,6 +178,8 @@ namespace unsignedhx {
         void SetStore(CollectionStore* InStore);
         void SetLocalSearch(LocalSearchFn InSearch) { LocalSearch = std::move(InSearch); }
         void SetMutator(MutatorFn InMutator) { Mutator = std::move(InMutator); }
+        /** @brief Owner edits sent and not answered yet. */
+        int GetPendingEdits() const { return PendingEdits; }
         void SetDownloader(Downloader InDownloader) { Downloads = std::move(InDownloader); RefreshDownloads(); }
         /** @brief Overrides the signed-in check (tests). */
         void SetSignedInCheck(std::function<bool()> InCheck) { SignedIn = std::move(InCheck); emit headerChanged(); }
@@ -219,7 +226,15 @@ namespace unsignedhx {
         /** Recounts downloaded tracks and the pending state (coalesced through DownloadsTimer). */
         void RefreshDownloads();
         /** Sends Edits (optimistic rows already applied); reloads on failure. */
-        void SendEdits(std::vector<PlaylistEdit> Edits, const QString& What);
+        /**
+         * Sends owner edits. On failure: Rollback (when given and nothing else is in flight) undoes
+         * the optimistic change in place and returns true; otherwise the page reloads.
+         */
+        void SendEdits(std::vector<PlaylistEdit> Edits, const QString& What, std::function<bool()> Rollback = {});
+        /** Moves the track with SetVideoId back to Index (a failed move). @return False if it is gone. */
+        bool MoveBack(const std::string& SetVideoId, int Index);
+        /** Owner edits sent and not answered yet. */
+        int PendingEdits = 0;
         /** Plays the tracks from Index with this page as the context. */
         void PlayFrom(int Index);
         /** The id YTM knows this list by (the "LM" liked list, or the header's playlist id). */
