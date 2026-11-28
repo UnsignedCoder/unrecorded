@@ -556,3 +556,118 @@ TEST(MigrationService, ADryRunPreviewAppliesNothing) {
     EXPECT_FALSE(H.Ytm.Liked.contains(Vid("vd")));
     EXPECT_EQ(H.Service->GetSnapshot().Pairs[0].PendingAdds, 1);
 }
+
+// --- Own-code exploit review 2026-11-28: partial reads and account swaps never turn into removals ---
+
+namespace {
+    /** 19 songs liked on both sides (below the guard's 20-song share rule), merged and synced. */
+    void SmallSyncedWorld(Harness& H) {
+        for (int I = 0; I < 19; ++I) {
+            const std::string N = std::format("s{}x", I);
+            H.Spotify.AddTrack(Sid(N), std::format("Small{} Song", I), "Band");
+            H.Spotify.Liked.push_back(Sid(N));
+            H.Ytm.Catalog.push_back(Song(Vid(N), std::format("Small{} Song", I), "Band", 200));
+            H.Ytm.Liked.insert(Vid(N));
+        }
+        H.Spotify.PageSize = 10;
+        H.Start();
+        H.Connect();
+        Preview(H, SyncStartMode::Merge);
+        Waiter<void> Confirmed;
+        H.Service->ConfirmSyncSetup(Confirmed.Done());
+        ASSERT_TRUE(Confirmed.Get());
+        ASSERT_EQ(H.Service->GetSnapshot().Pairs[0].Linked, 19);
+    }
+
+    void SyncOnce(Harness& H) {
+        Waiter<void> Synced;
+        H.Service->SyncNow(Synced.Done());
+        ASSERT_TRUE(Synced.Get());
+    }
+} // namespace
+
+TEST(MigrationService, APartialSpotifyReadRemovesNothingFromYouTubeMusic) {
+    Harness H("sync-partial-spotify");
+    SmallSyncedWorld(H);
+    // The user unlikes one song, and the next read stops after the first page (a next link off the host).
+    H.Spotify.Liked.erase(H.Spotify.Liked.begin());
+    H.Spotify.bOffHostNext = true;
+    SyncOnce(H);
+    EXPECT_EQ(H.Ytm.Liked.size(), 19u) << "the 9 unread songs must not read as removed (nor the real one, until a whole read)";
+    MigrationSnapshot S = H.Service->GetSnapshot();
+    EXPECT_EQ(S.Pairs[0].Status, "error");
+    EXPECT_EQ(S.Pairs[0].Linked, 19) << "the baseline is untouched";
+
+    // A whole read applies the one real removal.
+    H.Spotify.bOffHostNext = false;
+    SyncOnce(H);
+    EXPECT_EQ(H.Ytm.Liked.size(), 18u);
+}
+
+TEST(MigrationService, APartialYouTubeMusicReadRemovesNothingFromSpotify) {
+    Harness H("sync-partial-ytm");
+    SmallSyncedWorld(H);
+    {
+        std::scoped_lock Lock(H.Ytm.M);
+        for (int I = 0; I < 9; ++I) {
+            H.Ytm.Liked.erase(Vid(std::format("s{}x", I)));
+        }
+    }
+    H.Ytm.bLikedComplete = false; // the library's liked songs stopped at a failed continuation
+    SyncOnce(H);
+    EXPECT_EQ(H.Spotify.Liked.size(), 19u);
+    EXPECT_EQ(H.Service->GetSnapshot().Pairs[0].Status, "error");
+}
+
+TEST(MigrationService, ASyncNeverRunsAgainstAnotherSpotifyAccount) {
+    Harness H("sync-other-spotify");
+    SmallSyncedWorld(H);
+    // The user connects a different Spotify account, with a different (small) library.
+    H.Spotify.UserId = "someone-else";
+    H.Spotify.AddTrack(Sid("o1"), "Other One", "Else");
+    H.Spotify.Liked = {Sid("o1")};
+    H.Connect();
+    SyncOnce(H);
+    EXPECT_EQ(H.Ytm.Liked.size(), 19u) << "the old baseline must not read as 19 removals on the new account";
+    EXPECT_EQ(H.Spotify.Liked, std::vector<std::string>{Sid("o1")});
+    MigrationSnapshot S = H.Service->GetSnapshot();
+    EXPECT_EQ(S.Pairs[0].Status, "paused");
+    EXPECT_NE(S.Pairs[0].StatusText.find("another Spotify account"), std::string::npos);
+
+    // It survives a restart (sync.json remembers the Spotify user).
+    H.Service.reset();
+    H.Start();
+    SyncOnce(H);
+    EXPECT_EQ(H.Ytm.Liked.size(), 19u);
+}
+
+TEST(MigrationService, AHeldPlanIsNeverAppliedToAnotherAccount) {
+    Harness H("sync-held-other");
+    for (int I = 0; I < 40; ++I) {
+        const std::string N = std::format("h{}x", I);
+        H.Spotify.AddTrack(Sid(N), std::format("Held{} Song", I), "Band");
+        H.Spotify.Liked.push_back(Sid(N));
+        H.Ytm.Catalog.push_back(Song(Vid(N), std::format("Held{} Song", I), "Band", 200));
+        H.Ytm.Liked.insert(Vid(N));
+    }
+    H.Start();
+    H.Connect();
+    Preview(H, SyncStartMode::Merge);
+    Waiter<void> Confirmed;
+    H.Service->ConfirmSyncSetup(Confirmed.Done());
+    ASSERT_TRUE(Confirmed.Get());
+    {
+        std::scoped_lock Lock(H.Ytm.M);
+        H.Ytm.Liked.clear();
+    }
+    SyncOnce(H);
+    ASSERT_EQ(H.Service->GetSnapshot().Pairs[0].Status, "needs_confirmation");
+    {
+        std::scoped_lock Lock(H.Ytm.M);
+        H.Ytm.Account = "another-account";
+    }
+    Waiter<void> Applied;
+    H.Service->ResolvePending("liked", true, Applied.Done());
+    EXPECT_FALSE(Applied.Get()) << "a plan for one account is refused on another";
+    EXPECT_EQ(H.Spotify.Liked.size(), 40u);
+}

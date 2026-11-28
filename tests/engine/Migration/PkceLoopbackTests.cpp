@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <future>
 #include <string>
@@ -140,6 +141,68 @@ TEST(OAuthLoopback, TooManyStrayRequestsEndIt) {
     RawRequest(Port, Get("/callback?code=a&state=bad"));
     RawRequest(Port, Get("/callback?code=b&state=bad"));
     EXPECT_EQ(Waiting.get().error().Code, ErrorCode::InvalidState);
+}
+
+// Own-code exploit review 2026-11-28: any web page can fire requests at 127.0.0.1, so by default
+// no number of forged callbacks ends the sign-in; only the timeout does.
+TEST(OAuthLoopback, ManyForgedCallbacksCantCancelTheSignIn) {
+    Result<std::unique_ptr<OAuthLoopbackListener>> L = OAuthLoopbackListener::Bind({.Timeout = std::chrono::seconds{20}, .ExpectedState = State});
+    ASSERT_TRUE(L);
+    const std::uint16_t Port = (*L)->GetPort();
+    auto Waiting = std::async(std::launch::async, [&] { return (*L)->WaitForCode({}); });
+    for (int I = 0; I < 20; ++I) {
+        RawRequest(Port, Get("/callback?code=attacker&state=forged"));
+    }
+    RawRequest(Port, Get(std::string("/callback?code=real&state=") + State));
+    Result<std::string> Code = Waiting.get();
+    ASSERT_TRUE(Code) << Code.error().ToString();
+    EXPECT_EQ(*Code, "real");
+}
+
+// A client trickling one byte at a time used to reset the 5 s receive timeout on every byte and
+// hold the (sequential) listener past its deadline and past Cancel.
+TEST(OAuthLoopback, ATricklingClientCantHoldTheListenerPastItsDeadline) {
+    for (const bool bStop : {false, true}) {
+        Result<std::unique_ptr<OAuthLoopbackListener>> L =
+            OAuthLoopbackListener::Bind({.Timeout = bStop ? std::chrono::seconds{60} : std::chrono::seconds{2}, .ExpectedState = State});
+        ASSERT_TRUE(L);
+        const std::uint16_t Port = (*L)->GetPort();
+        std::atomic<bool> bDone{false};
+        std::thread Trickler([&] {
+            WSADATA Data{};
+            WSAStartup(MAKEWORD(2, 2), &Data);
+            const SOCKET S = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+            sockaddr_in Addr{};
+            Addr.sin_family = AF_INET;
+            Addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            Addr.sin_port = htons(Port);
+            if (connect(S, reinterpret_cast<sockaddr*>(&Addr), sizeof(Addr)) == 0) {
+                const auto Until = std::chrono::steady_clock::now() + std::chrono::seconds{15};
+                while (!bDone && std::chrono::steady_clock::now() < Until) {
+                    if (send(S, "G", 1, 0) != 1) {
+                        break;
+                    }
+                    std::this_thread::sleep_for(std::chrono::milliseconds{200});
+                }
+            }
+            closesocket(S);
+            WSACleanup();
+        });
+        std::stop_source Stop;
+        const auto Start = std::chrono::steady_clock::now();
+        auto Waiting = std::async(std::launch::async, [&] { return (*L)->WaitForCode(Stop.get_token()); });
+        if (bStop) {
+            std::this_thread::sleep_for(std::chrono::milliseconds{700});
+            Stop.request_stop();
+        }
+        const Result<std::string> Code = Waiting.get();
+        const auto Took = std::chrono::steady_clock::now() - Start;
+        bDone = true;
+        Trickler.join();
+        ASSERT_FALSE(Code);
+        EXPECT_EQ(Code.error().Code, bStop ? ErrorCode::Cancelled : ErrorCode::Timeout);
+        EXPECT_LT(Took, std::chrono::seconds{5}) << "the listener must not wait on the trickling client";
+    }
 }
 
 TEST(OAuthLoopback, DeclinedSignInIsCancelled) {

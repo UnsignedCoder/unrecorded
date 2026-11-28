@@ -324,12 +324,14 @@ Result<nlohmann::json> SpotifyClient::Call(const HttpMethod Method, const std::s
 }
 
 Result<void> SpotifyClient::Paginate(const std::string& Path, const int MaxItems, const std::function<int(const nlohmann::json&)>& Take, const std::stop_token& Token,
-                                     const char* Envelope) {
+                                     const char* Envelope, bool* OutComplete) {
     std::string Url = Path;
     int Taken = 0;
     int Pages = 0;
-    while (!Url.empty() && Taken < MaxItems) {
-        if (++Pages > 1000) {
+    bool bComplete = true;
+    while (!Url.empty()) {
+        if (Taken >= MaxItems || ++Pages > 1000) {
+            bComplete = false; // Spotify still offers more: what was read is only part of the list
             break;
         }
         Result<nlohmann::json> Page = Call(HttpMethod::Get, Url, {}, Token);
@@ -345,8 +347,12 @@ Result<void> SpotifyClient::Paginate(const std::string& Path, const int MaxItems
         Url = Next.is_string() ? Next.get<std::string>() : std::string();
         if (!Url.empty() && !Url.starts_with(Endpoints.ApiBase + "/")) {
             YTM_LOG(LogMigration, Warning, "Spotify: a page link pointed off the API host and was not followed");
+            bComplete = false;
             break;
         }
+    }
+    if (OutComplete) {
+        *OutComplete = bComplete;
     }
     return {};
 }
@@ -409,7 +415,7 @@ Result<SpotifyProfile> SpotifyClient::GetMe(const std::stop_token& Token) {
     return P;
 }
 
-Result<std::vector<SourceTrack>> SpotifyClient::GetSavedTracks(const std::stop_token& Token, const std::function<void(int, int)>& Progress) {
+Result<std::vector<SourceTrack>> SpotifyClient::GetSavedTracks(const std::stop_token& Token, const std::function<void(int, int)>& Progress, bool* OutComplete) {
     std::vector<SourceTrack> Out;
     int Skipped = 0;
     Result<void> Done = Paginate("/me/tracks?limit=50", MaxLikedSongs, [&](const nlohmann::json& Page) {
@@ -420,7 +426,7 @@ Result<std::vector<SourceTrack>> SpotifyClient::GetSavedTracks(const std::stop_t
             Progress(static_cast<int>(Out.size()), IntOf(Page, "total"));
         }
         return N;
-    }, Token);
+    }, Token, nullptr, OutComplete);
     if (!Done) {
         return std::unexpected(Done.error());
     }
@@ -500,13 +506,14 @@ Result<void> SpotifyClient::GetPlaylistItems(SourcePlaylist& Playlist, const std
         return MakeError(ErrorCode::InvalidArgument, "invalid Spotify playlist id");
     }
     Playlist.Tracks.clear();
+    Playlist.bItemsComplete = true;
     int Skipped = 0;
     Result<void> Done = Paginate("/playlists/" + Playlist.Id + "/items?limit=50", MaxPlaylistItems, [&](const nlohmann::json& Page) {
         std::vector<SourceTrack> Batch = ParseTrackPage(Page, Skipped);
         const int N = static_cast<int>(Batch.size());
         std::ranges::move(Batch, std::back_inserter(Playlist.Tracks));
         return N;
-    }, Token);
+    }, Token, nullptr, &Playlist.bItemsComplete);
     if (!Done) {
         if (Done.error().Code == ErrorCode::Forbidden || Done.error().Code == ErrorCode::NotFound) {
             // Development mode: items of playlists the user doesn't own or collaborate on are withheld.

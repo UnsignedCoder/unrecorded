@@ -60,6 +60,8 @@ namespace unsignedhx {
         int TotalItems = 0;
         /** False when the API refused the items (a followed playlist in development mode). */
         bool bItemsReadable = true;
+        /** False when the items were read only in part (cap, page limit, off-host `next`): the sync then removes nothing. */
+        bool bItemsComplete = true;
     };
 
     /** @brief A saved album on the source side. */

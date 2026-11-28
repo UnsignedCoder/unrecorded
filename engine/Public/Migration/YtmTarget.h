@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <stop_token>
 #include <string>
 #include <vector>
@@ -7,6 +8,24 @@
 #include "engine/Public/Model/Models.h"
 
 namespace unsignedhx {
+    /**
+     * @brief A playlist read is the whole list: no continuation was left unread (MusicApi leaves
+     *        the token set when a page failed), and the tracks come close to the listed count.
+     *        YouTube Music counts unavailable tracks it doesn't list, so the count check is
+     *        lenient (up to 2 or 10% missing): it only catches a copy that lost its token and a
+     *        whole page with it. The sync's guard still bounds whatever slips through.
+     */
+    inline bool IsWholePlaylist(const Playlist& P) {
+        if (!P.ContinuationToken.empty()) {
+            return false;
+        }
+        if (P.TrackCount <= 0) {
+            return true;
+        }
+        const long long Missing = static_cast<long long>(P.TrackCount) - static_cast<long long>(P.Tracks.size());
+        return Missing <= std::max(2LL, static_cast<long long>(P.TrackCount) / 10);
+    }
+
     /**
      * @brief The YouTube Music side of the migration and the sync: every read and write the
      *        feature makes against the user's account (ADR-0191).
@@ -35,10 +54,16 @@ namespace unsignedhx {
         virtual Result<std::vector<Card>> SearchArtists(const std::string& Query, const std::stop_token& Token) = 0;
         virtual Result<Album> GetAlbum(const std::string& BrowseId, const std::stop_token& Token) = 0;
         virtual Result<Artist> GetArtist(const std::string& ChannelId, const std::stop_token& Token) = 0;
-        /** @brief A playlist with all its tracks, fresh from YouTube Music. */
+        /** @brief A playlist with its tracks, fresh from YouTube Music (ContinuationToken is left set when a page couldn't be read). */
         virtual Result<Playlist> GetPlaylist(const std::string& PlaylistId, const std::stop_token& Token) = 0;
         /** @brief Liked songs from the synced library (no request). */
         virtual std::vector<Track> LikedSongs() = 0;
+        /**
+         * @brief The synced library's liked songs are the whole list: no continuation was left
+         *        unread and the listed count matches. The sync removes nothing on Spotify while
+         *        this is false (a partial read would look like removals).
+         */
+        virtual bool LikedSongsComplete() = 0;
         /** @brief The user's own playlists from the synced library, with their tracks (no request). */
         virtual std::vector<Playlist> OwnedPlaylists() = 0;
         /** @brief A YouTube Music session is loaded. */
