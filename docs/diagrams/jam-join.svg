@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 440" width="960" height="440" font-family="Segoe UI, Inter, Arial, sans-serif">
+  <title>Joining a Jam</title>
+  <desc>Animated: the host starts a Jam and copies its invite link. The link travels to a friend by any chat app. The friend's Unrecorded asks the Jam server to prove who it is, shows Verified, and joins. From then on the server sends the host's position to everyone, and both computers play the same song at the same moment, each from its own YouTube Music account.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#6b7280"/>
+    </marker>
+    <filter id="glow"><feGaussianBlur stdDeviation="2.5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+    <style>
+      .box{fill:#161b22;stroke:#30363d;stroke-width:1.5}
+      .eng{fill:#111827;stroke:#3b82f6;stroke-width:1.5}
+      .srv{fill:#1a1626;stroke:#a855f7;stroke-width:1.5}
+      .t{fill:#e6edf3;font-size:14px;font-weight:600}
+      .s{fill:#8b949e;font-size:11px}
+      .h{fill:#93c5fd;font-size:12px;font-weight:700;letter-spacing:1px}
+      .wire{fill:none;stroke:#374151;stroke-width:2;stroke-dasharray:4 5}
+      .chip{font-size:11px;font-weight:700;fill:#0d1117}
+    </style>
+  </defs>
+
+  <rect width="960" height="440" fill="#0d1117"/>
+  <text x="24" y="34" class="h">THE JAM: JOINING A FRIEND'S ROOM</text>
+
+  <!-- Step captions (one shows at a time) -->
+  <g font-size="12" fill="#e6edf3">
+    <text x="480" y="62" text-anchor="middle">1. The host starts a Jam and copies the link
+      <animate attributeName="opacity" values="1;1;0;0" keyTimes="0;0.33;0.36;1" dur="10s" repeatCount="indefinite"/>
+    </text>
+    <text x="480" y="62" text-anchor="middle" opacity="0">2. The friend pastes it: their app checks the server first
+      <animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.36;0.39;0.66;0.69;1" dur="10s" repeatCount="indefinite"/>
+    </text>
+    <text x="480" y="62" text-anchor="middle" opacity="0">3. In the room: same song, same moment, each on their own account
+      <animate attributeName="opacity" values="0;0;1;1" keyTimes="0;0.69;0.72;1" dur="10s" repeatCount="indefinite"/>
+    </text>
+  </g>
+
+  <!-- Wires -->
+  <path class="wire" d="M170,150 C 300,80 660,80 790,150" marker-end="url(#arrow)"/>
+  <path class="wire" d="M790,260 L590,330" marker-end="url(#arrow)"/>
+  <path class="wire" d="M370,330 L170,260" marker-end="url(#arrow)"/>
+  <text x="480" y="98" text-anchor="middle" class="s">sent any way you like: a chat app, email, a message</text>
+
+  <!-- Invite link travelling host to friend -->
+  <g opacity="0">
+    <rect x="-62" y="-12" width="124" height="24" rx="12" fill="#60a5fa" filter="url(#glow)"/>
+    <text x="0" y="4" text-anchor="middle" class="chip">unrecorded://jam/…</text>
+    <animateMotion dur="10s" repeatCount="indefinite" calcMode="linear" keyPoints="0;0;1;1" keyTimes="0;0.08;0.33;1" path="M170,150 C 300,80 660,80 790,150"/>
+    <animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.05;0.08;0.33;0.36;1" dur="10s" repeatCount="indefinite"/>
+  </g>
+
+  <!-- Friend asks the server to prove itself -->
+  <circle r="6" fill="#fbbf24" filter="url(#glow)" opacity="0">
+    <animateMotion dur="10s" repeatCount="indefinite" calcMode="linear" keyPoints="0;0;1;1" keyTimes="0;0.38;0.48;1" path="M790,260 L590,330"/>
+    <animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.37;0.38;0.48;0.49;1" dur="10s" repeatCount="indefinite"/>
+  </circle>
+  <!-- Server's signed proof back to the friend -->
+  <circle r="6" fill="#a855f7" filter="url(#glow)" opacity="0">
+    <animateMotion dur="10s" repeatCount="indefinite" calcMode="linear" keyPoints="0;0;1;1" keyTimes="0;0.5;0.6;1" path="M590,330 L790,260"/>
+    <animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.49;0.5;0.6;0.61;1" dur="10s" repeatCount="indefinite"/>
+  </circle>
+
+  <!-- Sync pulses to both once joined -->
+  <circle r="5" fill="#34d399" filter="url(#glow)" opacity="0">
+    <animateMotion dur="1.25s" repeatCount="indefinite" path="M370,330 L170,260"/>
+    <animate attributeName="opacity" values="0;0;1;1" keyTimes="0;0.72;0.73;1" dur="10s" repeatCount="indefinite"/>
+  </circle>
+  <circle r="5" fill="#34d399" filter="url(#glow)" opacity="0">
+    <animateMotion dur="1.25s" repeatCount="indefinite" path="M590,330 L790,260"/>
+    <animate attributeName="opacity" values="0;0;1;1" keyTimes="0;0.72;0.73;1" dur="10s" repeatCount="indefinite"/>
+  </circle>
+
+  <!-- Host -->
+  <rect x="60" y="150" width="220" height="110" rx="10" class="eng"/>
+  <text x="76" y="176" class="t">Host (you)</text>
+  <text x="76" y="196" class="s">Jam button in the player bar</text>
+  <text x="76" y="212" class="s">Start, then Copy link</text>
+  <text x="76" y="242" class="s">plays from your account</text>
+
+  <!-- Friend -->
+  <rect x="680" y="150" width="220" height="110" rx="10" class="box"/>
+  <text x="696" y="176" class="t">Friend</text>
+  <text x="696" y="196" class="s">Jam page: paste the link, Join</text>
+  <text x="696" y="242" class="s">plays from their own account</text>
+  <g opacity="0">
+    <rect x="696" y="206" width="78" height="20" rx="10" fill="#14532d" stroke="#34d399"/>
+    <text x="735" y="220" text-anchor="middle" font-size="11" font-weight="700" fill="#34d399">✓ Verified</text>
+    <animate attributeName="opacity" values="0;0;1;1" keyTimes="0;0.6;0.62;1" dur="10s" repeatCount="indefinite"/>
+  </g>
+
+  <!-- Server -->
+  <rect x="370" y="300" width="220" height="90" rx="10" class="srv"/>
+  <text x="386" y="326" class="t">Jam server</text>
+  <text x="386" y="346" class="s">proves its identity with a signed key</text>
+  <text x="386" y="362" class="s">relays the room, keeps nothing on disk</text>
+
+  <!-- Same-song note pulses on both, in step -->
+  <g opacity="0">
+    <circle cx="250" cy="176" r="10" fill="none" stroke="#34d399" stroke-width="2">
+      <animate attributeName="r" values="8;18" dur="1.25s" repeatCount="indefinite"/>
+      <animate attributeName="stroke-opacity" values="0.9;0" dur="1.25s" repeatCount="indefinite"/>
+    </circle>
+    <text x="250" y="181" text-anchor="middle" font-size="14" fill="#34d399">♪</text>
+    <circle cx="870" cy="176" r="10" fill="none" stroke="#34d399" stroke-width="2">
+      <animate attributeName="r" values="8;18" dur="1.25s" repeatCount="indefinite"/>
+      <animate attributeName="stroke-opacity" values="0.9;0" dur="1.25s" repeatCount="indefinite"/>
+    </circle>
+    <text x="870" y="181" text-anchor="middle" font-size="14" fill="#34d399">♪</text>
+    <animate attributeName="opacity" values="0;0;1;1" keyTimes="0;0.72;0.74;1" dur="10s" repeatCount="indefinite"/>
+  </g>
+
+  <text x="24" y="420" class="s">Only the host's play, pause and skip move everyone. Anyone can add songs, chat and react.</text>
+</svg>

@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 440" width="960" height="440" font-family="Segoe UI, Inter, Arial, sans-serif">
+  <title>Moving playback with Connect</title>
+  <desc>Animated: music plays on the desk PC. On the phone remote someone picks Play on Laptop. The request goes through the server as a sealed box the server can't read, reaches the desk PC, and the desk PC sends the song, the queue and the position, sealed again, to the laptop. The laptop picks up at the same moment with its own YouTube Music session, and the desk PC stops and shows Playing on Laptop.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#6b7280"/>
+    </marker>
+    <filter id="glow"><feGaussianBlur stdDeviation="2.5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+    <style>
+      .box{fill:#161b22;stroke:#30363d;stroke-width:1.5}
+      .eng{fill:#111827;stroke:#3b82f6;stroke-width:1.5}
+      .srv{fill:#1a1626;stroke:#a855f7;stroke-width:1.5}
+      .t{fill:#e6edf3;font-size:14px;font-weight:600}
+      .s{fill:#8b949e;font-size:11px}
+      .h{fill:#93c5fd;font-size:12px;font-weight:700;letter-spacing:1px}
+      .wire{fill:none;stroke:#374151;stroke-width:2;stroke-dasharray:4 5}
+      .chip{font-size:11px;font-weight:700;fill:#0d1117}
+    </style>
+  </defs>
+
+  <rect width="960" height="440" fill="#0d1117"/>
+  <text x="24" y="34" class="h">CONNECT: MOVING THE MUSIC TO ANOTHER DEVICE</text>
+
+  <!-- Wires -->
+  <path class="wire" d="M280,180 L370,190" marker-end="url(#arrow)"/>
+  <path class="wire" d="M590,190 L680,180" marker-end="url(#arrow)"/>
+  <path class="wire" d="M720,300 L560,232" marker-end="url(#arrow)"/>
+  <path class="wire" d="M400,232 L240,232" marker-end="url(#arrow)"/>
+
+  <!-- 1. Phone: "Play on Laptop" to the server, then to the desk -->
+  <g opacity="0">
+    <rect x="-50" y="-11" width="100" height="22" rx="11" fill="#fbbf24" filter="url(#glow)"/>
+    <text x="0" y="4" text-anchor="middle" class="chip">Play on Laptop</text>
+    <animateMotion dur="10s" repeatCount="indefinite" calcMode="linear" keyPoints="0;0;1;1" keyTimes="0;0.25;0.45;1" path="M720,300 L560,232 L400,232 L240,232"/>
+    <animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.24;0.25;0.45;0.46;1" dur="10s" repeatCount="indefinite"/>
+  </g>
+
+  <!-- 2. Desk hands over song + position, sealed, to the laptop -->
+  <g opacity="0">
+    <rect x="-46" y="-11" width="92" height="22" rx="6" fill="#60a5fa" filter="url(#glow)"/>
+    <text x="0" y="4" text-anchor="middle" class="chip">🔒 queue · 1:42</text>
+    <animateMotion dur="10s" repeatCount="indefinite" calcMode="linear" keyPoints="0;0;1;1" keyTimes="0;0.48;0.64;1" path="M280,180 L480,192 L680,180"/>
+    <animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.47;0.48;0.64;0.65;1" dur="10s" repeatCount="indefinite"/>
+  </g>
+
+  <!-- Desk PC -->
+  <rect x="60" y="120" width="220" height="130" rx="10" class="eng"/>
+  <text x="76" y="146" class="t">Desk PC</text>
+  <text x="76" y="166" class="s">Unrecorded, your account</text>
+  <g>
+    <text x="76" y="196" font-size="12" fill="#34d399">♪ Playing · 1:42</text>
+    <animate attributeName="opacity" values="1;1;0;0;1" keyTimes="0;0.64;0.66;0.97;1" dur="10s" repeatCount="indefinite"/>
+  </g>
+  <g opacity="0">
+    <rect x="72" y="182" width="150" height="20" rx="4" fill="#1e3a8a"/>
+    <text x="80" y="196" font-size="11" font-weight="700" fill="#93c5fd">Playing on Laptop</text>
+    <animate attributeName="opacity" values="0;0;1;1;0" keyTimes="0;0.65;0.67;0.97;1" dur="10s" repeatCount="indefinite"/>
+  </g>
+  <circle cx="250" cy="146" r="10" fill="none" stroke="#34d399" stroke-width="2">
+    <animate attributeName="r" values="8;18" dur="1.25s" repeatCount="indefinite"/>
+    <animate attributeName="stroke-opacity" values="0.9;0" dur="1.25s" repeatCount="indefinite"/>
+    <animate attributeName="opacity" values="1;1;0;0;1" keyTimes="0;0.64;0.66;0.97;1" dur="10s" repeatCount="indefinite"/>
+  </circle>
+
+  <!-- Server -->
+  <rect x="370" y="150" width="220" height="82" rx="10" class="srv"/>
+  <text x="386" y="176" class="t">Connect server</text>
+  <text x="386" y="196" class="s">passes sealed boxes along,</text>
+  <text x="386" y="212" class="s">can't read what's inside</text>
+
+  <!-- Laptop -->
+  <rect x="680" y="120" width="220" height="130" rx="10" class="box"/>
+  <text x="696" y="146" class="t">Laptop</text>
+  <text x="696" y="166" class="s">Unrecorded, its own sign-in</text>
+  <g>
+    <text x="696" y="196" font-size="12" fill="#8b949e">Ready</text>
+    <animate attributeName="opacity" values="1;1;0;0;1" keyTimes="0;0.64;0.66;0.97;1" dur="10s" repeatCount="indefinite"/>
+  </g>
+  <g opacity="0">
+    <text x="696" y="196" font-size="12" fill="#34d399">♪ Playing · from 1:42</text>
+    <animate attributeName="opacity" values="0;0;1;1;0" keyTimes="0;0.65;0.67;0.97;1" dur="10s" repeatCount="indefinite"/>
+  </g>
+  <circle cx="870" cy="146" r="10" fill="none" stroke="#34d399" stroke-width="2" opacity="0">
+    <animate attributeName="r" values="8;18" dur="1.25s" repeatCount="indefinite"/>
+    <animate attributeName="stroke-opacity" values="0.9;0" dur="1.25s" repeatCount="indefinite"/>
+    <animate attributeName="opacity" values="0;0;1;1;0" keyTimes="0;0.65;0.67;0.97;1" dur="10s" repeatCount="indefinite"/>
+  </circle>
+
+  <!-- Phone -->
+  <rect x="700" y="300" width="200" height="90" rx="14" class="box"/>
+  <text x="716" y="326" class="t">Phone</text>
+  <text x="716" y="346" class="s">remote in the browser</text>
+  <text x="716" y="362" class="s">paired by code or QR</text>
+
+  <text x="24" y="420" class="s">Each computer plays with its own YouTube Music session. Only the song and where it was travel between your devices.</text>
+</svg>
