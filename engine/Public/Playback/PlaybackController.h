@@ -174,6 +174,14 @@ namespace unsignedhx {
         void Seek(std::chrono::milliseconds Position);
         /** @brief Stops playback (the queue is kept). */
         void Stop();
+        /**
+         * @brief v16: shows the queue's current item as paused at Position without loading
+         *        anything (the last song after a restart): no stream is resolved and no play is
+         *        reported. TogglePause / SetPaused(false) then load it from Position, Seek moves
+         *        the cued position, and any other load or Stop drops the cue. Ignored while
+         *        something is loaded or loading.
+         */
+        void Cue(std::chrono::milliseconds Position);
         /** @brief Volume for both backends, 0..1. */
         void SetVolume(float Linear);
         /** @brief Switches the backend used for the next load (startup decision finished, canary changed). */
@@ -344,6 +352,10 @@ namespace unsignedhx {
         std::uint64_t CurrentGeneration = 0;
         /** A requested item is shown as Loading until its load finishes (guarded by Mutex). */
         bool bPendingLoad = false;
+        /** v16: the current item is cued (shown paused, nothing loaded) at this position (guarded by Mutex). */
+        std::optional<std::chrono::milliseconds> CuedPosition;
+        /** v16, worker thread: loads the cued item from its position. @return False if nothing is cued. */
+        bool ResumeCue();
         /** Serialises snapshot delivery: the pending publish runs on the caller's thread, the rest on the worker. */
         std::recursive_mutex PublishOrder;
 

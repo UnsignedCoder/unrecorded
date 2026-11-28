@@ -39,6 +39,9 @@ TestCase {
         PlayerUi.lyricsShareOpen = false
         PlayerUi.lyricsFullScreen = false
         PlayerUi.nowPlayingTab = 1
+        // The share panel remembers these (share.mark, share.story): start every test from the defaults.
+        AppSettings.setValue("share.mark", "text")
+        AppSettings.setValue("share.story", true)
     }
     function cleanup() {
         PlayerUi.lyricsShareOpen = false

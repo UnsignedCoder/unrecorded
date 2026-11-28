@@ -762,6 +762,33 @@ Flickable {
                             onClicked: if (page.save("jam.server_url", jamField.text.trim())) EngineBridge.showToast(qsTr("Jam server saved"))
                         }
                     }
+                    // ADR-0190: a custom server can be verified like ours by pinning its public key(s).
+                    Row {
+                        visible: jamRow.choice === "custom"
+                        spacing: Theme.spacing.s
+                        TextField {
+                            id: jamKeyField
+                            objectName: "jamServerKeyField"
+                            width: 300
+                            placeholderText: qsTr("Server key (optional)")
+                            text: page.setting("jam.server_key") || ""
+                            Accessible.name: qsTr("Jam server public key")
+                            onAccepted: saveKey.clicked()
+                        }
+                        Button {
+                            id: saveKey
+                            variant: "tonal"
+                            text: jamKeyField.text.trim() === "" && (page.setting("jam.server_key") || "") !== "" ? qsTr("Remove") : qsTr("Save")
+                            enabled: jamKeyField.text.trim() !== (page.setting("jam.server_key") || "")
+                            onClicked: if (page.save("jam.server_key", jamKeyField.text.trim()))
+                                           EngineBridge.showToast(jamKeyField.text.trim() === "" ? qsTr("Server key removed: the server will show as unverified") : qsTr("Server key saved: the server must prove it before you join"))
+                        }
+                        InfoButton {
+                            anchors.verticalCenter: parent.verticalCenter
+                            topic: qsTr("Server key")
+                            explanation: qsTr("Ask whoever runs the server for its public key (they get it with setup.sh --print-keys). With a key pinned, Unrecorded checks the server's signature before sending your name or anything else, and refuses a server that can't prove it. Two keys can be given, separated by a comma (current and next).")
+                        }
+                    }
                 }
             }
         }

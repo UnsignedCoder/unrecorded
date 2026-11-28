@@ -92,6 +92,9 @@ const std::vector<SettingsBridge::Spec>& SettingsBridge::Specs() {
         // The tab the Library page opens on, every time it opens.
         {"library.default_tab", K::String, QStringLiteral("playlists"), 0, 0,
          {QStringLiteral("playlists"), QStringLiteral("songs"), QStringLiteral("albums"), QStringLiteral("artists"), QStringLiteral("subscriptions")}},
+        // Share card choices remembered between sessions (2026-11-28): the mark and the story frame.
+        {"share.mark", K::String, QStringLiteral("text"), 0, 0, {QStringLiteral("off"), QStringLiteral("text"), QStringLiteral("icon"), QStringLiteral("both")}},
+        {"share.story", K::Bool, true},
         // ADR-0186: "auto" (lowest latency), a built-in server id, or "custom" (jam.server_url). Absent ("")
         // means custom when a URL is set (installs from before the built-in servers), else auto.
         {"jam.server", K::String, QString(), 0, 0, {QStringLiteral("auto"), QStringLiteral("eu-1"), QStringLiteral("us-1"), QStringLiteral("custom")}},

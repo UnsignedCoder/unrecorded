@@ -127,6 +127,7 @@ Additive. See `docs/engine/AUTH.md` "Removing an account".
 | Change | What for |
 |---|---|
 | `Engine::RemoveAccount(key, done)`, `Engine::RestoreAccount(key, done)` | Sign out of a profile that isn't the active one without switching to it ("Remove" in Settings) and add it back |
+| `PlaybackController::Cue(position)`; `queue.json` `"resume"` | The last song shows paused where it was after a restart, without loading anything (ADR-0221) |
 | `AccountListEntry::bRemoved` | The list still carries removed accounts (for "Add back"); the engine never switches to or opens them |
 | `AccountDirectory::IsRemoved`, `MarkRemoved`, `Restore`, `ClearRemoved`, `GetRemoved`, `SuffixOfKey`; `accounts.json` gains `"removed": [keys]` | Persisting removals as account keys (hashes) only |
 

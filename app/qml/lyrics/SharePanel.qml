@@ -38,7 +38,10 @@ Rectangle {
     property string overflow: "pages"
     property color solidColor: swatches[0]
     /** The Unrecorded mark on the card: "off", "text", "icon" or "both" (ShareCard.mark). */
-    property string mark: "text"
+    property string mark: {
+        const saved = AppSettings.revision >= 0 ? AppSettings.value("share.mark") : undefined
+        return marks.indexOf(saved) >= 0 ? saved : "text" // remembered between sessions (share.mark)
+    }
     /** The mark choices, in the order the control shows them. */
     readonly property var marks: ["off", "text", "icon", "both"]
     property int page: 0
@@ -46,7 +49,7 @@ Rectangle {
      * Story background (ADR-0189): a 1:1 or 4:5 card exports as a 9:16 image, centred on a
      * backdrop in its style. On by default; 9:16 and tall cards are always one layer.
      */
-    property bool story: true
+    property bool story: AppSettings.revision >= 0 ? AppSettings.value("share.story") !== false : true // share.story
     /** The story frame applies to the current size and layout. */
     readonly property bool storyApplies: aspect !== "9:16" && !(overflowing && overflow === "tall")
     readonly property var swatches: ["#3a2b6b", "#0f4c5c", "#7a1f3d", "#1f5f3a", "#8a4b0f", "#23262e", String(paletteVibrant), String(paletteDominant)]
@@ -303,7 +306,7 @@ Rectangle {
                     info: qsTr("Exports a 9:16 image: the card centred on a backdrop in its style, so a story fills the phone screen with no black around it.")
                     enabled: panel.storyApplies
                     checked: panel.story
-                    onToggled: panel.story = checked
+                    onToggled: { panel.story = checked; AppSettings.setValue("share.story", checked) }
                 }
                 Label {
                     visible: panel.aspect !== "9:16" && !panel.storyApplies
@@ -347,7 +350,7 @@ Rectangle {
                     model: [qsTr("Off"), qsTr("Text"), qsTr("Icon"), qsTr("Both")]
                     accessibleName: qsTr("Unrecorded mark")
                     currentIndex: Math.max(0, panel.marks.indexOf(panel.mark))
-                    onActivated: (i) => panel.mark = panel.marks[i]
+                    onActivated: (i) => { panel.mark = panel.marks[i]; AppSettings.setValue("share.mark", panel.marks[i]) }
                 }
 
                 Label {

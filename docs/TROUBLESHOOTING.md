@@ -57,6 +57,11 @@ Copy this block for each incident.
 
 <!-- Append detailed entries below, newest first. -->
 
+### 2026-11-28: native player fails on a clean Windows (Windows Sandbox), the fallback plays
+**Symptom:** on a PC without the Visual C++ Redistributable installed, the native player errors ("VCRUNTIME140_1.dll was not found" from the JS sandbox) and playback runs through YouTube's own player.
+**Cause:** `ytm-jsbox.exe` runs in an AppContainer that couldn't read the app-local C++ runtime DLLs in the per-user install folder; on machines with the redistributable the loader quietly used System32's copies, so it never showed.
+**Fix:** `JsSandbox` grants the box's own container SID read+execute on exactly `msvcp140.dll`, `vcruntime140.dll`, `vcruntime140_1.dll` next to the box before launching it (ADR-0222). Verify on a clean Windows (Windows Sandbox) after every packaging change.
+
 ## Open questions / to fill in during implementation
 
 - Should the canary report results anywhere beyond the local log (e.g. a "diagnostics" settings panel)?

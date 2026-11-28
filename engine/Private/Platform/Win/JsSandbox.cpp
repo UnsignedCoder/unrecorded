@@ -27,29 +27,58 @@ namespace {
      * box exe. Program Files already grants this; a dev build folder doesn't. Best effort: when
      * we can't change the ACL (installed, admin-owned), it's already inherited.
      */
-    void GrantAppContainersExecute(const std::filesystem::path& Exe) {
-        PSID AllPackages = nullptr;
-        if (!ConvertStringSidToSidW(L"S-1-15-2-1", &AllPackages)) {
-            return;
-        }
+    /**
+     * The C++ runtime DLLs ytm-jsbox.exe imports (dumpbin /dependents). The installer ships them
+     * next to it (app-local, Microsoft-signed, so BLOCK_NON_MICROSOFT_BINARIES lets them load).
+     */
+    constexpr const wchar_t* BoxRuntimeDlls[] = {L"msvcp140.dll", L"vcruntime140.dll", L"vcruntime140_1.dll"};
+
+    /** Adds a read+execute ACE for Sid to File's DACL (no-op if the file is missing; failures are logged by the caller's launch error). */
+    void GrantReadExecute(const std::filesystem::path& File, PSID Sid, const TRUSTEE_TYPE Type) {
         PACL OldDacl = nullptr;
         PSECURITY_DESCRIPTOR Descriptor = nullptr;
-        if (GetNamedSecurityInfoW(Exe.c_str(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, &OldDacl, nullptr, &Descriptor) == ERROR_SUCCESS) {
-            EXPLICIT_ACCESSW Access{};
-            Access.grfAccessPermissions = GENERIC_READ | GENERIC_EXECUTE;
-            Access.grfAccessMode = GRANT_ACCESS;
-            Access.grfInheritance = NO_INHERITANCE;
-            Access.Trustee.TrusteeForm = TRUSTEE_IS_SID;
-            Access.Trustee.TrusteeType = TRUSTEE_IS_WELL_KNOWN_GROUP;
-            Access.Trustee.ptstrName = static_cast<LPWSTR>(AllPackages);
-            PACL NewDacl = nullptr;
-            if (SetEntriesInAclW(1, &Access, OldDacl, &NewDacl) == ERROR_SUCCESS) {
-                SetNamedSecurityInfoW(const_cast<LPWSTR>(Exe.c_str()), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, NewDacl, nullptr);
-                LocalFree(NewDacl);
-            }
-            LocalFree(Descriptor);
+        if (GetNamedSecurityInfoW(File.c_str(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, &OldDacl, nullptr, &Descriptor) != ERROR_SUCCESS) {
+            return;
         }
-        LocalFree(AllPackages);
+        EXPLICIT_ACCESSW Access{};
+        Access.grfAccessPermissions = GENERIC_READ | GENERIC_EXECUTE;
+        Access.grfAccessMode = GRANT_ACCESS;
+        Access.grfInheritance = NO_INHERITANCE;
+        Access.Trustee.TrusteeForm = TRUSTEE_IS_SID;
+        Access.Trustee.TrusteeType = Type;
+        Access.Trustee.ptstrName = static_cast<LPWSTR>(Sid);
+        PACL NewDacl = nullptr;
+        if (SetEntriesInAclW(1, &Access, OldDacl, &NewDacl) == ERROR_SUCCESS) {
+            SetNamedSecurityInfoW(const_cast<LPWSTR>(File.c_str()), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, NewDacl, nullptr);
+            LocalFree(NewDacl);
+        }
+        LocalFree(Descriptor);
+    }
+
+    /**
+     * Lets the AppContainer load the box: the exe itself (any package, as before) and, for our
+     * container only, the app-local C++ runtime DLLs it imports.
+     *
+     * Found in Windows Sandbox (2026-11-28): the container could not read the runtime DLLs in
+     * the per-user install folder, so the loader fell back to System32's copies. A PC with the
+     * Visual C++ Redistributable installed has those, so it never showed; a clean Windows doesn't,
+     * the box failed to start ("VCRUNTIME140_1.dll was not found") and the app ran on the fallback
+     * player. Granting only these files to only our container SID keeps the rest of the install
+     * folder unreadable from the box.
+     */
+    void GrantBoxFiles(const std::filesystem::path& Exe, PSID ContainerSid) {
+        PSID AllPackages = nullptr;
+        if (ConvertStringSidToSidW(L"S-1-15-2-1", &AllPackages)) {
+            GrantReadExecute(Exe, AllPackages, TRUSTEE_IS_WELL_KNOWN_GROUP);
+            LocalFree(AllPackages);
+        }
+        for (const wchar_t* Dll : BoxRuntimeDlls) {
+            const std::filesystem::path File = Exe.parent_path() / Dll;
+            std::error_code Ec;
+            if (std::filesystem::is_regular_file(File, Ec) && !std::filesystem::is_symlink(File, Ec)) {
+                GrantReadExecute(File, ContainerSid, TRUSTEE_IS_UNKNOWN);
+            }
+        }
     }
     /** One reply line from the box, type-checked: the box is hostile once player code runs in it. */
     struct BoxReply {
@@ -164,7 +193,7 @@ Result<void> JsSandbox::EnsureStarted() {
         CloseHandle(ChildStdoutWrite);
         return MakeError(ErrorCode::Unknown, std::format("could not create the sandbox AppContainer (0x{:08x})", static_cast<unsigned>(Created)));
     }
-    GrantAppContainersExecute(ExePath);
+    GrantBoxFiles(ExePath, ContainerSid);
     SECURITY_CAPABILITIES Capabilities{};
     Capabilities.AppContainerSid = ContainerSid;
     Capabilities.Capabilities = nullptr; // none: no internetClient, no library or profile access

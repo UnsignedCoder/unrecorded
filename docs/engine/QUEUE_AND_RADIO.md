@@ -43,6 +43,26 @@ stateDiagram-v2
     }
 ```
 
+## The last song after a restart (v16, ADR-0221)
+
+```mermaid
+sequenceDiagram
+    participant C as PlaybackController
+    participant E as Engine
+    participant F as queue.json
+    C->>E: snapshot (Playing / Paused, song, position)
+    E->>F: "resume": {video_id, position_ms}<br/>at once on pause or song change, else every 15 s
+    Note over E,F: next start
+    F->>E: LoadQueue + ReadResume (validated)
+    E->>C: Cue(position) (0 if another song, hostile, or within 3 s of the end)
+    C-->>E: snapshot: Paused at position, Source empty (nothing loaded)
+    Note over C: TogglePause / SetPaused(false): load from position<br/>Seek: moves the cue · any other load or Stop: drops it
+```
+
+- The player shows the queue's current song, paused where it was, the moment the app opens. No stream is resolved, nothing is reported to YouTube and no history row is written until the user presses play; then it loads from the saved position.
+- `queue.json` gains an optional `"resume": {"video_id", "position_ms"}` (11-character id, 0 to 24 h; anything else is ignored, so older files and hand edits are safe). It is written only while it matches the current item. Saves are serialised (`SaveQueueMutex`): the throttled resume save runs on the pool beside the queue's own saves.
+- An account switch restores that account's last song the same way.
+
 ## Design decisions
 
 - **Context sources:** playlist, album, artist, radio (`RDAMVM…`), search result. The UI shows "playing from" this context.

@@ -29,6 +29,9 @@ TestCase {
     }
 
     function init() {
+        // The share panel remembers these (share.mark, share.story): start every test from the defaults.
+        AppSettings.setValue("share.mark", "text")
+        AppSettings.setValue("share.story", true)
         view.selecting = false
         view.manualScroll = false
         model_.previewPositionMs = -1

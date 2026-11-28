@@ -165,6 +165,16 @@ struct Engine::Impl {
     std::mutex IdentityMutex;
     /** queue.json of the active identity. Guarded by StateMutex. */
     std::filesystem::path QueueFile = Paths::GetDataDir() / "queue.json";
+    /** v16: the song playing or paused last and where (saved in queue.json "resume"; guarded by StateMutex). */
+    std::string ResumeVideoId;
+    /** v16: its position in ms (guarded by StateMutex). */
+    std::int64_t ResumeMs = 0;
+    /** v16: when the resume point was last written (throttles saves while playing; guarded by StateMutex). */
+    std::chrono::steady_clock::time_point LastResumeSave{};
+    /** v16: the state the resume point was last seen in (a pause saves at once; guarded by StateMutex). */
+    PlayerState LastResumeState = PlayerState::Idle;
+    /** v16: one queue.json writer at a time (the throttled resume save runs on the pool, beside the queue's own saves). */
+    std::mutex SaveQueueMutex;
     /** v13: who sat where in the last accounts list (`accounts.json`), for key-named files. Guarded by DirectoryMutex. */
     AccountDirectory Directory;
     /** Guards Directory. */
@@ -349,6 +359,7 @@ struct Engine::Impl {
         }
         Queue.SetQueue({}, 0, QueueContext{});
         LoadQueue();
+        CueRestored(); // v16: its last song shows in the player, paused where it was
         const std::uint64_t Revision = Queue.GetRevision();
         LastQueueRevision.store(Revision);
         Bus.Publish(Events::QueueChanged{Revision});
@@ -647,6 +658,8 @@ struct Engine::Impl {
         {
             std::scoped_lock Lock(StateMutex);
             File = QueueFile;
+            ResumeVideoId.clear();
+            ResumeMs = 0;
         }
         std::error_code Ec;
         constexpr std::uintmax_t MaxQueueBytes = 16ull * 1024 * 1024;
@@ -660,6 +673,9 @@ struct Engine::Impl {
             const std::string Text{std::istreambuf_iterator<char>(In), std::istreambuf_iterator<char>()};
             Result<nlohmann::json> Saved = ParseJson(Text, JsonLimits{.MaxDepth = 64, .MaxBytes = MaxQueueBytes});
             Loaded = Saved ? Queue.FromJson(*Saved) : Result<void>(std::unexpected(Saved.error()));
+            if (Loaded) {
+                ReadResume(*Saved);
+            }
         }
         if (Loaded) {
             return;
@@ -672,8 +688,62 @@ struct Engine::Impl {
         YTM_LOG(LogQueue, Error, "Saved queue was unreadable ({}); moved to {} and starting empty", Loaded.error().ToString(), Quarantine.filename().string());
     }
 
+    /** v16: reads queue.json's "resume" point (validated: an 11-character video id, a position of 0 to 24 h). */
+    void ReadResume(const nlohmann::json& Saved) {
+        const auto Resume = Saved.find("resume");
+        if (Resume == Saved.end() || !Resume->is_object()) {
+            return;
+        }
+        const auto Id = Resume->find("video_id");
+        const auto Ms = Resume->find("position_ms");
+        if (Id == Resume->end() || !Id->is_string() || Ms == Resume->end() || !Ms->is_number_integer()) {
+            return;
+        }
+        std::string VideoId = Id->get<std::string>();
+        const std::int64_t Position = Ms->get<std::int64_t>();
+        if (VideoId.size() != 11 || Position < 0 || Position > 24LL * 3600 * 1000) {
+            return;
+        }
+        std::scoped_lock Lock(StateMutex);
+        ResumeVideoId = std::move(VideoId);
+        ResumeMs = Position;
+    }
+
+    /**
+     * v16: shows the queue's current song in the player, paused where it was last time
+     * (PlaybackController::Cue: nothing is loaded or reported until the user presses play).
+     * A song that had nearly ended starts from the top.
+     */
+    void CueRestored() {
+        const std::optional<QueueItem> Item = Queue.GetCurrent();
+        if (!Item || !Controller) {
+            return;
+        }
+        std::int64_t Position = 0;
+        {
+            std::scoped_lock Lock(StateMutex);
+            if (Item->Song.VideoId == ResumeVideoId) {
+                Position = ResumeMs;
+            }
+        }
+        const std::int64_t LengthMs = static_cast<std::int64_t>(Item->Song.DurationSeconds) * 1000;
+        if (LengthMs > 0 && Position > LengthMs - 3000) {
+            Position = 0;
+        }
+        Controller->Cue(std::chrono::milliseconds{Position});
+    }
+
     void SaveQueue() {
-        const std::string Text = Queue.ToJson().dump();
+        std::scoped_lock SaveLock(SaveQueueMutex);
+        nlohmann::json Saved = Queue.ToJson();
+        {
+            const std::optional<QueueItem> Item = Queue.GetCurrent();
+            std::scoped_lock Lock(StateMutex);
+            if (Item && !ResumeVideoId.empty() && Item->Song.VideoId == ResumeVideoId) {
+                Saved["resume"] = {{"video_id", ResumeVideoId}, {"position_ms", ResumeMs}}; // v16
+            }
+        }
+        const std::string Text = Saved.dump();
         const std::span<const std::uint8_t> Bytes(reinterpret_cast<const std::uint8_t*>(Text.data()), Text.size());
         std::filesystem::path File;
         {
@@ -806,11 +876,32 @@ Result<std::unique_ptr<Engine>> Engine::Create(const EngineOptions& Options) {
     }
     I.Controller->SetChangeCallback([&I](const PlaybackSnapshot& S) {
         I.Bus.Publish(Events::PlaybackChanged{S});
+        // v16: remember the song and position, so the next start shows it where it was. Saved at
+        // once on a pause or a song change, otherwise at most every 15 s while playing.
+        if (S.Current && (S.State == PlayerState::Playing || S.State == PlayerState::Paused)) {
+            bool bSave = false;
+            {
+                std::scoped_lock Lock(I.StateMutex);
+                const auto Now = std::chrono::steady_clock::now();
+                const bool bNewSong = I.ResumeVideoId != S.Current->Song.VideoId;
+                if (bNewSong || S.State != I.LastResumeState || Now - I.LastResumeSave > std::chrono::seconds(15)) {
+                    I.LastResumeSave = Now;
+                    bSave = true;
+                }
+                I.ResumeVideoId = S.Current->Song.VideoId;
+                I.ResumeMs = S.Position.count();
+                I.LastResumeState = S.State;
+            }
+            if (bSave) {
+                I.Pool.Submit([&I](const std::stop_token&) { I.SaveQueue(); });
+            }
+        }
         if (const std::uint64_t Revision = I.Queue.GetRevision(); I.LastQueueRevision.exchange(Revision) != Revision) {
             I.Bus.Publish(Events::QueueChanged{Revision});
         }
     });
     I.Network.SetChangeCallback([&I](bool bOnline) { I.Bus.Publish(Events::NetworkChanged{bOnline}); });
+    I.CueRestored(); // v16: the last song shows in the player, paused where it was (nothing loads until play)
     I.Library.SetUpdatedCallback([&I](std::shared_ptr<const LibrarySnapshot> Snapshot) { I.OnLibrary(std::move(Snapshot)); });
     I.Scheduler = std::make_unique<LibrarySyncScheduler>(
         I.Sync, LibrarySyncScheduler::Hooks{

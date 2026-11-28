@@ -10,6 +10,8 @@
 #include <filesystem>
 #include <fstream>
 
+#include <nlohmann/json.hpp>
+
 #include "engine/Public/Api/EngineApi.h"
 #include "engine/Public/Core/Paths.h"
 #include "engine/Public/Lyrics/LrcParser.h"
@@ -50,7 +52,7 @@ TEST(EngineApi, StartsSignedOutAndPublishesTheStartupEvents) {
     EXPECT_EQ(E.GetBackendDecision().Choice, BackendChoice::Native); // fallback disabled in this test
     EXPECT_NE(E.GetLibrary(), nullptr);
     EXPECT_TRUE(E.SearchLibrary("anything").empty());
-    EXPECT_EQ(EngineApiVersion, 15);
+    EXPECT_EQ(EngineApiVersion, 16);
     EXPECT_TRUE(E.GetIdentity().IsDefault());
     EXPECT_EQ(E.GetPlaybackPosition(), std::chrono::milliseconds{0}) << "nothing playing";
 }
@@ -195,6 +197,78 @@ TEST(EngineApi, QueueSurvivesARestart) {
     EXPECT_EQ(Items[1].Song.VideoId, "kJQP7kiw5Fk");
     EXPECT_EQ((*Again)->Queue().GetCurrentIndex(), 1u);
     (*Again)->Queue().ClearUpcoming();
+}
+
+// v16: the last song comes back paused where it was, without loading or reporting anything.
+TEST(EngineApi, TheLastSongIsCuedWhereItWasAfterARestart) {
+    const std::vector<Track> Tracks = {Track{.VideoId = "dQw4w9WgXcQ", .Title = "A", .DurationSeconds = 212}, Track{.VideoId = "kJQP7kiw5Fk", .Title = "B", .DurationSeconds = 282}};
+    {
+        auto E = Engine::Create(Headless());
+        ASSERT_TRUE(E);
+        (*E)->Queue().SetQueue(Tracks, 1, QueueContext{});
+    }
+    // The resume point as a session that paused 1:30 into B would have written it.
+    ASSERT_TRUE(Paths::Initialise());
+    const auto File = Paths::GetDataDir() / "queue.json";
+    nlohmann::json Saved;
+    {
+        std::ifstream In(File, std::ios::binary);
+        Saved = nlohmann::json::parse(In);
+    }
+    Saved["resume"] = {{"video_id", "kJQP7kiw5Fk"}, {"position_ms", 90000}};
+    std::ofstream(File, std::ios::binary | std::ios::trunc) << Saved.dump();
+
+    auto Again = Engine::Create(Headless());
+    ASSERT_TRUE(Again);
+    (*Again)->Playback().WaitIdle();
+    const PlaybackSnapshot S = (*Again)->Playback().GetSnapshot();
+    ASSERT_TRUE(S.Current.has_value()) << "the player shows the last song";
+    EXPECT_EQ(S.Current->Song.VideoId, "kJQP7kiw5Fk");
+    EXPECT_EQ(S.State, PlayerState::Paused);
+    EXPECT_EQ(S.Position, std::chrono::milliseconds{90000});
+    EXPECT_EQ(S.Duration, std::chrono::milliseconds{282000});
+    EXPECT_TRUE(S.Source.empty()) << "nothing was loaded";
+
+    // Seeking a cued song moves the cue only; Stop drops it.
+    (*Again)->Playback().Seek(std::chrono::milliseconds{120000});
+    (*Again)->Playback().WaitIdle();
+    EXPECT_EQ((*Again)->Playback().GetSnapshot().Position, std::chrono::milliseconds{120000});
+    EXPECT_EQ((*Again)->Playback().GetSnapshot().State, PlayerState::Paused);
+    (*Again)->Playback().Stop();
+    (*Again)->Playback().WaitIdle();
+    EXPECT_EQ((*Again)->Playback().GetSnapshot().State, PlayerState::Idle);
+    (*Again)->Queue().ClearUpcoming();
+}
+
+TEST(EngineApi, AHostileOrStaleResumePointStartsTheSongFromTheTop) {
+    const std::vector<Track> Tracks = {Track{.VideoId = "dQw4w9WgXcQ", .Title = "A", .DurationSeconds = 212}};
+    for (const nlohmann::json& Resume : {nlohmann::json{{"video_id", "../../x"}, {"position_ms", 5000}},
+                                         nlohmann::json{{"video_id", "kJQP7kiw5Fk"}, {"position_ms", 5000}}, // another song
+                                         nlohmann::json{{"video_id", "dQw4w9WgXcQ"}, {"position_ms", -4}},
+                                         nlohmann::json{{"video_id", "dQw4w9WgXcQ"}, {"position_ms", 211000}}, // nearly ended
+                                         nlohmann::json("oops")}) {
+        {
+            auto E = Engine::Create(Headless());
+            ASSERT_TRUE(E);
+            (*E)->Queue().SetQueue(Tracks, 0, QueueContext{});
+        }
+        const auto File = Paths::GetDataDir() / "queue.json";
+        nlohmann::json Saved;
+        {
+            std::ifstream In(File, std::ios::binary);
+            Saved = nlohmann::json::parse(In);
+        }
+        Saved["resume"] = Resume;
+        std::ofstream(File, std::ios::binary | std::ios::trunc) << Saved.dump();
+        auto Again = Engine::Create(Headless());
+        ASSERT_TRUE(Again) << Resume.dump();
+        (*Again)->Playback().WaitIdle();
+        const PlaybackSnapshot S = (*Again)->Playback().GetSnapshot();
+        ASSERT_TRUE(S.Current.has_value()) << Resume.dump();
+        EXPECT_EQ(S.State, PlayerState::Paused) << Resume.dump();
+        EXPECT_EQ(S.Position, std::chrono::milliseconds{0}) << Resume.dump();
+        (*Again)->Queue().ClearUpcoming();
+    }
 }
 
 TEST(EngineApi, TypeConfusedQueueFileIsQuarantinedNotFatal) {

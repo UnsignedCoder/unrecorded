@@ -298,7 +298,15 @@ def export_once(run_tests):
     temp = target.with_name("data.tmp")
     temp.write_text("window.DEVBOARD = " + json.dumps(board, ensure_ascii=False, separators=(",", ":")) + ";\n",
                     encoding="utf-8", newline="\n")
-    temp.replace(target)  # an open board never reads half a file
+    for attempt in range(10):  # an open board never reads half a file
+        try:
+            temp.replace(target)
+            break
+        except PermissionError:  # a reader (the board, an indexer, Diversion) holds data.js for a moment
+            if attempt == 9:
+                print("data.js is locked; skipped this refresh")
+                return
+            time.sleep(0.3)
     sizes = ", ".join(f"{k} {len(v)}" for k, v in board.items() if isinstance(v, list))
     print(f"{board['generated']}: {sizes}")
 

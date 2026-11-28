@@ -196,7 +196,7 @@ Item {
                     HoverHandler { id: unverifiedHover }
                     ToolTip {
                         visible: unverifiedHover.hovered
-                        text: qsTr("No key is pinned for this custom server, so only its TLS certificate is checked. Pin its key (setting jam.server_key) to verify it.")
+                        text: qsTr("No key is pinned for this custom server, so only its TLS certificate is checked. Pin its key in Settings > Jam server to verify it.")
                     }
                 }
             }

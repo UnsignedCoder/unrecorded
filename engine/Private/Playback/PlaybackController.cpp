@@ -81,6 +81,7 @@ std::uint64_t PlaybackController::PublishPending(const std::optional<QueueItem>&
         // Bumped under Mutex so the worker's "is my load still current?" checks are exact.
         Generation = ++LoadGeneration;
         bPendingLoad = Item.has_value();
+        CuedPosition.reset(); // any load replaces a cued item
         Snapshot.Current = Item;
         Snapshot.State = Item ? PlayerState::Loading : PlayerState::Idle;
         Snapshot.Position = std::chrono::milliseconds{0};
@@ -125,7 +126,16 @@ void PlaybackController::Previous() {
             if (Active) {
                 Active->Seek(std::chrono::milliseconds{0});
                 Publish();
+                return;
             }
+            {
+                std::scoped_lock Lock(Mutex);
+                if (!CuedPosition) {
+                    return;
+                }
+                CuedPosition = std::chrono::milliseconds{0}; // a cued song restarts too, still without loading
+            }
+            Publish();
         });
         return;
     }
@@ -139,6 +149,9 @@ void PlaybackController::LoadCurrent(const std::chrono::milliseconds StartPositi
 void PlaybackController::SetPaused(const bool bPaused) {
     Post([this, bPaused] {
         if (!Active) {
+            if (!bPaused) {
+                (void)ResumeCue();
+            }
             return;
         }
         const PlayerState Now = Active->GetState();
@@ -160,9 +173,42 @@ void PlaybackController::SetPlaybackRate(const double Rate) {
     });
 }
 
+bool PlaybackController::ResumeCue() {
+    std::chrono::milliseconds From{0};
+    {
+        std::scoped_lock Lock(Mutex);
+        if (!CuedPosition || bPendingLoad) {
+            return false;
+        }
+        From = *CuedPosition;
+    }
+    BeginLoad(Queue.GetCurrent(), static_cast<int>(Queue.GetItems().size()), LoadOptions{.StartAt = From});
+    return true;
+}
+
+void PlaybackController::Cue(const std::chrono::milliseconds Position) {
+    Post([this, Position] {
+        if (Active) {
+            return;
+        }
+        {
+            std::scoped_lock Lock(Mutex);
+            const std::optional<QueueItem> Item = Queue.GetCurrent();
+            if (bPendingLoad || !Item) {
+                return;
+            }
+            const std::chrono::milliseconds Length{std::chrono::seconds{Item->Song.DurationSeconds}};
+            Snapshot.Current = Item;
+            CuedPosition = std::clamp(Position, std::chrono::milliseconds{0}, Length > std::chrono::milliseconds{0} ? Length : Position);
+        }
+        Publish();
+    });
+}
+
 void PlaybackController::TogglePause() {
     Post([this] {
         if (!Active) {
+            (void)ResumeCue(); // the restored song: play from where it was
             return;
         }
         if (Active->GetState() == PlayerState::Paused) {
@@ -176,6 +222,20 @@ void PlaybackController::TogglePause() {
 
 void PlaybackController::Seek(const std::chrono::milliseconds Position) {
     Post([this, Position] {
+        if (!Active) {
+            bool bCued = false;
+            {
+                std::scoped_lock Lock(Mutex);
+                if (CuedPosition) {
+                    CuedPosition = std::max(Position, std::chrono::milliseconds{0});
+                    bCued = true;
+                }
+            }
+            if (bCued) {
+                Publish(); // moving a cued song's position loads nothing
+            }
+            return;
+        }
         if (Active) {
             TrackInstance(); // count what was heard before the jump
             Active->Seek(Position);
@@ -195,6 +255,7 @@ void PlaybackController::Stop() {
         std::scoped_lock Lock(Mutex);
         ++LoadGeneration;
         bPendingLoad = false;
+        CuedPosition.reset();
     }
     Post([this] {
         CloseInstance(InstanceEndReason::Stopped);
@@ -607,6 +668,14 @@ void PlaybackController::Publish() {
             // queue item), whatever the previous track's backend still reports.
             Snapshot.State = PlayerState::Loading;
             Snapshot.Position = std::chrono::milliseconds{0};
+            Snapshot.Source.clear();
+            Snapshot.bAd = false;
+            Snapshot.BufferedRanges.clear();
+        } else if (!Active && CuedPosition && Snapshot.Current) {
+            // v16: the restored song, shown paused where it was; nothing is loaded yet.
+            Snapshot.State = PlayerState::Paused;
+            Snapshot.Position = *CuedPosition;
+            Snapshot.Duration = std::chrono::milliseconds{std::chrono::seconds{Snapshot.Current->Song.DurationSeconds}};
             Snapshot.Source.clear();
             Snapshot.bAd = false;
             Snapshot.BufferedRanges.clear();

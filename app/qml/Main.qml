@@ -230,6 +230,8 @@ Window {
 
     Column {
         id: banners
+        // Full-screen lyrics cover the whole window: no banners over the card.
+        visible: !PlayerUi.lyricsImmersive
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: playerBar.visible ? playerBar.top : parent.bottom
