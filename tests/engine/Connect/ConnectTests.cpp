@@ -79,6 +79,110 @@ TEST(ConnectCrypto, X25519MatchesRfc7748) {
     EXPECT_FALSE(X25519::SharedSecret(Alice, X25519::PublicKey{}));
 }
 
+// Own-code exploit review 2026-11-28 (docs/SECURITY.md): the ways hand-written X25519 goes wrong.
+
+TEST(ConnectCrypto, X25519PassesTheRfc7748SecondAndIteratedVectors) {
+    // §5.2, second vector (its u has the top bit set: it must be masked, not reduced).
+    EXPECT_EQ(Hash::ToHex(X25519::ScalarMult(Key32("4b66e9d4d1b4673c5ad22691957d6af5c11b6421e0ea01d42ca4169e7918ba0d"),
+                                             Key32("e5210f12786811d3f4b7959d0538ae2c31dbe7106fc03c3efc4cd549c715a493"))),
+              "95cbde9476e8907d7aade45cb4b873f88b595a68799fa152e6f8f7647aac7957");
+    // §5.2 iterated: k = u = 9, then k, u = X25519(k, u), k. Catches carry and reduction slips that
+    // single vectors miss (also checked against Node's OpenSSL X25519 on 2026-11-28).
+    X25519::PrivateKey K{};
+    K[0] = 9;
+    X25519::PublicKey U{};
+    U[0] = 9;
+    for (int I = 1; I <= 1000; ++I) {
+        const X25519::PublicKey R = X25519::ScalarMult(K, U);
+        U = K;
+        K = R;
+        if (I == 1) {
+            EXPECT_EQ(Hash::ToHex(K), "422c8e7a6227d7bca1350b3e2bb7279f7897b87bb6854b783c60e80311ae3079");
+        }
+    }
+    EXPECT_EQ(Hash::ToHex(K), "684cf59ba83309552800ef566f2f4d3c1c3887c49360e3875f2eb94d99532c51");
+}
+
+TEST(ConnectCrypto, X25519ClampsTheScalarAndReadsUAsTheRfcSays) {
+    const X25519::PrivateKey Alice = Key32("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a");
+    const std::string Expected = "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a";
+    // Clamping: the low 3 bits and bit 255 of the scalar don't matter, bit 254 is always set.
+    X25519::PrivateKey Unclamped = Alice;
+    Unclamped[0] = static_cast<std::uint8_t>(Unclamped[0] | 7);
+    Unclamped[31] = static_cast<std::uint8_t>(Unclamped[31] | 0x80);
+    EXPECT_EQ(Hash::ToHex(X25519::DerivePublicKey(Unclamped)), Expected);
+    // u = p + 9 (a non-canonical 9) and 9 with the top bit set both act as 9.
+    EXPECT_EQ(Hash::ToHex(X25519::ScalarMult(Alice, Key32("f6ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f"))), Expected);
+    EXPECT_EQ(Hash::ToHex(X25519::ScalarMult(Alice, Key32("0900000000000000000000000000000000000000000000000000000000000080"))), Expected);
+}
+
+TEST(ConnectCrypto, X25519RefusesEveryLowOrderPoint) {
+    // The points of order 1, 2, 4 and 8 (libsodium's list, including the non-canonical p and p + 1)
+    // and the same with the top bit set, which RFC 7748 masks off. Each makes the shared secret all
+    // zero for a clamped scalar, which is how a man in the middle would force a known pairing key:
+    // SharedSecret must refuse. (Node's OpenSSL X25519 refuses the same 14 inputs, 2026-11-28.)
+    const char* LowOrder[] = {
+        "0000000000000000000000000000000000000000000000000000000000000000", // 0
+        "0100000000000000000000000000000000000000000000000000000000000000", // 1
+        "e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800", // order 8
+        "5f9c95bca3508c24b1d0b1559c83ef5b04445cc4581c8e86d8224eddd09f1157", // order 8
+        "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f", // p - 1 (order 2)
+        "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f", // p (= 0)
+        "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f", // p + 1 (= 1)
+        "0000000000000000000000000000000000000000000000000000000000000080", // the same, top bit set
+        "0100000000000000000000000000000000000000000000000000000000000080",
+        "e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b880",
+        "5f9c95bca3508c24b1d0b1559c83ef5b04445cc4581c8e86d8224eddd09f11d7",
+        "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+    };
+    Result<X25519::PrivateKey> Mine = X25519::GeneratePrivateKey();
+    ASSERT_TRUE(Mine);
+    for (const char* Hex : LowOrder) {
+        EXPECT_FALSE(X25519::SharedSecret(*Mine, Key32(Hex))) << Hex;
+        EXPECT_EQ(Hash::ToHex(X25519::ScalarMult(*Mine, Key32(Hex))), std::string(64, '0')) << Hex;
+    }
+    // And the pairing refuses one on either side, before any key is derived.
+    ConnectInviterPairing Inviter("pairid-0123456789abcd");
+    ConnectJoinerPairing Joiner;
+    Result<std::string> Commitment = Joiner.Begin();
+    ASSERT_TRUE(Commitment);
+    ASSERT_TRUE(Inviter.OnRequest(*Commitment));
+    EXPECT_FALSE(Joiner.OnKey("pairid-0123456789abcd", Base64UrlEncode(Key32(LowOrder[2])), ConnectPeerInfo{.Name = "Phone", .Type = ConnectDeviceType::Phone}));
+    // A joiner that commits to a low-order key and reveals it honestly is refused by the inviter.
+    ConnectInviterPairing Inviter2("pairid-0123456789abce");
+    const std::vector<std::uint8_t> Nonce(16, 7);
+    ASSERT_TRUE(Inviter2.OnRequest(ConnectCrypto::Commitment(Key32(LowOrder[3]), Nonce)));
+    EXPECT_FALSE(Inviter2.OnReveal(Base64UrlEncode(Key32(LowOrder[3])), Base64UrlEncode(Nonce), nlohmann::json{{"n", "AAAAAAAAAAAAAAAA"}, {"c", "AAAAAAAAAAAAAAAAAAAAAA"}}));
+}
+
+TEST(ConnectCrypto, X25519TimeDoesNotDependOnTheScalar) {
+    // The ladder is branch-free with masked swaps; a scalar of almost all zero bits and one of all
+    // one bits must take the same time. Medians of interleaved runs, so a busy machine slows both.
+    X25519::PrivateKey Sparse{};
+    X25519::PrivateKey Dense{};
+    Dense.fill(0xff);
+    const X25519::PublicKey U = Key32("e6db6867583030db3594c1a424b15f7c726624ec26b3353b10a903a6d0ab1c4c");
+    std::vector<double> TSparse;
+    std::vector<double> TDense;
+    volatile std::uint8_t Sink = 0;
+    for (int I = 0; I < 61; ++I) {
+        for (int Which = 0; Which < 2; ++Which) {
+            const auto T0 = std::chrono::steady_clock::now();
+            const X25519::PublicKey R = X25519::ScalarMult(Which == 0 ? Sparse : Dense, U);
+            const auto T1 = std::chrono::steady_clock::now();
+            Sink = static_cast<std::uint8_t>(Sink ^ R[0]);
+            (Which == 0 ? TSparse : TDense).push_back(std::chrono::duration<double, std::micro>(T1 - T0).count());
+        }
+    }
+    std::ranges::sort(TSparse);
+    std::ranges::sort(TDense);
+    const double Ratio = TSparse[TSparse.size() / 2] / TDense[TDense.size() / 2];
+    EXPECT_GT(Ratio, 0.8) << "sparse " << TSparse[30] << " us, dense " << TDense[30] << " us";
+    EXPECT_LT(Ratio, 1.25) << "sparse " << TSparse[30] << " us, dense " << TDense[30] << " us";
+}
+
 TEST(ConnectCrypto, HkdfMatchesRfc5869) {
     const std::vector<std::uint8_t> Ikm(22, 0x0b);
     const std::vector<std::uint8_t> Salt = FromHex("000102030405060708090a0b0c");
@@ -88,6 +192,14 @@ TEST(ConnectCrypto, HkdfMatchesRfc5869) {
     ASSERT_TRUE(Okm);
     EXPECT_EQ(Hash::ToHex(*Okm), "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865");
     EXPECT_FALSE(Hash::HkdfSha256(Ikm, Salt, Info, 0));
+    // Test case 3: no salt and no info, the path DeriveGroup takes (an empty salt means HashLen
+    // zero bytes, RFC 5869 §2.2).
+    Result<std::vector<std::uint8_t>> Okm3 = Hash::HkdfSha256(Ikm, {}, "", 42);
+    ASSERT_TRUE(Okm3);
+    EXPECT_EQ(Hash::ToHex(*Okm3), "8da4e775a563c18f715f802a063c5a31b8a11f5c5ee1879ec3454e5f3c738d2d9d201395faa4b61a96c8");
+    // The output length limit (255 blocks) holds at the edge.
+    EXPECT_TRUE(Hash::HkdfSha256(Ikm, {}, "", 255 * 32));
+    EXPECT_FALSE(Hash::HkdfSha256(Ikm, {}, "", 255 * 32 + 1));
 }
 
 TEST(ConnectCrypto, AgreesWithThePhoneRemotesCrypto) {
@@ -236,6 +348,21 @@ TEST(ConnectReplay, CountersBootsAndClock) {
     EXPECT_TRUE(G.Accept("a", "boot2", 1, 1000, 1000)) << "a restart starts over";
     EXPECT_FALSE(G.Accept("a", "boot1", 3, 1000, 1000)) << "an old boot is a replay";
     EXPECT_FALSE(G.Accept("a", "boot2", 5, 100'000, 1000)) << "too far from our clock";
+}
+
+TEST(ConnectReplay, AForgedOfflineDoesNotReopenReplays) {
+    // Own-code exploit review 2026-11-28: the client used to forget a sender on device_offline, which
+    // the server sends. A hostile relay could say "a went offline" and then deliver a's commands of
+    // the last minute a second time. Now only silence past the clock window forgets.
+    ConnectReplayGuard G;
+    ASSERT_TRUE(G.Accept("a", "boot1", 7, 10'000, 10'000));
+    G.Prune(11'000); // what device_offline does now
+    EXPECT_FALSE(G.Accept("a", "boot1", 7, 10'000, 11'000)) << "replayed after a (forged) offline";
+    EXPECT_TRUE(G.Accept("a", "boot1", 8, 11'000, 11'000)) << "the real next message still passes";
+    // Silent for longer than ForgetAfterMs: forgotten, and every old message is stale by then.
+    G.Prune(11'000 + ConnectReplayGuard::ForgetAfterMs + 1);
+    EXPECT_EQ(G.Size(), 0u);
+    EXPECT_FALSE(G.Accept("a", "boot1", 8, 11'000, 11'000 + ConnectReplayGuard::ForgetAfterMs + 1)) << "stale";
 }
 
 // --- Devices and authority ---

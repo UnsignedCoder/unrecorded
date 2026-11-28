@@ -61,6 +61,8 @@ interface CConn {
   frames: TokenBucket;
   pings: TokenBucket;
   relays: TokenBucket;
+  /** Relayed bytes times recipients (broadcast fan-out budget, ADR-0230). */
+  relayBytes: TokenBucket;
   pairStarts: TokenBucket;
   bAlive: boolean;
   bClosing: boolean;
@@ -165,6 +167,13 @@ export class ConnectGateway {
     return n;
   }
 
+  /** Removed device ids remembered across all groups (tests). */
+  DeniedCount(): number {
+    let n = 0;
+    for (const g of this.Groups.values()) n += g.denied.size;
+    return n;
+  }
+
   /** Redeemable codes right now (tests). */
   ActiveCodeCount(): number {
     return this.Codes.size;
@@ -191,6 +200,7 @@ export class ConnectGateway {
       frames: new TokenBucket(this.Config.frameBucket[0], this.Config.frameBucket[1]),
       pings: new TokenBucket(this.Config.pingBucket[0], this.Config.pingBucket[1]),
       relays: new TokenBucket(this.Config.connectRelayBucket[0], this.Config.connectRelayBucket[1]),
+      relayBytes: new TokenBucket(this.Config.connectRelayBytesBucket[0], this.Config.connectRelayBytesBucket[1]),
       pairStarts: new TokenBucket(this.Config.connectPairStartBucket[0], this.Config.connectPairStartBucket[1]),
       bAlive: true,
       bClosing: false,
@@ -347,11 +357,18 @@ export class ConnectGateway {
         const wait = c.relays.Take();
         if (wait !== 0) return this.Error(c, 'rate_limited', 'too many messages', msg.seq, wait);
         const to = msg.payload.to;
+        const size = msg.payload.box.n.length + msg.payload.box.c.length;
         if (to !== undefined) {
           const target = g.devices.get(to);
           if (!target || target === c) return this.Error(c, 'not_found', 'that device is not online', msg.seq);
+          const waitBytes = c.relayBytes.TakeN(size);
+          if (waitBytes !== 0) return this.Error(c, 'rate_limited', 'too much data', msg.seq, waitBytes);
           return this.Send(target, 'relay', { from: c.deviceId, to_all: false, box: msg.payload.box });
         }
+        // A broadcast costs its size once per recipient: one 64 KiB frame to 9 devices is 576 KiB
+        // of egress, so the frame budget alone would let a group amplify ninefold (ADR-0230).
+        const waitBytes = c.relayBytes.TakeN(size * Math.max(1, g.devices.size - 1));
+        if (waitBytes !== 0) return this.Error(c, 'rate_limited', 'too much data', msg.seq, waitBytes);
         for (const o of g.devices.values()) if (o !== c) this.Send(o, 'relay', { from: c.deviceId, to_all: true, box: msg.payload.box });
         return;
       }
@@ -408,7 +425,15 @@ export class ConnectGateway {
       case 'remove_device': {
         const target = msg.payload.device_id;
         if (target === c.deviceId) return this.Error(c, 'bad_request', 'use leave for this device', msg.seq);
+        // Bounded: anyone can make a group, so made-up ids must not grow memory (ADR-0230). The
+        // denylist only bridges the moment until the rekey and retire; the oldest entry goes first.
+        g.denied.delete(target);
         g.denied.add(target);
+        while (g.denied.size > this.Config.connectMaxDeniedPerGroup) {
+          const oldest = g.denied.values().next().value;
+          if (oldest === undefined) break;
+          g.denied.delete(oldest);
+        }
         const conn = g.devices.get(target);
         if (conn) {
           g.devices.delete(target);

@@ -1106,7 +1106,9 @@ void ConnectClient::Run(std::stop_token Token) {
         if (T == "device_offline") {
             const std::string Id = P["device_id"].get<std::string>();
             St.Devices.OnOffline(Id);
-            St.Replay.Forget(Id);
+            // Not Forget(Id): the server sends device_offline, and the server is who the replay
+            // guard is for. Only senders silent past the clock window are dropped (ADR-0230).
+            St.Replay.Prune(ServerNow());
             if (Id == St.OutTo || Id == St.InFrom) {
                 ClearTransfers(true);
             }

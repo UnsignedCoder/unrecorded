@@ -90,6 +90,14 @@ export interface JamConfig {
   connectMaxGroups: number;
   /** Sealed boxes per socket: [burst, per second]. */
   connectRelayBucket: [number, number];
+  /**
+   * Bytes a socket may have relayed, counted once per recipient (a broadcast to 9 devices costs 9
+   * times its size): [burst, per second]. Caps the fan-out amplification of broadcasts (own-code
+   * exploit review 2026-11-28, ADR-0230).
+   */
+  connectRelayBytesBucket: [number, number];
+  /** Device ids remembered as removed per group (remove_device); past this the oldest go first (ADR-0230). */
+  connectMaxDeniedPerGroup: number;
   /** pair_start per socket. */
   connectPairStartBucket: [number, number];
   /** pair_hello (a code typed in) per IP: the brute-force limit. */
@@ -159,6 +167,8 @@ export function defaultConfig(): JamConfig {
     connectMaxDevices: 10,
     connectMaxGroups: 10000,
     connectRelayBucket: [60, 20],
+    connectRelayBytesBucket: [1024 * 1024, 256 * 1024],
+    connectMaxDeniedPerGroup: 32,
     connectPairStartBucket: [3, 0.1],
     connectPairHelloBucket: [5, 0.1],
     connectPairGlobalBucket: [60, 2],

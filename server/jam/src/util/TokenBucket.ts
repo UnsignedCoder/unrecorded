@@ -23,15 +23,23 @@ export class TokenBucket {
 
   /** Takes one token. Returns 0 on success, else the ms until a token is available. */
   Take(): number {
+    return this.TakeN(1);
+  }
+
+  /**
+   * Takes `cost` tokens at once (a byte budget), or none. Returns 0 on success, else the ms until
+   * that many are available; a cost above the burst can never pass.
+   */
+  TakeN(cost: number): number {
     const t = this.Now();
     this.Tokens = Math.min(this.Burst, this.Tokens + ((t - this.Last) / 1000) * this.PerSecond);
     this.Last = t;
-    if (this.Tokens >= 1) {
-      this.Tokens -= 1;
+    if (this.Tokens >= cost) {
+      this.Tokens -= cost;
       return 0;
     }
-    if (this.PerSecond <= 0) return Number.MAX_SAFE_INTEGER;
-    return Math.max(1, Math.ceil(((1 - this.Tokens) / this.PerSecond) * 1000));
+    if (this.PerSecond <= 0 || cost > this.Burst) return Number.MAX_SAFE_INTEGER;
+    return Math.max(1, Math.ceil(((cost - this.Tokens) / this.PerSecond) * 1000));
   }
 }
 
