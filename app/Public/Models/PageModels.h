@@ -194,6 +194,12 @@ namespace unsignedhx {
         static QString ShelfKey(const QVariantMap& Shelf);
         /** @brief The diff key of a card or track map (its target id). Public for tests. */
         static QString ItemKey(const QVariantMap& Item);
+        /**
+         * @brief Whether two artwork URLs are the same picture (ADR-0188): equal, or on
+         *        `*.ytimg.com` with the same path. YouTube signs those per fetch (`sqp`, `rs`
+         *        query) while the path names the image. Public for tests.
+         */
+        static bool SameArtwork(const QString& A, const QString& B);
         /** @brief True if (browseId, params) would open without loading (memory or the engine's page cache). */
         static bool HasCached(const QString& BrowseId, const QString& Params);
         /** @brief Forgets this session's in-memory pages (tests; an identity change does it by itself). */
@@ -217,6 +223,12 @@ namespace unsignedhx {
         void ApplyShelves(QList<QVariantMap> Shelves, bool bAnimate);
         /** Appends continuation shelves (skipping ones already shown). */
         void AppendShelves(QList<QVariantMap> Shelves);
+        /**
+         * A refresh's cards and songs keep the artwork URL already shown when it is the same
+         * picture under a freshly signed URL (SameArtwork), so an identical refresh compares equal:
+         * no dataChanged, no image reload, no new download (ADR-0188).
+         */
+        void KeepShownArtwork(QList<QVariantMap>& Shelves) const;
         /** The item model for a shelf row, reusing Reuse if given. */
         VariantListModel* ItemsFor(const QVariantMap& Shelf, VariantListModel* Reuse);
         /** Saves what is shown into the session memory; with a stamp, also when it was fetched and the engine cache's SavedAtMs. */

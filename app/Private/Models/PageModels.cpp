@@ -10,6 +10,7 @@
 #include <QElapsedTimer>
 #include <QSet>
 #include <QTimer>
+#include <QUrl>
 
 #include "app/Public/Bridge/BridgeSupport.h"
 #include "engine/Public/Core/LogCategories.h"
@@ -253,6 +254,53 @@ QString ShelfPageModel::ItemKey(const QVariantMap& Item) {
         }
     }
     return Item.value("kind").toString() + QStringLiteral(":title:") + Item.value("title").toString();
+}
+
+bool ShelfPageModel::SameArtwork(const QString& A, const QString& B) {
+    if (A == B) {
+        return true;
+    }
+    const QUrl Left(A);
+    const QUrl Right(B);
+    const QString Host = Left.host().toLower();
+    if (!Host.endsWith(QStringLiteral(".ytimg.com")) || Host != Right.host().toLower()) {
+        return false; // elsewhere the query can be the picture (music.youtube.com/image/mixart?r=...)
+    }
+    return Left.scheme() == Right.scheme() && !Left.path().isEmpty() && Left.path() == Right.path();
+}
+
+void ShelfPageModel::KeepShownArtwork(QList<QVariantMap>& Shelves) const {
+    QHash<QString, QString> Shown;
+    for (const QVariantMap& Row : Rows) {
+        for (const char* List : {"cards", "tracks"}) {
+            for (const QVariant& Entry : Row.value(QLatin1String(List)).toList()) {
+                const QVariantMap Map = Entry.toMap();
+                Shown.insert(ItemKey(Map), Map.value("thumbnail").toString());
+            }
+        }
+    }
+    if (Shown.isEmpty()) {
+        return;
+    }
+    for (QVariantMap& Shelf : Shelves) {
+        for (const char* List : {"cards", "tracks"}) {
+            QVariantList Entries = Shelf.value(QLatin1String(List)).toList();
+            bool bChanged = false;
+            for (QVariant& Entry : Entries) {
+                QVariantMap Map = Entry.toMap();
+                const QString Fresh = Map.value("thumbnail").toString();
+                const auto Old = Shown.constFind(ItemKey(Map));
+                if (Old != Shown.constEnd() && *Old != Fresh && SameArtwork(*Old, Fresh)) {
+                    Map.insert("thumbnail", *Old);
+                    Entry = Map;
+                    bChanged = true;
+                }
+            }
+            if (bChanged) {
+                Shelf.insert(QLatin1String(List), Entries);
+            }
+        }
+    }
 }
 
 QString ShelfPageModel::CacheKey() const {
@@ -597,6 +645,9 @@ void ShelfPageModel::Load(const QString& Continuation) {
                 }
                 ContinuationToken = Token;
                 FirstPageRows = NewFirst;
+                if (!bSearch) {
+                    KeepShownArtwork(Shelves);
+                }
                 ApplyShelves(std::move(Shelves), !bSearch && !Rows.isEmpty());
                 bFromCache = false;
                 emit pageChanged();

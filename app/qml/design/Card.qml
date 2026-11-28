@@ -61,6 +61,8 @@ T.ItemDelegate {
             width: control.artSize
             height: control.artSize
             url: control.card.thumbnail || ""
+            // The card's target: new artwork for the same card keeps the old image until it loads (ADR-0188).
+            identity: (control.card.kind || "") + ":" + (control.card.browseId || control.card.playlistId || control.card.videoId || control.card.title || "")
             round: control.isArtist
             scale: control.hovered ? 1.02 : 1.0
             Behavior on scale { NumberAnimation { duration: Theme.motion.normal; easing.type: Easing.OutCubic } }

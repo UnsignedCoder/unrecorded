@@ -395,6 +395,10 @@ QString EngineBridge::artUrl(const QString& Url, const int SizePx) const {
     return ThumbnailImageProvider::SourceFor(Url, SizePx);
 }
 
+QString EngineBridge::artSource(const QString& Url, const int SizePx) const {
+    return ArtMemoryProvider::SourceFor(Url, SizePx);
+}
+
 bool EngineBridge::isPlayable(const QString& VideoId) const {
     return !EngineRef || EngineRef->Playback().IsPlayable(S(VideoId));
 }

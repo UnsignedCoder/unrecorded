@@ -139,6 +139,11 @@ Window {
         // Pages are built over several frames (ADR-0039): creating one in a single go blocked
         // the GUI thread for 400-650 ms per click (debug). PagePlaceholder answers the click meanwhile.
         asynchronous: true
+        // ADR-0188: the Loader parents the page while it is still being built, so the frames of an
+        // asynchronous build showed a half-made page (the heading, then rows appearing shelf by
+        // shelf, a restored scroll position before its rows existed) until it snapped to opacity 0
+        // for the fade below. Nothing of it shows before it is complete; PagePlaceholder covers.
+        visible: status === Loader.Ready
         // Page transition (ADR-0150): the new page fades in while sliding 24 px from the side it
         // came from (right for forward, left for back). Opacity and x only: no layers.
         onLoaded: pageIn.restart()

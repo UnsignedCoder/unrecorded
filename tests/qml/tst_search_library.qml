@@ -78,10 +78,17 @@ TestCase {
         }
     }
 
+    // Asynchronous incubation advances on rendered frames; grabbing one keeps it going while
+    // nothing on screen animates (a busy or covered desktop otherwise starves it).
+    function built(loader) {
+        grabImage(tc)
+        return loader.status === Loader.Ready
+    }
+
     function test_libraryOpensOnPlaylistsWhenBuiltAsynchronously() {
         for (let round = 0; round < 5; ++round) {
             const loader = createTemporaryObject(asyncLibraryComp, tc)
-            tryVerify(() => loader.status === Loader.Ready, 5000)
+            tryVerify(() => built(loader), 30000)
             const tabs = findByName(loader.item, "libraryTabs")
             verify(tabs)
             wait(50) // let late incubations and the ListView settle
@@ -101,7 +108,7 @@ TestCase {
             for (const section of ["albums", "subscriptions", "songs", "playlists"]) {
                 compare(AppSettings.setValue("library.default_tab", section), "")
                 const loader = createTemporaryObject(asyncLibraryComp, tc)
-                tryVerify(() => loader.status === Loader.Ready, 5000)
+                tryVerify(() => built(loader), 30000)
                 wait(50)
                 const tabs = findByName(loader.item, "libraryTabs")
                 compare(tabs.currentIndex, tabsBySection[section], section)

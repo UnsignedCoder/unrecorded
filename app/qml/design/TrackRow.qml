@@ -102,6 +102,7 @@ T.ItemDelegate {
                 anchors.fill: parent
                 visible: control.number <= 0
                 url: control.track.thumbnail || ""
+                identity: control.track.videoId || "" // same song, new artwork: no skeleton in between (ADR-0188)
                 sizePx: 120
                 radius: Theme.radius.s
             }

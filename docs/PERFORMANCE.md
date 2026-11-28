@@ -276,6 +276,21 @@ flowchart LR
 
 **Why the startup load moved to a worker:** the first version read the file synchronously in `Engine::Create`. 310 ms debug (33 ms release) for a full cache was too much on the GUI thread at startup, so `Create` now only binds the file and a pool task reads it; QML takes longer than that to build Home, so the wait in `GetCachedPage` is normally zero.
 
+## Cached pages: frames (2026-11-28, UI polish, ADR-0188)
+
+`ytm_page_frame_tests` (debug build, dev box, 1100x900 window, motion off so that every intended animation is instant): a Home of 8 shelves (Quick picks with 16 songs, six carousels of 12 playlists with i.ytimg.com thumbnails, a moods grid) built through an asynchronous Loader as in Main.qml; artwork from a fake provider that answers after 40 ms. Each frame is grabbed about 16 ms apart and compared with the one before (changed pixels). With `YTM_SCREENSHOT_DIR` set the frames are written as PNG; `YTM_FRAMES_OLD_LOADER=1` shows the old Loader behaviour.
+
+| Scenario | Before | After |
+|---|---|---|
+| (a1) first open of a cached page: frames before `Loader.Ready` that showed part of the page | 7 visible steps over 62 frames (heading, then Quick picks, then shelves one by one) | 0 (the page appears complete on frame 56, artwork arrives once) |
+| (b) background refresh, identical content, thumbnail URLs re-signed | 2 changed frames (every playlist card to a skeleton and back, 298,108 px each), 24 artwork requests | 0 changed frames, 0 artwork requests |
+| (a2) back to the page (this session's copy, scrolled to 600 px) | half-built page visible over 78 frames, including the restored scroll over rows that did not exist yet; 47 artwork requests (all seen before) | appears complete on its first frame at contentY 600, 0 changed frames after it, 0 requests for artwork seen before (2 for cards first scrolled into view) |
+| (c) refresh with real changes (a shelf removed, one added, two cards swapped, one thumbnail changed) | 2 changed frames, 33 artwork requests (every re-signed thumbnail on screen) | 2 changed frames (the change, then the two new pictures), 2 artwork requests |
+
+Frames looked at: `local/frames/before/a1-first-open-*.png`, `b-identical-refresh-002.png` (skeletons), `a2-back-050.png` (half-built, scrolled); `local/frames/after/a2-back-087.png` (complete on its first frame), `c-real-changes-003.png`. `local/` is not committed.
+
+**Memory:** ArtMemory holds at most 64 MB of decoded artwork (a 226 px card is about 200 KB, so about 320 cards).
+
 ## Visualizer (2026-11-27, UI polish, ADR-0160 to ADR-0162)
 
 ```mermaid

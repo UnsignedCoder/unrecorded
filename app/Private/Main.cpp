@@ -236,6 +236,7 @@ int main(int ArgCount, char* Args[]) {
         Skins->SetUrlInterceptor(&SafeUrls);
         Skins->RestoreSaved(); // only skins the user trusted, with unchanged content
         Qml.addImageProvider(QStringLiteral("thumb"), new ThumbnailImageProvider()); // owned by Qml
+        Qml.addImageProvider(QStringLiteral("thumbmem"), new ArtMemoryProvider());   // decoded this session (ADR-0188)
         Qml.loadFromModule("YtmDesktop", "Main");
         // Phase 9: SMTC, tray, taskbar, hotkeys, links, Discord, all on the main window.
         auto* Desktop = Qml.singletonInstance<WindowsIntegration*>("YtmDesktop", "Desktop");

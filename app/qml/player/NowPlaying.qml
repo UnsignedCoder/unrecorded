@@ -189,7 +189,7 @@ Rectangle {
                 id: tabs
                 Layout.fillWidth: true
                 model: [qsTr("Up next"), qsTr("Lyrics"), qsTr("Related")]
-                // ADR-0187: the bar picks its first tab itself once every button exists; after that
+                // ADR-0188: the bar picks its first tab itself once every button exists; after that
                 // it follows PlayerUi both ways (a Binding, so the bar's own pick doesn't break it).
                 initialIndex: PlayerUi.nowPlayingTab
                 onCurrentIndexChanged: if (populated) PlayerUi.nowPlayingTab = currentIndex

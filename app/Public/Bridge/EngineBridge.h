@@ -179,6 +179,11 @@ namespace unsignedhx {
         Q_INVOKABLE void rateTrack(const QString& VideoId, const QString& Rating);
         /** @brief Image source for artwork through the cached provider (`image://thumb/...`). */
         Q_INVOKABLE QString artUrl(const QString& Url, int SizePx = 226) const;
+        /**
+         * @brief Like artUrl, but `image://thumbmem/...` when the decoded artwork is already in
+         *        memory this session (ArtMemory, ADR-0188): Artwork then loads it synchronously.
+         */
+        Q_INVOKABLE QString artSource(const QString& Url, int SizePx = 226) const;
         /** @brief True if the track can play now (online, or downloaded): rows grey out otherwise. */
         Q_INVOKABLE bool isPlayable(const QString& VideoId) const;
 

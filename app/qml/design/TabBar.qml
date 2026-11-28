@@ -6,7 +6,7 @@ import YtmDesktop
 // Give it `model: ["Playlists", "Albums", ...]` and `initialIndex`; read the selected tab from
 // `selectedIndex`. The underline slides to the selected tab (Theme.motion.normal, ADR-0150).
 //
-// ADR-0187: a page built by an asynchronous Loader (Main.qml, ADR-0039) incubates the tab
+// ADR-0188: a page built by an asynchronous Loader (Main.qml, ADR-0039) incubates the tab
 // buttons last to first. T.Container makes the first button that exists current and then keeps
 // that *button* current as the others are inserted before it, so the bar ended up on its last
 // tab (Library opened on Subscriptions). The bar therefore selects `initialIndex` itself once

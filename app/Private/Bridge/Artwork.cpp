@@ -6,6 +6,7 @@
 #include <mutex>
 
 #include <QBuffer>
+#include <QCache>
 #include <QImageReader>
 #include <QUrl>
 
@@ -186,9 +187,10 @@ namespace {
                 QMetaObject::invokeMethod(this, [this] { emit finished(); }, Qt::QueuedConnection);
                 return;
             }
-            E->GetThumbnail(S(Url), SizePx, [Shared = Shared, RequestedSize](Result<std::string> Bytes) {
+            E->GetThumbnail(S(Url), SizePx, [Shared = Shared, RequestedSize, Id](Result<std::string> Bytes) {
                 // Worker thread: decode here, never on the GUI or reader thread.
                 QImage Decoded = Bytes ? DecodeImage(QByteArray(Bytes->data(), static_cast<qsizetype>(Bytes->size())), RequestedSize) : QImage{};
+                ArtMemory::Put(Id, Decoded); // the next page that shows it has it on its first frame (ADR-0188)
                 QString Error = Bytes ? QString() : Q(Bytes.error().Message);
                 std::scoped_lock Lock(Shared->Mutex);
                 if (ThumbnailResponse* Owner = Shared->Owner) {
@@ -230,6 +232,75 @@ QString ThumbnailImageProvider::SourceFor(const QString& Url, const int SizePx) 
         return {};
     }
     return QStringLiteral("image://thumb/%1/%2").arg(SizePx).arg(QString::fromUtf8(QUrl::toPercentEncoding(Url)));
+}
+
+// --- ArtMemory ---
+
+namespace {
+    /** The process-wide ArtMemory store. */
+    struct ArtMemoryState {
+        /** Guards Images (puts come from engine workers, gets from the GUI thread). */
+        std::mutex Mutex;
+        /** Cost in KiB, so the 64 MB bound fits QCache's cost type comfortably. */
+        QCache<QString, QImage> Images{ArtMemory::MaxBytes / 1024};
+    };
+
+    ArtMemoryState& Memory() {
+        static ArtMemoryState State;
+        return State;
+    }
+} // namespace
+
+void ArtMemory::Put(const QString& Id, const QImage& Image) {
+    if (Image.isNull() || Id.isEmpty()) {
+        return;
+    }
+    const qsizetype Cost = std::max<qsizetype>(1, Image.sizeInBytes() / 1024);
+    ArtMemoryState& M = Memory();
+    std::scoped_lock Lock(M.Mutex);
+    M.Images.insert(Id, new QImage(Image), Cost); // QCache takes ownership; an image over the bound is not kept
+}
+
+QImage ArtMemory::Get(const QString& Id) {
+    ArtMemoryState& M = Memory();
+    std::scoped_lock Lock(M.Mutex);
+    const QImage* Found = M.Images.object(Id);
+    return Found ? *Found : QImage{};
+}
+
+bool ArtMemory::Contains(const QString& Id) {
+    ArtMemoryState& M = Memory();
+    std::scoped_lock Lock(M.Mutex);
+    return M.Images.contains(Id);
+}
+
+void ArtMemory::Clear() {
+    ArtMemoryState& M = Memory();
+    std::scoped_lock Lock(M.Mutex);
+    M.Images.clear();
+}
+
+qsizetype ArtMemory::Bytes() {
+    ArtMemoryState& M = Memory();
+    std::scoped_lock Lock(M.Mutex);
+    return M.Images.totalCost() * 1024;
+}
+
+QImage ArtMemoryProvider::requestImage(const QString& Id, QSize* Size, const QSize&) {
+    QImage Image = ArtMemory::Get(Id);
+    if (Size) {
+        *Size = Image.size();
+    }
+    return Image;
+}
+
+QString ArtMemoryProvider::SourceFor(const QString& Url, const int SizePx) {
+    const QString Async = ThumbnailImageProvider::SourceFor(Url, SizePx);
+    if (Async.isEmpty()) {
+        return {};
+    }
+    const QString Id = Async.mid(QStringLiteral("image://thumb/").size());
+    return ArtMemory::Contains(Id) ? QStringLiteral("image://thumbmem/") + Id : Async;
 }
 
 // --- PaletteExtractor ---

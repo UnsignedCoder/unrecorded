@@ -12,7 +12,7 @@ Item {
     signal trackMenu(var track, real x, real y)
 
     readonly property var sections: ["playlists", "songs", "albums", "artists", "subscriptions"]
-    // ADR-0187: the tab the page opens on is a setting (Settings > General), applied on every open.
+    // ADR-0188: the tab the page opens on is a setting (Settings > General), applied on every open.
     readonly property int defaultTab: Math.max(0, sections.indexOf(String(AppSettings.value("library.default_tab"))))
     readonly property string section: sections[tabs.selectedIndex] || "playlists"
     readonly property bool signedOut: !EngineBridge.signedIn && library.totalCount === 0
