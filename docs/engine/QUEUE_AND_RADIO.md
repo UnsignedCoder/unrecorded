@@ -60,7 +60,7 @@ sequenceDiagram
 ```
 
 - The player shows the queue's current song, paused where it was, the moment the app opens. No stream is resolved, nothing is reported to YouTube and no history row is written until the user presses play; then it loads from the saved position.
-- `queue.json` gains an optional `"resume": {"video_id", "position_ms"}` (11-character id, 0 to 24 h; anything else is ignored, so older files and hand edits are safe). It is written only while it matches the current item. Saves are serialised (`SaveQueueMutex`): the throttled resume save runs on the pool beside the queue's own saves.
+- `queue.json` gains an optional `"resume": {"video_id", "position_ms"}` (11-character id, 0 to 24 h; anything else is ignored, so older files and hand edits are safe). It is written only while it matches the current item. Saves are serialised, and never cross an account switch (`IdentityBoundFile`, ADR-0225): the throttled resume save runs on the pool beside the queue's own saves and beside `ApplyIdentity`, so the content is produced and written under the lock the switch holds while it moves to the next account's file, empties the queue and loads that file.
 - An account switch restores that account's last song the same way.
 
 ## Design decisions

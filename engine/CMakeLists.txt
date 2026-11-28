@@ -6,6 +6,7 @@ add_library(ytm_engine STATIC
         Private/Core/Logger.cpp
         Private/Core/LogCategories.cpp
         Private/Core/Result.cpp
+        Private/Core/IdentityBoundFile.cpp
         Private/Core/Paths.cpp
         Private/Core/TaskPool.cpp
         Private/Core/RateLimiter.cpp
@@ -44,6 +45,7 @@ add_library(ytm_engine STATIC
         # --- Auth ---
         Private/Auth/AccountIdentity.cpp
         Private/Auth/AccountDirectory.cpp
+        Private/Auth/AccountFiles.cpp
         Private/Auth/CookieJar.cpp
         Private/Auth/SapisidHash.cpp
         Private/Auth/CredentialStore.cpp
