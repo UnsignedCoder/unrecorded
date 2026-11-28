@@ -580,6 +580,7 @@ For each page, first check the matching YTM page in the browser for **informatio
   - [x] Migration: matcher (title/artist/duration/album/explicit, version tags, Unicode folding), match cache, resumable job with pause/resume/cancel, its own slow bucket over the account RateLimiter, review list (pick, search, skip), likes, playlists in batches, albums, subscriptions, dedupe against the library.
   - [x] Two-way sync (off by default, in the app only): pairs, baseline, add-wins conflicts, source-of-truth setup with an exact preview and explicit confirmation, mass-change guard, snapshots, Undo, dry run, poll interval, off switch.
   - [x] UI: "Migrate & sync" page (Settings > General, Library header), `MigrationBridge`. Tests: `tests/engine/Migration/*` (53 engine tests against FakeYtm and FakeSpotify), `MigrationSnapshotReachesQmlWithoutSecrets`, `tst_migrate.qml` (9, screenshots).
+  - [x] Own-code exploit review (2026-11-28, ADR-0227; SECURITY.md "Own-code exploit review 2026-11-28: migration"): partial reads and other-account plans never become removals, forged callbacks can't cancel the sign-in, trickling clients can't hold the listener.
   - [ ] Live check with the user's own Spotify app and a throwaway playlist (for the user; `docs/engine/MIGRATION.md` "Live check"). No agent ran a real migration or enabled sync.
 
 **Exit M9:** clean-VM install, sign in, play, uninstall (**pending, for the user**). Release `v1.0.0` drafted (bump `project(VERSION)` and push the tag when ready).

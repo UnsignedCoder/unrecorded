@@ -128,6 +128,9 @@ namespace unsignedhx::MigrationTest {
             }
             return Out;
         }
+        bool LikedSongsComplete() override { return bLikedComplete.load(); }
+        /** False: the synced library read the liked songs only in part. */
+        std::atomic<bool> bLikedComplete{true};
         std::vector<Playlist> OwnedPlaylists() override {
             std::scoped_lock Lock(M);
             return Playlists;
@@ -272,6 +275,10 @@ namespace unsignedhx::MigrationTest {
         std::vector<std::pair<std::string, std::string>> Albums;  // name, artist
         std::vector<std::string> FollowedArtists;
         int PageSize = 50;
+        /** The user /me reports (a different value = the user connected another Spotify account). */
+        std::string UserId = "me";
+        /** Page links point off the API host (the client must stop and report a partial read). */
+        bool bOffHostNext = false;
         /** The next N API calls answer 429 with this Retry-After. */
         int RateLimitNext = 0;
         std::string RetryAfter = "1";
@@ -342,7 +349,7 @@ namespace unsignedhx::MigrationTest {
             }
             const int Offset = IntParam(Query, "offset");
             if (Method == "GET" && Path == "/me") {
-                Out.Body = nlohmann::json{{"id", "me"}, {"display_name", "Test <b>User</b>"}}.dump();
+                Out.Body = nlohmann::json{{"id", UserId}, {"display_name", "Test <b>User</b>"}}.dump();
             } else if (Method == "GET" && Path == "/me/tracks") {
                 Out.Body = PageOf(Path, Liked, Offset, [this](const std::string& Id) { return nlohmann::json{{"added_at", "2026-01-01T00:00:00Z"}, {"track", TrackJson(Id)}}; }).dump();
             } else if (Method == "GET" && Path == "/me/playlists") {
@@ -467,7 +474,7 @@ namespace unsignedhx::MigrationTest {
             }
             nlohmann::json Next = nullptr;
             if (Offset + PageSize < static_cast<int>(Ids.size())) {
-                Next = std::format("{}{}?offset={}&limit={}", Base, Path, Offset + PageSize, PageSize);
+                Next = std::format("{}{}?offset={}&limit={}", bOffHostNext ? std::string("https://evil.example/v1") : Base, Path, Offset + PageSize, PageSize);
             }
             return {{"items", Items}, {"next", Next}, {"total", Ids.size()}, {"offset", Offset}};
         }

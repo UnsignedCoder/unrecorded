@@ -109,8 +109,13 @@ namespace unsignedhx {
 
         // --- Read ---
         Result<SpotifyProfile> GetMe(const std::stop_token& Token);
-        /** @brief Every Liked Song, newest first. Progress gets (read, total). */
-        Result<std::vector<SourceTrack>> GetSavedTracks(const std::stop_token& Token, const std::function<void(int, int)>& Progress = {});
+        /**
+         * @brief Every Liked Song, newest first. Progress gets (read, total).
+         * @param OutComplete Set to false when the read stopped before the last page (the sanity
+         *        cap, the page limit, or a `next` link off the API host). The sync never removes
+         *        anything on the strength of an incomplete read.
+         */
+        Result<std::vector<SourceTrack>> GetSavedTracks(const std::stop_token& Token, const std::function<void(int, int)>& Progress = {}, bool* OutComplete = nullptr);
         /** @brief Total and the newest 50 Liked Songs (one request). */
         Result<SpotifyLikedHead> GetSavedTracksHead(const std::stop_token& Token);
         /** @brief The user's playlists (headers only: id, name, owner check, snapshot, total). */
@@ -145,9 +150,12 @@ namespace unsignedhx {
         Result<void> RefreshAccess(const std::stop_token& Token);
         /** Posts to the token endpoint and takes the tokens from the answer. */
         Result<void> TokenRequest(const std::string& Form, const std::stop_token& Token);
-        /** Follows `next` pages of a paging object at Path, calling Take for each page; stops at MaxItems. */
+        /**
+         * Follows `next` pages of a paging object at Path, calling Take for each page; stops at MaxItems.
+         * OutComplete (optional) is false when it stopped while Spotify still offered a next page.
+         */
         Result<void> Paginate(const std::string& Path, int MaxItems, const std::function<int(const nlohmann::json&)>& Take, const std::stop_token& Token,
-                              const char* Envelope = nullptr);
+                              const char* Envelope = nullptr, bool* OutComplete = nullptr);
 
         /** Transport. */
         SendFn Send;

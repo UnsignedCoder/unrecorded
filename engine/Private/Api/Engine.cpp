@@ -2040,6 +2040,12 @@ namespace {
             return Liked ? Liked->Tracks : std::vector<Track>{};
         }
 
+        bool LikedSongsComplete() override {
+            const std::shared_ptr<const LibrarySnapshot> S = E.GetLibrary();
+            const Playlist* Liked = S ? S->FindPlaylist("LM") : nullptr;
+            return Liked && IsWholePlaylist(*Liked);
+        }
+
         std::vector<Playlist> OwnedPlaylists() override {
             std::vector<Playlist> Out;
             if (const std::shared_ptr<const LibrarySnapshot> S = E.GetLibrary()) {

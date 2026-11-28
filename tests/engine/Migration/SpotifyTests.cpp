@@ -119,6 +119,38 @@ TEST(SpotifyClient, NeverFollowsANextLinkOffTheApiHost) {
     }
 }
 
+// Own-code exploit review 2026-11-28: a read that stops early must say so, or the sync takes the
+// unread songs for removals (the classic two-way-sync mass deletion).
+TEST(SpotifyClient, AReadThatStopsEarlyIsReportedIncomplete) {
+    Fixture Whole(120);
+    bool bComplete = false;
+    ASSERT_TRUE(Whole.Client.GetSavedTracks({}, {}, &bComplete));
+    EXPECT_TRUE(bComplete);
+
+    Fixture OffHost(120);
+    OffHost.Fake.bOffHostNext = true;
+    bComplete = true;
+    Result<std::vector<SourceTrack>> Part = OffHost.Client.GetSavedTracks({}, {}, &bComplete);
+    ASSERT_TRUE(Part);
+    EXPECT_EQ(Part->size(), 50u);
+    EXPECT_FALSE(bComplete) << "an off-host next link ends the read, and the read is partial";
+
+    Fixture Playlist(0);
+    Playlist.Fake.bOffHostNext = true;
+    SpPlaylist P{Sid("pl"), "Mine"};
+    for (int I = 0; I < 70; ++I) {
+        const std::string Id = Sid(std::format("p{}x", I));
+        Playlist.Fake.AddTrack(Id, std::format("Song{} Title", I), "Artist");
+        P.Items.push_back(Id);
+    }
+    Playlist.Fake.Playlists.push_back(P);
+    SourcePlaylist Header;
+    Header.Id = Sid("pl");
+    ASSERT_TRUE(Playlist.Client.GetPlaylistItems(Header, {}));
+    EXPECT_EQ(Header.Tracks.size(), 50u);
+    EXPECT_FALSE(Header.bItemsComplete);
+}
+
 TEST(SpotifyClient, Honours429RetryAfterAndReportsQuota) {
     Fixture F(3);
     F.Fake.RateLimitNext = 1;

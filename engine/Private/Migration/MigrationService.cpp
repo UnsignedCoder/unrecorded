@@ -328,6 +328,8 @@ struct MigrationService::Impl {
     int PollMinutes = 15;
     std::int64_t LastPollUnix = 0;
     std::string SyncAccountKey;
+    /** The Spotify user the sync was set up with: a sync never runs against another Spotify account. */
+    std::string SyncSpotifyUserId;
     std::vector<PairState> Pairs;
     std::optional<SyncStartMode> SetupMode;
     std::vector<PairState> SetupPairs;
@@ -368,6 +370,7 @@ struct MigrationService::Impl {
                                     {"enabled", bSyncEnabled},
                                     {"poll_minutes", PollMinutes},
                                     {"account_key", SyncAccountKey},
+                                    {"spotify_user_id", SyncSpotifyUserId},
                                     {"last_poll", LastPollUnix},
                                     {"pairs", std::move(PairsJson)}};
         if (Result<void> R = WriteJsonFile(FileOf("sync.json"), Doc); !R) {
@@ -419,6 +422,7 @@ struct MigrationService::Impl {
                 LastPollUnix = It->get<std::int64_t>();
             }
             SyncAccountKey = Str(*J, "account_key", 64);
+            SyncSpotifyUserId = Str(*J, "spotify_user_id", 128);
             if (const auto It = J->find("pairs"); It != J->end() && It->is_array()) {
                 for (const nlohmann::json& P : *It) {
                     PairState Read = PairFrom(P);
@@ -887,6 +891,27 @@ struct MigrationService::Impl {
         return SetupMode;
     }
 
+    /**
+     * Why the sync must not write now (empty: it may). The baseline belongs to one YouTube Music
+     * account and one Spotify user; against any other, every linked song would read as removed.
+     * Caller holds Mutex.
+     */
+    std::string AccountProblemLocked() const {
+        if (!SyncAccountKey.empty() && SyncAccountKey != Ytm.AccountKey()) {
+            return "This sync belongs to another YouTube Music account. Switch back to it to sync.";
+        }
+        if (!SyncSpotifyUserId.empty() && SyncSpotifyUserId != SpotifyUserId) {
+            return "This sync belongs to another Spotify account. Connect that Spotify account again, or remove the pairs and set the sync up anew.";
+        }
+        return {};
+    }
+
+    /** AccountProblemLocked under the lock. */
+    std::string AccountProblem() const {
+        std::scoped_lock Lock(Mutex);
+        return AccountProblemLocked();
+    }
+
     void QueueJob() {
         Worker.Submit([this](std::stop_token T) { RunJob(T); });
     }
@@ -910,9 +935,14 @@ struct MigrationService::Impl {
             }
             bReuse = !bForceSpotify && Head->Total == P.SpotifyTotal && Head->NewestIds == P.SpotifyHead && !P.SpotifyItems.empty();
             if (!bReuse) {
-                Result<std::vector<SourceTrack>> All = Spotify.GetSavedTracks(Token);
+                bool bComplete = true;
+                Result<std::vector<SourceTrack>> All = Spotify.GetSavedTracks(Token, {}, &bComplete);
                 if (!All) {
                     return std::unexpected(All.error());
+                }
+                if (!bComplete) {
+                    // A partial read would make every unread song look removed on Spotify.
+                    return MakeError(ErrorCode::InvalidState, "Spotify's Liked Songs couldn't be read completely, so nothing was changed. It tries again at the next sync.");
                 }
                 P.SpotifyItems.clear();
                 for (const SourceTrack& T : *All) {
@@ -941,6 +971,9 @@ struct MigrationService::Impl {
                 if (!Full.bItemsReadable) {
                     return MakeError(ErrorCode::Forbidden, "Spotify doesn't let this app read that playlist (only your own playlists can be synced)");
                 }
+                if (!Full.bItemsComplete) {
+                    return MakeError(ErrorCode::InvalidState, "That Spotify playlist couldn't be read completely, so nothing was changed. It tries again at the next sync.");
+                }
                 P.SpotifyItems.clear();
                 std::set<std::string> Seen;
                 for (const SourceTrack& T : Full.Tracks) {
@@ -962,11 +995,15 @@ struct MigrationService::Impl {
         }
         std::vector<Track> Songs;
         if (P.bLiked) {
+            if (!Ytm.LikedSongsComplete()) {
+                // The library read stopped part-way (a continuation failed): the unread songs would look removed.
+                return MakeError(ErrorCode::InvalidState, "YouTube Music's liked songs aren't fully synced yet, so nothing was changed. It tries again at the next sync.");
+            }
             Songs = Ytm.LikedSongs();
         } else {
             bool bFound = false;
             for (const Playlist& Own : Ytm.OwnedPlaylists()) {
-                if (Own.Id == P.YtmPlaylistId) {
+                if (Own.Id == P.YtmPlaylistId && IsWholePlaylist(Own)) {
                     Songs = Own.Tracks;
                     bFound = true;
                     break;
@@ -979,6 +1016,9 @@ struct MigrationService::Impl {
                 Result<Playlist> Fresh = Ytm.GetPlaylist(P.YtmPlaylistId, Token);
                 if (!Fresh) {
                     return std::unexpected(Fresh.error());
+                }
+                if (!IsWholePlaylist(*Fresh)) {
+                    return MakeError(ErrorCode::InvalidState, "That YouTube Music playlist couldn't be read completely, so nothing was changed. It tries again at the next sync.");
                 }
                 Songs = Fresh->Tracks;
             }
@@ -1273,10 +1313,12 @@ struct MigrationService::Impl {
                 }
                 return;
             }
-            if (SyncAccountKey != Ytm.AccountKey()) {
+            const std::string AccountProblem =
+                SyncAccountKey != Ytm.AccountKey() ? std::string("This sync belongs to another YouTube Music account. Switch back to it to sync.") : AccountProblemLocked();
+            if (!AccountProblem.empty()) {
                 for (PairState& P : Pairs) {
                     P.Status = "paused";
-                    P.StatusText = "This sync belongs to another YouTube Music account. Switch back to it to sync.";
+                    P.StatusText = AccountProblem;
                 }
                 SaveSyncLocked();
                 return;
@@ -1915,6 +1957,7 @@ void MigrationService::ConfirmSyncSetup(std::function<void(Result<void>)> Done) 
                 I.SetupPairs.clear();
                 I.bSyncEnabled = true;
                 I.SyncAccountKey = I.Ytm.AccountKey();
+                I.SyncSpotifyUserId = I.SpotifyUserId;
                 I.LastPollUnix = NowUnix();
                 YTM_LOG(LogMigration, Info, "Two-way sync turned on for {} pairs", I.Pairs.size());
             }
@@ -1945,6 +1988,7 @@ void MigrationService::SetSyncEnabled(const bool bEnabled) {
         Pimpl->bSyncEnabled = bEnabled;
         if (bEnabled) {
             Pimpl->SyncAccountKey = Pimpl->SyncAccountKey.empty() ? Pimpl->Ytm.AccountKey() : Pimpl->SyncAccountKey;
+            Pimpl->SyncSpotifyUserId = Pimpl->SyncSpotifyUserId.empty() ? Pimpl->SpotifyUserId : Pimpl->SyncSpotifyUserId;
             for (PairState& P : Pimpl->Pairs) {
                 if (P.Status == "paused") {
                     P.Status = "idle";
@@ -2034,6 +2078,13 @@ void MigrationService::ResolvePending(const std::string& PairId, const bool bApp
             }
             return;
         }
+        // A plan computed for one pair of accounts is never applied to another.
+        if (const std::string Problem = I.AccountProblem(); !Problem.empty()) {
+            if (Done) {
+                Done(MakeError(ErrorCode::InvalidState, Problem));
+            }
+            return;
+        }
         // Apply what the user saw, against a fresh read (an entry id may have changed since).
         const SyncPlan Plan = *P->Pending;
         Result<Impl::SideRead> Read = I.ReadSides(*P, true, Token);
@@ -2067,6 +2118,12 @@ void MigrationService::UndoLastSync(const std::string& PairId, std::function<voi
         if (!P) {
             if (Done) {
                 Done(MakeError(ErrorCode::NotFound, "There is nothing to undo for that pair"));
+            }
+            return;
+        }
+        if (const std::string Problem = I.AccountProblem(); !Problem.empty()) {
+            if (Done) {
+                Done(MakeError(ErrorCode::InvalidState, Problem));
             }
             return;
         }

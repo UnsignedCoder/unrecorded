@@ -36,7 +36,7 @@ flowchart LR
 | File | What |
 |---|---|
 | `Pkce.h` | RFC 7636 helpers: CNG `BCryptGenRandom` verifier (64 chars) and `state` (43 chars), S256 challenge via `Hash::Sha256`, constant-time compare, form encoding |
-| `OAuthLoopback.h` (+ `Private/Platform/Win/OAuthLoopback.cpp`) | One-shot listener on `127.0.0.1:<port>/callback`: `SO_EXCLUSIVEADDRUSE`, single use, 3-minute timeout, 5 s / 8 KB per request, state checked in constant time, fixed answer pages with `default-src 'none'` |
+| `OAuthLoopback.h` (+ `Private/Platform/Win/OAuthLoopback.cpp`) | One-shot listener on `127.0.0.1:<port>/callback`: `SO_EXCLUSIVEADDRUSE`, single use, 3-minute timeout, 5 s (wall clock) / 8 KB per request, state checked in constant time, forged callbacks refused without ending the wait, fixed answer pages with `default-src 'none'` |
 | `SpotifyClient.h` | Token exchange and refresh (no client secret), pagination that follows `next` only on the API host, refresh-once on 401, 429/502/503 with `Retry-After` (waited out up to 120 s, honouring the stop token, 3 retries; `QUOTA_EXCEEDED` or longer becomes `RateLimited`), own limiter (burst 4, 2/s) |
 | `SpotifyExport.h` | Reads `YourLibrary.json` and `Playlist*.json` from a folder (not recursive) or picked files: 64 files, 64 MB each, `ParseJson` depth and size limits, every field type-checked and truncated |
 | `TrackMatcher.h` | Normalisation and scoring (table below), verdicts |
@@ -116,6 +116,7 @@ flowchart TD
 - **Baseline** = links (Spotify id, video id) of songs on both sides after the last sync. A linked song gone from one side is removed from the other; gone from both, the link drops. A new song is looked up on the other side (match cache, then one paced search; the reverse direction searches Spotify with the same matcher) and added; if it's already there it is just linked; if not found it's listed as unmatched and nothing happens.
 - **Conflicts:** add wins over remove (removed on one side, re-added on the other: kept on both); added on both: linked once; removed on both: link dropped; an unmatched song never causes a removal.
 - **Setup without a migration:** the user picks the source of truth (Spotify or YouTube Music) or "Keep both". The preview shows the exact adds and removes; the page requires an extra "I understand N songs will be removed" before Confirm. Confirm re-plans and refuses if either side changed since the preview. Only then does sync turn on.
+- **Only whole reads, only the same accounts (ADR-0227):** if either side was read only in part (Spotify's 20,000-song bound or page limit, a `next` link off the API host, a YouTube Music page that failed), the pair shows an error and nothing is written; the next poll tries again. The sync remembers the YouTube Music account and the Spotify user it was set up with and pauses on any other; a held plan and Undo check both too.
 - **Guard:** a plan with more than 25 removals, more than 10% of a pair of at least 20 songs, or any removal while one side reads as empty, waits as `needs_confirmation`. Declining pauses the pair.
 - **Snapshots and Undo:** before a plan that removes anything, both sides and the plan are saved in `snapshots/`. Undo applies the inverse of the last applied changes.
 - **Dry run:** "Preview" computes every pair's plan and shows it without applying.

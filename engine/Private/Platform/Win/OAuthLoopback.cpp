@@ -1,5 +1,6 @@
 #include "engine/Public/Migration/OAuthLoopback.h"
 
+#include <algorithm>
 #include <format>
 #include <thread>
 
@@ -15,6 +16,11 @@
 namespace unsignedhx {
 
 namespace {
+    /** Wall-clock limit for one request's head. */
+    constexpr std::chrono::seconds RequestReadLimit{5};
+    /** Largest request head accepted. */
+    constexpr std::size_t MaxHeadBytes = 8192;
+
     /** Fixed answer pages: nothing from the request is ever echoed (no reflected markup). */
     constexpr const char* PageOk =
         "<!doctype html><meta charset=utf-8><title>Unrecorded</title><body style=\"font-family:sans-serif;background:#111;color:#eee;padding:48px\">"
@@ -38,13 +44,30 @@ namespace {
         shutdown(Client, SD_SEND);
     }
 
-    /** Reads the request head (up to the blank line), at most 8 KB, within 5 s. */
-    std::string ReadHead(const SOCKET Client) {
-        DWORD TimeoutMs = 5000;
-        setsockopt(Client, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&TimeoutMs), sizeof(TimeoutMs));
+    /**
+     * Reads the request head (up to the blank line), at most 8 KB, within 5 s of wall-clock time
+     * in total (not per recv: a client trickling a byte at a time can't hold the listener), and
+     * never past Deadline or a stop request.
+     */
+    std::string ReadHead(const SOCKET Client, const std::chrono::steady_clock::time_point Deadline, const std::stop_token& Token) {
+        const auto Until = std::min(Deadline, std::chrono::steady_clock::now() + RequestReadLimit);
         std::string Data;
         char Buffer[2048];
-        while (Data.size() < 8192) {
+        while (Data.size() <= MaxHeadBytes) {
+            if (Token.stop_requested() || std::chrono::steady_clock::now() >= Until) {
+                return {};
+            }
+            fd_set Ready;
+            FD_ZERO(&Ready);
+            FD_SET(Client, &Ready);
+            timeval Wait{0, 100'000};
+            const int Count = select(0, &Ready, nullptr, nullptr, &Wait);
+            if (Count < 0) {
+                return {};
+            }
+            if (Count == 0) {
+                continue;
+            }
             const int N = recv(Client, Buffer, sizeof(Buffer), 0);
             if (N <= 0) {
                 break;
@@ -54,7 +77,7 @@ namespace {
                 break;
             }
         }
-        return Data.size() > 8192 ? std::string() : Data;
+        return Data.size() > MaxHeadBytes ? std::string() : Data;
     }
 } // namespace
 
@@ -199,7 +222,7 @@ Result<std::string> OAuthLoopbackListener::WaitForCode(const std::stop_token& To
         if (Client == INVALID_SOCKET) {
             continue;
         }
-        const std::string Head = ReadHead(Client);
+        const std::string Head = ReadHead(Client, Deadline, Token);
         std::string Code;
         std::string State;
         std::string Error;
@@ -207,7 +230,7 @@ Result<std::string> OAuthLoopbackListener::WaitForCode(const std::stop_token& To
         if (Status != 200) {
             SendPage(Client, Status, nullptr);
             closesocket(Client);
-            if (++Strays >= I.Options.MaxStrayRequests) {
+            if (I.Options.MaxStrayRequests > 0 && ++Strays >= I.Options.MaxStrayRequests) {
                 I.Close();
                 return MakeError(ErrorCode::InvalidState, "too many unexpected requests on the sign-in listener");
             }
@@ -217,7 +240,7 @@ Result<std::string> OAuthLoopbackListener::WaitForCode(const std::stop_token& To
             YTM_LOG(LogMigration, Warning, "Spotify sign-in: a callback with the wrong state was refused");
             SendPage(Client, 400, PageRefused);
             closesocket(Client);
-            if (++Strays >= I.Options.MaxStrayRequests) {
+            if (I.Options.MaxStrayRequests > 0 && ++Strays >= I.Options.MaxStrayRequests) {
                 I.Close();
                 return MakeError(ErrorCode::InvalidState, "too many unexpected requests on the sign-in listener");
             }

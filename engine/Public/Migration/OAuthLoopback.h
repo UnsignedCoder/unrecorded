@@ -21,8 +21,12 @@ namespace unsignedhx {
         std::chrono::milliseconds Timeout{std::chrono::minutes{3}};
         /** The `state` sent in the authorization request; a callback with any other value is refused. */
         std::string ExpectedState;
-        /** Requests with a wrong state, a wrong path or garbage before the listener gives up. */
-        int MaxStrayRequests = 8;
+        /**
+         * Requests with a wrong state, a wrong path or garbage before the listener gives up;
+         * 0 (the default) = never, only the timeout ends the wait. Any web page open in the
+         * user's browser can send requests to 127.0.0.1, so a limit would let it cancel the sign-in.
+         */
+        int MaxStrayRequests = 0;
     };
 
     /**
@@ -37,8 +41,9 @@ namespace unsignedhx {
      *   a second request is refused by the OS; WaitForCode() can't be called twice;
      * - the `state` is compared in constant time; a request with a wrong or missing state gets a 400
      *   and is ignored (a stray or forged request can't inject an attacker's code, and can't end
-     *   the sign-in either, up to MaxStrayRequests);
-     * - short timeout (3 minutes by default), and each request must arrive within 5 s and 8 KB;
+     *   the sign-in either: by default no number of strays does);
+     * - short timeout (3 minutes by default), and each request head must arrive within 5 s of
+     *   wall-clock time and 8 KB; the stop token and the timeout are honoured while reading;
      * - the answer page is a fixed text: nothing from the request is echoed back (no reflected
      *   script), with `Content-Security-Policy: default-src 'none'`, `Cache-Control: no-store`
      *   and `Referrer-Policy: no-referrer`;
