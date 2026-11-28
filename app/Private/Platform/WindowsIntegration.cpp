@@ -386,7 +386,7 @@ void WindowsIntegration::ApplyRegistrations(const bool bFromUserChange) {
     if (bProtocolWanted && (!bProtocolRegistered || bProtocolElsewhere)) {
         if (Result<void> Done = Win->Registry.RegisterProtocol(Exe); !Done) {
             YTM_LOG(LogPlatform, Warning, "Couldn't register unrecorded://: {}", Done.error().ToString());
-            emit toast(tr("Couldn't register unrecorded:// links"));
+            EmitToast(tr("Couldn't register unrecorded:// links"));
         }
     } else if (!bProtocolWanted && bFromUserChange && bProtocolRegistered) {
         (void)Win->Registry.UnregisterProtocol();
@@ -396,7 +396,7 @@ void WindowsIntegration::ApplyRegistrations(const bool bFromUserChange) {
     if (bAutostartWanted && Run != WantedRun) {
         if (Result<void> Done = Win->Registry.EnableAutostart(Exe); !Done) {
             YTM_LOG(LogPlatform, Warning, "Couldn't enable autostart: {}", Done.error().ToString());
-            emit toast(tr("Couldn't turn on start with Windows"));
+            EmitToast(tr("Couldn't turn on start with Windows"));
         }
     } else if (!bAutostartWanted && bFromUserChange && Run) {
         (void)Win->Registry.DisableAutostart();
@@ -413,7 +413,7 @@ void WindowsIntegration::unregisterProtocol() {
         return;
     }
     if (Result<void> Done = Win->Registry.UnregisterProtocol(); !Done) {
-        emit toast(tr("Couldn't remove the unrecorded:// registration"));
+        EmitToast(tr("Couldn't remove the unrecorded:// registration"));
     }
     if (SettingsRef && Setting("windows.link_protocol", false).toBool()) {
         (void)SettingsRef->setValue(QStringLiteral("windows.link_protocol"), false);
@@ -580,11 +580,42 @@ bool WindowsIntegration::openLink(const QString& Text) {
     Result<LinkTarget> Target = LinkRouter::Parse(Text);
     if (!Target) {
         YTM_LOG(LogPlatform, Info, "Refused a link: {}", Target.error().Message); // the reason, never the link
-        emit toast(tr("Unrecorded can't open that link"));
+        EmitToast(tr("Unrecorded can't open that link"));
         return true;
     }
     Route(*Target);
     return true;
+}
+
+void WindowsIntegration::routesReady() {
+    if (bRoutesReady) {
+        return;
+    }
+    bRoutesReady = true;
+    const QList<QPair<QString, QVariantMap>> Pending = std::exchange(PendingRoutes, {});
+    for (const auto& [Page, Props] : Pending) {
+        if (Page.isEmpty()) {
+            emit toast(Props.value(QStringLiteral("message")).toString());
+        } else {
+            emit openRoute(Page, Props);
+        }
+    }
+}
+
+void WindowsIntegration::EmitRoute(const QString& Page, const QVariantMap& Props) {
+    if (!bRoutesReady) {
+        PendingRoutes.push_back({Page, Props});
+        return;
+    }
+    emit openRoute(Page, Props);
+}
+
+void WindowsIntegration::EmitToast(const QString& Message) {
+    if (!bRoutesReady) {
+        PendingRoutes.push_back({QString(), QVariantMap{{QStringLiteral("message"), Message}}});
+        return;
+    }
+    emit toast(Message);
 }
 
 void WindowsIntegration::Route(const LinkTarget& Target) {
@@ -592,7 +623,7 @@ void WindowsIntegration::Route(const LinkTarget& Target) {
     switch (Target.Type) {
         case LinkTarget::Kind::Jam:
             // Opens the Jam page with the link filled in; joining is the user's click (10.7.1).
-            emit openRoute(QStringLiteral("jam"), QVariantMap{{QStringLiteral("joinToken"), Target.JamToken}});
+            EmitRoute(QStringLiteral("jam"), QVariantMap{{QStringLiteral("joinToken"), Target.JamToken}});
             return;
         case LinkTarget::Kind::Play: {
             Engine* E = AppContext::GetEngine();
@@ -602,7 +633,7 @@ void WindowsIntegration::Route(const LinkTarget& Target) {
             QPointer<QObject> Self(this);
             auto Done = [this, Self](Result<void> R) {
                 if (!R) {
-                    PostToGui(Self, [this] { emit toast(tr("Couldn't play that link")); });
+                    PostToGui(Self, [this] { EmitToast(tr("Couldn't play that link")); });
                 }
             };
             if (!Target.PlaylistId.isEmpty()) {
@@ -617,7 +648,7 @@ void WindowsIntegration::Route(const LinkTarget& Target) {
         case LinkTarget::Kind::Artist:
         case LinkTarget::Kind::Browse: {
             const QVariantMap RouteMap = Target.ToRoute();
-            emit openRoute(RouteMap.value(QStringLiteral("page")).toString(), RouteMap.value(QStringLiteral("props")).toMap());
+            EmitRoute(RouteMap.value(QStringLiteral("page")).toString(), RouteMap.value(QStringLiteral("props")).toMap());
             return;
         }
     }

@@ -33,7 +33,7 @@ flowchart LR
     LR -->|"jam"| J["toast: Jam arrives in Phase 10"]
 ```
 
-Code: `app/Public|Private/Platform/` (portable, unit-tested logic: `LinkRouter`, `LaunchArguments`, `HotkeyChord`, `DiscordFrame`, `MediaSessionState`, plus the coordinator `WindowsIntegration`) and `app/Public|Private/Platform/Win/` (the small Win32/WinRT classes). WinRT headers appear only in `SmtcSession.cpp`, never next to Qt headers. Everything native starts in `WindowsIntegration::Attach`, which `main()` calls once `Main.qml` exists; QML tests get a passive singleton.
+Code: `app/Public|Private/Platform/` (portable, unit-tested logic: `LinkRouter`, `LaunchArguments`, `HotkeyChord`, `DiscordFrame`, `MediaSessionState`, plus the coordinator `WindowsIntegration`) and `app/Public|Private/Platform/Win/` (the small Win32/WinRT classes). WinRT headers appear only in `SmtcSession.cpp`, never next to Qt headers. Everything native starts in `WindowsIntegration::Attach`, which `main()` calls once the engine is attached (ADR-0210: the window exists from the start, the shell is created right after); QML tests get a passive singleton. Routes and toasts raised before the shell's router listens (the launch link, a second launch's link, a refused link's toast) are kept in order and emitted when the shell calls `Desktop.routesReady()`.
 
 ## Single instance and links
 

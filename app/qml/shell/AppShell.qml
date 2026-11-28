@@ -43,6 +43,8 @@ Item {
         if (start === "explore" || start === "library")
             appRouter.current = { page: start, props: {} }
         PlayerUi.router = appRouter // player surfaces link artists/albums through it
+        // Links that came before the shell (the launch link, a second launch's) open now (ADR-0210).
+        Qt.callLater(() => Desktop.routesReady())
         if (Desktop.startMinimized)
             root.appWindow.showMinimized()
         // 13.3/13.6: AI switches from settings.json (AI access is off until the user turns it on).

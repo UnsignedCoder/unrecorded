@@ -136,6 +136,14 @@ namespace unsignedhx {
         Q_INVOKABLE void toggleWindow();
         /** @brief Quits the app (the tray's Quit; bypasses close-to-tray). */
         Q_INVOKABLE void quit();
+        /**
+         * @brief The shell's router listens now (AppShell, once complete): routes and toasts
+         *        raised before it existed (the launch link, a second launch's link, ADR-0210)
+         *        are emitted now, in order. Later ones are emitted at once.
+         */
+        Q_INVOKABLE void routesReady();
+        /** @brief routesReady() ran. */
+        bool AreRoutesReady() const { return bRoutesReady; }
 
         bool nativeEventFilter(const QByteArray& EventType, void* Message, qintptr* Result) override;
 
@@ -222,6 +230,14 @@ namespace unsignedhx {
         bool bStartMinimized = false;
         /** Attach() ran. */
         bool bAttached = false;
+        /** The shell listens for openRoute and toast (routesReady). */
+        bool bRoutesReady = false;
+        /** Routes and toasts raised before the shell listened: {page, props} or {"", {message}}. */
+        QList<QPair<QString, QVariantMap>> PendingRoutes;
+        /** Emits openRoute now, or keeps it until routesReady(). */
+        void EmitRoute(const QString& Page, const QVariantMap& Props);
+        /** Emits toast now, or keeps it until routesReady(). */
+        void EmitToast(const QString& Message);
         /** The launch arguments (SetLaunchArguments). */
         static inline LaunchArguments Launch;
     };

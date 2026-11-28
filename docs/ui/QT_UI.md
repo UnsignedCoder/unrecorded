@@ -62,6 +62,7 @@ sequenceDiagram
 - `main()` decides `Startup.startHidden` (autostart with close-to-tray, 9.6) from settings.json before QML exists, by the same rule as `Desktop.startHidden`.
 - `StartupIncubation` is the engine's incubation controller until the shell's first page is complete: it incubates in 10 ms slices from a zero timer, so the shell is built at about two thirds of the GUI thread while the animation keeps its frames (Qt's window controller would give it a third of a frame, about 5 ms, and stretch the build over seconds). Then `HandOver` installs the window's controller, which builds pages as before (ADR-0039).
 - The animation holds where its fade would begin until `contentReady` (at most 8 s), so the fade reveals the cached Home, never an empty window. A key or click still skips it.
+- `Desktop` (Windows integration) attaches with the engine, before the shell: links and toasts it raises meanwhile (the launch link, a second launch's) wait until the shell calls `Desktop.routesReady()`, then open in order.
 - The window has no caption until the shell's title bar registers with `WindowChrome` (the whole window is client area for those frames). A shell that fails to load quits, like a Main.qml that fails.
 - Log lines (9.7.1): `First frame` (the window with the animation), `Engine attached`, `Shell ready` (the first page complete). Numbers in `docs/PERFORMANCE.md` "Startup without waiting for the engine".
 
