@@ -744,6 +744,17 @@ flowchart LR
 
 - **Hidden until complete.** `QQuickLoaderPrivate::setInitialState` parents an asynchronously built page before it is finished, so Main.qml's content Loader is `visible: status === Loader.Ready` (PagePlaceholder covers the frames before). A page's first frame is its final layout, at its restored scroll position, then the page transition.
 - **Stable artwork URLs.** YouTube re-signs i.ytimg.com thumbnails on every fetch. A refresh keeps the URL already shown for the same card or song when it is the same picture (`ShelfPageModel::SameArtwork`: same host and path on `*.ytimg.com`), so an identical refresh compares equal and emits nothing.
+- **Everywhere, and on disk too (ADR-0213).** The rule (`ArtworkIdentity::Same`, engine) also covers Google's image hosts (`*.googleusercontent.com`, `*.ggpht.com`: the same path once the `=w…-h…`/`=s…` size option is ignored, other options such as a crop must match). Collection pages keep the header cover, the "More" shelves' art and the songs' pictures across a refresh, a staged swap and a library follow; artist pages keep the header picture and their shelves'. The engine stores a refresh in its page caches with the URLs it stored before when they are the same picture (a signed i.ytimg.com URL only while `ThumbnailCache::Holds` it, since its signature may expire), so the disk thumbnail cache, keyed by the full URL, hits on the next start and nothing is downloaded or redrawn.
+
+```mermaid
+flowchart LR
+    R["refresh: same picture,<br/>new signature or size"] --> S{"ArtworkIdentity::Same?"}
+    S -- no --> N["new URL: a real change loads"]
+    S -- yes --> UI["page keeps the shown URL<br/>(no signal, no reload)"]
+    S -- yes --> D{"stored URL usable?<br/>(ytimg: ThumbnailCache::Holds)"}
+    D -- yes --> K["page cache keeps the stored URL<br/>→ next start: disk thumbnail hit"]
+    D -- no --> F["store the fresh URL"]
+```
 - **Remembered artwork.** `ArtMemory` keeps decoded artwork for the session (64 MB, least recently used out) and `image://thumbmem/` serves it synchronously: `Artwork` asks `EngineBridge.artSource()` and falls back to `image://thumb/` on a miss. New artwork for the same item (`Artwork.identity`: a card's target, a song's video id) keeps the old picture until the new one is in; a reused delegate never shows the previous card's picture.
 
 **Motion.** Every list a refresh can change has `add` (fade in, scale from 0.94 to 0.98), `remove` (fade out), `displaced` and `move` (slide) transitions on `Theme.motion.list`; with animation off the token is 0 and the change is instant. Displaced also animates opacity and scale back to 1, so an interrupted add never leaves a card half faded. Content that changed in place (a title, a thumbnail) just updates (`dataChanged`). Rows inserted or removed above the viewport don't move what is on screen: ListView keeps its visible items and moves its origin. A Home chip that loads a page never seen dims the shelves it will replace until the new ones arrive. `TrackShelf` is a GridView flowing top to bottom (columns of four), so a song inside Quick picks moves on its own.

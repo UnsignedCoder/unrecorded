@@ -1000,6 +1000,86 @@ private slots:
         QVERIFY(!ShelfPageModel::SameArtwork("https://music.youtube.com/image/mixart?r=AAA", "https://music.youtube.com/image/mixart?r=BBB")); // the query is the picture
         QVERIFY(!ShelfPageModel::SameArtwork("https://lh3.googleusercontent.com/a=w226", "https://lh3.googleusercontent.com/b=w226"));
         QVERIFY(!ShelfPageModel::SameArtwork("https://evil.example/ytimg.com/x.jpg?a", "https://evil.example/ytimg.com/x.jpg?b"));
+        // ADR-0213: Google's image hosts carry the size in the path's "=" options, rewritten per request.
+        QVERIFY(ShelfPageModel::SameArtwork("https://lh3.googleusercontent.com/a=w60-h60-l90-rj", "https://lh3.googleusercontent.com/a=w544-h544-l90-rj"));
+        QVERIFY(ShelfPageModel::SameArtwork("https://yt3.ggpht.com/f=s88-c-k-c0x00ffffff-no-rj", "https://yt3.ggpht.com/f=s176-c-k-c0x00ffffff-no-rj"));
+        QVERIFY(!ShelfPageModel::SameArtwork("https://lh3.googleusercontent.com/a=w60-h60-p", "https://lh3.googleusercontent.com/a=w60-h60-c"));
+    }
+
+    // ADR-0213: a playlist refresh with re-signed artwork keeps the header cover and the songs'
+    // pictures shown, so nothing reloads; a real change still lands.
+    void APlaylistRefreshKeepsTheShownArtwork() {
+        const auto Signed = [](const std::string& Path, const std::string& Sig) { return "https://i.ytimg.com/" + Path + "?sqp=" + Sig; };
+        const auto WithArt = [&](const std::string& Sig, const int Count) {
+            std::vector<Track> Out = Playlist4();
+            Out.resize(static_cast<std::size_t>(Count), Song("eeeeeeeeeee", "Bonus", "X", "S5"));
+            for (Track& T : Out) {
+                T.ThumbnailUrl = Signed("vi/" + T.VideoId + "/hq.jpg", Sig);
+            }
+            return Out;
+        };
+        QVariantMap Header = OwnedHeader();
+        Header.insert("thumbnail", QString::fromStdString(Signed("pl_c/PL123/studio_square_thumbnail.jpg", "old")));
+        Header.insert("trackCount", 4);
+        CollectionStore Store;
+        Store.SetRefreshIntervalMs(0);
+        int Count = 4;
+        std::string Sig = "new";
+        Store.SetLoader([&](const QString&, const QString&, std::function<void(Result<CollectionLoaded>)> Done) {
+            QVariantMap Fresh = Header;
+            Fresh.insert("thumbnail", QString::fromStdString(Signed("pl_c/PL123/studio_square_thumbnail.jpg", Sig)));
+            Fresh.insert("trackCount", Count);
+            Done(CollectionLoaded{Fresh, WithArt(Sig, Count), {}});
+        });
+        Store.SetLibraryLookup([&](const QString&, const QString&) { return std::optional<CollectionLoaded>{CollectionLoaded{Header, WithArt("old", 4), {}}}; });
+        CollectionPageModel Model;
+        Model.SetStore(&Store);
+        QSignalSpy Changed(&Model, &QAbstractItemModel::dataChanged);
+        Model.SetKind(QStringLiteral("playlist"));
+        Model.SetSourceId(QStringLiteral("PL123"));
+        QTRY_VERIFY(Model.IsComplete() && !Store.Find(CollectionStore::KeyOf("playlist", "PL123"))->bRefreshing);
+        QCOMPARE(Model.GetHeader().value("thumbnail").toString(), QString::fromStdString(Signed("pl_c/PL123/studio_square_thumbnail.jpg", "old")));
+        // Only the `downloaded` re-read every reset/refresh asks for (one role); no row content changed.
+        for (const QList<QVariant>& Args : Changed) {
+            QCOMPARE(Args.at(2).value<QList<int>>().size(), 1);
+        }
+
+        // A real change (one more song, everything re-signed again): the known songs keep their pictures.
+        Count = 5;
+        Sig = "newer";
+        Store.Open(QStringLiteral("playlist"), QStringLiteral("PL123"));
+        QTRY_COMPARE(Model.rowCount(), 5);
+        QCOMPARE(Model.get(0).value("thumbnail").toString(), QString::fromStdString(Signed("vi/" + Playlist4()[0].VideoId + "/hq.jpg", "old")));
+        QCOMPARE(Model.get(4).value("thumbnail").toString(), QString::fromStdString(Signed("vi/eeeeeeeeeee/hq.jpg", "newer")));
+        QCOMPARE(Model.GetHeader().value("thumbnail").toString(), QString::fromStdString(Signed("pl_c/PL123/studio_square_thumbnail.jpg", "old")));
+    }
+
+    // ADR-0213: an identical artist refresh (re-signed and re-sized artwork) emits nothing.
+    void AnIdenticalArtistRefreshEmitsNothing() {
+        const auto Make = [](const std::string& Size, const std::string& Sig) {
+            Artist A;
+            A.ChannelId = "UCsame_art";
+            A.Name = "Same";
+            A.ThumbnailUrl = "https://yt3.googleusercontent.com/face=" + Size + "-p-l90-rj";
+            A.Shelves.push_back(Shelf{.Title = "Albums", .Cards = {Card{.Kind = ItemKind::Album, .Title = "One", .BrowseId = "MPREb_same",
+                                                                         .ThumbnailUrl = "https://i.ytimg.com/vi/x/hq.jpg?sqp=" + Sig}}});
+            return A;
+        };
+        ArtistPageModel Model;
+        Model.SetCachedLookup([](const QString&) { return std::optional<CachedArtist>{}; });
+        Artist Next = Make("w544-h544", "a");
+        Model.SetLoader([&](const QString&, std::function<void(Result<Artist>)> Done) { Done(Next); });
+        Model.SetChannelId(QStringLiteral("UCsame_art"));
+        QTRY_COMPARE(Model.rowCount(), 1);
+        const QString Face = Model.GetHeader().value("thumbnail").toString();
+        QSignalSpy Changed(&Model, &QAbstractItemModel::dataChanged);
+        QSignalSpy Header(&Model, &ArtistPageModel::headerChanged);
+        Next = Make("w1200-h1200", "b");
+        Model.reload();
+        QTRY_COMPARE(Header.count(), 1);
+        QCOMPARE(Model.GetHeader().value("thumbnail").toString(), Face);
+        QCOMPARE(Changed.count(), 0);
+        QVERIFY(Model.get(0).value("cards").toList().at(0).toMap().value("thumbnail").toString().endsWith(QStringLiteral("sqp=a")));
     }
 
     // ADR-0188: a background refresh that brings the same page changes nothing on screen, even

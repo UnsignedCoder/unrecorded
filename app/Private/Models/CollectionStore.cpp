@@ -7,6 +7,8 @@
 #include <QPointer>
 
 #include "app/Public/Bridge/BridgeSupport.h"
+#include "app/Public/Models/PageModels.h"
+#include "engine/Public/Cache/ArtworkIdentity.h"
 #include "engine/Public/Core/LogCategories.h"
 #include "engine/Public/Library/LibraryCache.h"
 
@@ -67,6 +69,35 @@ namespace {
     }
 
     std::int64_t NowMs() { return QDateTime::currentMSecsSinceEpoch(); }
+
+    /**
+     * A refresh's header keeps the cover and the "More" shelves' artwork already shown when they
+     * are the same pictures under new URLs (ADR-0213), so the header compares equal.
+     */
+    void KeepShownHeaderArt(const QVariantMap& Shown, QVariantMap& Fresh) {
+        const QString Was = Shown.value("thumbnail").toString();
+        if (!Was.isEmpty() && ShelfPageModel::SameArtwork(Was, Fresh.value("thumbnail").toString())) {
+            Fresh.insert("thumbnail", Was);
+        }
+        const QVariantList WasShelves = Shown.value("moreShelves").toList();
+        QVariantList NowShelves = Fresh.value("moreShelves").toList();
+        if (WasShelves.isEmpty() || NowShelves.isEmpty()) {
+            return;
+        }
+        QList<QVariantMap> ShownRows, FreshRows;
+        for (const QVariant& V : WasShelves) {
+            ShownRows.push_back(V.toMap());
+        }
+        for (const QVariant& V : NowShelves) {
+            FreshRows.push_back(V.toMap());
+        }
+        ShelfPageModel::KeepShownArtwork(ShownRows, FreshRows);
+        NowShelves.clear();
+        for (const QVariantMap& Row : FreshRows) {
+            NowShelves.push_back(Row);
+        }
+        Fresh.insert("moreShelves", NowShelves);
+    }
 
     /** Carries a result plus its folded text across to the GUI thread. */
     template <typename T>
@@ -135,7 +166,9 @@ QStringList CollectionStore::FollowLibrary(std::shared_ptr<const LibrarySnapshot
             }
             continue;
         }
-        E.Tracks = Now->Tracks;
+        std::vector<Track> Followed = Now->Tracks;
+        ArtworkIdentity::KeepShown(E.Tracks, Followed); // ADR-0213
+        E.Tracks = std::move(Followed);
         E.Folded = FoldAll(E.Tracks);
         E.Header.insert("trackCount", Now->TrackCount > 0 ? Now->TrackCount : static_cast<int>(E.Tracks.size()));
         if (E.Kind != QStringLiteral("liked") && !Now->Title.empty()) {
@@ -489,6 +522,7 @@ void CollectionStore::FetchFirst(const QString& Key, const bool bRefresh) {
                                                     [](const Track& A, const Track& B) { return A.VideoId == B.VideoId; });
                 // A list that never followed every continuation must also be as long as YTM says.
                 const bool bWhole = E->bFetchedWhole || static_cast<int>(E->Tracks.size()) >= NewCount;
+                KeepShownHeaderArt(E->Header, Got->Header);
                 if (NewCount == E->SourceCount && bSamePrefix && bWhole && (Got->ContinuationToken.empty() ? Got->Tracks.size() == E->Tracks.size() : true)) {
                     E->Header = std::move(Got->Header);
                     E->bRefreshing = false;
@@ -580,6 +614,7 @@ void CollectionStore::FetchNext(const QString& Key, const std::uint64_t Generati
 void CollectionStore::Finish(Entry& E, const QString& Key, const bool bStaging, const bool bWhole) {
     E.bFetchedWhole = E.bFetchedWhole || bWhole;
     if (bStaging) {
+        ArtworkIdentity::KeepShown(E.Tracks, E.Staging); // the same songs keep the pictures shown (ADR-0213)
         E.Tracks = std::move(E.Staging);
         E.Folded = std::move(E.StagingFolded);
         E.Staging.clear();

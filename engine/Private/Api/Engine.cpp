@@ -6,6 +6,7 @@
 #include <thread>
 
 #include "engine/Public/Auth/AccountDirectory.h"
+#include "engine/Public/Cache/ArtworkIdentity.h"
 #include "engine/Public/Cache/DetailPageCache.h"
 #include "engine/Public/Cache/PageCache.h"
 #include "engine/Public/Auth/CookieJar.h"
@@ -265,6 +266,15 @@ struct Engine::Impl {
         return Paths::GetCacheDir() / ("details" + Suffix + ".json");
     }
 
+    /**
+     * ADR-0213: a stored artwork URL can stay in a page cache while its picture can still be
+     * served: a signed i.ytimg.com URL only while the thumbnail cache holds it (its signature may
+     * expire), any other host always (the size is rewritten per request).
+     */
+    ArtworkIdentity::UsableFn StoredArtUsable() {
+        return [this](const std::string& Url) { return !ArtworkIdentity::IsSigned(Url) || Thumbnails.Holds(Url, 0); };
+    }
+
     /** Milliseconds since the Unix epoch (a cache stamp). */
     static std::int64_t NowEpochMs() {
         return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
@@ -277,7 +287,15 @@ struct Engine::Impl {
             Result<ShelfPage> Page = Fetch(T);
             if (Page) {
                 const std::int64_t NowMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
-                (void)Pages.Put(Key, *Page, NowMs, Epoch);
+                // An identical refresh is stored identically (ADR-0213): the next start shows
+                // artwork already in the thumbnail cache, with no download.
+                if (const std::optional<CachedShelfPage> Before = Pages.Get(Key)) {
+                    ShelfPage Stored = *Page;
+                    ArtworkIdentity::KeepShown(Before->Page, Stored, StoredArtUsable());
+                    (void)Pages.Put(Key, Stored, NowMs, Epoch);
+                } else {
+                    (void)Pages.Put(Key, *Page, NowMs, Epoch);
+                }
             }
             return Page;
         });
@@ -1053,6 +1071,9 @@ void Engine::GetAlbum(const std::string& BrowseId, Completion<Album> Done) {
         if (Value) {
             Album Stored = *Value;
             Stored.BrowseId = BrowseId; // under the id it was asked for: what the next open looks up
+            if (const std::optional<CachedAlbum> Before = Pimpl->Details.GetAlbum(BrowseId)) {
+                ArtworkIdentity::KeepShown(Before->Value, Stored, Pimpl->StoredArtUsable()); // ADR-0213
+            }
             (void)Pimpl->Details.PutAlbum(Stored, Impl::NowEpochMs(), Epoch);
         }
         return Value;
@@ -1066,6 +1087,9 @@ void Engine::GetArtist(const std::string& ChannelId, Completion<Artist> Done) {
         if (Value) {
             Artist Stored = *Value;
             Stored.ChannelId = ChannelId;
+            if (const std::optional<CachedArtist> Before = Pimpl->Details.GetArtist(ChannelId)) {
+                ArtworkIdentity::KeepShown(Before->Value, Stored, Pimpl->StoredArtUsable()); // ADR-0213
+            }
             (void)Pimpl->Details.PutArtist(Stored, Impl::NowEpochMs(), Epoch);
         }
         return Value;

@@ -138,6 +138,7 @@ void ArtistPageModel::reload() {
 }
 
 void ArtistPageModel::Show(const Artist& Value) {
+    const QString ShownThumbnail = Header.value("thumbnail").toString();
     Header = {{"channelId", Q(Value.ChannelId.empty() ? S(ChannelId) : Value.ChannelId)},
               {"name", Q(Value.Name)},
               {"description", Q(Value.Description)},
@@ -147,6 +148,10 @@ void ArtistPageModel::Show(const Artist& Value) {
               {"subscribed", Value.bSubscribed},
               {"shuffleId", Q(Value.ShuffleId)},
               {"radioId", Q(Value.RadioId)}};
+    // The same picture under a new URL keeps the one shown (ADR-0213): no reload, no flash.
+    if (!ShownThumbnail.isEmpty() && ShelfPageModel::SameArtwork(ShownThumbnail, Header.value("thumbnail").toString())) {
+        Header.insert("thumbnail", ShownThumbnail);
+    }
     SubscribeParams = Q(Value.SubscribeParams);
     QList<QVariantMap> Shelves;
     for (const Shelf& S : Value.Shelves) {
@@ -159,6 +164,7 @@ void ArtistPageModel::Show(const Artist& Value) {
         Shelves.push_back(std::move(Row));
     }
     // A refresh moves, adds and removes shelves (ADR-0180); the first show is one reset.
+    ShelfPageModel::KeepShownArtwork(Rows, Shelves);
     QStringList Keys = KeysOf(Shelves, &ShelfPageModel::ShelfKey);
     if (Rows.isEmpty()) {
         SetKeyedRows(std::move(Shelves), std::move(Keys));

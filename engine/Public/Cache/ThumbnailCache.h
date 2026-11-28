@@ -37,6 +37,11 @@ namespace unsignedhx {
 
         /** @brief Image bytes for Url at SizePx (0 = as given). */
         Result<std::string> Get(const std::string& Url, int SizePx, const std::stop_token& Token = {});
+        /**
+         * @brief True if Get(Url, SizePx) would answer from memory or disk, without fetching
+         *        (ADR-0213: the engine keeps a signed URL in its page caches only while its picture is held).
+         */
+        bool Holds(const std::string& Url, int SizePx) const;
 
         /** @brief Rewrites googleusercontent/ggpht size params (`=w60-h60-l90-rj` → `=w{S}-h{S}-l90-rj`). Public for tests. */
         static std::string SizedUrl(const std::string& Url, int SizePx);
@@ -68,7 +73,7 @@ namespace unsignedhx {
         std::uint64_t DiskBytes = 0;
 
         /** Guards the memory LRU below. */
-        std::mutex Mutex;
+        mutable std::mutex Mutex;
         std::list<std::string> MemoryOrder; ///< front = most recent
         std::unordered_map<std::string, std::pair<std::string, std::list<std::string>::iterator>> Memory;
         std::size_t MemoryBytes = 0;

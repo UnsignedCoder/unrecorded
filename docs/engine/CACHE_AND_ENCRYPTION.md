@@ -76,6 +76,8 @@ flowchart LR
 
 Not encrypted: it holds what the pages showed (titles, art URLs, ids, continuation tokens, the tracks' feedback tokens: the same class of data as `metadata.json`), no cookies or session values. Per identity like the library (`<suffix>` from ADR-0173), cleared with the session, bounded (24 pages, 768 KB a page, 3 MB a file) and validated on load as untrusted input (`PageCache::Parse`: anything unexpected drops the whole file). A reply that started before a switch is dropped by the epoch check, so one account's page never lands in another's file. Search results are not cached on disk; albums and artists have their own file (below).
 
+**Artwork URLs stay put (ADR-0213).** Thumbnails on disk are keyed by the full (sized) URL. A refresh that brings the same picture under a new URL (i.ytimg.com re-signs per fetch; Google hosts vary the size option) is stored with the URL stored before (`ArtworkIdentity::KeepShown`), so the next start finds its artwork in the thumbnail cache. A signed i.ytimg.com URL is kept only while `ThumbnailCache::Holds` its picture; otherwise the fresh one is stored, so an expired signature is never pinned. The key itself stays the full URL: on i.ytimg.com the query also carries the size (`sqp` encodes 60, 120, 226 or 544 px), so keying by the path alone would serve a 60 px picture where 544 px was asked for.
+
 ## Album and artist cache (Engine API v19, ADR-0211)
 
 ```mermaid

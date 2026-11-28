@@ -195,11 +195,17 @@ namespace unsignedhx {
         /** @brief The diff key of a card or track map (its target id). Public for tests. */
         static QString ItemKey(const QVariantMap& Item);
         /**
-         * @brief Whether two artwork URLs are the same picture (ADR-0188): equal, or on
-         *        `*.ytimg.com` with the same path. YouTube signs those per fetch (`sqp`, `rs`
-         *        query) while the path names the image. Public for tests.
+         * @brief Whether two artwork URLs are the same picture (ADR-0188, ADR-0213): equal; on
+         *        `*.ytimg.com` the same path (YouTube signs those per fetch); on Google's image
+         *        hosts the same path but for the size option. `ArtworkIdentity::Same`. Public for tests.
          */
         static bool SameArtwork(const QString& A, const QString& B);
+        /**
+         * @brief Gives the cards and songs of Shelves (rows as ShelfPageModel and ArtistPageModel
+         *        hold them: `cards`, `tracks`) the artwork URL Shown had for the same item when it
+         *        is the same picture, so an identical refresh compares equal (ADR-0188, ADR-0213).
+         */
+        static void KeepShownArtwork(const QList<QVariantMap>& Shown, QList<QVariantMap>& Shelves);
         /** @brief True if (browseId, params) would open without loading (memory or the engine's page cache). */
         static bool HasCached(const QString& BrowseId, const QString& Params);
         /** @brief Forgets this session's in-memory pages (tests; an identity change does it by itself). */

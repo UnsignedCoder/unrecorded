@@ -13,6 +13,7 @@
 #include <QUrl>
 
 #include "app/Public/Bridge/BridgeSupport.h"
+#include "engine/Public/Cache/ArtworkIdentity.h"
 #include "engine/Public/Core/LogCategories.h"
 #include "engine/Public/Library/LibraryCache.h"
 #include "engine/Public/Library/SearchEngine.h"
@@ -257,21 +258,16 @@ QString ShelfPageModel::ItemKey(const QVariantMap& Item) {
 }
 
 bool ShelfPageModel::SameArtwork(const QString& A, const QString& B) {
-    if (A == B) {
-        return true;
-    }
-    const QUrl Left(A);
-    const QUrl Right(B);
-    const QString Host = Left.host().toLower();
-    if (!Host.endsWith(QStringLiteral(".ytimg.com")) || Host != Right.host().toLower()) {
-        return false; // elsewhere the query can be the picture (music.youtube.com/image/mixart?r=...)
-    }
-    return Left.scheme() == Right.scheme() && !Left.path().isEmpty() && Left.path() == Right.path();
+    return A == B || ArtworkIdentity::Same(S(A), S(B));
 }
 
 void ShelfPageModel::KeepShownArtwork(QList<QVariantMap>& Shelves) const {
+    KeepShownArtwork(Rows, Shelves);
+}
+
+void ShelfPageModel::KeepShownArtwork(const QList<QVariantMap>& ShownRows, QList<QVariantMap>& Shelves) {
     QHash<QString, QString> Shown;
-    for (const QVariantMap& Row : Rows) {
+    for (const QVariantMap& Row : ShownRows) {
         for (const char* List : {"cards", "tracks"}) {
             for (const QVariant& Entry : Row.value(QLatin1String(List)).toList()) {
                 const QVariantMap Map = Entry.toMap();
