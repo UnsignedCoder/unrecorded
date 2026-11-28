@@ -842,3 +842,49 @@ flowchart LR
 
 **Open, accepted:** a lost disk loses both keys (that region is refused until an app update; the other carries the Jam); the custom-server key has no Settings field yet (`jam.server_key` is set in the settings file); builds from before ADR-0190 stay TLS-only.
 
+
+### M10 Connect: Unrecorded Connect (pairing, relay, phone remote), pass (2026-11-28, plan 10.10.7, ADR-0200 to ADR-0205)
+
+**Scope:** `server/jam/src/connect/` (the `/v1/connect/ws` gateway and the phone remote's static server), `server/jam/web/connect/` (the PWA), the three `connect_*` schemas, the Edge's Origin rule for Connect paths, and on the client `engine/*/Connect/`, `Crypto/X25519`, `Hash::HkdfSha256`, `JamIdentity::SignConnectHello`, `app/*/Bridge/ConnectBridge` and `app/qml/connect/`. Design: `docs/jam/CONNECT.md`.
+
+```mermaid
+flowchart LR
+    A["Desk (in the group)"] -- "sealed boxes only" --> S["Jam server<br/>(blind relay)"]
+    S -- "sealed boxes only" --> B["Laptop / phone"]
+    M["attacker on the internet"] -. "guesses codes: per-IP and<br/>global limits, single use, 2 min" .-> S
+    W["malicious web page"] -. "opens /v1/connect/ws: no ambient<br/>credentials, Origin refused" .-> S
+    S -. "server or relay in the middle of a<br/>pairing: the check codes differ" .-> A
+```
+
+**How comparable features have been attacked, and where we stand:**
+
+| Attack seen in the wild | Our exposure | Status |
+|---|---|---|
+| Spotify Connect ZeroConf `addUser`: device implementations accept credentials from anyone on the LAN, and one embedded implementation passed `userName` to a shell (command injection to a root telnet shell); long-running community reports of strangers taking over Connect playback ("Spotiamb", control across networks) | No LAN listener at all: the app accepts no connections. Membership needs the group token (from a 256-bit secret) plus a signed hello; nothing a device receives reaches a shell, a path or a URL handler; every field is schema-validated, text is plain | Not exposed |
+| Chromecast "Rickmote" (2014): deauthenticate the device, it falls back to setup mode and obeys anyone nearby; DIALStranger (2019): DIAL devices trusted the local network | No setup or fallback mode trusts proximity; a device out of its group stays out (removed: 4003; retired: 4006); re-pairing needs a fresh code shown and approved on a member | Not exposed |
+| CastHack (2019): cast devices reachable from the internet through router UPnP | Nothing listens on the client; the server only relays sealed boxes between members | Not exposed |
+| Short pairing codes brute-forced: Vizio TVs CVE-2021-27943 (4 digits), Nest Cam IQ Weave PASE CVE-2019-5035 (no lockout), droidclaw CVE-2026-10216 (no throttling), and a 2026 report of a 6-digit pairing limiter keyed on a spoofable `X-Forwarded-For` | 40-bit codes, single use (burned on the first redeem), 2-minute life, at most 3 per group; typed codes limited per IP (5 burst, 1 per 10 s) and server-wide (60 burst, 2 per s) before lookup. The per-IP key is the TCP peer, or with `JAM_TRUST_PROXY=1` the last `X-Forwarded-For` entry, which Caddy writes itself (it replaces the client's header), so it can't be spoofed. Test: `pairing brute force: per-IP and server-wide limits` | Not exposed |
+| Pairing relayed by a man in the middle (the server, or whoever saw the code) | Committed X25519: the new device commits to its key before it sees the inviter's; both derive a 6-digit check code from the transcript; the user compares and approves on the member device. One 1-in-10^6 guess per code, and the guess burns it. Tests: `pairing math: a substituted key changes the check code`, `ConnectPairing.ARelayInTheMiddleIsCaught` | Not exposed |
+| Cross-site WebSocket hijacking (CWE-1385; Mailpit CVE-2026-22689, Traccar): a page opens the socket with the victim's cookies | Connect paths carry no cookies or other ambient credentials: the token travels inside `hello`, so a hijacked socket has nothing to act as. Defence in depth: Origin must be absent (native), allowlisted, or exactly `JAM_CONNECT_ORIGIN` (exact match, not the substring pitfall CWE-1385 describes). Test: `Origin: other sites are refused` | Not exposed |
+| Tokens or codes leaking through URLs (Referer, logs, history) | Group tokens are never in a URL; the QR carries the code in the fragment (never sent to a server), read once and erased with `history.replaceState`; `Referrer-Policy: no-referrer`; the server logs pair ids, never codes or tokens; the engine logs neither | Not exposed |
+| Replay of captured messages by the relay | Every box is AES-GCM with AAD binding group, sender (server-stamped) and recipient; plaintexts carry boot id, counter and server time, checked per sender; boot ids a sender left behind are refused. Tests: `ConnectReplay.CountersBootsAndClock`, the AAD tests on both sides | Not exposed |
+| XSS in a remote-control page turning into account takeover | Strict CSP (no inline script or style, `default-src 'none'`), all text through `textContent`, artwork only from YouTube's image hosts; the page holds no YouTube credential | Not exposed |
+| Clickjacking the remote | `frame-ancestors 'none'`, `X-Frame-Options: DENY` | Not exposed |
+| A removed or stolen device staying in | `remove_device` cuts it off and denylists its key; the group moves to a new secret and the old group id is retired for 30 days | Not exposed (devices offline during a removal must pair again) |
+| Relay flooding, memory exhaustion | Frames capped at 64 KiB, relay 60 burst / 20 per s per socket, 10 devices per group, 10,000 groups, the Jam's per-IP socket cap; groups live in memory only | Not exposed |
+
+**Review findings, fixed during the pass:**
+
+- The replay guard accepted a sender's *old* boot id again after it restarted, so a relay could replay that boot's last minute: the engine and the phone now refuse a boot the sender moved on from.
+- Unlike the Jam's, track artwork in boxes isn't checked by the (blind) server: senders drop and receivers strip any thumbnail outside `*.ytimg.com`, `*.ggpht.com`, `*.googleusercontent.com`.
+- A device that had just handed off, or paused for a higher claim, could still see its player "playing" for a moment and claim the authority back: claims are held back 1.5 s after either.
+
+**Open, accepted:**
+
+- The phone remote lives on the server's origin (`https://<IP>`). If an Elastic IP were released and re-issued, the new holder's pages would share that origin and could read the phone's stored group token. Same rule as ADR-0190: never release the IPs while builds that contain them are in use; a domain name is the long-term fix. The desktop app is unaffected (it pins the server key).
+- The server sees who is online, when, and message sizes (metadata), not content.
+- Malware running as the user can read `connect-group.bin` through DPAPI, the same accepted risk as the cookies and `jam-key.bin`.
+
+**Left for the milestone merge:** `/security-review` and the CVE re-check of every pinned dependency (no dependency was added: X25519, HKDF and the QR encoder are our own).
+
+Sources: [Spotify ZeroConf API](https://developer.spotify.com/documentation/commercial-hardware/implementation/guides/zeroconf), [ZeroConf addUser injection write-up](https://gist.github.com/jezzaaa/38c752d0a129576b2cc523ce6325050f), [Spotiamb thread](https://community.spotify.com/t5/Accounts/Spotify-Connect-Exploit-Spotiamb-0-2-1-hijacks-user-accounts-to/td-p/3634564), [Rickmote](https://9to5google.com/2014/07/21/chromecast-vulnerability-to-hijacking-demonstrated-by-rickroll/), [CastHack](https://www.eweek.com/security/casthack-exposes-google-chromecast-device-users-to-risk/), [DIALStranger](https://scmagazine.com/news/netflix-bug-that-opened-smart-tvs-to-attacks-is-detailed-4-years-later), [CWE-1385](https://cwe.mitre.org/data/definitions/1385.html), [PortSwigger on CSWSH](https://portswigger.net/web-security/websockets/cross-site-websocket-hijacking), [CVE-2026-10216](https://nvd.nist.gov/vuln/detail/CVE-2026-10216), [CVE-2021-27943](https://avd.aquasec.com/nvd/2021/cve-2021-27943), [CVE-2019-5035](https://avd.aquasec.com/nvd/2019/cve-2019-5035).

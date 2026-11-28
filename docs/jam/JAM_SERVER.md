@@ -164,6 +164,9 @@ Phase 11 adds:
 | `JAM_DRAIN_WINDOW_MS` | 20000 | gateway drain on SIGTERM |
 | `JAM_MAX_CONNECTIONS_PER_IP`, `JAM_MAX_CONNECTIONS`, `JAM_MAX_ROOMS`, `JAM_REST_BUCKET`, `JAM_CREATE_ROOM_BUCKET` | as above | capacity knobs, raised only for the load test |
 
+
+**Unrecorded Connect (ADR-0200, docs/jam/CONNECT.md):** `JAM_CONNECT_ENABLED` (default on; `0` removes `/v1/connect/ws` and `/connect/`), `JAM_CONNECT_ORIGIN` (the phone remote's https origin, e.g. `https://52.19.60.1`; unset: the request's own scheme and host), `JAM_CONNECT_MAX_GROUPS` (10000), `JAM_CONNECT_PAIR_BUCKET` (typed codes per IP, default `5,0.1`), `JAM_CONNECT_WEB_DIR` (where the remote's files are; default `web/connect`). Module: `src/connect/ConnectGateway.ts` (sockets, groups, pairing) and `src/connect/ConnectWeb.ts` (the remote). Single process only.
+
 ## Redis layout (Phase 11, doc §12.1)
 
 Room keys carry the room id as a Cluster hash tag (`{id}`), so one room's keys share a slot and its MULTI stays legal on a cluster.

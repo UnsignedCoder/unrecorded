@@ -99,6 +99,8 @@ const std::vector<SettingsBridge::Spec>& SettingsBridge::Specs() {
         // ADR-0190: optional pinned identity key(s) for the custom server (current and next,
         // base64url, comma separated). Empty: the custom server is unverified (TLS only).
         {"jam.server_key", K::String, QString()},
+        // Unrecorded Connect (plan 10.10): this device's name in the user's group (empty: the PC name).
+        {"connect.device_name", K::String, QString()},
         // ADR-0038: a playlist page's search with no match goes on to a YouTube Music search by itself.
         {"search.playlistFallbackToGlobal", K::Bool, false},
         // Phase 9 Windows integration (WindowsIntegration applies these live). Everything off by

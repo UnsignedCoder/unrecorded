@@ -859,6 +859,26 @@ flowchart TB
 - Reorder the room queue by drag (`MoveInQueue` exists in the engine).
 - Show a key fingerprint beside names, the JAM_PROTOCOL.md open question.
 
+## Unrecorded Connect (plan 10.10.5, ADR-0205)
+
+```mermaid
+flowchart TB
+    BTN["devices button<br/>(player bar, full-screen player)"] --> PANEL["ConnectPanel<br/>devices, Play here / Play there,<br/>small controls, remove, Leave"]
+    PANEL --> PAIR["PairingView<br/>code + QR, check code, approve"]
+    BAR["PlayingOnBar<br/>'Playing on Living room PC' + Play here"] --- PB["PlayerBar in remote mode:<br/>remote track, live position,<br/>transport, seek and volume act there"]
+    C["Connect (ConnectBridge)"] --> BTN
+    C --> BAR
+```
+
+- **`Connect` singleton** (`app/*/Bridge/ConnectBridge`): `hasGroup`, `connection`, `devices` (rows with name, type, can-play, active, state, track, position, volume), `activeDeviceId`, `remoteActive` + `remoteDevice` + `remotePositionMs` (ticks every 500 ms while the remote plays), `pairing` (stage, code, QR rows, expiry, check code, peer, message), `transfer`, `serverLabel`, `remoteUrl`. Commands queue to `Engine::Connect()`. It starts the group's connection when created (the player bar creates it at startup) and sends nothing if the device has no group. `simulateForTest(map)` drives it in QML tests.
+- **Devices button** (`qml/connect/ConnectButton.qml`) next to the output device and the Jam button, lit while another device plays; the panel opens above it.
+- **Remote mode** (ADR-0205, the user's request): while another device plays, the player bar shows that device's track, artwork and extrapolated position under the accent "Playing on <device>" strip, even right after start-up with a restored local song; `TransportControls` and `SeekBar` act on that device (shared with Now Playing and the mini player, so they follow too); the volume slider sets that device's volume; like buttons hide. "Play here" moves the music to this computer. Shuffle and repeat stay with the playing device (shown disabled).
+- **Pairing UI**: "Add a device" shows the code and a QR (`QrView`, dark on white for scanners, the only colour literals) with a countdown; when someone types it, both devices show the 6-digit check code and this one approves or declines. "Join with a code" (validated as you type) pairs this computer into another's group.
+- **Volume both ways**: a remote's volume request arrives as `Connect.volumeRequested` and is applied to `PlayerBridge`; local volume changes go out in presence.
+- Names and titles from other devices are plain text (`Label` is PlainText); artwork loads through the image provider's host allowlist.
+- **Live check (2026-11-28, signed out, temp home, local server):** the dev app started in a group where a `ytm-cli connect-client` device was playing; the player bar came up with "Playing on Living-room-PC", the remote track and its running position (`shots/app-playing-on-remote.png`; it found that the bar's Loader hid it with nothing local, fixed), and the app's pause button paused the CLI device (`shots/live-app-remote-control-cli.log`).
+- Tests: `tests/qml/tst_connect.qml` (6 tests; screenshots in `D:\ytm-builds\phase-10-connect\shots` when that folder exists).
+
 ## Design language and motion (UI polish, 2026-11-27, ADR-0150 to ADR-0153)
 
 ```mermaid
