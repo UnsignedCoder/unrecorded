@@ -197,27 +197,20 @@ FocusScope {
     // and Main.qml already disables the sidebar and page under Now Playing.
 
     // --- Background: the visualizer, the blurred cover or the palette mesh (ADR-0162) ---
-    Item {
-        id: background
+    // Switching between them (the compact player's background toggle, or Settings) cross-fades
+    // (ADR-0189).
+    /** The background layers (tests look inside). */
+    readonly property alias background: backgroundLayers
+    FullScreenBackground {
+        id: backgroundLayers
         anchors.fill: parent
         opacity: overlay.progress
-        Rectangle { anchors.fill: parent; color: Theme.background }
-        Loader {
-            id: visualizer
-            anchors.fill: parent
-            active: overlay.visible && overlay.backgroundMode === "visualizer"
-            source: SkinManager.revision >= 0 ? SkinManager.componentUrl("VisualizerBackground") : ""
-        }
-        Binding { target: visualizer.item; property: "paletteSource"; value: overlay.paletteSource; when: visualizer.item !== null }
-        Binding { target: visualizer.item; property: "running"; value: overlay.visible; when: visualizer.item !== null }
-        Loader {
-            anchors.fill: parent
-            active: overlay.visible && overlay.backgroundMode === "cover"
-            sourceComponent: CoverBackdrop { url: PlayerBridge.track.thumbnail || "" }
-        }
-        LyricsBackdrop {
-            anchors.fill: parent
-            visible: overlay.backgroundMode === "palette"
+        active: overlay.visible
+        running: overlay.visible
+        mode: overlay.backgroundMode
+        paletteSource: overlay.paletteSource
+        coverUrl: PlayerBridge.track.thumbnail || ""
+        paletteComponent: LyricsBackdrop {
             animated: overlay.visible
             readonly property bool ready: overlay.paletteSource !== null && overlay.paletteSource.ready
             color0: ready ? overlay.paletteSource.dark : Theme.surface

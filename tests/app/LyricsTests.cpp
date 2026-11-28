@@ -1,4 +1,6 @@
 #include <algorithm>
+#include <cmath>
+#include <cstdlib>
 #include <memory>
 #include <optional>
 
@@ -10,11 +12,13 @@
 #include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickView>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtQml/QQmlExtensionPlugin>
 #include <QtTest>
 
+#include "app/Public/Bridge/SettingsBridge.h"
 #include "app/Public/Lyrics/LyricsBackend.h"
 #include "app/Public/Lyrics/LyricsModel.h"
 #include "app/Public/Lyrics/ShareCardRenderer.h"
@@ -588,6 +592,119 @@ private slots:
     }
 
     /**
+     * The story background (ADR-0189): 1:1 and 4:5 cards export as 9:16 images, the card centred
+     * on a backdrop in its style. Each export is compared with its golden image; 9:16 stays one
+     * layer, the tall layout and story off keep the card's own size.
+     */
+    void GoldenStoryVariants() {
+        QTemporaryDir Dir;
+        QImage Art(256, 256, QImage::Format_RGB32);
+        {
+            QPainter Paint(&Art);
+            QLinearGradient G(0, 0, 256, 256);
+            G.setColorAt(0, QColor("#d0507a"));
+            G.setColorAt(1, QColor("#2a3a8a"));
+            Paint.fillRect(Art.rect(), G);
+            Paint.fillRect(QRect(64, 64, 128, 128), QColor("#f0c040"));
+        }
+        const QString ArtPath = Dir.filePath("art.png");
+        QVERIFY(Art.save(ArtPath));
+
+        QQuickView View;
+        View.engine()->addImportPath(QStringLiteral("qrc:/qt/qml"));
+        View.setResizeMode(QQuickView::SizeViewToRootObject);
+        View.setColor(Qt::black);
+        QQmlComponent Comp(View.engine());
+        Comp.setData(QByteArrayLiteral("import QtQuick\nimport YtmDesktop\nShareCard {}"), QUrl("qrc:/golden-story.qml"));
+        std::unique_ptr<QQuickItem> Card(qobject_cast<QQuickItem*>(Comp.create()));
+        QVERIFY2(Card, qPrintable(Comp.errorString()));
+        Card->setParentItem(View.contentItem());
+        Card->setProperty("lines", QStringList{"We were singing", "under neon rain,", "", "every word", "a little louder"});
+        Card->setProperty("fontPx", 26);
+        Card->setProperty("title", "Golden Hour Test");
+        Card->setProperty("artist", "The Fixtures");
+        Card->setProperty("artSource", QUrl::fromLocalFile(ArtPath).toString());
+        Card->setProperty("paletteVibrant", QColor("#7a4be0"));
+        Card->setProperty("paletteDominant", QColor("#2c2a52"));
+        Card->setProperty("paletteMuted", QColor("#5a4f78"));
+        Card->setProperty("paletteDark", QColor("#14121f"));
+        Card->setProperty("solidColor", QColor("#0f4c5c"));
+        Card->setProperty("story", true);
+        View.resize(400, 700);
+        View.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&View));
+
+        struct Variant {
+            const char* Template;
+            const char* Aspect;
+        };
+        const Variant Variants[] = {
+            {"palette", "1:1"}, {"palette", "4:5"}, {"art", "1:1"}, {"art", "4:5"}, {"mesh", "4:5"}, {"solid", "1:1"}, {"minimal-light", "4:5"},
+        };
+        const QString ShotDir = qEnvironmentVariable("YTM_SCREENSHOT_DIR");
+        ShareCardRenderer R;
+        const auto Grab = [&](QImage& Out) {
+            bool bDone = false;
+            R.Render(Card.get(), [&](QImage I) {
+                Out = std::move(I);
+                bDone = true;
+            });
+            return QTest::qWaitFor([&] { return bDone; }, 5000);
+        };
+        for (const Variant& V : Variants) {
+            Card->setProperty("template", QString::fromLatin1(V.Template));
+            Card->setProperty("aspect", QString::fromLatin1(V.Aspect));
+            QVERIFY(Card->property("storyFrame").toBool());
+            QTRY_VERIFY(Card->property("artReady").toBool());
+            QImage Got;
+            QVERIFY(Grab(Got));
+            QCOMPARE(Got.size(), QSize(1080, 1920));
+            // The corners of the frame are backdrop, never black (the point of the story frame).
+            const QColor Corner = Got.pixelColor(4, 4);
+            QVERIFY2(Corner.red() + Corner.green() + Corner.blue() > 0, V.Template);
+            const QString Name = QStringLiteral("share-card-story-%1-%2.png").arg(QString::fromLatin1(V.Template), QString::fromLatin1(V.Aspect).replace(':', 'x'));
+            if (!ShotDir.isEmpty()) {
+                QDir().mkpath(ShotDir);
+                Got.save(ShotDir + QLatin1Char('/') + Name);
+            }
+            const QString Golden = QStringLiteral(YTM_GOLDEN_DIR "/") + Name;
+            if (qEnvironmentVariableIsSet("YTM_UPDATE_GOLDEN")) {
+                QDir().mkpath(QStringLiteral(YTM_GOLDEN_DIR));
+                QVERIFY(Got.save(Golden));
+                qInfo("golden image written: %s", qPrintable(Golden));
+            }
+            const QImage Expected(Golden);
+            QVERIFY2(!Expected.isNull(), qPrintable(QStringLiteral("golden image missing: ") + Name + QStringLiteral(" (run with YTM_UPDATE_GOLDEN=1)")));
+            QCOMPARE(Got.size(), Expected.size());
+            const auto [Max, BadShare] = Compare(Got, Expected, 24);
+            qInfo("%s: max channel delta %d, %.4f%% of pixels over 24", qPrintable(Name), Max, BadShare * 100);
+            QVERIFY2(BadShare < 0.005, qPrintable(Name + QStringLiteral(" differs from its golden image")));
+        }
+
+        // 9:16 stays one layer; story off and the tall layout keep the card's own size.
+        Card->setProperty("template", QStringLiteral("palette"));
+        Card->setProperty("aspect", QStringLiteral("9:16"));
+        QVERIFY(!Card->property("storyFrame").toBool());
+        QImage Single;
+        QVERIFY(Grab(Single));
+        QCOMPARE(Single.size(), QSize(1080, 1920));
+        Card->setProperty("aspect", QStringLiteral("4:5"));
+        Card->setProperty("story", false);
+        QImage Own;
+        QVERIFY(Grab(Own));
+        QCOMPARE(Own.size(), QSize(1080, 1350));
+        // (That the single-layer card looks exactly as before is GoldenCardAndMultiPageSave's job: a
+        // fresh card there, since text drawn scaled first can anti-alias a little differently here.)
+        Card->setProperty("story", true);
+        Card->setProperty("tall", true);
+        Card->setProperty("tallTextHeight", 700);
+        QVERIFY(!Card->property("storyFrame").toBool());
+        QImage Tall;
+        QVERIFY(Grab(Tall));
+        QVERIFY(Tall.height() > 1920);
+    }
+
+    /**
      * Screenshots of full-screen lyrics as a card (ADR-0177) in a shell-like scene: the real title
      * bar and Now Playing, a stand-in player bar (the real one needs a track). The view plays the
      * full-screen window at 1280x720 and 1920x1080. Runs only with YTM_SCREENSHOT_DIR set.
@@ -703,6 +820,240 @@ Rectangle {
         Ui->setProperty("lyricsFullScreen", false);
         QTRY_VERIFY_WITH_TIMEOUT(!Layer->isVisible(), 3000); // the exit morph has finished
         Shot(QStringLiteral("np-after-exit-1280.png"), 300);
+    }
+
+    /**
+     * The background switch (ADR-0189): screenshots of the toggle in Now Playing and in full-screen
+     * lyrics at 1280x720 and 1920x1080, and frame captures across a switch in each direction. Each
+     * capture is compared with the one before: no single frame may jump (a step bigger than half of
+     * the whole change) and none may dip toward black below both ends (a blank frame).
+     * Runs only with YTM_SCREENSHOT_DIR set.
+     */
+    void BackgroundToggleScreenshotsAndFrames() {
+        const QString Out = qEnvironmentVariable("YTM_SCREENSHOT_DIR");
+        if (Out.isEmpty()) {
+            QSKIP("set YTM_SCREENSHOT_DIR to write screenshots");
+        }
+        QDir().mkpath(Out);
+        QTemporaryDir Dir;
+        QImage Art(256, 256, QImage::Format_RGB32);
+        {
+            QPainter Paint(&Art);
+            QRadialGradient G(90, 80, 220);
+            G.setColorAt(0, QColor("#f0a040"));
+            G.setColorAt(0.5, QColor("#d0407a"));
+            G.setColorAt(1, QColor("#1a3a8a"));
+            Paint.fillRect(Art.rect(), G);
+        }
+        QVERIFY(Art.save(Dir.filePath("art.png")));
+        const QString ArtUrl = QUrl::fromLocalFile(Dir.filePath("art.png")).toString();
+
+        QQuickView View;
+        View.engine()->addImportPath(QStringLiteral("qrc:/qt/qml"));
+        auto* Settings = View.engine()->singletonInstance<SettingsBridge*>("YtmDesktop", "AppSettings");
+        QVERIFY(Settings);
+        const QVariant SavedChoice = Settings->value("visualizer.fullscreen_background");
+        const QVariant SavedEnabled = Settings->value("visualizer.enabled");
+        // Put the settings back however the test ends (a failed check returns early).
+        const auto Restore = qScopeGuard([&] {
+            Settings->setValue("visualizer.fullscreen_background", SavedChoice);
+            Settings->setValue("visualizer.enabled", SavedEnabled);
+        });
+        Settings->setValue("visualizer.enabled", true);
+        Settings->setValue("visualizer.fullscreen_background", "visualizer");
+        View.setResizeMode(QQuickView::SizeRootObjectToView);
+        QQmlComponent Scene(View.engine());
+        Scene.setData(QByteArrayLiteral(R"(
+import QtQuick
+import YtmDesktop
+Rectangle {
+    color: Theme.background
+    Router { id: r }
+    QtObject {
+        id: chrome
+        property bool maximized: false
+        property bool maximizeHovered: false
+        property bool maximizePressed: false
+        function minimize() {}
+        function toggleMaximize() {}
+        function close() {}
+    }
+    TitleBar { id: bar; anchors.left: parent.left; anchors.right: parent.right; router: r; chrome: chrome }
+    NowPlaying {
+        objectName: "np"
+        anchors.left: parent.left; anchors.right: parent.right
+        anchors.top: bar.bottom; anchors.bottom: playerStandIn.top
+        fullScreenControlsWindow: false
+        track: ({ title: "Neon Rain", artistsText: "The Fixtures", thumbnail: "" })
+    }
+    Rectangle {
+        id: playerStandIn
+        anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
+        height: 84
+        color: Theme.surface
+        visible: !PlayerUi.lyricsImmersive
+        Label { anchors.centerIn: parent; secondary: true; text: "player bar" }
+    }
+}
+)"),
+                      QUrl("qrc:/background-toggle-screens.qml"));
+        QObject* SceneObject = Scene.create();
+        QVERIFY2(SceneObject, qPrintable(Scene.errorString()));
+        View.setContent(QUrl("qrc:/background-toggle-screens.qml"), &Scene, SceneObject);
+        // Frameless at the screen's corner, so 1920x1080 fits a 1080p screen: a window pushed past
+        // the screen edge stops getting frames (its animations stall).
+        View.setFlags(Qt::Window | Qt::FramelessWindowHint);
+        View.setPosition(0, 0);
+        QQuickItem* NowPlaying = View.rootObject()->findChild<QQuickItem*>("np");
+        QVERIFY(NowPlaying);
+        QObject* Ui = View.engine()->singletonInstance<QObject*>("YtmDesktop", "PlayerUi");
+        QVERIFY(Ui);
+        auto* Model = qvariant_cast<LyricsModel*>(NowPlaying->property("lyricsModel"));
+        QVERIFY(Model);
+        QVariantList Lines;
+        qint64 T = 4000;
+        for (int I = 0; I < 12; ++I) {
+            Lines << QVariantMap{{"text", QStringLiteral("Under the neon rain, line %1").arg(I)}, {"startMs", T}, {"endMs", T + 4000}, {"verse", I / 4}};
+            T += 4000;
+        }
+        Model->showDocument({{"synced", true}, {"attribution", "Lyrics: fixture"}, {"lines", Lines}});
+        Model->SetPreviewPositionMs(4000 * 3 + 1500);
+        Ui->setProperty("nowPlayingTab", 1);
+        auto* NpBackground = qvariant_cast<QQuickItem*>(NowPlaying->property("background"));
+        QVERIFY(NpBackground);
+        NpBackground->setProperty("coverImageSource", ArtUrl);
+
+        const auto Shot = [&](const QString& Name, const int WaitMs) {
+            QTest::qWait(WaitMs);
+            const QImage Image = View.grabWindow();
+            QVERIFY(Image.save(QDir(Out).filePath(Name)));
+        };
+        // Mean luminance and the mean absolute difference of two frames, on a 160 px wide copy.
+        const auto Small = [](const QImage& I) { return I.scaledToWidth(160, Qt::SmoothTransformation).convertToFormat(QImage::Format_RGB32); };
+        const auto Luma = [](const QImage& I) {
+            double Sum = 0;
+            for (int Y = 0; Y < I.height(); ++Y) {
+                for (int X = 0; X < I.width(); ++X) {
+                    const QRgb P = I.pixel(X, Y);
+                    Sum += 0.2126 * qRed(P) + 0.7152 * qGreen(P) + 0.0722 * qBlue(P);
+                }
+            }
+            return Sum / (I.width() * I.height());
+        };
+        const auto Diff = [](const QImage& A, const QImage& B) {
+            double Sum = 0;
+            for (int Y = 0; Y < A.height(); ++Y) {
+                for (int X = 0; X < A.width(); ++X) {
+                    const QRgb P = A.pixel(X, Y);
+                    const QRgb Q = B.pixel(X, Y);
+                    Sum += std::abs(qRed(P) - qRed(Q)) + std::abs(qGreen(P) - qGreen(Q)) + std::abs(qBlue(P) - qBlue(Q));
+                }
+            }
+            return Sum / (A.width() * A.height() * 3.0);
+        };
+        // Captures frames from just before a switch until it has settled, checks them, and logs the numbers.
+        // Settled: only the wanted layer is drawn, fully, and nothing fades.
+        const auto Settled = [](QQuickItem* Background) {
+            const QString Mode = Background->property("mode").toString();
+            const double P = Background->property("paletteOpacity").toDouble();
+            const double V = Background->property("visualizerOpacity").toDouble();
+            const double C = Background->property("coverOpacity").toDouble();
+            const double Wanted = Mode == QLatin1String("cover") ? C : Mode == QLatin1String("visualizer") ? V : P;
+            return !Background->property("fading").toBool() && Wanted == 1.0 && P + V + C == 1.0;
+        };
+        const auto CaptureSwitch = [&](QQuickItem* Background, const QString& Choice, const QString& Label) {
+            QTRY_VERIFY_WITH_TIMEOUT(Settled(Background), 5000);
+            QTest::qWait(200);
+            QList<QImage> Frames;
+            Frames << Small(View.grabWindow());
+            const auto State = [&](const char* When) {
+                qInfo("%s %s: mode %s, palette %.2f, visualizer %.2f, cover %.2f, fading %d", qPrintable(Label), When,
+                      qPrintable(Background->property("mode").toString()), Background->property("paletteOpacity").toDouble(),
+                      Background->property("visualizerOpacity").toDouble(), Background->property("coverOpacity").toDouble(),
+                      Background->property("fading").toBool());
+            };
+            State("before");
+            Settings->setValue("visualizer.fullscreen_background", Choice);
+            State("after");
+            QElapsedTimer Clock;
+            Clock.start();
+            bool bSawFade = false;
+            while (Clock.elapsed() < 2000) {
+                QCoreApplication::processEvents(); // image decodes and timers finish between captures
+                Frames << Small(View.grabWindow());
+                const bool bFading = Background->property("fading").toBool();
+                bSawFade = bSawFade || bFading;
+                if (bSawFade && !bFading && Clock.elapsed() > 150) {
+                    break;
+                }
+            }
+            for (int I = 0; I < 3; ++I) {
+                QTest::qWait(16);
+                Frames << Small(View.grabWindow());
+            }
+            QVERIFY2(bSawFade, qPrintable(Label));
+            const double Whole = Diff(Frames.first(), Frames.last());
+            const double LumaFirst = Luma(Frames.first());
+            const double LumaLast = Luma(Frames.last());
+            double MaxStep = 0;
+            double MinLuma = 1e9;
+            for (int I = 1; I < Frames.size(); ++I) {
+                MaxStep = std::max(MaxStep, Diff(Frames[I - 1], Frames[I]));
+                MinLuma = std::min(MinLuma, Luma(Frames[I]));
+            }
+            qInfo("%s: %lld frames, whole change %.2f, largest step %.2f (%.0f%%), luma %.1f -> %.1f, lowest %.1f", qPrintable(Label),
+                  static_cast<long long>(Frames.size()), Whole, MaxStep, Whole > 0 ? MaxStep / Whole * 100 : 0.0, LumaFirst, LumaLast, MinLuma);
+            for (int I = 0; I < Frames.size(); ++I) {
+                Frames[I].save(QDir(Out).filePath(QStringLiteral("%1-frame-%2.png").arg(Label).arg(I, 2, 10, QLatin1Char('0'))));
+            }
+            QVERIFY2(Frames.size() >= 5, qPrintable(Label + QStringLiteral(": too few frames to judge")));
+            QVERIFY2(MaxStep <= std::max(2.0, Whole * 0.5), qPrintable(Label + QStringLiteral(": one frame jumped")));
+            QVERIFY2(MinLuma >= std::min(LumaFirst, LumaLast) - 3.0, qPrintable(Label + QStringLiteral(": a frame dipped toward black")));
+        };
+
+        for (const QSize Size : {QSize(1280, 720), QSize(1920, 1080)}) {
+            const QString W = QString::number(Size.width());
+            View.resize(Size);
+            if (!View.isVisible()) {
+                View.show();
+                QVERIFY(QTest::qWaitForWindowExposed(&View));
+            }
+            Settings->setValue("visualizer.fullscreen_background", "visualizer");
+            Shot(QStringLiteral("np-toggle-visualizer-%1.png").arg(W), 900);
+            Settings->setValue("visualizer.fullscreen_background", "cover");
+            Shot(QStringLiteral("np-toggle-cover-%1.png").arg(W), 900);
+        }
+        // Frame captures in Now Playing, both directions.
+        View.resize(1280, 720);
+        Settings->setValue("visualizer.fullscreen_background", "visualizer");
+        CaptureSwitch(NpBackground, QStringLiteral("cover"), QStringLiteral("np-to-cover"));
+        CaptureSwitch(NpBackground, QStringLiteral("visualizer"), QStringLiteral("np-to-visualizer"));
+
+        // Full-screen lyrics: the toggle sits in the compact player.
+        Ui->setProperty("lyricsFullScreen", true);
+        QTRY_VERIFY(qvariant_cast<QQuickItem*>(NowPlaying->property("fullScreenLayer")) != nullptr);
+        QQuickItem* Layer = qvariant_cast<QQuickItem*>(NowPlaying->property("fullScreenLayer"));
+        Layer->setProperty("idleMs", 600000);
+        auto* FsBackground = qvariant_cast<QQuickItem*>(Layer->property("background"));
+        QVERIFY(FsBackground);
+        FsBackground->setProperty("coverImageSource", ArtUrl);
+        QTRY_VERIFY2_WITH_TIMEOUT(Layer->property("covering").toBool(), qPrintable(QStringLiteral("progress %1 open %2").arg(Layer->property("progress").toDouble()).arg(Layer->property("open").toBool())), 3000);
+        for (const QSize Size : {QSize(1280, 720), QSize(1920, 1080)}) {
+            const QString W = QString::number(Size.width());
+            View.resize(Size);
+            QMetaObject::invokeMethod(Layer, "poke");
+            Settings->setValue("visualizer.fullscreen_background", "visualizer");
+            Shot(QStringLiteral("fs-toggle-visualizer-%1.png").arg(W), 900);
+            Settings->setValue("visualizer.fullscreen_background", "cover");
+            Shot(QStringLiteral("fs-toggle-cover-%1.png").arg(W), 900);
+        }
+        View.resize(1280, 720);
+        QMetaObject::invokeMethod(Layer, "poke");
+        Settings->setValue("visualizer.fullscreen_background", "visualizer");
+        CaptureSwitch(FsBackground, QStringLiteral("cover"), QStringLiteral("fs-to-cover"));
+        CaptureSwitch(FsBackground, QStringLiteral("visualizer"), QStringLiteral("fs-to-visualizer"));
+        Ui->setProperty("lyricsFullScreen", false);
+        QTRY_VERIFY_WITH_TIMEOUT(!Layer->isVisible(), 3000);
     }
 
     /**
