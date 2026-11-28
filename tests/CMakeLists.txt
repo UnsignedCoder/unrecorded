@@ -5,6 +5,7 @@ include(GoogleTest)
 add_executable(ytm_engine_tests
         engine/Core/LoggerTests.cpp
         engine/Core/ResultTests.cpp
+        engine/Core/IdentityBoundFileTests.cpp
         engine/Core/EventBusTests.cpp
         engine/Core/TaskPoolTests.cpp
         engine/Core/RateLimiterTests.cpp
@@ -20,6 +21,7 @@ add_executable(ytm_engine_tests
         engine/Diagnostics/DiagnosticsTests.cpp
         engine/Auth/AccountIdentityTests.cpp
         engine/Auth/AccountDirectoryTests.cpp
+        engine/Auth/AccountFilesTests.cpp
         engine/Auth/AuthTests.cpp
         engine/Auth/SecretProtectorTests.cpp
         engine/Auth/WebView2RuntimeTests.cpp

@@ -6,6 +6,7 @@
 #include <thread>
 
 #include "engine/Public/Auth/AccountDirectory.h"
+#include "engine/Public/Auth/AccountFiles.h"
 #include "engine/Public/Cache/ArtworkIdentity.h"
 #include "engine/Public/Cache/DetailPageCache.h"
 #include "engine/Public/Cache/PageCache.h"
@@ -16,6 +17,7 @@
 #include "engine/Public/Cache/OfflineDownloader.h"
 #include "engine/Public/Cache/ThumbnailCache.h"
 #include "engine/Public/Core/AtomicFile.h"
+#include "engine/Public/Core/IdentityBoundFile.h"
 #include "engine/Public/Core/Json.h"
 #include "engine/Public/Core/LogCategories.h"
 #include "engine/Public/Core/Paths.h"
@@ -169,8 +171,11 @@ struct Engine::Impl {
     std::atomic<bool> bHistoryImportRunning{false};
     /** Serialises identity switches (SwitchIdentity, the stale-identity fallback, sign-in/out resets). */
     std::mutex IdentityMutex;
-    /** queue.json of the active identity. Guarded by StateMutex. */
-    std::filesystem::path QueueFile = Paths::GetDataDir() / "queue.json";
+    /**
+     * queue.json of the active identity. One writer at a time, and never across a switch: the
+     * throttled resume save runs on the pool beside the switch (ADR-0225).
+     */
+    IdentityBoundFile QueueFile;
     /** v16: the song playing or paused last and where (saved in queue.json "resume"; guarded by StateMutex). */
     std::string ResumeVideoId;
     /** v16: its position in ms (guarded by StateMutex). */
@@ -179,8 +184,6 @@ struct Engine::Impl {
     std::chrono::steady_clock::time_point LastResumeSave{};
     /** v16: the state the resume point was last seen in (a pause saves at once; guarded by StateMutex). */
     PlayerState LastResumeState = PlayerState::Idle;
-    /** v16: one queue.json writer at a time (the throttled resume save runs on the pool, beside the queue's own saves). */
-    std::mutex SaveQueueMutex;
     /** v13: who sat where in the last accounts list (`accounts.json`), for key-named files. Guarded by DirectoryMutex. */
     AccountDirectory Directory;
     /** Guards Directory. */
@@ -292,19 +295,13 @@ struct Engine::Impl {
         return Directory.StorageSuffix(Identity);
     }
 
-    /** A per-identity data file: `<stem><suffix><ext>` in the data folder (the legacy owner keeps the unsuffixed name). */
-    static std::filesystem::path IdentityFile(const std::string& Suffix, const std::string_view Stem, const std::string_view Extension) {
-        return Paths::GetDataDir() / (std::string(Stem) + Suffix + std::string(Extension));
-    }
-
-    /** v14: the identity's page cache file, `cache/pages<suffix>.json` (a cache: local, not roaming). */
-    static std::filesystem::path PageCacheFile(const std::string& Suffix) {
-        return Paths::GetCacheDir() / ("pages" + Suffix + ".json");
-    }
-
-    /** v19: the identity's album and artist cache file, `cache/details<suffix>.json`. */
-    static std::filesystem::path DetailCacheFile(const std::string& Suffix) {
-        return Paths::GetCacheDir() / ("details" + Suffix + ".json");
+    /**
+     * The identity's files (the legacy owner keeps the unsuffixed names): library, queue and
+     * history in the data folder, the page and detail caches in the (local) cache folder. The one
+     * list binding and RemoveAccount share (ADR-0224).
+     */
+    static AccountFiles FilesOf(const std::string& Suffix) {
+        return AccountFiles::For(Suffix, Paths::GetDataDir(), Paths::GetCacheDir());
     }
 
     /**
@@ -406,22 +403,27 @@ struct Engine::Impl {
         // 3. Its own library, history and queue (named by account key once known, v13).
         //    Refreshes queued for the old identity are dropped.
         const std::string Suffix = SuffixOf(Target);
+        const AccountFiles Files = FilesOf(Suffix);
         Scheduler->DropPendingRefreshes();
-        Library.Rebind(IdentityFile(Suffix, "metadata", ".json"));
-        Pages.Rebind(PageCacheFile(Suffix)); // v14: its own pages; the previous identity's are gone from memory
-        Details.Rebind(DetailCacheFile(Suffix)); // v19: its own albums and artists, likewise
+        Library.Rebind(Files.Metadata);
+        Pages.Rebind(Files.Pages); // v14: its own pages; the previous identity's are gone from memory
+        Details.Rebind(Files.Details); // v19: its own albums and artists, likewise
         if (Result<void> Loaded = Library.LoadFromDisk(); !Loaded && Loaded.error().Code != ErrorCode::NotFound) {
             YTM_LOG(LogLibrary, Warning, "Library warm start skipped after the account switch: {}", Loaded.error().ToString());
         }
         OnLibrary(Library.GetLibrary());
-        OpenHistory(IdentityFile(Suffix, "listening", ".db"));
-        {
-            std::scoped_lock Lock(StateMutex);
-            QueueFile = IdentityFile(Suffix, "queue", ".json");
-            BoundSuffix = Suffix;
-        }
-        Queue.SetQueue({}, 0, QueueContext{});
-        LoadQueue();
+        OpenHistory(Files.Listening);
+        // ADR-0225: a SaveQueue already running on the pool (a pause just before the switch)
+        // must not take the old queue and then write it to the new file: the file, the queue
+        // and its resume point change together, between two saves.
+        QueueFile.Rebind(Files.Queue, [this, &Suffix](const std::filesystem::path& File) {
+            {
+                std::scoped_lock Lock(StateMutex);
+                BoundSuffix = Suffix;
+            }
+            Queue.SetQueue({}, 0, QueueContext{});
+            LoadQueue(File);
+        });
         CueRestored(); // v16: its last song shows in the player, paused where it was
         const std::uint64_t Revision = Queue.GetRevision();
         LastQueueRevision.store(Revision);
@@ -714,13 +716,12 @@ struct Engine::Impl {
     /**
      * Restores queue.json. A malformed or type-confused file (M6: a string where an array was
      * expected used to throw out of nlohmann and kill startup) is moved to `queue.json.corrupt`
-     * and the app starts with an empty queue, as Settings does.
+     * and the app starts with an empty queue, as Settings does. File is the bound queue file
+     * (called inside QueueFile.Rebind, so no save runs meanwhile).
      */
-    void LoadQueue() {
-        std::filesystem::path File;
+    void LoadQueue(const std::filesystem::path& File) {
         {
             std::scoped_lock Lock(StateMutex);
-            File = QueueFile;
             ResumeVideoId.clear();
             ResumeMs = 0;
         }
@@ -796,24 +797,18 @@ struct Engine::Impl {
         Controller->Cue(std::chrono::milliseconds{Position});
     }
 
+    /** Writes the queue and its resume point to the bound queue file (never across a switch, ADR-0225). */
     void SaveQueue() {
-        std::scoped_lock SaveLock(SaveQueueMutex);
-        nlohmann::json Saved = Queue.ToJson();
-        {
+        const Result<void> Written = QueueFile.Write([this] {
+            nlohmann::json Saved = Queue.ToJson();
             const std::optional<QueueItem> Item = Queue.GetCurrent();
             std::scoped_lock Lock(StateMutex);
             if (Item && !ResumeVideoId.empty() && Item->Song.VideoId == ResumeVideoId) {
                 Saved["resume"] = {{"video_id", ResumeVideoId}, {"position_ms", ResumeMs}}; // v16
             }
-        }
-        const std::string Text = Saved.dump();
-        const std::span<const std::uint8_t> Bytes(reinterpret_cast<const std::uint8_t*>(Text.data()), Text.size());
-        std::filesystem::path File;
-        {
-            std::scoped_lock Lock(StateMutex);
-            File = QueueFile;
-        }
-        if (Result<void> Written = WriteFileAtomic(File, Bytes); !Written) {
+            return Saved.dump();
+        });
+        if (!Written) {
             YTM_LOG(LogQueue, Warning, "Queue not saved: {}", Written.error().ToString());
         }
     }
@@ -888,19 +883,19 @@ Result<std::unique_ptr<Engine>> Engine::Create(const EngineOptions& Options) {
     I.BoundSuffix = I.Directory.StorageSuffix(StartIdentity);
     I.InnerTube.SetIdentity(StartIdentity);
     I.InnerTube.SetIdentityRejectedCallback([&I](const AccountIdentity&, ErrorCode) { I.OnIdentityRejected(); });
-    I.Library.Rebind(Impl::IdentityFile(I.BoundSuffix, "metadata", ".json"));
+    const AccountFiles StartFiles = Impl::FilesOf(I.BoundSuffix);
+    I.Library.Rebind(StartFiles.Metadata);
     // v14: the page cache is read on a worker, first thing; a GetCachedPage that comes before
     // it is done waits for it (bounded by PageCache::MaxFileBytes; timing in docs/PERFORMANCE.md).
-    const std::uint64_t PagesEpoch = I.Pages.BeginRebind(Impl::PageCacheFile(I.BoundSuffix));
-    const std::uint64_t DetailsEpoch = I.Details.BeginRebind(Impl::DetailCacheFile(I.BoundSuffix)); // v19, read after the pages
-    I.QueueFile = Impl::IdentityFile(I.BoundSuffix, "queue", ".json");
+    const std::uint64_t PagesEpoch = I.Pages.BeginRebind(StartFiles.Pages);
+    const std::uint64_t DetailsEpoch = I.Details.BeginRebind(StartFiles.Details); // v19, read after the pages
     if (auto Cache = AudioCacheManager::Create(Paths::GetCacheDir() / "audio", Paths::GetDataDir() / "audio_cache_key.bin", Options.AudioCacheBytes); Cache) {
         I.AudioCache = std::move(*Cache);
     } else {
         YTM_LOG(LogCache, Warning, "Audio cache unavailable: {}", Cache.error().ToString());
     }
-    I.OpenHistory(Impl::IdentityFile(I.BoundSuffix, "listening", ".db"));
-    I.LoadQueue();
+    I.OpenHistory(StartFiles.Listening);
+    I.QueueFile.Rebind(StartFiles.Queue, [&I](const std::filesystem::path& File) { I.LoadQueue(File); });
 
     I.Native = std::make_unique<NativeBackend>(
         I.Resolver, I.Http, PlayerOptions{.bNullOutput = Options.bNullAudio, .DeviceId = Options.OutputDeviceId, .bExclusive = Options.bExclusiveAudio},
@@ -1133,21 +1128,9 @@ void Engine::RemoveAccount(const std::string& Key, Completion<void> Done) {
             YTM_LOG(LogAuth, Warning, "The removed account's files are the ones in use; keeping them");
             return {};
         }
-        int Deleted = 0;
-        const std::filesystem::path Files[] = {Impl::IdentityFile(Suffix, "metadata", ".json"),  Impl::IdentityFile(Suffix, "queue", ".json"),
-                                               Impl::IdentityFile(Suffix, "listening", ".db"),   Impl::IdentityFile(Suffix, "listening", ".db-wal"),
-                                               Impl::IdentityFile(Suffix, "listening", ".db-shm"), Impl::PageCacheFile(Suffix)};
-        for (const std::filesystem::path& File : Files) {
-            std::error_code Ec;
-            if (std::filesystem::is_symlink(File, Ec)) {
-                continue; // never follow a link out of the data folder
-            }
-            if (std::filesystem::remove(File, Ec)) {
-                ++Deleted;
-            } else if (Ec) {
-                YTM_LOG(LogAuth, Warning, "Could not delete a removed account's file: {}", Ec.message());
-            }
-        }
+        // Every file the binding uses for this suffix, from the same list (ADR-0224): before, the
+        // v19 detail cache and the history's quarantined copies were left behind. Links are skipped.
+        const int Deleted = Impl::FilesOf(Suffix).DeleteAll();
         YTM_LOG(LogAuth, Info, "Removed an account from Unrecorded ({} file(s) deleted)", Deleted); // no names, no keys
         return {};
     });
