@@ -6,6 +6,7 @@
 #include <thread>
 
 #include "engine/Public/Auth/AccountDirectory.h"
+#include "engine/Public/Cache/DetailPageCache.h"
 #include "engine/Public/Cache/PageCache.h"
 #include "engine/Public/Auth/CookieJar.h"
 #include "engine/Public/Auth/CredentialStore.h"
@@ -101,6 +102,8 @@ struct Engine::Impl {
     LibraryCacheManager Library{Paths::GetDataDir() / "metadata.json"};
     /** v14: the last first page of every shelf page, per identity (ADR-0181). Bound in Create and on every switch. */
     PageCache Pages;
+    /** v19: the last album and artist pages opened, per identity (ADR-0211). Bound with Pages. */
+    DetailPageCache Details;
     std::unique_ptr<ILibrarySource> LibrarySource = MakeMusicApiLibrarySource(Api);
     SyncService Sync{*LibrarySource, Library};
     /**
@@ -257,6 +260,16 @@ struct Engine::Impl {
         return Paths::GetCacheDir() / ("pages" + Suffix + ".json");
     }
 
+    /** v19: the identity's album and artist cache file, `cache/details<suffix>.json`. */
+    static std::filesystem::path DetailCacheFile(const std::string& Suffix) {
+        return Paths::GetCacheDir() / ("details" + Suffix + ".json");
+    }
+
+    /** Milliseconds since the Unix epoch (a cache stamp). */
+    static std::int64_t NowEpochMs() {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+    }
+
     /** Runs a shelf-page fetch and keeps its result in the page cache under Key (first pages only). */
     void BrowseCached(std::string Key, Completion<ShelfPage> Done, std::function<Result<ShelfPage>(const std::stop_token&)> Fetch) {
         const std::uint64_t Epoch = Pages.GetEpoch(); // a switch while this runs drops the result from the cache
@@ -323,6 +336,7 @@ struct Engine::Impl {
         Scheduler->DropPendingRefreshes();
         Library.Rebind(IdentityFile(Suffix, "metadata", ".json"));
         Pages.Rebind(PageCacheFile(Suffix)); // v14: its own pages; the previous identity's are gone from memory
+        Details.Rebind(DetailCacheFile(Suffix)); // v19: its own albums and artists, likewise
         if (Result<void> Loaded = Library.LoadFromDisk(); !Loaded && Loaded.error().Code != ErrorCode::NotFound) {
             YTM_LOG(LogLibrary, Warning, "Library warm start skipped after the account switch: {}", Loaded.error().ToString());
         }
@@ -729,6 +743,7 @@ Result<std::unique_ptr<Engine>> Engine::Create(const EngineOptions& Options) {
     // v14: the page cache is read on a worker, first thing; a GetCachedPage that comes before
     // it is done waits for it (bounded by PageCache::MaxFileBytes; timing in docs/PERFORMANCE.md).
     const std::uint64_t PagesEpoch = I.Pages.BeginRebind(Impl::PageCacheFile(I.BoundSuffix));
+    const std::uint64_t DetailsEpoch = I.Details.BeginRebind(Impl::DetailCacheFile(I.BoundSuffix)); // v19, read after the pages
     I.QueueFile = Impl::IdentityFile(I.BoundSuffix, "queue", ".json");
     if (auto Cache = AudioCacheManager::Create(Paths::GetCacheDir() / "audio", Paths::GetDataDir() / "audio_cache_key.bin", Options.AudioCacheBytes); Cache) {
         I.AudioCache = std::move(*Cache);
@@ -803,11 +818,15 @@ Result<std::unique_ptr<Engine>> Engine::Create(const EngineOptions& Options) {
     I.Scheduler->SetPeriodicInterval(std::chrono::minutes{std::clamp(Options.LibrarySyncIntervalMinutes, 0, 24 * 60)});
     I.Scheduler->Start();
 
-    I.Pool.Submit([&I, PagesEpoch](std::stop_token) {
+    I.Pool.Submit([&I, PagesEpoch, DetailsEpoch](std::stop_token) {
         const auto Start = std::chrono::steady_clock::now();
         const std::size_t Loaded = I.Pages.FinishLoad(PagesEpoch);
-        YTM_LOG(LogCache, Info, "Page cache warm start: {} pages in {} us", Loaded,
-                std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - Start).count());
+        const auto PagesDone = std::chrono::steady_clock::now();
+        // After Home's file, so the first page never waits for the albums and artists.
+        const std::size_t Details = I.Details.FinishLoad(DetailsEpoch);
+        YTM_LOG(LogCache, Info, "Page cache warm start: {} pages in {} us, {} albums and artists in {} us", Loaded,
+                std::chrono::duration_cast<std::chrono::microseconds>(PagesDone - Start).count(), Details,
+                std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - PagesDone).count());
     });
     // Background startup: warm library from disk, then account + backend decision, then the
     // first sync if there is no library yet (or it is older than the periodic interval).
@@ -929,6 +948,7 @@ void Engine::SignIn(Completion<AccountInfo> Done) {
         I.Scheduler->DropPendingRefreshes(); // edits of the previous session are not re-fetched as this one
         I.ForgetAccounts();                   // a new session's AuthUser indices may mean other people
         I.Pages.Clear();                      // v14: pages shown signed out (or to the last session) are not this account's
+        I.Details.Clear();                    // v19: nor are its albums and artists (a subscribe state is an account's)
         I.ResetIdentity(Token, /*bThenDecide*/ false);
         if (!I.ResolveIdentity(Impl::ResolveCause::SignIn, Token)) { // v13: its first account's files, by key (one request)
             I.DecideBackend(Token);
@@ -965,6 +985,7 @@ void Engine::SignOut(Completion<void> Done) {
         I.Bootstrap.Invalidate();
         I.ForgetAccounts();
         I.Pages.Clear(); // v14: the account's cached pages (a personal Home) go with the session
+        I.Details.Clear(); // v19: and its albums and artists
         I.ResetIdentity(Token, /*bThenDecide*/ false); // nothing of another identity outlives the session
 
         // 2. Tear down the fallback player: it has the Google session in its WebView2 profile
@@ -1026,11 +1047,37 @@ void Engine::GetPlaylistContinuation(const std::string& ContinuationToken, Compl
 }
 
 void Engine::GetAlbum(const std::string& BrowseId, Completion<Album> Done) {
-    Pimpl->Run<Album>(std::move(Done), [this, BrowseId](const std::stop_token& T) { return Pimpl->Api.GetAlbum(BrowseId, T); });
+    const std::uint64_t Epoch = Pimpl->Details.GetEpoch(); // a switch while this runs drops the result from the cache
+    Pimpl->Run<Album>(std::move(Done), [this, BrowseId, Epoch](const std::stop_token& T) {
+        Result<Album> Value = Pimpl->Api.GetAlbum(BrowseId, T);
+        if (Value) {
+            Album Stored = *Value;
+            Stored.BrowseId = BrowseId; // under the id it was asked for: what the next open looks up
+            (void)Pimpl->Details.PutAlbum(Stored, Impl::NowEpochMs(), Epoch);
+        }
+        return Value;
+    });
 }
 
 void Engine::GetArtist(const std::string& ChannelId, Completion<Artist> Done) {
-    Pimpl->Run<Artist>(std::move(Done), [this, ChannelId](const std::stop_token& T) { return Pimpl->Api.GetArtist(ChannelId, T); });
+    const std::uint64_t Epoch = Pimpl->Details.GetEpoch();
+    Pimpl->Run<Artist>(std::move(Done), [this, ChannelId, Epoch](const std::stop_token& T) {
+        Result<Artist> Value = Pimpl->Api.GetArtist(ChannelId, T);
+        if (Value) {
+            Artist Stored = *Value;
+            Stored.ChannelId = ChannelId;
+            (void)Pimpl->Details.PutArtist(Stored, Impl::NowEpochMs(), Epoch);
+        }
+        return Value;
+    });
+}
+
+std::optional<CachedAlbum> Engine::GetCachedAlbum(const std::string& BrowseId) const {
+    return Pimpl->Details.GetAlbum(BrowseId);
+}
+
+std::optional<CachedArtist> Engine::GetCachedArtist(const std::string& ChannelId) const {
+    return Pimpl->Details.GetArtist(ChannelId);
 }
 
 void Engine::GetCharts(const std::string& CountryCode, Completion<ShelfPage> Done) {
@@ -1245,7 +1292,13 @@ void Engine::SetSubscribed(const std::string& ChannelId, const bool bSubscribe, 
     I.Run<void>(std::move(Done), [&I, ChannelId, bSubscribe, Params](const std::stop_token& T) {
         return I.Mutate<void>(
             {{LibrarySection::Subscriptions, {}}}, [&ChannelId, bSubscribe](LibrarySnapshot& S) { return LibraryEdits::ApplySubscription(S, ChannelId, bSubscribe); },
-            [&I, &ChannelId, bSubscribe, &T, &Params] { return I.Api.SetSubscribed(ChannelId, bSubscribe, T, Params); });
+            [&I, &ChannelId, bSubscribe, &T, &Params] {
+                Result<void> Sent = I.Api.SetSubscribed(ChannelId, bSubscribe, T, Params);
+                if (Sent) {
+                    I.Details.PatchArtistSubscribed(ChannelId, bSubscribe); // v19: the cached page says so too
+                }
+                return Sent;
+            });
     });
 }
 

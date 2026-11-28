@@ -50,7 +50,7 @@ TEST(EngineApi, StartsSignedOutAndPublishesTheStartupEvents) {
     EXPECT_EQ(E.GetBackendDecision().Choice, BackendChoice::Native); // fallback disabled in this test
     EXPECT_NE(E.GetLibrary(), nullptr);
     EXPECT_TRUE(E.SearchLibrary("anything").empty());
-    EXPECT_EQ(EngineApiVersion, 15);
+    EXPECT_EQ(EngineApiVersion, 19);
     EXPECT_TRUE(E.GetIdentity().IsDefault());
     EXPECT_EQ(E.GetPlaybackPosition(), std::chrono::milliseconds{0}) << "nothing playing";
 }
@@ -195,6 +195,40 @@ TEST(EngineApi, QueueSurvivesARestart) {
     EXPECT_EQ(Items[1].Song.VideoId, "kJQP7kiw5Fk");
     EXPECT_EQ((*Again)->Queue().GetCurrentIndex(), 1u);
     (*Again)->Queue().ClearUpcoming();
+}
+
+// v19 (ADR-0211): the albums and artists of the last session are read at startup, per identity.
+TEST(EngineApi, CachedAlbumsAndArtistsComeBackAfterARestartPerIdentity) {
+    ASSERT_TRUE(Paths::Initialise());
+    Album A;
+    A.BrowseId = "MPREb_cached";
+    A.Title = "On disk";
+    A.Tracks = {Track{.VideoId = "dQw4w9WgXcQ", .Title = "One"}};
+    Artist R;
+    R.ChannelId = "UCcached";
+    R.Name = "Someone";
+    {
+        DetailPageCache Writer; // what an earlier session's GetAlbum/GetArtist left behind
+        Writer.Rebind(Paths::GetCacheDir() / "details.json");
+        ASSERT_TRUE(Writer.PutAlbum(A, 1234, Writer.GetEpoch()));
+        ASSERT_TRUE(Writer.PutArtist(R, 1235, Writer.GetEpoch()));
+    }
+    {
+        auto E = Engine::Create(Headless());
+        ASSERT_TRUE(E);
+        const std::optional<CachedAlbum> Album = (*E)->GetCachedAlbum("MPREb_cached");
+        ASSERT_TRUE(Album) << "the first open after a start has its copy";
+        EXPECT_EQ(Album->Value.Title, "On disk");
+        EXPECT_EQ(Album->SavedAtMs, 1234);
+        ASSERT_TRUE((*E)->GetCachedArtist("UCcached"));
+        EXPECT_FALSE((*E)->GetCachedAlbum("MPREb_never"));
+    }
+    EngineOptions AsBrand = Headless();
+    AsBrand.AuthUser = 1;
+    AsBrand.PageId = "100000000000000000002";
+    auto Other = Engine::Create(AsBrand);
+    ASSERT_TRUE(Other);
+    EXPECT_FALSE((*Other)->GetCachedAlbum("MPREb_cached")) << "another identity never sees this one's pages";
 }
 
 TEST(EngineApi, TypeConfusedQueueFileIsQuarantinedNotFatal) {

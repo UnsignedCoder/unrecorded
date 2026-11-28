@@ -6,6 +6,7 @@
 #include <vector>
 
 #include <QAbstractItemModelTester>
+#include <QDateTime>
 #include <QElapsedTimer>
 #include <QSignalSpy>
 #include <QtTest>
@@ -609,6 +610,119 @@ private slots:
         QVERIFY(Model.GetHeader().value("subscribed").toBool());
         QTRY_VERIFY(!Model.GetHeader().value("subscribed").toBool());
         QCOMPARE(Toasts.count(), 2);
+    }
+
+    // ADR-0211: an album kept on disk by an earlier session opens complete, at once, with no
+    // request while fresh; a stale copy is refreshed once and the change lands as a diff.
+    void AnAlbumOpensFromDiskAndRefreshesOnlyWhenStale() {
+        const auto Opened = [](const std::int64_t AgeMs, int& Loads, std::vector<Track> Fresh) {
+            auto Store = std::make_unique<CollectionStore>();
+            Store->SetLibraryLookup([AgeMs](const QString& Kind, const QString& Id) -> std::optional<CollectionLoaded> {
+                if (Kind != QStringLiteral("album") || Id != QStringLiteral("MPREb_disk")) {
+                    return std::nullopt;
+                }
+                Album A;
+                A.Title = "From disk";
+                A.ThumbnailUrl = "https://lh3.googleusercontent.com/art=w544-h544-l90-rj";
+                A.Tracks = Playlist4();
+                CollectionLoaded Out{CollectionStore::AlbumHeader(A), A.Tracks, {}};
+                Out.Origin = QStringLiteral("disk");
+                Out.FetchedAtMs = QDateTime::currentMSecsSinceEpoch() - AgeMs;
+                return Out;
+            });
+            Store->SetLoader([&Loads, Fresh](const QString&, const QString&, std::function<void(Result<CollectionLoaded>)> Done) {
+                ++Loads;
+                Album A;
+                A.Title = "From disk";
+                A.Tracks = Fresh;
+                Done(CollectionLoaded{CollectionStore::AlbumHeader(A), Fresh, {}});
+            });
+            return Store;
+        };
+        int FreshLoads = 0;
+        auto FreshStore = Opened(30'000, FreshLoads, Playlist4());
+        CollectionPageModel Fresh;
+        Fresh.SetStore(FreshStore.get());
+        Fresh.SetKind(QStringLiteral("album"));
+        Fresh.SetSourceId(QStringLiteral("MPREb_disk"));
+        QCOMPARE(Fresh.rowCount(), 4); // in the same call: no skeleton
+        QVERIFY(!Fresh.IsLoading());
+        QCOMPARE(Fresh.GetHeader().value("title").toString(), QStringLiteral("From disk"));
+        QCoreApplication::processEvents();
+        QCOMPARE(FreshLoads, 0); // younger than three minutes: nothing asked
+
+        int StaleLoads = 0;
+        std::vector<Track> Changed = Playlist4();
+        Changed.push_back(Song("eeeeeeeeeee", "Bonus", "X", ""));
+        auto StaleStore = Opened(10 * 60'000, StaleLoads, Changed);
+        CollectionPageModel Stale;
+        Stale.SetStore(StaleStore.get());
+        QSignalSpy Resets(&Stale, &QAbstractItemModel::modelReset);
+        QSignalSpy Inserted(&Stale, &QAbstractItemModel::rowsInserted);
+        Stale.SetKind(QStringLiteral("album"));
+        Stale.SetSourceId(QStringLiteral("MPREb_disk"));
+        QCOMPARE(Stale.rowCount(), 4);
+        const int ResetsAfterOpen = Resets.count();
+        QTRY_COMPARE(Stale.rowCount(), 5);
+        QCOMPARE(StaleLoads, 1); // one request
+        QCOMPARE(Resets.count(), ResetsAfterOpen); // the new track was inserted, not the list rebuilt
+        QVERIFY(Inserted.count() >= 1);
+    }
+
+    // ADR-0211: an artist from the engine's disk copy shows at once (no skeleton), then a stale
+    // copy is refreshed in the background and its shelves move instead of resetting.
+    void AnArtistOpensFromDiskAndRefreshesAsADiff() {
+        Artist Disk;
+        Disk.ChannelId = "UCdisk_artist";
+        Disk.Name = "Disk artist";
+        Disk.Shelves.push_back(Shelf{.Title = "Albums", .Cards = {Card{.Kind = ItemKind::Album, .Title = "One", .BrowseId = "MPREb_1"}}});
+        Disk.Shelves.push_back(Shelf{.Title = "Singles", .Cards = {Card{.Kind = ItemKind::Single, .Title = "Two", .BrowseId = "MPREb_2"}}});
+        Artist Network = Disk;
+        std::swap(Network.Shelves[0], Network.Shelves[1]);
+        int Loads = 0;
+        ArtistPageModel Model;
+        Model.SetCachedLookup([&](const QString& Id) -> std::optional<CachedArtist> {
+            if (Id != QStringLiteral("UCdisk_artist")) {
+                return std::nullopt;
+            }
+            return CachedArtist{Disk, QDateTime::currentMSecsSinceEpoch() - 10 * 60'000};
+        });
+        Model.SetLoader([&](const QString&, std::function<void(Result<Artist>)> Done) {
+            ++Loads;
+            Done(Network);
+        });
+        QSignalSpy LoadingChanged(&Model, &ArtistPageModel::loadingChanged);
+        QSignalSpy Resets(&Model, &QAbstractItemModel::modelReset);
+        QSignalSpy Moved(&Model, &QAbstractItemModel::rowsMoved);
+        Model.SetChannelId(QStringLiteral("UCdisk_artist"));
+        QCOMPARE(Model.rowCount(), 2);
+        QCOMPARE(Model.GetHeader().value("name").toString(), QStringLiteral("Disk artist"));
+        QCOMPARE(Model.GetOrigin(), QStringLiteral("disk"));
+        QVERIFY(!Model.IsLoading()); // never a skeleton
+        const int ResetsAfterOpen = Resets.count();
+        QTRY_COMPARE(Model.GetOrigin(), QStringLiteral("network"));
+        QCOMPARE(Loads, 1);
+        QCOMPARE(Model.get(0).value("title").toString(), QStringLiteral("Singles"));
+        QCOMPARE(Resets.count(), ResetsAfterOpen);
+        QCOMPARE(Moved.count(), 1);
+        QVERIFY(!Model.IsLoading());
+
+        // A fresh disk copy asks nothing.
+        int FreshLoads = 0;
+        ArtistPageModel FreshModel;
+        FreshModel.SetCachedLookup([&](const QString&) -> std::optional<CachedArtist> {
+            Artist Copy = Disk;
+            Copy.ChannelId = "UCdisk_fresh";
+            return CachedArtist{Copy, QDateTime::currentMSecsSinceEpoch() - 1000};
+        });
+        FreshModel.SetLoader([&](const QString&, std::function<void(Result<Artist>)> Done) {
+            ++FreshLoads;
+            Done(Disk);
+        });
+        FreshModel.SetChannelId(QStringLiteral("UCdisk_fresh"));
+        QCOMPARE(FreshModel.rowCount(), 2);
+        QCoreApplication::processEvents();
+        QCOMPARE(FreshLoads, 0);
     }
 
     void ChartsLoadOnceWithTheCountryAndValidateCodes() {

@@ -57,6 +57,7 @@ add_executable(ytm_engine_tests
         engine/Mcp/McpTransportTests.cpp
         engine/Cache/ThumbnailTests.cpp
         engine/Cache/PageCacheTests.cpp
+        engine/Cache/DetailPageCacheTests.cpp
         engine/Stream/StreamSpikeTests.cpp
         engine/Stream/JsSandboxTests.cpp
         engine/Stream/CipherSolverTests.cpp

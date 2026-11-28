@@ -10,6 +10,7 @@
 #include "app/Public/Models/PageModels.h"
 #include "app/Public/Models/VariantListModel.h"
 #include "engine/Public/Core/Result.h"
+#include "engine/Public/Cache/DetailPageCache.h"
 #include "engine/Public/Model/Models.h"
 
 namespace unsignedhx {
@@ -24,6 +25,10 @@ namespace unsignedhx {
      * `setSubscribed()` applies at once and reverts if the engine reports a failure; signed
      * out it only emits a toast. `shuffle()`/`radio()` play the header's watch playlists.
      *
+     * Opens from this session's copy, else from the engine's detail page cache (an earlier
+     * session's, ADR-0211), with no skeleton; refreshed in the background (one request) only
+     * when older than ShelfPageModel::DefaultFreshForMs, applied as a keyed diff (ADR-0180).
+     *
      * @note Loader and subscriber are injectable for tests.
      */
     class ArtistPageModel : public VariantListModel {
@@ -37,6 +42,8 @@ namespace unsignedhx {
     public:
         using LoaderFn = std::function<void(const QString& ChannelId, std::function<void(Result<Artist>)> Done)>;
         using SubscribeFn = std::function<void(const QString& ChannelId, bool bSubscribe, std::function<void(Result<void>)> Done)>;
+        /** The engine's disk copy of an artist (Engine::GetCachedArtist), or nullopt. Synchronous. */
+        using CachedFn = std::function<std::optional<CachedArtist>(const QString& ChannelId)>;
 
         explicit ArtistPageModel(QObject* Parent = nullptr);
 
@@ -58,6 +65,15 @@ namespace unsignedhx {
         void SetLoader(LoaderFn InLoader) { Loader = std::move(InLoader); }
         void SetSubscriber(SubscribeFn InSubscriber) { Subscriber = std::move(InSubscriber); }
         void SetSignedInCheck(std::function<bool()> InCheck) { SignedIn = std::move(InCheck); }
+        /** @brief Replaces the disk-copy lookup (tests). */
+        void SetCachedLookup(CachedFn InLookup) { CachedLookup = std::move(InLookup); }
+        /** @brief Where the shown artist came from: "memory", "disk" or "network" (empty before). */
+        QString GetOrigin() const { return Origin; }
+        /**
+         * @brief An artist page for ChannelId would open from a copy (this session's or the
+         *        engine's disk cache), so PagePlaceholder shows no skeleton. GUI thread.
+         */
+        static bool HasCached(const QString& ChannelId);
         /** @brief Shows an artist directly (tests). */
         void Show(const Artist& Value);
 
@@ -77,6 +93,10 @@ namespace unsignedhx {
         int Generation = 0;
         LoaderFn Loader;
         SubscribeFn Subscriber;
+        /** The engine's disk copy (Engine::GetCachedArtist by default). */
+        CachedFn CachedLookup;
+        /** Where the shown artist came from. */
+        QString Origin;
         /** The loaded artist's subscribe-button params, sent with a subscribe (2.4.5). */
         QString SubscribeParams;
         std::function<bool()> SignedIn;

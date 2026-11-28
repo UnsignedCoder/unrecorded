@@ -195,22 +195,7 @@ CollectionStore::LoaderFn CollectionStore::DefaultLoader() {
                     Done(std::unexpected(R.error()));
                     return;
                 }
-                QVariantMap H{{"kind", QStringLiteral("album")},
-                              {"title", Q(R->Title)},
-                              {"typeLabel", R->Type.empty() ? QStringLiteral("Album") : Q(R->Type)},
-                              {"artists", Convert::ToVariant(R->Artists)},
-                              {"artistsText", Convert::ArtistsText(R->Artists)},
-                              {"owner", Convert::ArtistsText(R->Artists)},
-                              {"ownerId", R->Artists.empty() ? QString() : Q(R->Artists.front().Id)},
-                              {"year", Q(R->Year)},
-                              {"trackCount", R->TrackCount > 0 ? R->TrackCount : static_cast<int>(R->Tracks.size())},
-                              {"durationLabel", R->DurationLabel.empty() ? TotalDuration(R->Tracks) : Q(R->DurationLabel)},
-                              {"description", Q(R->Description)},
-                              {"thumbnail", Q(R->ThumbnailUrl)},
-                              {"playlistId", Q(R->AudioPlaylistId)},
-                              {"explicit", R->bExplicit},
-                              {"owned", false},
-                              {"moreShelves", ShelvesOf(R->MoreShelves)}};
+                QVariantMap H = AlbumHeader(*R);
                 Done(CollectionLoaded{std::move(H), std::move(R->Tracks), {}}); // album pages list every track
             });
             return;
@@ -244,11 +229,42 @@ CollectionStore::ContinuationFn CollectionStore::DefaultContinuation() {
     };
 }
 
+QVariantMap CollectionStore::AlbumHeader(const Album& Value) {
+    return {{"kind", QStringLiteral("album")},
+            {"title", Q(Value.Title)},
+            {"typeLabel", Value.Type.empty() ? QStringLiteral("Album") : Q(Value.Type)},
+            {"artists", Convert::ToVariant(Value.Artists)},
+            {"artistsText", Convert::ArtistsText(Value.Artists)},
+            {"owner", Convert::ArtistsText(Value.Artists)},
+            {"ownerId", Value.Artists.empty() ? QString() : Q(Value.Artists.front().Id)},
+            {"year", Q(Value.Year)},
+            {"trackCount", Value.TrackCount > 0 ? Value.TrackCount : static_cast<int>(Value.Tracks.size())},
+            {"durationLabel", Value.DurationLabel.empty() ? TotalDuration(Value.Tracks) : Q(Value.DurationLabel)},
+            {"description", Q(Value.Description)},
+            {"thumbnail", Q(Value.ThumbnailUrl)},
+            {"playlistId", Q(Value.AudioPlaylistId)},
+            {"explicit", Value.bExplicit},
+            {"owned", false},
+            {"moreShelves", ShelvesOf(Value.MoreShelves)}};
+}
+
 CollectionStore::LibraryLookupFn CollectionStore::DefaultLibraryLookup() {
     return [](const QString& Kind, const QString& Id) -> std::optional<CollectionLoaded> {
         Engine* E = AppContext::GetEngine();
-        if (!E || Kind == QStringLiteral("album")) {
+        if (!E) {
             return std::nullopt;
+        }
+        if (Kind == QStringLiteral("album")) {
+            // v19 (ADR-0211): the album as the engine kept it from an earlier open, on disk.
+            std::optional<CachedAlbum> Cached = E->GetCachedAlbum(S(Id));
+            if (!Cached || Cached->Value.Tracks.empty()) {
+                return std::nullopt;
+            }
+            QVariantMap Header = AlbumHeader(Cached->Value);
+            CollectionLoaded Out{std::move(Header), std::move(Cached->Value.Tracks), {}};
+            Out.Origin = QStringLiteral("disk");
+            Out.FetchedAtMs = Cached->SavedAtMs;
+            return Out;
         }
         const bool bLiked = Kind == QStringLiteral("liked");
         const std::shared_ptr<const LibrarySnapshot> Library = E->GetLibrary();
@@ -340,12 +356,19 @@ QString CollectionStore::Open(const QString& Kind, const QString& Id) {
         E.Tracks = std::move(Library->Tracks);
         E.Folded = FoldAll(E.Tracks);
         E.SourceCount = E.Header.value("trackCount").toInt();
-        E.Origin = QStringLiteral("library");
+        E.Origin = Library->Origin;
         // A copy synced before 2026-11-26 stopped at 100 tracks (the continuation token moved):
-        // show it at once, but load the whole list like a first visit.
-        const bool bShort = static_cast<int>(E.Tracks.size()) < E.SourceCount;
+        // show it at once, but load the whole list like a first visit. (An album lists every track.)
+        const bool bDisk = E.Origin == QStringLiteral("disk");
+        const bool bShort = !bDisk && static_cast<int>(E.Tracks.size()) < E.SourceCount;
         E.bComplete = !bShort;
+        E.bFetchedWhole = bDisk;
         emit reset(Key);
+        if (bDisk && Library->FetchedAtMs > 0 && NowMs() - Library->FetchedAtMs < DiskFreshForMs) {
+            E.LastRefreshMs = Library->FetchedAtMs; // fresh: no request (CLAUDE.md rule 6); the next open past the interval refreshes
+            emit stateChanged(Key);
+            return Key;
+        }
         FetchFirst(Key, !bShort);
         return Key;
     }

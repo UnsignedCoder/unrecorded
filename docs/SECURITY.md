@@ -702,6 +702,8 @@ flowchart LR
 
 **Residual risk:** the file is not encrypted, like `metadata.json`: someone who can read the user's profile can see what their Home recommended. Continuation tokens in it are opaque and expire.
 
+**Albums and artists (2026-11-28, ADR-0211, API v19).** `DetailPageCache` (`cache/details<suffix>.json`) follows the same measures: per identity, rebound on every switch, epoch-checked writes, cleared on sign-in and sign-out; size checked before reading (4 MB), depth 16, `version` 1, exact entry shape, at most 48 albums and 24 artists, 1000 tracks an album, 40 shelves and 400 items a shelf, ids up to 256 bytes, every field read type-checked; atomic serialised writes on engine workers. It stores what the pages showed plus the subscribe button's params (an opaque InnerTube value the page already exposes), never cookies or headers. Tests: `DetailPageCache.*` (round trip, bounds, oversize entries and missing ids, a switch drops older writes and Clear deletes the file, the subscribe patch, every malformed shape, the startup wait), `EngineApi.CachedAlbumsAndArtistsComeBackAfterARestartPerIdentity`.
+
 ### M11: Jam scale-out (Redis, Postgres, HAProxy, observability), pass (2026-11-27)
 
 **Scope:** `server/jam` Phase 11: the split roles (`roles.ts`, `gateway-main.ts`, `orchestrator-main.ts`, `persist-main.ts`), our RESP client (`src/redis/`), the Redis Bus and store, cluster coordination, persistence (`src/persist/`, `db/`), and `deploy/` (dev compose, production overlay, HAProxy, Redis/Sentinel ACLs, Prometheus, Grafana, Toxiproxy). New dependencies and images and their gate: DEPENDENCIES.md, "Phase 11". Findings M11-01 to M11-26 in `docs/security/findings.json`; design in ADR-0090 to ADR-0097. Nothing is deployed.

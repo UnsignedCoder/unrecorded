@@ -120,6 +120,20 @@ sequenceDiagram
 
 > **Version numbers on parallel branches:** `phase/13-assistant` adds v10 on top of mainline v9; the numbers are reconciled when branches merge.
 
+### v19 (2026-11-28: albums and artists on disk, ADR-0211)
+
+> v16 is mainline's and v17/v18 belong to other branches; this branch takes v19 and the numbers are reconciled at merge.
+
+Additions, plus one behaviour change. `engine/Public/Cache/DetailPageCache.h` (`CachedAlbum`, `CachedArtist`, `DetailPageCache`); see `docs/engine/CACHE_AND_ENCRYPTION.md` "Album and artist cache".
+
+| Addition | What for |
+|---|---|
+| `Engine::GetCachedAlbum(browseId) → std::optional<CachedAlbum>` | Synchronous, memory only: the album the last successful `GetAlbum` returned for this id as this identity, with `SavedAtMs`. Render at once, `GetAlbum` again when stale |
+| `Engine::GetCachedArtist(channelId) → std::optional<CachedArtist>` | The same for `GetArtist`; a subscribe made since is patched in |
+| `Models.h`: `AlbumFromJson`, `ArtistFromJson` | Type-checked inverses of `ToJson` (the cache reads its file with them) |
+
+Behaviour: every successful `GetAlbum` and `GetArtist` also stores its result (under the id asked for) in `cache/details<suffix>.json`, read at startup after `pages<suffix>.json` and on every identity switch, cleared on sign-in and sign-out; a successful `SetSubscribed` updates the cached artist. For `ui/web`: `getCachedAlbum` / `getCachedArtist` map one to one.
+
 ### v15 (2026-11-28: Jam server authentication, ADR-0190)
 
 Additive in the snapshot, one changed struct. See `docs/jam/JAM_PROTOCOL.md` "Server authentication" and `docs/jam/JAM_CLIENT_SYNC.md` "Verifying the server".

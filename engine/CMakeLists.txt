@@ -26,6 +26,7 @@ add_library(ytm_engine STATIC
         Private/Cache/OfflineDownloader.cpp
         Private/Cache/ThumbnailCache.cpp
         Private/Cache/PageCache.cpp
+        Private/Cache/DetailPageCache.cpp
         Private/Stream/CipherSolver.cpp
         Private/Stream/StreamResolver.cpp
         Private/Stream/StreamSource.cpp

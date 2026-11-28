@@ -22,6 +22,7 @@
 #include "engine/Public/Library/SearchEngine.h"
 #include "engine/Public/Lyrics/Lyrics.h"
 #include "engine/Public/Model/Models.h"
+#include "engine/Public/Cache/DetailPageCache.h"
 #include "engine/Public/Cache/PageCache.h"
 #include "engine/Public/Playback/PlaybackController.h"
 #include "engine/Public/Queue/QueueModel.h"
@@ -32,7 +33,7 @@ namespace unsignedhx {
     class ThumbnailCache;
 
     /** @brief Engine API level. Bumped on every change to this header or Events.h (ENGINE_API.md changelog). */
-    inline constexpr int EngineApiVersion = 15;
+    inline constexpr int EngineApiVersion = 19;
 
     /** @brief Completion of an async command. Runs on an engine worker thread, never the caller's. */
     template <typename T>
@@ -223,8 +224,25 @@ namespace unsignedhx {
          *        callers chain them one after another, never in parallel. v3.
          */
         void GetPlaylistContinuation(const std::string& ContinuationToken, Completion<Playlist> Done);
+        /** @brief An album page (every track, the shelves under it). v19: a success is also kept in the detail page cache. */
         void GetAlbum(const std::string& BrowseId, Completion<Album> Done);
+        /** @brief An artist page (header and shelves). v19: a success is also kept in the detail page cache. */
         void GetArtist(const std::string& ChannelId, Completion<Artist> Done);
+        /**
+         * @brief The album GetAlbum last returned for BrowseId as this identity, from the detail
+         *        page cache (memory; read from disk at startup and on a switch). v19, ADR-0211.
+         *
+         * Stale-while-revalidate like GetCachedPage: show it at once, then GetAlbum again in the
+         * background when it is old. Never touches the network; waits for the startup load at most 2 s.
+         * @return The album and when it was fetched, or nullopt.
+         */
+        std::optional<CachedAlbum> GetCachedAlbum(const std::string& BrowseId) const;
+        /**
+         * @brief The artist GetArtist last returned for ChannelId as this identity (a subscribe made
+         *        since is patched in). v19, ADR-0211.
+         * @return The artist and when it was fetched, or nullopt.
+         */
+        std::optional<CachedArtist> GetCachedArtist(const std::string& ChannelId) const;
         /** @brief Charts for a country ("ZZ" = global); the picker options come back in ShelfPage::Countries. v3. */
         void GetCharts(const std::string& CountryCode, Completion<ShelfPage> Done);
 

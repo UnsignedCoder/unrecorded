@@ -662,7 +662,34 @@ sequenceDiagram
 
 ![Animated: Home opens from its cached copy; when the refresh arrives one shelf fades out, one slides up, a new one fades in while the rest slide down, and inside a shelf one card leaves and one arrives](../diagrams/cached-page-refresh.svg)
 
-**What opens without loading.** Home, Explore, moods, charts and every browse/"See all" page (this session's copy, else the engine's per-identity page cache: `cache/pages<suffix>.json`, ADR-0181); playlists and albums opened this session (`CollectionStore`) and every synced playlist (the library snapshot); the library page; artists opened this session. Skeletons show only for a page never seen as this identity; `PagePlaceholder` asks `PageCacheInfo.isCached(route)` and drops its skeleton for a cached route.
+**What opens without loading.** Home, Explore, moods, charts and every browse/"See all" page (this session's copy, else the engine's per-identity page cache: `cache/pages<suffix>.json`, ADR-0181); playlists and albums opened this session (`CollectionStore`) and every synced playlist (the library snapshot); albums opened in an earlier session (the engine's `cache/details<suffix>.json`, ADR-0211); the library page; artists opened this session or an earlier one (the same file). Skeletons show only for a page never seen as this identity; `PagePlaceholder` asks `PageCacheInfo.isCached(route)` and drops its skeleton for a cached route.
+
+**Albums and artists from disk (ADR-0211).**
+
+```mermaid
+sequenceDiagram
+    participant P as Album / artist page
+    participant M as CollectionStore / ArtistPageModel
+    participant D as Engine DetailPageCache (disk)
+    participant E as GetAlbum / GetArtist (RateLimiter)
+    P->>M: open (browseId / channelId)
+    M->>M: this session's copy?
+    alt no
+        M->>D: GetCachedAlbum / GetCachedArtist
+        D-->>M: value + SavedAtMs
+    end
+    M-->>P: rows in the same call (Origin "disk": no skeleton)
+    alt younger than 3 minutes
+        Note over M: no request
+    else stale
+        M->>E: one request in the background
+        E->>D: Put (atomic, epoch-checked)
+        E-->>M: fresh page
+        M-->>P: keyed diff (tracks, shelves), artwork URLs kept when the same picture
+    end
+```
+
+`CollectionStore`'s library lookup asks the engine for an album it doesn't hold (`Origin` "disk", complete, `FetchedAtMs` its stamp) and skips the refresh while it is younger than `DiskFreshForMs`; a stale copy goes through the usual refresh (one first request, unchanged lists keep their rows, changed ones swap in as a diff). `ArtistPageModel` takes this session's copy first, then `Engine::GetCachedArtist`; `ArtistPageModel::HasCached` tells `PageCacheInfo` (so `PagePlaceholder` drops the skeleton for an artist route too).
 
 **When it refreshes.** A copy younger than `ShelfPageModel::DefaultFreshForMs` (3 minutes) is shown as is. An older one is shown at once and fetched again once in the background through the engine; Retry and F5 always fetch. A failed background refresh keeps the copy and says nothing (the log has it). Playlists keep their own rule (one first-batch request at most every 30 s, ADR-0037), and the library follows the engine's syncs (ADR-0170).
 

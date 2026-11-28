@@ -27,6 +27,10 @@ namespace unsignedhx {
         std::vector<Track> Tracks;
         /** More tracks to fetch; empty when Tracks is the whole list. */
         std::string ContinuationToken;
+        /** A local copy's source (LibraryLookupFn): "library" (the synced library) or "disk" (the engine's detail page cache). */
+        QString Origin = QStringLiteral("library");
+        /** When a local copy was fetched (ms since the epoch; 0 = unknown, refresh at once). */
+        std::int64_t FetchedAtMs = 0;
     };
 
     /** @brief One later batch of a playlist's tracks. */
@@ -43,7 +47,9 @@ namespace unsignedhx {
      *
      * Opening a collection shows what's known at once and completes it in the background:
      * 1. **Memory:** a list loaded earlier this session is shown instantly.
-     * 2. **Synced library:** a playlist in the library snapshot is shown instantly, complete.
+     * 2. **Synced library or disk:** a playlist in the library snapshot, or an album the engine
+ *    kept from an earlier session (`Engine::GetCachedAlbum`, ADR-0211), is shown instantly,
+ *    complete. A disk copy younger than DiskFreshForMs isn't refreshed at all.
      * 3. **Network:** otherwise the first batch (about 100 tracks) is shown as soon as it
      *    arrives, then every remaining continuation is fetched **one after another** (each
      *    through the engine's RateLimiter, never in parallel) and appended as it lands.
@@ -76,7 +82,7 @@ namespace unsignedhx {
         using LoaderFn = std::function<void(const QString& Kind, const QString& Id, std::function<void(Result<CollectionLoaded>)> Done)>;
         /** Fetches one continuation batch. Done may run on any thread. */
         using ContinuationFn = std::function<void(const std::string& Token, std::function<void(Result<CollectionBatch>)> Done)>;
-        /** A complete copy from the synced library, or nullopt. Synchronous. */
+        /** A complete copy from the synced library (playlists) or the detail page cache (albums), or nullopt. Synchronous. */
         using LibraryLookupFn = std::function<std::optional<CollectionLoaded>(const QString& Kind, const QString& Id)>;
         /** Adds tracks to the playing queue if its context is still (Type, Id). */
         using QueueExtendFn = std::function<bool(QueueContext::Kind Type, const std::string& ContextId, const std::vector<Track>& Tracks)>;
@@ -93,7 +99,7 @@ namespace unsignedhx {
             std::vector<Track> Tracks;
             /** Folded "title artists album" per track (the in-playlist filter's haystack). */
             std::vector<QString> Folded;
-            /** Where Tracks came from: "network", "memory" or "library". */
+            /** Where Tracks came from: "network", "memory", "library" or "disk". */
             QString Origin;
             /** The first batch is on its way and nothing is shown yet. */
             bool bLoadingFirst = false;
@@ -126,6 +132,9 @@ namespace unsignedhx {
             /** Folded text of Staging. */
             std::vector<QString> StagingFolded;
         };
+
+        /** A disk copy (an album from an earlier session) younger than this opens without a request (ADR-0182's rule). */
+        static constexpr std::int64_t DiskFreshForMs = 3 * 60 * 1000;
 
         explicit CollectionStore(QObject* Parent = nullptr);
         ~CollectionStore() override;
@@ -179,6 +188,8 @@ namespace unsignedhx {
         static QString Fold(const QString& Text);
         /** @brief The folded filter haystack of a track (title, artists, album). */
         static QString Haystack(const Track& T);
+        /** @brief The page header of an album (network or disk copy). */
+        static QVariantMap AlbumHeader(const Album& Value);
 
         // --- Test seams ---
         void SetLoader(LoaderFn In) { Loader = std::move(In); }

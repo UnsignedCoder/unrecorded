@@ -74,7 +74,24 @@ flowchart LR
     SO["sign-in / sign-out"] -->|"Clear: memory + file"| PC
 ```
 
-Not encrypted: it holds what the pages showed (titles, art URLs, ids, continuation tokens, the tracks' feedback tokens: the same class of data as `metadata.json`), no cookies or session values. Per identity like the library (`<suffix>` from ADR-0173), cleared with the session, bounded (24 pages, 768 KB a page, 3 MB a file) and validated on load as untrusted input (`PageCache::Parse`: anything unexpected drops the whole file). A reply that started before a switch is dropped by the epoch check, so one account's page never lands in another's file. Albums, artists and search results are not cached on disk.
+Not encrypted: it holds what the pages showed (titles, art URLs, ids, continuation tokens, the tracks' feedback tokens: the same class of data as `metadata.json`), no cookies or session values. Per identity like the library (`<suffix>` from ADR-0173), cleared with the session, bounded (24 pages, 768 KB a page, 3 MB a file) and validated on load as untrusted input (`PageCache::Parse`: anything unexpected drops the whole file). A reply that started before a switch is dropped by the epoch check, so one account's page never lands in another's file. Search results are not cached on disk; albums and artists have their own file (below).
+
+## Album and artist cache (Engine API v19, ADR-0211)
+
+```mermaid
+flowchart LR
+    GA["GetAlbum / GetArtist<br/>engine worker, RateLimiter"] -->|"PutAlbum / PutArtist(value, now, epoch)"| DC["DetailPageCache<br/>48 albums, 24 artists"]
+    SUB["SetSubscribed succeeded"] -->|"PatchArtistSubscribed"| DC
+    DC -->|"WriteFileAtomic, serialised"| F[("cache/details&lt;suffix&gt;.json<br/>version 1, newest first, ≤ 4 MB")]
+    F -->|"Create (after pages.json) + every switch"| V{"size, depth 16, version,<br/>entry shape, bounds"}
+    V -- valid --> DC
+    V -- anything else --> MISS["empty (a miss)"]
+    DC -->|"GetCachedAlbum"| CS["CollectionStore<br/>album page at once"]
+    DC -->|"GetCachedArtist"| AP["ArtistPageModel<br/>artist page at once"]
+    SO["sign-in / sign-out"] -->|"Clear: memory + file"| DC
+```
+
+The album and artist pages the user opened, so they open from disk after a restart with no skeleton and refresh in the background like Home (stale-while-revalidate, a keyed diff, `docs/ui/QT_UI.md`). A separate file from `pages<suffix>.json`, so Home's startup read stays as small as it was; it is read on the same worker right after it. Same rules as the page cache: per identity, cleared with the session, rebound on a switch with the memory copy dropped, epoch-checked writes, atomic and serialised. **Bounds:** 48 albums and 24 artists (least recently fetched out), 512 KB an entry, 4 MB a file, 1000 tracks an album, 40 shelves a page, 400 items a shelf, ids up to 256 bytes. **Untrusted on load:** `DetailPageCache::Parse` refuses the whole file for anything but the exact shape, and every field is read type-checked (`AlbumFromJson`, `ArtistFromJson`). Entries hold what the pages showed (titles, art URLs, ids, the tracks' feedback tokens, the subscribe button's params), no cookies or session values. A subscribe made in the app is patched into the cached artist, keeping its stamp.
 
 ## Offline mode
 
