@@ -4,6 +4,9 @@
 #include <sddl.h>
 
 #include <algorithm>
+#include <chrono>
+#include <future>
+#include <thread>
 
 #include "engine/Public/Core/LogCategories.h"
 
@@ -30,6 +33,24 @@ namespace {
         OutError = ERROR_SUCCESS;
         return true;
     }
+
+    /**
+     * FlushFileBuffers on a pipe blocks until the client has read everything written. Run it on
+     * a helper thread and cancel it after TimeoutMs, so a client that stops reading can't keep a
+     * connection thread forever.
+     */
+    void FlushWithTimeout(HANDLE Pipe, const DWORD TimeoutMs) {
+        std::promise<void> Done;
+        std::future<void> Finished = Done.get_future();
+        std::thread Flusher([Pipe, &Done] {
+            FlushFileBuffers(Pipe);
+            Done.set_value();
+        });
+        if (Finished.wait_for(std::chrono::milliseconds(TimeoutMs)) != std::future_status::ready) {
+            CancelSynchronousIo(static_cast<HANDLE>(Flusher.native_handle()));
+        }
+        Flusher.join();
+    }
 } // namespace
 
 /** One connected client. The reader thread owns the handle's lifetime. */
@@ -42,6 +63,13 @@ public:
     }
     ~Connection() override {
         if (Pipe) {
+            // DisconnectNamedPipe discards whatever the client hasn't read yet, so a last line
+            // (a denial with its reason) could arrive cut off under load. Wait until the client
+            // has read it, but never longer than a moment: a client that stops reading can't
+            // hold this thread (fixed 2026-11-28, McpService.PairingBinds… failing under load).
+            if (WaitForSingleObject(ServerStop, 0) != WAIT_OBJECT_0) {
+                FlushWithTimeout(Pipe, 2000);
+            }
             DisconnectNamedPipe(Pipe);
             CloseHandle(Pipe);
         }
