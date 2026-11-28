@@ -803,6 +803,8 @@ flowchart TB
         FLOAT["JamReactionLayer<br/>floating emoji, at most 24"]
     end
     MENU["TrackMenu: Add to Jam"] --> JB
+    BTN["JamButton<br/>player bar + full-screen player:<br/>start / copy link / open / leave"] --> JB
+    BTN -. "Open Jam" .-> PAGE
     SIDE["Sidebar: Jam / Jam (live)"] --> PAGE
     LINK["unrecorded://jam/token<br/>(WindowsIntegration)"] -- "openRoute('jam', {joinToken})" --> PAGE
     PAGE & CHAT & FLOAT & PILL --> JB["JamBridge (singleton Jam)"]
@@ -835,9 +837,11 @@ flowchart TB
 - **No default server:** without a server, the page explains why one is needed and links to Settings.
 - **The room drives playback (ADR-0073):** the host uses the transport on the Jam page. The player bar still shows the track, but its buttons aren't routed to the room yet.
 - **Notices:** they toast on any page (a `Connections` on `Jam` in Main.qml).
+- **Jam button in the player (2026-11-28):** `jam/JamButton.qml` sits in the player bar and in the full-screen lyrics player, and lights up while you're in a Jam. Its panel (dark acrylic, above the button) starts a room with an optional name and "Begin with this song" (the playing song is captured at Start and added once the room is live and we host it; the Jam player loads it from the top), or, in a room, shows the room, how many are listening, Copy link, Open Jam (closes Now Playing / full screen and routes to the page) and Leave. Without a server it links to Settings. The full-screen player stays shown while the panel is open (`interacting`).
 
 **Tests:**
 - `AppBridgeTests::JamJoinInputValidation` and `JamBridgeMapsTheRoom`, which uses a snapshot and no engine.
+- `tst_jam.qml`: `test_playerJamButtonOpensTheStartPanel` (opening the panel starts nothing), `test_fullScreenPlayerHasTheJamButton`.
 - `tst_jam.qml`:
   - the lobby renders;
   - a deep link fills in the join field but never joins;

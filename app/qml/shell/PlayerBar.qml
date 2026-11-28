@@ -3,7 +3,7 @@ import YtmDesktop
 
 // Bottom player bar (7.1): artwork, title and linked artists/album, like/dislike; shuffle,
 // previous, play, next, repeat; the seek bar (buffered ranges + hover time) along the top
-// edge; volume with mute, output device picker, queue, mini player and expand to Now Playing.
+// edge; volume with mute, output device picker, Jam, queue, mini player and expand to Now Playing.
 // Skinnable slot: a skin's PlayerBar gets the same PlayerBridge and PlayerUi.
 Rectangle {
     Accessible.role: Accessible.Pane
@@ -198,6 +198,11 @@ Rectangle {
             active: bar.outputDevice !== ""
             toolTip: qsTr("Output: %1").arg(bar.deviceName(bar.outputDevice))
             onClicked: bar.openDeviceMenu()
+        }
+        // Start a Jam, or see the one you're in (2026-11-28).
+        JamButton {
+            anchors.verticalCenter: parent.verticalCenter
+            width: 40; height: 40
         }
         IconButton {
             anchors.verticalCenter: parent.verticalCenter

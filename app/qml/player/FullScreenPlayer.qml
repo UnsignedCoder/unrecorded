@@ -5,7 +5,8 @@ import YtmDesktop
 
 // The compact player of full-screen lyrics (UI polish, ADR-0177): a slim floating acrylic bar
 // under the lyrics card that replaces the hidden player bar. Small art, title and artist,
-// previous / play / next, a thin seek bar along its top edge with the times, volume and the
+// previous / play / next, a thin seek bar along its top edge with the times, volume, the Jam
+// button, the background switch and the
 // exit-full-screen button. FullScreenLyrics fades it out when the pointer rests; it never
 // hides while keyboard focus is inside it.
 Item {
@@ -14,10 +15,12 @@ Item {
     signal exitRequested()
     /** The pointer is over the bar (FullScreenLyrics keeps it shown meanwhile). */
     readonly property bool hovered: hover.hovered
-    /** The seek or volume slider is being dragged. */
-    readonly property bool interacting: seek.pressed || volume.pressed
+    /** The seek or volume slider is being dragged, or the Jam panel is open. */
+    readonly property bool interacting: seek.pressed || volume.pressed || jamButton.panel.opened
     /** The background switch (tests). */
     readonly property alias backgroundToggle: bgToggle
+    /** The Jam button (tests). */
+    readonly property alias jamButton: jamButton
 
     implicitHeight: 64
     Accessible.role: Accessible.Pane
@@ -103,6 +106,13 @@ Item {
             hoverText: (v) => Math.round(v * 100) + "%"
             onMoved: PlayerBridge.volume = value
             Accessible.name: qsTr("Volume")
+        }
+        // The same Jam button as the player bar: start one without leaving full screen.
+        JamButton {
+            id: jamButton
+            iconSize: 20
+            Layout.preferredWidth: 40
+            Layout.preferredHeight: 40
         }
         // Visualizer or cover art behind the card (ADR-0189): the same setting as Now Playing's.
         BackgroundToggle {

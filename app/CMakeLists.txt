@@ -158,6 +158,7 @@ qt_add_qml_module(ytm_ui
             qml/lyrics/SharePanel.qml
             qml/jam/JamPage.qml
             qml/jam/JamPill.qml
+            qml/jam/JamButton.qml
             qml/jam/JamChatDrawer.qml
             qml/jam/JamReactionLayer.qml
             qml/visualizer/VisualizerBackground.qml
@@ -177,6 +178,7 @@ qt_add_qml_module(ytm_ui
             qml/design/icons/sidebar.svg
             qml/design/icons/palette.svg
             qml/design/icons/visualizer.svg
+            qml/design/icons/jam.svg
             qml/design/icons/text-size.svg
             qml/design/icons/album.svg
             qml/design/icons/arrow-back.svg
