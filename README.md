@@ -13,7 +13,8 @@
 <p align="center">
   <a href="https://github.com/UnsignedCoder/unrecorded/releases/latest"><b>Download</b></a> &nbsp;·&nbsp;
   <a href="docs/USER_GUIDE.md"><b>User guide</b></a> &nbsp;·&nbsp;
-  <a href="docs/README.md"><b>Docs</b></a>
+  <a href="docs/README.md"><b>Docs</b></a> &nbsp;·&nbsp;
+  <a href="https://github.com/sponsors/UnsignedCoder"><b>Sponsor</b></a>
 </p>
 
 <p align="center"><img src="docs/images/now-playing.png" width="900" alt="Unrecorded's Now Playing view: the cover art on a blurred cover background, with word-by-word synced lyrics beside it"></p>
