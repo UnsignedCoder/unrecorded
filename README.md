@@ -98,7 +98,7 @@ The full walkthrough, with more screenshots, is in the **[user guide](docs/USER_
 
 ## Install
 
-1. Download `Unrecorded-1.0.1-setup.exe` (per-user, no admin rights) or the portable zip from **[Releases](https://github.com/UnsignedCoder/unrecorded/releases/latest)**.
+1. Download `Unrecorded-1.0.2-setup.exe` (per-user, no admin rights) or the portable zip from **[Releases](https://github.com/UnsignedCoder/unrecorded/releases/latest)**.
 2. The installer isn't code-signed, so Windows SmartScreen says "Windows protected your PC": click **More info**, then **Run anyway**. Check the download against `SHA256SUMS`, or build it yourself from this source.
 3. Sign in with your Google account inside the app. Native playback needs **YouTube Music Premium**; without it, the app uses YouTube's own player.
 
@@ -122,7 +122,7 @@ Measured on a Windows 11 laptop (i7, 16 threads, RTX 3050 Ti), Release builds. D
 
 ## Quality and security
 
-- **741 automated tests** for the engine and app (unit, page, QML interface and frame tests), plus **152 server tests** and end-to-end Jam and Connect tests against a real local server. All green for 1.0.
+- **745 automated tests** for the engine and app (unit, page, QML interface and frame tests), plus **152 server tests** and end-to-end Jam and Connect tests against a real local server. All green for 1.0.
 - **Security reviews of our own code** at every milestone and every update batch: for each feature, how comparable software was really exploited (deep-link injection, junction tricks, OAuth interception, WebSocket hijacking, pairing brute force, hand-rolled crypto mistakes, and more), and whether we're vulnerable the same way. Findings and fixes: [`docs/SECURITY.md`](docs/SECURITY.md).
 - **Dependency gate:** every dependency is pinned and checked for CVEs and provenance before it's added ([`docs/DEPENDENCIES.md`](docs/DEPENDENCIES.md)), and `tools/cve-check.ps1` re-checks all pins against OSV.dev and npm audit before every installer build.
 - **Your secrets stay put:** your session is encrypted on your PC (TPM-backed where available), never logged, and never leaves the engine. The YouTube player code runs in a locked-down sandbox with no network or file access.

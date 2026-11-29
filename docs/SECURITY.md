@@ -1126,3 +1126,41 @@ flowchart LR
 **Residual risk:** a compromised YouTube page can still move a non-zero `video.volume` briefly (until the next correction); it can't unmute a muted player. Same as before for everything else on the fallback (doc §8.1).
 
 Sources: [Microsoft, Develop secure WebView2 apps](https://learn.microsoft.com/en-IE/microsoft-edge/webview2/concepts/security), [CVE-2023-24892 (WebView2 spoofing)](https://www.wiz.io/vulnerability-database/cve/cve-2023-24892), [Qt, CVE-2025-14576 VectorImage QML injection](https://www.qt.io/blog/security-advisory-qml-code-injection-in-vectorimage), [Qt, Text component `<img>` size (CVE-2025-12385)](https://www.qt.io/blog/security-advisory-improper-validation-of-img-tag-size-in-text-component-parser?hsLang=en).
+
+
+---
+
+### Own-code exploit review: 1.0.2 (2026-11-29)
+
+**Scope:** our code changed for 1.0.2 on top of `v1.0.1`:
+- Discord Rich Presence with the built-in application (ADR-0233): `DiscordFrame::SetActivityJson` now sends assets, a large image (the cover URL or a key), large text (the album) and two buttons; `EffectiveClientId`, `IsAllowedArtworkUrl` and `IsValidVideoId`.
+- "Remove from this playlist" in the track menu: `TrackRow.menuExtras` → `ItemMenus.openTrack` → `MenuHost` → `TrackMenu.removeAction`, and `TrackListPage.removeTrack`, which calls the existing `CollectionPageModel::removeAt`.
+
+Method: how comparable features were attacked (Discord IPC clients and the `discord-ipc-N` pipes, links shown on someone else's profile, QML menus fed by page models), then whether our diff has the same weakness. Web content was read as data.
+
+```mermaid
+flowchart LR
+    T["now-playing track<br/>(from YouTube responses)"] --> V{"IsAllowedArtworkUrl<br/>IsValidVideoId"}
+    V -->|"https, Google image host,<br/>no userinfo/port, ≤ 256"| J["QJsonObject<br/>SET_ACTIVITY"]
+    V -->|"anything else"| K["logo key / no Play button"]
+    K --> J
+    J -->|"only after AdmitServer<br/>(M9-06)"| D["Discord client<br/>discord-ipc-N"]
+```
+
+**Findings:** none needing a fix.
+
+**Threats checked, not susceptible:**
+
+| Threat (precedent) | Why we're not exposed |
+|---|---|
+| **Pipe squatting or impersonation of `discord-ipc-N`**: any local process can create or connect to these pipes, and Discord's forum has complaints that local IPC apps are easy to impersonate | Unchanged from M9-06. We open the pipe with `SECURITY_SQOS_PRESENT \| SECURITY_IDENTIFICATION`, so a squatting server can't impersonate us. `AdmitServer` sends nothing, not even the handshake, until the server process is in our logon session and is Discord's signed binary. A refused server is remembered by pid and start time. The new fields only reach a verified Discord |
+| **Links on a profile used for phishing**: Discord is full of malicious links, and the common lures are fake invites, verification flows and downloads | Both button URLs are built by us. `music.youtube.com/watch?v=` is used only with an id that passes `IsValidVideoId` (11 characters of `[A-Za-z0-9_-]`), and the project URL is a constant. No text from a response can choose the host, the scheme or extra query parameters |
+| **Untrusted image URLs**: a response-supplied URL that Discord's proxy fetches could be used to track viewers or to show attacker images | The cover is sent only if it is `https` on `googleusercontent.com`, `ytimg.com` or `ggpht.com` (an exact host or a dot-suffix), with no userinfo, no port and at most 256 characters. Anything else falls back to our own asset key. Tested with lookalike hosts, `http`, userinfo and an oversized URL |
+| **JSON injection into the IPC frame**: a frame built by string concatenation lets a title change the payload | The payload is a `QJsonObject` serialised by Qt. Titles, artists and albums are only values, and the frame length is computed from the serialised bytes |
+| **A user-set client id redirecting presence**: a crafted id in settings | The id is a settings value the user typed. It only selects which Discord application renders the card. With a custom id we don't send our asset keys (`IsBuiltInClientId`), and the cover and button rules are unchanged |
+| **A menu action that outlives its row**: a stale closure removing the wrong song, or a page-supplied callback in a menu | `removeAction` is set on every `openTrack` (null without extras), so the next row can't inherit it (tested). The closure only carries a `setVideoId`. `removeTrack` looks up the current row by that id, so a list that changed since the menu opened can't remove a different song. `CollectionPageModel::removeAt` still checks that the playlist is editable, the row is in range and the `setVideoId` is not empty, and the edit goes through the rate-limited engine (rule 6) |
+| **Rich text in the menu** (Qt CVE-2025-12385, Text `<img>` size) | The new entry's text is a fixed translatable string; the toast shows the playlist title as plain text |
+
+**Residual risk:** the song, artist, album and cover of what you play appear on your Discord profile while the setting is on (off by default; the Settings text says what is shared). Incognito isn't wired to presence because incognito only covers listening history today.
+
+Sources: [Discord support forum, IPC authentication](https://support.discord.com/hc/da/community/posts/360038666632-IPC-authentication), [unofficial IPC protocol notes (foxt/easy-presence)](https://github.com/foxt/easy-presence/blob/master/ipc.md), [ZDI-26-040, Discord `discord_rpc` search-path LPE (CVE-2026-0776)](https://zerodayinitiative.com/advisories/ZDI-26-040), [Kaspersky, Discord scams](https://www.kaspersky.com/resource-center/threats/discord-scams), [Check Point, hijacked Discord invites](https://research.checkpoint.com/2025/from-trust-to-threat-hijacked-discord-invites-used-for-multi-stage-malware-delivery/).
