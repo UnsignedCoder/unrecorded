@@ -70,7 +70,32 @@ Injected with `AddScriptToExecuteOnDocumentCreated`. It runs only in the top-lev
 - The ad flag comes from `.ad-showing` / `.ad-interrupting`.
 - It never uses `eval` or `innerHTML` (checked by a unit test).
 
-The first page event after a Load reconciles the page with the engine: the volume is applied, and play or pause follows the last Play/Pause call, since the page may autoplay on its own.
+The first page event after a Load reconciles the page with the engine: play or pause follows the last Play/Pause call, since the page may autoplay on its own.
+
+### Volume and mute hold against the page (1.0.1, ADR-0231)
+
+YouTube Music's own player sets `video.volume` and `video.muted` by itself: on a new media element, around ads, on resume after a pause. In 1.0.0 the engine sent the volume once per Load, so a muted fallback turned itself back on after a few minutes. Now three layers hold it:
+
+```mermaid
+sequenceDiagram
+    participant App as PlaybackController
+    participant FB as FallbackBackend (PageSync)
+    participant WV as WebView2
+    participant JS as Controller script
+    participant P as YouTube's player
+    App->>FB: SetVolume(0) (mute)
+    FB->>WV: put_IsMuted(TRUE)
+    FB->>JS: {"cmd":"volume","value":0}
+    JS->>P: video.volume = 0, video.muted = true
+    P-->>JS: resets video.volume = 1 (resume, ad)
+    JS->>P: volumechange: re-apply (max 20 per second)
+    JS-->>FB: state event (paused, playing, ad flag)
+    FB->>JS: state or ad flag changed: re-send the volume
+```
+
+1. **Host mute.** A wanted volume of 0 also mutes the WebView2 itself (`ICoreWebView2_8::put_IsMuted`), which no script in the page can undo.
+2. **The script holds the wanted value.** It keeps the last `volume` command (also before a `<video>` exists) and re-applies it on `volumechange` and on every media event it reports, at most 20 corrections a second so a page that keeps fighting can't spin the loop. Volume 0 also sets `muted`.
+3. **The engine re-sends.** `FallbackProtocol::PageSync` (pure, unit-tested) re-sends the volume on every change of the page's state or ad flag, not on the 500 ms position ticks.
 
 ## Consent
 
@@ -94,6 +119,9 @@ The profile is **not** split into an ephemeral fallback profile: the fallback ex
 ## Tests
 
 - `FallbackProtocol.*`: the message shape (11 malformed variants rejected), allowlists (path, suffix, label, userinfo and backslash tricks; http, wss and file schemes), script scope.
+- `FallbackPageSync.*`: the volume is re-sent after a Load, on every state change (pause, resume, stall) and ad start or end, never on plain position ticks; play/pause is reconciled once per Load; an error event keeps that pending; other-track and stopped events.
+- `FallbackProtocol.ControllerScriptHoldsTheWantedVolumeAgainstThePage`: the real controller script in the QuickJS sandbox with a scripted page (a fake `<video>` whose setters fire `volumechange`): a mute sent before the element exists is applied when it appears, YouTube restoring its volume is undone, a reset we never heard about is undone on the next pause, a fighting page is bounded, malformed values are ignored and big ones clamped.
+- `PlaybackController.MuteHoldsOnTheFallbackAcrossTracksPausesAndFades`: with a fake backend, every volume handed to the fallback while muted is 0 (each load, pause and resume, a Connect fade).
 - `BackendPolicy.*`: the startup decision table and per-track retry rules.
 - `WebView2Runtime.*`: version parsing (channel suffixes, malformed and overflowing parts), numeric (not lexical) comparison, the minimum, and that `CheckInstalled` agrees with the pure check on this machine.
 - `FallbackBackend.LIVE_PlaysPausesAndSeeks`: real YouTube Music, muted. Waits through any ad, then checks duration, seek accuracy and that pause holds.

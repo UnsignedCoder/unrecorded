@@ -1,5 +1,6 @@
 #include "engine/Public/Playback/FallbackBackend.h"
 
+#include <algorithm>
 #include <array>
 #include <cwctype>
 #include <regex>
@@ -119,6 +120,22 @@ std::wstring_view ControllerScript() {
   const wv = window.chrome && window.chrome.webview;
   if (!wv) return;
   let video = null, lastSent = 0, holdEnded = false;
+  // The volume the engine asked for (null until it sends one). YouTube Music's own player
+  // sets video.volume and video.muted itself (new media element, ads, resume), so this is
+  // re-applied whenever the element reports a change. At most 20 corrections a second, so
+  // a page that keeps fighting it can't spin the loop.
+  let wantVolume = null, fixes = 0, fixWindow = 0;
+  const applyVolume = (v) => {
+    if (wantVolume === null || !v) return;
+    const muted = wantVolume === 0;
+    const off = Math.abs(v.volume - wantVolume) > 0.001 || v.muted !== muted;
+    if (!off) return;
+    const now = Date.now();
+    if (now - fixWindow >= 1000) { fixWindow = now; fixes = 0; }
+    if (++fixes > 20) return;
+    v.volume = wantVolume;
+    v.muted = muted;
+  };
   const currentId = () => new URLSearchParams(location.search).get('v') || '';
   const stateOf = (v) => holdEnded || v.ended ? 'ended' : (v.paused ? 'paused' : (v.readyState < 3 ? 'buffering' : 'playing'));
   const send = (state) => {
@@ -139,9 +156,12 @@ std::wstring_view ControllerScript() {
       v.addEventListener(e, () => {
         // After the requested track ends, hold it there instead of following YTM's autoplay.
         if (holdEnded && e === 'playing') v.pause();
+        applyVolume(v);
         send(stateOf(v));
       });
     }
+    v.addEventListener('volumechange', () => applyVolume(v));
+    applyVolume(v);
     v.addEventListener('ended', () => { holdEnded = true; send('ended'); });
     v.addEventListener('timeupdate', () => {
       const now = Date.now();
@@ -156,7 +176,13 @@ std::wstring_view ControllerScript() {
   }).observe(document, { childList: true, subtree: true }); // documentElement may not exist yet
   wv.addEventListener('message', (e) => {
     const m = e.data;
-    if (!m || typeof m !== 'object' || !video) return;
+    if (!m || typeof m !== 'object') return;
+    // The wanted volume is kept even before a <video> exists, and applied once one does.
+    if (m.cmd === 'volume') {
+      if (Number.isFinite(m.value)) { wantVolume = Math.min(1, Math.max(0, m.value)); fixes = 0; applyVolume(video); }
+      return;
+    }
+    if (!video) return;
     switch (m.cmd) {
       // A rejected play() (no source yet) is not an error: the next state event shows reality.
       case 'play': if (!holdEnded) video.play().catch(() => {}); break;
@@ -164,13 +190,62 @@ std::wstring_view ControllerScript() {
       case 'seek':
         if (Number.isFinite(m.ms) && m.ms >= 0) { holdEnded = false; video.currentTime = m.ms / 1000; }
         break;
-      case 'volume':
-        if (Number.isFinite(m.value)) video.volume = Math.min(1, Math.max(0, m.value));
-        break;
     }
   });
 })();)JS";
     return Script;
+}
+
+float PageVolume(const float Linear) {
+    const float Clamped = std::clamp(Linear, 0.0f, 1.0f);
+    return Clamped * Clamped * Clamped;
+}
+
+void PageSync::OnLoad(std::string VideoId) {
+    LoadedId = std::move(VideoId);
+    bReconcilePending = true;
+    LastPageState.reset();
+    bLastAd = false;
+}
+
+void PageSync::OnStop() {
+    LoadedId.clear();
+    bWantPlaying = false;
+    bReconcilePending = false;
+    LastPageState.reset();
+    bLastAd = false;
+}
+
+void PageSync::SetVolume(const float Linear) {
+    Volume = std::clamp(Linear, 0.0f, 1.0f);
+}
+
+std::optional<PageSync::Actions> PageSync::OnEvent(const PageEvent& Event) {
+    if (LoadedId.empty()) {
+        return std::nullopt;
+    }
+    Actions Out;
+    if (!Event.VideoId.empty() && Event.VideoId != LoadedId) {
+        Out.bOtherTrack = true;
+        return Out;
+    }
+    if (Event.State == PlayerState::Error) {
+        LastPageState = Event.State;
+        return Out;
+    }
+    // YouTube's player can reset the element's volume or mute whenever its state or ad flag
+    // changes, so re-assert ours on every such change (not on every 500 ms position tick).
+    if (bReconcilePending || LastPageState != Event.State || bLastAd != Event.bAd) {
+        Out.PageVolume = FallbackProtocol::PageVolume(Volume);
+    }
+    if (bReconcilePending) {
+        bReconcilePending = false;
+        Out.bSendPlay = bWantPlaying && Event.State == PlayerState::Paused;
+        Out.bSendPause = !bWantPlaying && (Event.State == PlayerState::Playing || Event.State == PlayerState::Buffering);
+    }
+    LastPageState = Event.State;
+    bLastAd = Event.bAd;
+    return Out;
 }
 
 } // namespace unsignedhx::FallbackProtocol

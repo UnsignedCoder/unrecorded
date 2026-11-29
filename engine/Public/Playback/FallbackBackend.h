@@ -48,6 +48,68 @@ namespace unsignedhx {
 
         /** @brief The script injected into every music.youtube.com document. */
         std::wstring_view ControllerScript();
+
+        /**
+         * @brief Volume for `video.volume`: the same cubic curve as the native Player, so the
+         *        slider sounds the same on both backends.
+         */
+        float PageVolume(float Linear);
+
+        /**
+         * @brief The engine's half of keeping the page in line with what the user asked for.
+         *
+         * YouTube Music's own player resets `video.volume` and `video.muted` on its own (new
+         * media element, ad breaks, resume after a pause), so the wanted volume is re-sent on
+         * every change of the page's state or ad flag, not only once after a Load (bug fixed in
+         * 1.0.1, ADR-0231). Pure and not thread-safe: FallbackBackend calls it under its mutex.
+         */
+        class PageSync {
+        public:
+            /** @brief What to send to the page after one event. */
+            struct Actions {
+                /** The page moved on to another `v=` (YTM's autoplay): ours has ended. */
+                bool bOtherTrack = false;
+                /** `video.volume` to send (PageVolume of the wanted linear volume), if any. */
+                std::optional<float> PageVolume;
+                /** Send play (the page paused itself on load while we want to play). */
+                bool bSendPlay = false;
+                /** Send pause (the page autoplays while we want it paused). */
+                bool bSendPause = false;
+            };
+
+            /** @brief A new track is loading: the next event reconciles play/pause and volume. */
+            void OnLoad(std::string VideoId);
+            /** @brief Nothing is loaded any more; events are ignored until the next OnLoad. */
+            void OnStop();
+            /** @brief Play (true) or Pause (false) was asked for. */
+            void SetWantPlaying(bool bPlaying) { bWantPlaying = bPlaying; }
+            /** @brief The wanted linear volume (0 = muted), clamped to 0..1. */
+            void SetVolume(float Linear);
+            /** @brief The wanted linear volume. */
+            float GetVolume() const { return Volume; }
+            /** @brief True while the wanted volume is 0 (muted, or a fade at its bottom). */
+            bool IsMuted() const { return Volume <= 0.0f; }
+            /** @brief True between OnLoad and OnStop. */
+            bool HasTrack() const { return !LoadedId.empty(); }
+            /** @brief The loaded video id (empty when none). */
+            const std::string& GetLoadedId() const { return LoadedId; }
+            /** @brief Decides what to send for one validated page event; nullopt = ignore it. */
+            std::optional<Actions> OnEvent(const PageEvent& Event);
+
+        private:
+            /** The `v=` of the current Load. */
+            std::string LoadedId;
+            /** Play/Pause as last asked for. */
+            bool bWantPlaying = false;
+            /** First event after a Load: bring the page in line with Play/Pause. */
+            bool bReconcilePending = false;
+            /** Wanted linear volume. */
+            float Volume = 1.0f;
+            /** Page state of the last event (to re-assert the volume when it changes). */
+            std::optional<PlayerState> LastPageState;
+            /** Ad flag of the last event. */
+            bool bLastAd = false;
+        };
     } // namespace FallbackProtocol
 
     /** @brief Options for the fallback player. */

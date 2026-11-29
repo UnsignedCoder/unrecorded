@@ -47,7 +47,8 @@ namespace {
         void Pause() override { std::scoped_lock Lock(Mutex); State = PlayerState::Paused; }
         void Seek(std::chrono::milliseconds P) override { std::scoped_lock Lock(Mutex); Position = P; }
         void Stop() override { std::scoped_lock Lock(Mutex); State = PlayerState::Idle; }
-        void SetVolume(float) override {}
+        void SetVolume(float V) override { std::scoped_lock Lock(Mutex); Volumes.push_back(V); }
+        std::vector<float> GetVolumes() const { std::scoped_lock Lock(Mutex); return Volumes; }
         PlayerState GetState() const override { std::scoped_lock Lock(Mutex); return State; }
         std::chrono::milliseconds GetPosition() const override { std::scoped_lock Lock(Mutex); return Position; }
         std::chrono::milliseconds GetDuration() const override { return 200s; }
@@ -93,6 +94,7 @@ namespace {
         StateCallback Callback;
         std::vector<std::pair<double, double>> Buffered;
         std::vector<std::string> Devices;
+        std::vector<float> Volumes;
     };
 
     std::vector<Track> Tracks(std::initializer_list<const char*> Ids) {
@@ -322,6 +324,35 @@ TEST(PlaybackController, DetachFallbackStopsUnhooksAndReacquires) {
     C.WaitIdle();
     EXPECT_EQ(C.GetSnapshot().Current->Song.VideoId, "bbbbbbbbbbb");
     EXPECT_GE(Acquired.load(), 2);
+}
+
+// 1.0.1: mute must hold on the fallback. Every volume the controller hands the backend while
+// muted is 0: on each new track, across pause and resume, and when a Connect fade ends.
+TEST(PlaybackController, MuteHoldsOnTheFallbackAcrossTracksPausesAndFades) {
+    QueueModel Queue;
+    Queue.SetQueue(Tracks({"aaaaaaaaaaa", "bbbbbbbbbbb"}), 0, {});
+    FakeBackend Native("native");
+    FakeBackend Fallback("fallback");
+    PlaybackController C(Queue, {.Native = &Native, .GetFallback = [&]() -> IPlaybackBackend* { return &Fallback; }, .Choice = BackendChoice::Fallback});
+    C.SetVolume(0.0f); // the app mutes by sending 0
+    C.PlayCurrent();
+    C.WaitIdle();
+    ASSERT_EQ(C.GetSnapshot().Source, "fallback");
+    C.TogglePause(); // pause
+    C.TogglePause(); // and resume
+    C.SetFadeGain(0.5f); // a Connect handoff fades...
+    C.SetFadeGain(1.0f); // ...and restores the gain, never the user's volume
+    Fallback.FinishTrack();
+    C.WaitIdle();
+    EXPECT_EQ(C.GetSnapshot().Current->Song.VideoId, "bbbbbbbbbbb");
+    const std::vector<float> Volumes = Fallback.GetVolumes();
+    ASSERT_GE(Volumes.size(), 4u) << "applied on each load and each fade step";
+    for (const float V : Volumes) {
+        EXPECT_EQ(V, 0.0f);
+    }
+    C.SetVolume(0.4f); // unmute
+    C.WaitIdle();
+    EXPECT_FLOAT_EQ(Fallback.GetVolumes().back(), 0.4f);
 }
 
 TEST(PlaybackController, OfflinePlaysCachedTracksAndSkipsTheRest) {

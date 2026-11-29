@@ -71,11 +71,8 @@ struct FallbackBackend::Impl {
     std::optional<Error> StartError;
     std::deque<std::function<void()>> Commands;
     StateCallback OnState;
-    std::string LoadedId;
-    bool bWantPlaying = false;
-    /** First page event after a Load: bring the page in line with Play/Pause/volume. */
-    bool bReconcilePending = false;
-    float Volume = 1.0f;
+    /** Loaded track, wanted play/pause and volume, and what to re-send to the page. */
+    FallbackProtocol::PageSync Sync;
 
     // --- Lock-free snapshot for getters ---
     std::atomic<PlayerState> State{PlayerState::Idle};
@@ -121,31 +118,38 @@ struct FallbackBackend::Impl {
         }
     }
 
+    /**
+     * Applies the wanted volume to the page: `video.volume` through the controller script,
+     * and mute at the WebView2 level as well (ICoreWebView2_8::put_IsMuted), which the page's
+     * own player cannot undo.
+     */
+    void SendVolume(const float Linear) {
+        PostToPage(std::format(R"({{"cmd":"volume","value":{}}})", FallbackProtocol::PageVolume(Linear)));
+        Post([this, bMute = Linear <= 0.0f] {
+            if (ComPtr<ICoreWebView2_8> WebView8; WebView && SUCCEEDED(WebView.As(&WebView8))) {
+                WebView8->put_IsMuted(bMute ? TRUE : FALSE);
+            }
+        });
+    }
+
     /** UI thread: one validated message from the page. */
     void OnPageMessage(const FallbackProtocol::PageEvent& Event) {
-        bool bOtherTrack = false;
-        bool bSendPlay = false;
-        bool bSendPause = false;
-        float VolumeToSend = -1.0f;
+        std::optional<FallbackProtocol::PageSync::Actions> Actions;
+        float Linear = 1.0f;
         {
             std::scoped_lock Lock(Mutex);
-            if (LoadedId.empty()) {
-                return;
-            }
-            bOtherTrack = !Event.VideoId.empty() && Event.VideoId != LoadedId;
-            if (!bOtherTrack) {
+            Actions = Sync.OnEvent(Event);
+            Linear = Sync.GetVolume();
+            if (Actions && !Actions->bOtherTrack) {
                 PositionMs = Event.Position.count();
                 DurationMs = Event.Duration.count();
                 bAd = Event.bAd;
-                if (bReconcilePending && Event.State != PlayerState::Error) {
-                    bReconcilePending = false;
-                    VolumeToSend = Volume;
-                    bSendPlay = bWantPlaying && Event.State == PlayerState::Paused;
-                    bSendPause = !bWantPlaying && (Event.State == PlayerState::Playing || Event.State == PlayerState::Buffering);
-                }
             }
         }
-        if (bOtherTrack) {
+        if (!Actions) {
+            return;
+        }
+        if (Actions->bOtherTrack) {
             // YouTube Music moved on to its own next track: ours has ended. Hold the page.
             if (State.load() != PlayerState::Ended) {
                 PostToPage(R"({"cmd":"pause"})");
@@ -153,10 +157,11 @@ struct FallbackBackend::Impl {
             }
             return;
         }
-        if (VolumeToSend >= 0.0f) {
-            // Same cubic curve as the native Player, so the slider sounds the same on both backends.
-            PostToPage(std::format(R"({{"cmd":"volume","value":{}}})", VolumeToSend * VolumeToSend * VolumeToSend));
+        if (Actions->PageVolume) {
+            SendVolume(Linear);
         }
+        const bool bSendPlay = Actions->bSendPlay;
+        const bool bSendPause = Actions->bSendPause;
         if (bSendPlay) {
             PostToPage(R"({"cmd":"play"})");
         }
@@ -170,7 +175,7 @@ struct FallbackBackend::Impl {
 
     bool HasLoadedTrack() {
         std::scoped_lock Lock(Mutex);
-        return !LoadedId.empty();
+        return Sync.HasTrack();
     }
 
     /** UI thread: blocks a request with a synthetic 403. */
@@ -589,8 +594,7 @@ Result<void> FallbackBackend::Load(const std::string& VideoId) {
         if (!Pimpl->bReady || !Pimpl->Window) {
             return MakeError(ErrorCode::InvalidState, "fallback player is not running");
         }
-        Pimpl->LoadedId = VideoId;
-        Pimpl->bReconcilePending = true;
+        Pimpl->Sync.OnLoad(VideoId);
     }
     Pimpl->PositionMs = 0;
     Pimpl->DurationMs = 0;
@@ -611,7 +615,7 @@ Result<void> FallbackBackend::Load(const std::string& VideoId) {
 void FallbackBackend::Play() {
     {
         std::scoped_lock Lock(Pimpl->Mutex);
-        Pimpl->bWantPlaying = true;
+        Pimpl->Sync.SetWantPlaying(true);
     }
     Pimpl->PostToPage(R"({"cmd":"play"})");
 }
@@ -619,7 +623,7 @@ void FallbackBackend::Play() {
 void FallbackBackend::Pause() {
     {
         std::scoped_lock Lock(Pimpl->Mutex);
-        Pimpl->bWantPlaying = false;
+        Pimpl->Sync.SetWantPlaying(false);
     }
     Pimpl->PostToPage(R"({"cmd":"pause"})");
 }
@@ -631,8 +635,7 @@ void FallbackBackend::Seek(const std::chrono::milliseconds Position) {
 void FallbackBackend::Stop() {
     {
         std::scoped_lock Lock(Pimpl->Mutex);
-        Pimpl->bWantPlaying = false;
-        Pimpl->LoadedId.clear();
+        Pimpl->Sync.OnStop();
     }
     Pimpl->Post([Self = Pimpl.get()] {
         if (Self->WebView) {
@@ -645,12 +648,13 @@ void FallbackBackend::Stop() {
 }
 
 void FallbackBackend::SetVolume(const float Linear) {
-    const float Clamped = std::clamp(Linear, 0.0f, 1.0f);
+    float Clamped = 1.0f;
     {
         std::scoped_lock Lock(Pimpl->Mutex);
-        Pimpl->Volume = Clamped;
+        Pimpl->Sync.SetVolume(Linear);
+        Clamped = Pimpl->Sync.GetVolume();
     }
-    Pimpl->PostToPage(std::format(R"({{"cmd":"volume","value":{}}})", Clamped * Clamped * Clamped)); // perceptual, as in Player
+    Pimpl->SendVolume(Clamped);
 }
 
 PlayerState FallbackBackend::GetState() const {

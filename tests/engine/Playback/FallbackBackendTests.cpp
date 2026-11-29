@@ -7,6 +7,7 @@
 #include <thread>
 
 #include "engine/Public/Playback/FallbackBackend.h"
+#include "engine/Public/Stream/JsSandbox.h"
 
 using namespace unsignedhx;
 using namespace unsignedhx::FallbackProtocol;
@@ -76,6 +77,156 @@ TEST(FallbackProtocol, ControllerScriptIsScopedToTheTopLevelYtmDocument) {
     EXPECT_NE(Script.find(L"location.hostname !== 'music.youtube.com'"), std::wstring_view::npos);
     EXPECT_EQ(Script.find(L"eval("), std::wstring_view::npos);
     EXPECT_EQ(Script.find(L"innerHTML"), std::wstring_view::npos);
+}
+
+namespace {
+    PageEvent Event(const PlayerState State, const bool bAd = false, std::string VideoId = "dQw4w9WgXcQ") {
+        return PageEvent{.State = State, .Position = 1000ms, .Duration = 200'000ms, .bAd = bAd, .VideoId = std::move(VideoId)};
+    }
+} // namespace
+
+// 1.0.1: mute did not hold on the fallback. The volume went to the page once per Load, and
+// YouTube's own player reset it later (resume after a pause, ads, a new media element).
+TEST(FallbackPageSync, ReassertsTheVolumeOnEveryPageStateChange) {
+    PageSync Sync;
+    EXPECT_FALSE(Sync.OnEvent(Event(PlayerState::Playing))) << "nothing loaded: page events are ignored";
+
+    Sync.SetVolume(0.0f); // muted
+    EXPECT_TRUE(Sync.IsMuted());
+    Sync.SetWantPlaying(true);
+    Sync.OnLoad("dQw4w9WgXcQ");
+
+    auto A = Sync.OnEvent(Event(PlayerState::Paused)); // first event after the Load
+    ASSERT_TRUE(A);
+    ASSERT_TRUE(A->PageVolume);
+    EXPECT_EQ(*A->PageVolume, 0.0f);
+    EXPECT_TRUE(A->bSendPlay);
+
+    A = Sync.OnEvent(Event(PlayerState::Playing)); // state change: re-assert
+    ASSERT_TRUE(A && A->PageVolume);
+    EXPECT_EQ(*A->PageVolume, 0.0f);
+    EXPECT_FALSE(A->bSendPlay) << "play/pause is reconciled only once per Load";
+
+    A = Sync.OnEvent(Event(PlayerState::Playing)); // a 500 ms position tick: nothing to send
+    ASSERT_TRUE(A);
+    EXPECT_FALSE(A->PageVolume);
+
+    for (const PlayerState S : {PlayerState::Paused, PlayerState::Playing, PlayerState::Buffering, PlayerState::Playing}) {
+        A = Sync.OnEvent(Event(S)); // pause and resume, a stall
+        ASSERT_TRUE(A && A->PageVolume) << PlayerStateName(S);
+        EXPECT_EQ(*A->PageVolume, 0.0f);
+    }
+    A = Sync.OnEvent(Event(PlayerState::Playing, /*bAd*/ true)); // an ad starts
+    ASSERT_TRUE(A && A->PageVolume);
+    A = Sync.OnEvent(Event(PlayerState::Playing, /*bAd*/ false)); // and ends
+    ASSERT_TRUE(A && A->PageVolume);
+    EXPECT_EQ(*A->PageVolume, 0.0f);
+
+    Sync.SetVolume(0.5f); // unmuted: the next change sends the cubic page volume
+    A = Sync.OnEvent(Event(PlayerState::Paused));
+    ASSERT_TRUE(A && A->PageVolume);
+    EXPECT_FLOAT_EQ(*A->PageVolume, 0.125f);
+    EXPECT_FLOAT_EQ(PageVolume(2.0f), 1.0f);
+    EXPECT_FLOAT_EQ(PageVolume(-1.0f), 0.0f);
+
+    A = Sync.OnEvent(Event(PlayerState::Playing, false, "otherTrack1")); // YTM's autoplay
+    ASSERT_TRUE(A);
+    EXPECT_TRUE(A->bOtherTrack);
+    EXPECT_FALSE(A->PageVolume);
+
+    Sync.OnLoad("dQw4w9WgXcQ"); // a new Load re-sends even if the state looks the same
+    A = Sync.OnEvent(Event(PlayerState::Paused));
+    ASSERT_TRUE(A && A->PageVolume);
+    Sync.OnStop();
+    EXPECT_FALSE(Sync.HasTrack());
+    EXPECT_FALSE(Sync.OnEvent(Event(PlayerState::Playing)));
+}
+
+TEST(FallbackPageSync, AnErrorEventKeepsTheLoadReconcilePending) {
+    PageSync Sync;
+    Sync.SetVolume(0.0f);
+    Sync.OnLoad("dQw4w9WgXcQ");
+    auto A = Sync.OnEvent(Event(PlayerState::Error));
+    ASSERT_TRUE(A);
+    EXPECT_FALSE(A->PageVolume);
+    A = Sync.OnEvent(Event(PlayerState::Playing)); // want paused: pause it, and mute
+    ASSERT_TRUE(A && A->PageVolume);
+    EXPECT_TRUE(A->bSendPause);
+}
+
+namespace {
+    std::filesystem::path BoxPath() {
+        auto Here = JsSandbox::DefaultExePath().parent_path();
+        return Here.parent_path() / "jsbox" / "ytm-jsbox.exe";
+    }
+
+    /**
+     * A scripted page for the controller script in the QuickJS sandbox: a fake <video> whose
+     * volume and muted setters fire `volumechange` on a change (as the DOM does), a fake
+     * chrome.webview, and a MutationObserver the test triggers by hand.
+     */
+    constexpr const char* FakePage = R"JS(
+var posted = [], listeners = {}, observerCb = null, haveVideo = false;
+var vol = 1, mut = false;
+var video = {
+  paused: true, ended: false, readyState: 4, currentTime: 0, duration: 200, _l: {},
+  get volume() { return vol; }, set volume(x) { if (x !== vol) { vol = x; this.fire('volumechange'); } },
+  get muted() { return mut; }, set muted(x) { if (x !== mut) { mut = x; this.fire('volumechange'); } },
+  addEventListener(e, f) { (this._l[e] = this._l[e] || []).push(f); },
+  fire(e) { (this._l[e] || []).slice().forEach(function (f) { f(); }); },
+  play() { this.paused = false; return { catch: function () {} }; },
+  pause() { this.paused = true; },
+};
+var window = globalThis;
+window.top = window;
+var location = { hostname: 'music.youtube.com', search: '?v=dQw4w9WgXcQ' };
+window.chrome = { webview: { postMessage: function (m) { posted.push(m); }, addEventListener: function (t, f) { listeners[t] = f; } } };
+function URLSearchParams(s) { this.get = function (k) { var m = new RegExp('[?&]' + k + '=([^&]*)').exec(s); return m ? m[1] : null; }; }
+var document = { querySelector: function (sel) { return sel === 'video' && haveVideo ? video : null; } };
+function MutationObserver(cb) { observerCb = cb; this.observe = function () {}; }
+)JS";
+
+    constexpr const char* Scenario = R"JS(
+function cmd(m) { listeners.message({ data: m }); }
+function near(a, b) { return Math.abs(a - b) < 1e-6; }
+function scenario() {
+  var r = [];
+  cmd({ cmd: 'volume', value: 0 });              // muted before the <video> exists
+  haveVideo = true; observerCb();                // the element appears
+  r.push(vol === 0 && mut === true);
+  video.volume = 1; video.muted = false;         // YTM restores its own volume
+  r.push(vol === 0 && mut === true);
+  vol = 0.7; mut = false; video.fire('pause');   // a reset we never heard about, then a pause
+  r.push(vol === 0 && mut === true);
+  cmd({ cmd: 'volume', value: 0.3 });            // unmute
+  r.push(near(vol, 0.3) && mut === false);
+  var fights = 0, fighting = true;               // a page that keeps fighting: bounded
+  video.addEventListener('volumechange', function () { if (fighting && fights++ < 1000) video.volume = 1; });
+  video.volume = 1;
+  r.push(fights > 1 && fights < 1000);
+  fighting = false;
+  cmd({ cmd: 'volume', value: 0.3 });            // a fresh command applies again
+  r.push(near(vol, 0.3));
+  cmd({ cmd: 'volume', value: 'loud' });         // malformed: ignored
+  cmd({ cmd: 'volume', value: 5 });              // clamped
+  r.push(vol === 1);
+  return r.join(',');
+}
+)JS";
+} // namespace
+
+TEST(FallbackProtocol, ControllerScriptHoldsTheWantedVolumeAgainstThePage) {
+    std::string Script;
+    for (const wchar_t C : ControllerScript()) {
+        ASSERT_LT(static_cast<unsigned>(C), 128u) << "the controller script is ASCII";
+        Script.push_back(static_cast<char>(C));
+    }
+    JsSandbox Box(BoxPath());
+    const Result<void> Loaded = Box.Load(std::string(FakePage) + Script + Scenario);
+    ASSERT_TRUE(Loaded) << Loaded.error().ToString();
+    const Result<std::string> R = Box.Call("scenario", {});
+    ASSERT_TRUE(R) << R.error().ToString();
+    EXPECT_EQ(*R, "true,true,true,true,true,true,true");
 }
 
 TEST(FallbackBackend, RejectsBadIdsAndCommandsBeforeStart) {
