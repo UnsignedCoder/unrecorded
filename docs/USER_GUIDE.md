@@ -4,23 +4,9 @@ Unrecorded is a desktop app for YouTube Music on Windows. It plays your music wi
 
 This guide is for people who use the app. If you want to build it or change the code, start at the [docs index](README.md).
 
-```mermaid
-flowchart LR
-    subgraph W["The Unrecorded window"]
-        direction LR
-        SB["Sidebar<br/>Home · Explore · Library · History<br/>Liner Notes · Assistant · Jam<br/>your playlists · Settings"]
-        TB["Title bar<br/>search · account"]
-        PG["Page<br/>albums, artists, playlists,<br/>search results, settings"]
-        PB["Player bar<br/>song · play controls · volume<br/>output device · Jam · devices · queue"]
-    end
-    PB -->|"click the cover"| NP["Now Playing<br/>Up next · Lyrics · Related"]
-    NP -->|"F11"| FS["Full-screen lyrics"]
-    PB --> MP["Mini player<br/>(small window, always on top)"]
-    PB --> QD["Queue drawer"]
-    W -.-> TR["Tray icon, taskbar buttons,<br/>media keys"]
-```
+<p align="center"><img src="images/home.png" width="860" alt="The Unrecorded window: the sidebar on the left, the search box and account button in the title bar, the Home page in the middle and the player bar along the bottom"></p>
 
-The sidebar takes you to the main pages and lists your playlists. The title bar holds the search box and your account. The player bar sits along the bottom whenever a song is loaded; everything to do with what's playing starts there.
+The sidebar takes you to the main pages (Home, Explore, Library, History, Liner Notes, Assistant, Jam, Settings and Appearance) and lists your playlists; **Ctrl+B** folds it down to icons. The title bar holds the search box and your account. The player bar sits along the bottom whenever a song is loaded; everything to do with what's playing starts there.
 
 ## Contents
 
@@ -66,20 +52,10 @@ Updates: once a day the app checks GitHub for a newer release and shows a banner
 
 ## Signing in
 
-```mermaid
-flowchart TD
-    A["Open Unrecorded"] --> B{"Signed in?"}
-    B -- "no" --> C["Click the account button<br/>in the title bar"]
-    C --> D["Google's own sign-in page<br/>opens in a separate window"]
-    D --> E["Sign in as you would on the web"]
-    E --> B
-    B -- "yes" --> P{"YouTube Music Premium?"}
-    P -- "yes" --> N["Unrecorded's own player<br/>up to 256 kbps, gapless, crossfade"]
-    P -- "no" --> F["YouTube's own player<br/>inside the app, with its ads"]
-    N -. "if YouTube changes something<br/>and the own player breaks" .-> F
-```
+<p align="center"><img src="images/settings.png" width="760" alt="The top of Settings while signed out: the AI section, then Account with 'Not signed in' and a Sign in button, then Playback"></p>
+<p align="center"><sub>Settings while signed out. The <b>Sign in</b> button here and the one in the title bar open the same sign-in window.</sub></p>
 
-1. Click the account button at the right of the title bar.
+1. Click the account button (**Sign in**) at the right of the title bar.
 2. A sign-in window opens with Google's normal sign-in page. Sign in with your Google account there. Unrecorded never sees your password: Google handles it, and the app keeps only the resulting session, encrypted so that only your Windows account on this PC can read it.
 3. When the window closes, your library starts syncing. The sidebar shows "Getting your playlists…" while it does.
 
@@ -94,18 +70,6 @@ How sign-in works in detail: [engine/AUTH.md](engine/AUTH.md). The fallback play
 ## Accounts
 
 If you use more than one Google account, or a brand account (a YouTube channel you manage), you can switch between them without signing in again.
-
-```mermaid
-flowchart LR
-    subgraph S["One Google sign-in session"]
-        G1["Google account 1"]
-        G2["Google account 2"]
-        B1["Brand account<br/>(channel under account 1)"]
-        G1 --- B1
-    end
-    S --> AM["Account menu in the title bar<br/>or Settings > Account > Switch account"]
-    AM --> L1["Each account keeps its own<br/>library, queue, last song<br/>and listening history"]
-```
 
 - **Switching.** Click your picture in the title bar and choose an account, or go to **Settings > Account > Switch account**. Brand accounts appear indented under the Google account they belong to. Each account has its own library copy, queue, last song and listening history on your PC; nothing mixes between them.
 - **Adding an account.** Sign in to another Google account in the sign-in window (Google's "Add another account"). It joins the list.
@@ -126,9 +90,14 @@ Left to right:
 
 ### Queue, Now Playing and full-screen lyrics
 
+<p align="center"><img src="images/now-playing.png" width="860" alt="Now Playing: the cover art on the left over a blurred cover background, the Lyrics tab on the right with the current words lit up"></p>
+<p align="center"><sub>Now Playing on the <b>Lyrics</b> tab, with the cover art as the background (the two buttons at the top left switch between visualizer and cover).</sub></p>
+
 - **Queue** (Ctrl+Shift+Q): a drawer on the right. Drag songs by their handle to reorder, remove them, or double-click one to play it. "Playing from…" takes you back to the album or playlist. **Clear** removes everything after the current song; **Save** turns the queue into a new private playlist.
 - **Now Playing** (Ctrl+Shift+N, or click the cover): slides up over the window with three tabs: **Up next**, **Lyrics** and **Related** (more music like this song). Esc closes it.
 - **Full-screen lyrics** (F11 while Now Playing is open): the lyrics panel grows into a card in the middle of the screen, the window goes full screen, and a slim player sits under the card. It fades away after three seconds without mouse movement and comes back when you move the mouse or press a key. Esc or F11 leaves.
+
+<p align="center"><img src="images/lyrics-fullscreen.png" width="860" alt="Full-screen lyrics: a large lyrics card over the blurred cover, with the slim player underneath"></p>
 
 ### Background: visualizer or cover art
 
@@ -136,7 +105,9 @@ Behind Now Playing and full-screen lyrics you can show either a **visualizer** t
 
 ### Mini player
 
-Ctrl+Shift+M (or the mini player button) opens a small window that stays on top of everything: cover, title, controls and seek bar. Drag it anywhere; it remembers where you left it.
+Ctrl+Shift+M (or the mini player button) opens a small window that stays on top of everything: cover, title, controls and seek bar. Drag it anywhere; it remembers where you left it. The arrow goes back to the full window.
+
+<p align="center"><img src="images/mini-player.png" width="380" alt="The mini player: cover, title, artist, previous, play and next, and the seek bar"></p>
 
 ### Output device and sound
 
@@ -166,11 +137,32 @@ Your library (liked songs, playlists, albums, artists and subscriptions) is copi
 - **History:** every song you play, grouped by day, kept on your PC. Remove single plays or clear it.
 - **Home and Explore:** YouTube Music's recommendations, new releases, charts and moods.
 
+<table>
+  <tr>
+    <td width="50%"><img src="images/search.png" alt="Search results for Daft Punk: the top result, albums and artists, with chips to narrow the results and the YouTube Music / Your library switch"></td>
+    <td width="50%"><img src="images/explore.png" alt="Explore: new albums and singles, and a grid of moods and genres"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Search results, with the chips and the <b>YouTube Music</b> / <b>Your library</b> switch</sub></td>
+    <td align="center"><sub>Explore: new releases, charts, moods and genres</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="images/artist.png" alt="An artist page: picture, description, Shuffle, Mix and Subscribe, top songs and albums"></td>
+    <td width="50%"><img src="images/charts.png" alt="Charts with the country picker set to Global: video charts and top artists"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>An artist page</sub></td>
+    <td align="center"><sub>Charts, with a country picker</sub></td>
+  </tr>
+</table>
+
 Right-click any song or card (or press its "more" button) for the menu: play next, add to queue, start radio, add to playlist, like, download, go to album or artist, copy link.
 
 How sync and local search work: [engine/LIBRARY_AND_SEARCH.md](engine/LIBRARY_AND_SEARCH.md).
 
 ## Playlists
+
+<p align="center"><img src="images/playlist.png" width="760" alt="A playlist page: cover, title, song count and length, Play, Shuffle, Radio and Download, and the song list"></p>
 
 - **Add to a playlist:** right-click a song and choose **Add to playlist…**, then pick one, or make a **New playlist** (private) with the song in it.
 - **Duplicates:** if the song is already in that playlist, the app asks first: **Add anyway** or **Cancel**. When you add several songs and some are already there, it offers **Add only the new ones**.
@@ -179,18 +171,13 @@ How sync and local search work: [engine/LIBRARY_AND_SEARCH.md](engine/LIBRARY_AN
 
 ## Lyrics and share cards
 
-```mermaid
-flowchart LR
-    L["Lyrics tab<br/>(lines light up with the song)"] -->|"click lines to pick them"| C["Create card"]
-    C --> S["Pick a style and size<br/>1:1 · 4:5 · 9:16 story"]
-    S --> O["Save PNG · Copy image · Share"]
-```
-
 The **Lyrics** tab in Now Playing shows synced lyrics when there are any: the current line lights up and the view follows the song. Click a line to jump there. If the timing is off, use the sync nudge in the toolbar. You can also change the text size.
 
 Lyrics come from YouTube Music first. If it has none, you can let the app look on LRCLIB (**Settings > Playback**: this sends the song's title and artist to lrclib.net).
 
-**Share cards.** Press the share button, pick the lines you want (click one line, then the lines next to it, or Shift+click to fill a range), and press **Create card**. Choose a style (blurred cover, colour gradient, solid colour, minimal dark or light), a size (square, 4:5, or 9:16 for stories), and whether to show the Unrecorded mark. Square and 4:5 cards can sit on a full story background so they fill a phone screen. Then **Save** (PNG), **Copy** (image to the clipboard) or **Share** (the Windows share window). Long selections can become a tall card or several pages.
+**Share cards.** Press the share button, pick the lines you want (click one line, then the lines next to it, or Shift+click to fill a range), and press **Create card**. Choose a style (blurred art, palette, solid colour, minimal dark or light, mesh), a size (square, 4:5, or 9:16 for stories), and whether to show the Unrecorded mark (as text, an icon or both). Square and 4:5 cards can sit on a full story background so they fill a phone screen. Then **Save PNG**, **Copy image** (to the clipboard) or **Share…** (the Windows share window). Long selections can become a tall card or several pages.
+
+<p align="center"><img src="images/lyrics-share-card.png" width="760" alt="The share card editor: a square lyric card on a story background, with the style, size, story background and Unrecorded mark options and the Save PNG, Copy image and Share buttons"></p>
 
 Details: [engine/LYRICS.md](engine/LYRICS.md).
 
@@ -198,9 +185,10 @@ Details: [engine/LYRICS.md](engine/LYRICS.md).
 
 A Jam is a room where everyone hears the same song at the same moment, each on their own YouTube Music account. Anyone can add songs, chat and react; the host controls playback.
 
-![Joining a Jam: the host copies the link, the friend's app checks the server is genuine, then both play in step](diagrams/jam-join.svg)
+<p align="center"><img src="images/jam.png" width="860" alt="The Jam page with Start a Jam and Join a Jam, and the Start a Jam panel opened from the player bar"></p>
+<p align="center"><sub>The Jam page in the sidebar, and the panel from the Jam button in the player bar.</sub></p>
 
-In the picture: the host starts a Jam and copies its link, which travels to a friend by whatever chat app you use. When the friend joins, their app first asks the Jam server to prove it's the genuine Unrecorded server and shows **Verified**. After that the server keeps everyone in time with the host, and each computer plays the music from its own account.
+The host starts a Jam and sends its link to friends by whatever chat app you use. When a friend joins, their app first asks the Jam server to prove it's the genuine Unrecorded server and shows **Verified**. After that the server keeps everyone in time with the host, and each computer plays the music from its own account.
 
 **Starting one.** Press the **Jam** button in the player bar (it's also in the full-screen player). Give the room a name if you like, choose whether to **begin with this song**, and press **Start**. Then **Copy link** and send it to your friends. The link looks like `unrecorded://jam/…`.
 
@@ -225,9 +213,10 @@ How the Jam stays in sync: [jam/JAM_CLIENT_SYNC.md](jam/JAM_CLIENT_SYNC.md). The
 
 Connect links your own computers (and your phone) so you can see what each one is playing, move the music from one to another without a gap, and control whichever one is playing from any of them.
 
-![Moving playback: the phone asks to play on the laptop, the desk PC hands over the song and position in a sealed message, the laptop picks up and the desk stops](diagrams/connect-move-playback.svg)
+Say music plays on your desk PC and you pick "Play on Laptop" on your phone. The request, and then the song, queue and position, travel through the server as sealed messages that the server can't open. The laptop starts at exactly that point with its own YouTube Music sign-in, and the desk PC fades out and shows "Playing on Laptop".
 
-In the picture: music plays on the desk PC. On the phone you pick "Play on Laptop". The request and then the song, queue and position travel through the server as sealed messages that the server can't open. The laptop starts at exactly that point with its own YouTube Music sign-in, and the desk PC fades out and shows "Playing on Laptop".
+<p align="center"><img src="images/connect.png" width="760" alt="The Devices panel from the player bar, showing Add a device with a QR code and a pairing code that works once for two minutes"></p>
+<p align="center"><sub><b>Add a device</b> in the Devices panel: a one-time code and a QR code for your phone.</sub></p>
 
 **Pairing a device.**
 
@@ -246,11 +235,12 @@ Each computer plays with its own YouTube Music sign-in, and nothing about your a
 
 ## Moving from Spotify, and two-way sync
 
-Unrecorded can bring your Spotify library over: Liked Songs become YouTube Music likes, playlists become new private playlists, saved albums are added to your library and followed artists become subscriptions. Each part is optional. There is no song limit and nothing to pay. Open it from **Settings > General > Migrate from Spotify**.
+Unrecorded can bring your Spotify library over: Liked Songs become YouTube Music likes, playlists become new private playlists, saved albums are added to your library and followed artists become subscriptions. Each part is optional. There is no song limit and nothing to pay. Open it from **Settings > General > Migrate from Spotify**, or with **Migrate from Spotify** at the top of the Library page.
 
-![Moving from Spotify: songs are looked up one at a time; sure matches go straight across, unsure ones wait in the review list until you pick](diagrams/migration-move.svg)
+<p align="center"><img src="images/migrate.png" width="760" alt="The Migrate and sync page: the Connect Spotify guide with six numbered steps, the redirect address with a Copy button, and the Client ID field"></p>
+<p align="center"><sub>The Migrate &amp; sync page, with its step-by-step guide to connecting Spotify.</sub></p>
 
-In the picture: songs leave Spotify one at a time and are looked up on YouTube Music. A sure match goes straight into your library. A song the app isn't sure about waits in the **review list**, and only goes across after you pick the right version. The pace is about 1,000 songs an hour, to keep your YouTube Music account safe, so a big library takes a few hours. It runs in the background; you can pause, resume or cancel, and it picks up again after a restart.
+Songs leave Spotify one at a time and are looked up on YouTube Music. A sure match goes straight into your library. A song the app isn't sure about waits in the **review list**, and only goes across after you pick the right version. The pace is about 1,000 songs an hour, to keep your YouTube Music account safe, so a big library takes a few hours. It runs in the background; you can pause, resume or cancel, and it picks up again after a restart.
 
 ### Two ways to read your Spotify library
 
@@ -271,24 +261,11 @@ Spotify's rules: a new developer app is in "development mode", which works only 
 
 Sync keeps chosen pairs (for example Spotify Liked Songs with YouTube Music Liked Songs, or a playlist with a playlist) matching on both sides: add or remove a song on one side and the app does the same on the other.
 
-```mermaid
-flowchart TD
-    A["Turn on sync for a pair<br/>(it is off until you do)"] --> B["Choose the source of truth:<br/>Spotify, YouTube Music, or Keep both"]
-    B --> C["Preview: the exact songs<br/>to add and to remove"]
-    C --> D{"Anything removed?"}
-    D -- "yes" --> E["Tick 'I understand N songs<br/>will be removed'"]
-    D -- "no" --> F
-    E --> F["Confirm: sync turns on"]
-    F --> G["Every 15 minutes while the app runs:<br/>compare both sides, apply the difference"]
-    G --> H{"Big removal?<br/>more than 25 songs, more than 10%,<br/>or one side looks empty"}
-    H -- "yes" --> I["Waits for you: Apply or Don't"]
-    H -- "no" --> J["Applied. Undo last sync is available"]
-```
-
 - **Off by default.** Nothing syncs until you set up a pair and confirm it.
 - **Source of truth.** When you first link a pair, you decide which side wins: Spotify, YouTube Music, or **Keep both** (everything from both sides, nothing removed).
-- **Preview first.** You see the exact adds and removals before anything is written, and removals need an extra tick. If either side changed since the preview, the app asks you to preview again.
-- **Safety guards.** A sync that would remove many songs (more than 25, or more than 10% of a pair), or that sees one side as empty, stops and asks. If either side could only be read partly, nothing is written that round. If you switch to a different YouTube Music or Spotify account, sync pauses rather than mixing them up.
+- **Preview first.** You see the exact adds and removals before anything is written, and removals need an extra tick ("I understand N songs will be removed"). If either side changed since the preview, the app asks you to preview again.
+- **Every 15 minutes.** Once a pair is on, the app compares both sides every 15 minutes while it runs and applies the difference.
+- **Safety guards.** A sync that would remove many songs (more than 25, or more than 10% of a pair), or that sees one side as empty, stops and waits for you to **Apply** or **Don't**. If either side could only be read partly, nothing is written that round. If you switch to a different YouTube Music or Spotify account, sync pauses rather than mixing them up.
 - **Undo.** Before any sync that removes songs, both sides are saved on your PC; **Undo last sync** puts back what the last sync changed.
 - **Only in the app.** Sync runs while Unrecorded is open (window or tray). It never runs on our servers or anywhere else.
 
@@ -300,7 +277,7 @@ Both AI features are off until you turn them on.
 
 ### Let an AI app use your music (MCP)
 
-![An AI app's request to change the queue waits for your approval in Unrecorded](diagrams/mcp-consent-flow.svg)
+<p align="center"><img src="images/ai-mcp.png" width="760" alt="The AI and MCP page: AI access switches (all off except keeping AI sessions out of recommendations), Disconnect all AI, and the empty Paired AI apps and AI activity lists"></p>
 
 **Settings > AI > AI and MCP** lets an AI app on this computer, such as Claude Desktop or Claude Code, read your listening stats and queue, search YouTube Music and add songs to your queue. The setup section gives you the exact text to paste into the AI app.
 
@@ -333,6 +310,9 @@ Details: [ai/AI_AND_MCP.md](ai/AI_AND_MCP.md).
 | **Settings > Logs** | Open the log folder, or **Save diagnostic bundle** for a bug report (personal details are removed from it). |
 
 Handy keys: **Ctrl+B** collapses the sidebar, **F5** syncs the library, **Space** plays and pauses, **Ctrl+Shift+N** Now Playing, **Ctrl+Shift+Q** queue, **Ctrl+Shift+M** mini player, **F11** full-screen lyrics. Middle-click a page to scroll it by moving the mouse. The full list is in **Settings > Keyboard shortcuts**.
+
+<p align="center"><img src="images/themes.png" width="760" alt="The Appearance page with Catppuccin Mocha in use: the four built-in themes, the Skins section and the colour editor"></p>
+<p align="center"><sub><b>Appearance</b> with Catppuccin Mocha applied. Every colour can be edited live and saved as your own theme.</sub></p>
 
 Themes and skins in depth: [ui/THEMING_AND_SKINS.md](ui/THEMING_AND_SKINS.md).
 

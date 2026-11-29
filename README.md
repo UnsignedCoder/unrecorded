@@ -1,44 +1,99 @@
-<p align="center"><img src="app/resources/brand/unrecorded-app.svg" width="104" alt="Unrecorded logo"></p>
+<p align="center"><img src="app/resources/brand/unrecorded-app.svg" width="96" alt="Unrecorded logo"></p>
 
 <h1 align="center">Unrecorded</h1>
 
+<p align="center"><b>A native, lightweight YouTube Music desktop client for Windows.</b></p>
+
 <p align="center">
-  <b>A native, lightweight YouTube Music desktop client for Windows.</b><br>
-  No Electron. No browser in the playback path. A purpose-built C++ engine and a Qt Quick interface.
+  <a href="https://github.com/UnsignedCoder/unrecorded/releases/latest"><img src="https://img.shields.io/github/v/release/UnsignedCoder/unrecorded?style=flat-square&label=release&color=555" alt="Latest release"></a>
+  <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-555?style=flat-square" alt="Windows 10 and 11">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-PolyForm%20Noncommercial-555?style=flat-square" alt="License: PolyForm Noncommercial 1.0.0"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/UnsignedCoder/unrecorded/releases/latest">Download</a> ·
-  <a href="docs/USER_GUIDE.md">User guide</a> ·
-  <a href="docs/README.md">Documentation</a> ·
-  <a href="docs/ROADMAP.md">Roadmap</a> ·
-  <a href="docs/SECURITY.md">Security</a>
+  <a href="https://github.com/UnsignedCoder/unrecorded/releases/latest"><b>Download</b></a> &nbsp;·&nbsp;
+  <a href="docs/USER_GUIDE.md"><b>User guide</b></a> &nbsp;·&nbsp;
+  <a href="docs/README.md"><b>Docs</b></a>
 </p>
 
----
+<p align="center"><img src="docs/images/now-playing.png" width="900" alt="Unrecorded's Now Playing view: the cover art on a blurred cover background, with word-by-word synced lyrics beside it"></p>
 
-## Why
-
-Most desktop YouTube Music apps wrap the website in a browser. Unrecorded doesn't: its engine talks to YouTube Music's own API with your Premium session, resolves and decodes the audio itself, and plays it straight to your sound card. The result starts in half a second, idles at a fraction of a percent of CPU, and does things a web wrapper can't.
-
-<p align="center"><img src="docs/diagrams/architecture-flow.svg" width="760" alt="Animated diagram: the Qt UI talks to the engine, which reaches YouTube Music, decodes and plays audio"></p>
+No Electron, and no browser in the playback path. Most desktop YouTube Music apps wrap the website in a browser; Unrecorded doesn't. Its C++ engine talks to YouTube Music's own API with your Premium session, resolves and decodes the audio itself, and plays it straight to your sound card, behind a Qt Quick interface. It starts in half a second, idles at a fraction of a percent of CPU, and does things a web wrapper can't.
 
 ## Features
 
-| | |
-|---|---|
-| **Native playback** | Up to 256 kbps with Premium, gapless, crossfade (0 to 12 s), loudness normalisation, output device switching. If YouTube changes something and native playback breaks, it falls back to YouTube's own player so the music keeps going. |
-| **Your library, instantly** | Library, Home, Explore, charts, moods, albums, artists and playlists, cached on your PC: pages open at once and refresh quietly. Search 50,000 tracks in a third of a millisecond, even offline. |
-| **Synced lyrics** | Line-by-line highlighting (word by word where the lyrics have it), a full-screen mode, and shareable lyric cards (1:1, 4:5, 9:16 story). |
-| **The Jam** | Listen together in real time, each person on their own account, with chat, reactions and host controls. Start one from the player bar. |
-| **Connect** | Move playback between your own PCs with a gapless-feeling handoff, and control them from your phone's browser. |
-| **Migrate from Spotify** | No song cap, nothing to pay. Optional two-way sync, off by default, with a preview, undo and safety guards. |
-| **Windows-native** | Media keys and overlay, taskbar controls, tray, mini player, start with Windows, and your last song waiting when you reopen. |
-| **Accounts** | Several Google and brand accounts, a default account, and removing ones you don't use. |
-| **AI, if you want it** | A local MCP server so tools like Claude Desktop can read your listening stats and queue songs, always behind a consent prompt. |
-| **Make it yours** | Themes, full QML skins with hot reload, and a music visualizer. |
+<table>
+  <tr>
+    <td width="58%"><img src="docs/images/home.png" alt="Home page with song mixes and playlist shelves"></td>
+    <td>
+      <h3>Your library, instantly</h3>
+      Library, Home, Explore, charts, moods, albums, artists and playlists, cached on your PC: pages open at once and refresh quietly. Search 50,000 tracks in a third of a millisecond, even offline.
+    </td>
+  </tr>
+  <tr>
+    <td>
+      <h3>Native playback</h3>
+      Up to 256 kbps with Premium, gapless, crossfade (0 to 12 s), loudness normalisation and output device switching. If YouTube changes something and native playback breaks, it falls back to YouTube's own player so the music keeps going.
+    </td>
+    <td width="58%"><img src="docs/images/album.png" alt="An album page with its track list and Play, Shuffle and Radio buttons"></td>
+  </tr>
+  <tr>
+    <td width="58%"><img src="docs/images/lyrics-fullscreen.png" alt="Full-screen lyrics: a large lyrics card over the blurred cover, with a slim player underneath"></td>
+    <td>
+      <h3>Synced lyrics</h3>
+      Line-by-line highlighting (word by word where the lyrics have it), a full-screen mode, and shareable lyric cards in 1:1, 4:5 and 9:16 story sizes.
+    </td>
+  </tr>
+  <tr>
+    <td>
+      <h3>Lyric cards</h3>
+      Pick the lines, choose a style (blurred art, palette, solid colour, minimal, mesh) and a size, then save a PNG, copy the image or share it.
+    </td>
+    <td width="58%"><img src="docs/images/lyrics-share-card.png" alt="The lyric share card editor with style, size and mark options"></td>
+  </tr>
+  <tr>
+    <td width="58%"><img src="docs/images/jam.png" alt="The Jam page and the Start a Jam panel from the player bar"></td>
+    <td>
+      <h3>The Jam</h3>
+      Listen together in real time, each person on their own account, with chat, reactions and host controls. Start one from the player bar.
+    </td>
+  </tr>
+  <tr>
+    <td>
+      <h3>Connect</h3>
+      Move playback between your own PCs with a gapless-feeling handoff, and control them from your phone's browser. Pair a device with a short code or a QR code.
+    </td>
+    <td width="58%"><img src="docs/images/connect.png" alt="The Devices panel showing a pairing code and QR code"></td>
+  </tr>
+  <tr>
+    <td width="58%"><img src="docs/images/migrate.png" alt="The Migrate and sync page with its step-by-step Spotify guide"></td>
+    <td>
+      <h3>Migrate from Spotify</h3>
+      No song cap, nothing to pay. Optional two-way sync, off by default, with a preview, undo and safety guards.
+    </td>
+  </tr>
+  <tr>
+    <td>
+      <h3>Make it yours</h3>
+      Themes (Default Dark, AMOLED, Nord, Catppuccin Mocha), a live colour editor, full QML skins with hot reload, and a music visualizer.
+    </td>
+    <td width="58%"><img src="docs/images/themes.png" alt="The Appearance page with the Catppuccin Mocha theme applied"></td>
+  </tr>
+  <tr>
+    <td width="58%" align="center"><img src="docs/images/mini-player.png" width="380" alt="The mini player: cover, title, artist, controls and seek bar"></td>
+    <td>
+      <h3>Windows-native</h3>
+      Media keys and overlay, taskbar controls, tray, an always-on-top mini player, start with Windows, and your last song waiting when you reopen.
+    </td>
+  </tr>
+</table>
 
-The full walkthrough is in the **[user guide](docs/USER_GUIDE.md)**.
+Also in the box:
+
+- **Accounts:** several Google and brand accounts, a default account, and removing ones you don't use.
+- **AI, if you want it:** a local MCP server so tools like Claude Desktop can read your listening stats and queue songs, always behind a consent prompt.
+
+The full walkthrough, with more screenshots, is in the **[user guide](docs/USER_GUIDE.md)**.
 
 ## Install
 
@@ -96,6 +151,8 @@ ctest --preset win-debug         # tests never touch your real profile
 Packaging (`tools/package.ps1`) builds the installer, the portable zip and `SHA256SUMS`.
 
 ## How it's built
+
+<p align="center"><img src="docs/diagrams/architecture-flow.svg" width="720" alt="Animated diagram: the Qt UI talks to the engine, which reaches YouTube Music, decodes and plays audio"></p>
 
 | Folder | What's there |
 |---|---|
