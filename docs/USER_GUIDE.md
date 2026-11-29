@@ -119,7 +119,7 @@ The speaker button next to the volume picks where sound goes ("System default" o
 - **Taskbar:** hover the taskbar button for previous, play/pause and next; the button also shows the song's progress.
 - **Tray:** the tray icon has playback controls. Turn on **Settings > Windows > Close to tray** to keep the music going when you close the window.
 - **Global shortcuts:** in **Settings > Windows** you can give play/pause, next, previous, like and show/hide your own key combinations that work even when the app isn't in front.
-- **Also in Settings > Windows:** start with Windows, keep the PC awake while music plays, a notification when the song changes, and showing what you listen to on Discord (title, artist and time only).
+- **Also in Settings > Windows:** start with Windows, keep the PC awake while music plays, a notification when the song changes, and showing what you listen to on Discord (the song, artist, album cover and time, with a "Play on YouTube Music" button for your friends). It works as soon as you turn it on; pasting your own Discord application id is optional.
 
 ### Your last song is waiting
 
@@ -348,7 +348,7 @@ Unrecorded has no account of its own, no analytics and no tracking. **Nothing is
 | Connect server | while Connect is set up | which of your devices are online, and sealed messages between them that it can't read. It never sees device names, what's playing or your queue |
 | Spotify | only if you use migration or sync | the access you approve in your browser |
 | Your AI provider | only if you set up the assistant | what the disclosure screen shows you before you allow it |
-| Discord | only if you turn it on | the song title, artist and time, sent to the Discord app on your PC |
+| Discord | only if you turn it on | the song title, artist, album, cover link, song link and time, sent to the Discord app on your PC |
 
 Listening history and stats never leave your PC unless you let an AI app or the assistant read them. Security details: [SECURITY.md](SECURITY.md).
 

@@ -120,7 +120,7 @@ const std::vector<SettingsBridge::Spec>& SettingsBridge::Specs() {
         {"windows.track_toasts", K::Bool, false},
         {"windows.link_protocol", K::Bool, false},
         {"discord.enabled", K::Bool, false},
-        {"discord.client_id", K::String, QString()}, // the user's own Discord application id (ADR-0050)
+        {"discord.client_id", K::String, QString()}, // empty = Unrecorded's own application; or the user's own id (ADR-0050, ADR-0233)
         {"hotkeys.play_pause", K::String, QString()},
         {"hotkeys.next", K::String, QString()},
         {"hotkeys.previous", K::String, QString()},

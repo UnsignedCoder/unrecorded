@@ -1,5 +1,6 @@
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QJsonArray>
 #include <QtEndian>
 #include <QtTest>
 
@@ -249,7 +250,9 @@ private slots:
         const QJsonObject Args = Doc.value("args").toObject();
         QCOMPARE(Args.value("pid").toInt(), 42);
         const QJsonObject A = Args.value("activity").toObject();
-        QCOMPARE(A.keys(), (QStringList{"details", "state", "timestamps", "type"}));
+        // No cover, no video id, not the built-in id: no images, only the project button.
+        QCOMPARE(A.keys(), (QStringList{"buttons", "details", "state", "timestamps", "type"}));
+        QCOMPARE(A.value("buttons").toArray().size(), 1);
         QCOMPARE(A.value("details").toString(), QStringLiteral("Song"));
         QCOMPARE(A.value("timestamps").toObject().value("end").toInteger(), 181000);
         // Paused: no timestamps. Cleared: no activity key at all.
@@ -263,6 +266,71 @@ private slots:
         QVERIFY(DiscordFrame::IsValidClientId(QStringLiteral("123456789012345678")));
         QVERIFY(!DiscordFrame::IsValidClientId(QStringLiteral("12345")));
         QVERIFY(!DiscordFrame::IsValidClientId(QStringLiteral("12345678901234567a")));
+    }
+
+    /**
+     * ADR-0233: an empty setting means Unrecorded's own application; only that one gets the art
+     * asset keys (a user's own application has no such assets), and the small image follows pause.
+     */
+    void DiscordBuiltInApplicationAndAssets() {
+        QCOMPARE(DiscordFrame::EffectiveClientId(QString()), QStringLiteral("1576545733358915775"));
+        QCOMPARE(DiscordFrame::EffectiveClientId(QStringLiteral("   ")), QStringLiteral("1576545733358915775"));
+        QCOMPARE(DiscordFrame::EffectiveClientId(QStringLiteral(" 123456789012345678 ")), QStringLiteral("123456789012345678"));
+        QVERIFY(DiscordFrame::IsValidClientId(DiscordFrame::BuiltInClientId.toString()));
+        QVERIFY(DiscordFrame::IsBuiltInClientId(QStringLiteral("1576545733358915775")));
+        QVERIFY(!DiscordFrame::IsBuiltInClientId(QStringLiteral("123456789012345678")));
+
+        DiscordActivity Playing{QStringLiteral("Song"), QStringLiteral("Artist"), 1000, 181000};
+        const auto ActivityOf = [](const DiscordActivity& A, bool bAssets) {
+            return QJsonDocument::fromJson(DiscordFrame::SetActivityJson(1, A, "n", bAssets)).object().value("args").toObject().value("activity").toObject();
+        };
+        const QJsonObject WithArt = ActivityOf(Playing, true);
+        QCOMPARE(WithArt.value("type").toInt(), 2);
+        const QJsonObject Assets = WithArt.value("assets").toObject();
+        QCOMPARE(Assets.keys(), (QStringList{"large_image", "large_text", "small_image", "small_text"}));
+        QCOMPARE(Assets.value("large_image").toString(), QStringLiteral("unrecorded"));
+        QCOMPARE(Assets.value("small_image").toString(), QStringLiteral("playing"));
+        QCOMPARE(Assets.value("large_text").toString(), QStringLiteral("Unrecorded"));
+        DiscordActivity Paused = Playing;
+        Paused.bPaused = true;
+        QCOMPARE(ActivityOf(Paused, true).value("assets").toObject().value("small_image").toString(), QStringLiteral("paused"));
+        QVERIFY(!ActivityOf(Playing, false).contains("assets"));
+
+        // ADR-0233: the cover (YouTube hosts only) with the album on hover, and the track button.
+        DiscordActivity Full = Playing;
+        Full.Album = QStringLiteral("Album");
+        Full.ArtworkUrl = QStringLiteral("https://lh3.googleusercontent.com/abc=w544-h544");
+        Full.VideoId = QStringLiteral("dQw4w9WgXcQ");
+        const QJsonObject Rich = ActivityOf(Full, false); // a user's own application: cover yes, badges no
+        QCOMPARE(Rich.value("assets").toObject().value("large_image").toString(), Full.ArtworkUrl);
+        QCOMPARE(Rich.value("assets").toObject().value("large_text").toString(), QStringLiteral("Album"));
+        QVERIFY(!Rich.value("assets").toObject().contains("small_image"));
+        const QJsonArray Buttons = Rich.value("buttons").toArray();
+        QCOMPARE(Buttons.size(), 2);
+        QCOMPARE(Buttons.at(0).toObject().value("url").toString(), QStringLiteral("https://music.youtube.com/watch?v=dQw4w9WgXcQ"));
+        QCOMPARE(Buttons.at(1).toObject().value("url").toString(), QStringLiteral("https://github.com/UnsignedCoder/unrecorded"));
+        for (const QJsonValue& B : Buttons) {
+            QVERIFY(B.toObject().value("label").toString().size() <= DiscordFrame::MaxButtonLabelLength);
+        }
+
+        // Untrusted values never reach Discord: other hosts, http, user info, ports, odd ids.
+        QVERIFY(DiscordFrame::IsAllowedArtworkUrl(QStringLiteral("https://i.ytimg.com/vi/x/hq.jpg")));
+        QVERIFY(DiscordFrame::IsAllowedArtworkUrl(QStringLiteral("https://yt3.ggpht.com/x")));
+        QVERIFY(!DiscordFrame::IsAllowedArtworkUrl(QStringLiteral("http://lh3.googleusercontent.com/x")));
+        QVERIFY(!DiscordFrame::IsAllowedArtworkUrl(QStringLiteral("https://evil.example/x.googleusercontent.com")));
+        QVERIFY(!DiscordFrame::IsAllowedArtworkUrl(QStringLiteral("https://evilgoogleusercontent.com/x")));
+        QVERIFY(!DiscordFrame::IsAllowedArtworkUrl(QStringLiteral("https://a@lh3.googleusercontent.com/x")));
+        QVERIFY(!DiscordFrame::IsAllowedArtworkUrl(QStringLiteral("https://lh3.googleusercontent.com:8443/x")));
+        QVERIFY(!DiscordFrame::IsAllowedArtworkUrl(QStringLiteral("https://lh3.googleusercontent.com/") + QString(300, u'a')));
+        QVERIFY(!DiscordFrame::IsAllowedArtworkUrl(QStringLiteral("file:///C:/x.png")));
+        QVERIFY(!DiscordFrame::IsValidVideoId(QStringLiteral("dQw4w9WgXc")));
+        QVERIFY(!DiscordFrame::IsValidVideoId(QStringLiteral("dQw4w9WgX&a")));
+        DiscordActivity Bad = Playing;
+        Bad.ArtworkUrl = QStringLiteral("https://evil.example/x.png");
+        Bad.VideoId = QStringLiteral("x&list=1abc");
+        const QJsonObject Safe = ActivityOf(Bad, false);
+        QVERIFY(!Safe.contains("assets"));
+        QCOMPARE(Safe.value("buttons").toArray().size(), 1);
     }
 
     /** M9-06 policy: only a same-session server whose image is validly signed by exactly "Discord Inc." is trusted. */
@@ -444,7 +512,9 @@ private slots:
         const QJsonObject A = Sent.value("args").toObject().value("activity").toObject();
         QCOMPARE(A.value("details").toString(), QStringLiteral("Probe Song"));
         QCOMPARE(A.value("state").toString(), QStringLiteral("Probe Artist"));
-        QCOMPARE(A.keys(), (QStringList{"details", "state", "timestamps", "type"}));
+        // No cover, no video id, not the built-in id: no images, only the project button.
+        QCOMPARE(A.keys(), (QStringList{"buttons", "details", "state", "timestamps", "type"}));
+        QCOMPARE(A.value("buttons").toArray().size(), 1);
     }
 
     /**

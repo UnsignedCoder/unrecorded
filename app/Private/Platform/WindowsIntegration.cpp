@@ -322,7 +322,9 @@ void WindowsIntegration::ApplySettings() {
     }
 #ifdef Q_OS_WIN
     if (Win && Win->Discord) {
-        Win->Discord->Configure(Now.value(QStringLiteral("discord.enabled")).toBool(), Now.value(QStringLiteral("discord.client_id")).toString());
+        // Empty id = Unrecorded's own application (ADR-0233); a user's own id replaces it.
+        Win->Discord->Configure(Now.value(QStringLiteral("discord.enabled")).toBool(),
+                                DiscordFrame::EffectiveClientId(Now.value(QStringLiteral("discord.client_id")).toString()));
         PushDiscord();
     }
 #endif
@@ -563,6 +565,10 @@ void WindowsIntegration::PushDiscord() {
     DiscordActivity Activity;
     Activity.Title = Last.Title;
     Activity.Artist = Last.Artist;
+    Activity.Album = Last.Album;
+    Activity.ArtworkUrl = Last.ArtworkUrl;
+    Activity.VideoId = Last.VideoId;
+    Activity.bPaused = !Last.IsPlaying();
     if (Last.IsPlaying()) {
         // Rounded to seconds so the ~1 Hz position jitter doesn't look like a new activity.
         const qint64 Start = (QDateTime::currentMSecsSinceEpoch() - Last.PositionMs) / 1000 * 1000;

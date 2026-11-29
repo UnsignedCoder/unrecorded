@@ -901,7 +901,7 @@ Flickable {
             Label { role: "title"; text: qsTr("Discord") }
             Toggle {
                 width: parent.width
-                text: qsTr("Show what I'm listening to on Discord (title, artist and time only)")
+                text: qsTr("Show what I'm listening to on Discord (song, artist, album, cover and time)")
                 checked: page.setting("discord.enabled") === true
                 onToggled: page.save("discord.enabled", checked)
             }
@@ -912,15 +912,14 @@ Flickable {
                     if (discordField.error) return qsTr("A Discord application id is 17 to 20 digits.")
                     if (st === "connected") return qsTr("Connected to Discord.")
                     if (st === "notRunning") return qsTr("Discord isn't running (or refused the id). Retrying every 15 s.")
-                    if (st === "needsClientId") return qsTr("Create an application at discord.com/developers and paste its id here.")
-                    return qsTr("Needed for Rich Presence: create one at discord.com/developers.")
+                    return qsTr("Leave empty to use Unrecorded's own. To use your own Discord application, paste its id.")
                 }
                 Row {
                     spacing: Theme.spacing.s
                     TextField {
                         id: discordField
                         width: 220
-                        placeholderText: qsTr("e.g. 123456789012345678")
+                        placeholderText: qsTr("Unrecorded (built in)")
                         text: page.setting("discord.client_id") || ""
                         error: text.trim() !== "" && !/^[0-9]{17,20}$/.test(text.trim())
                         onAccepted: if (!error) page.save("discord.client_id", text.trim())

@@ -93,7 +93,7 @@ stateDiagram-v2
 | Autostart | `HKCU\...\Run\Unrecorded = "<exe>" --autostart`; starts hidden in the tray with close-to-tray, else minimised | `windows.autostart` (off) |
 | Keep awake | `SetThreadExecutionState(ES_CONTINUOUS \| ES_SYSTEM_REQUIRED)` only in the Playing state (not buffering, not paused); never `ES_DISPLAY_REQUIRED` | `windows.prevent_sleep` (on) |
 | Track-change notification | Tray balloon (`NIF_INFO`, `NIIF_RESPECT_QUIET_TIME`), shown by Windows as a toast; only when a new track plays and the window isn't active (ADR-0047) | `windows.track_toasts` (off) |
-| Discord Rich Presence | Own client over `\\.\pipe\discord-ipc-0..9` (ADR-0050): handshake opcode 0, frames opcode 1, JSON; only title, artist and timestamps; at most one update per 4 s; retries every 15 s. Only a server signed by Discord Inc. gets anything (below) | `discord.enabled` (off), `discord.client_id` (empty: the user creates a Discord application and pastes its id) |
+| Discord Rich Presence | Own client over `\\.\pipe\discord-ipc-0..9` (ADR-0050): handshake opcode 0, frames opcode 1, JSON; activity type "Listening to" with the track's public metadata only: title, artist, timestamps, the album cover (https on YouTube's image hosts only) with the album on hover, a play/pause badge, and buttons "Play on YouTube Music" and "Get Unrecorded" (ADR-0233); at most one update per 4 s; retries every 15 s. Only a server signed by Discord Inc. gets anything (below) | `discord.enabled` (off), `discord.client_id` (empty: Unrecorded's own application `1576545733358915775`, with the art assets `unrecorded`, `playing`, `paused`; a user can paste their own id, which then gets the cover but not our badges) |
 
 ### Discord pipe server verification (M9-06, ADR-0143)
 

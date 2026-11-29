@@ -74,14 +74,29 @@ TestCase {
         if (item.contentItem && item.contentItem !== item) return findChild(item.contentItem, name)
         return null
     }
+    // The pill must sit under the selected speed (the 1.0.1 search-scope bug, ADR-0232).
+    function pillCovers(control, index) {
+        const h = findChild(control, "segmentHighlight")
+        const seg = findChild(control, "segment" + index)
+        return !!h && !!seg && h.visible && seg.width > 0 && Math.abs(h.x - (4 + seg.x)) < 0.5 && Math.abs(h.width - seg.width) < 0.5
+    }
     function test_settingsPageControls() {
         const page = createTemporaryObject(settingsComp, tc)
         const speed = findChild(page, "motionSpeed")
         verify(speed, "speed control exists")
         compare(speed.currentIndex, 1)
+        tryVerify(() => pillCovers(speed, 1), 1000, "pill under Normal on open")
         speed.select(2)
         compare(AppSettings.value("ui.motion.speed"), "relaxed")
         compare(Theme.motionScale, 1.5)
+        tryVerify(() => pillCovers(speed, 2), 3000, "pill follows to Relaxed")
+        // Reopened with a saved speed: the pill starts under it, not under the first option.
+        const again = createTemporaryObject(settingsComp, tc)
+        const speed2 = findChild(again, "motionSpeed")
+        compare(speed2.currentIndex, 2)
+        tryVerify(() => pillCovers(speed2, 2), 1000, "pill under Relaxed on reopen")
+        waitForRendering(again)
+        verify(pillCovers(speed2, 2), "still under Relaxed after the first frame")
         const toggle = findChild(page, "animationsToggle")
         verify(toggle)
         verify(toggle.checked)

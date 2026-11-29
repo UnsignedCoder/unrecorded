@@ -45,7 +45,7 @@ namespace unsignedhx {
      * - retries every 15 s while Discord isn't running; reads and discards replies (at most
      *   64 KB each) so the pipe never fills. Nothing that arrives on the pipe is acted on.
      *
-     * Only the title, the artist and the timestamps are ever sent (DiscordFrame::SetActivityJson).
+     * Only the title, the artist, the timestamps and the paused state are ever sent, plus our own art asset keys when the built-in application is used (DiscordFrame::SetActivityJson).
      *
      * @note Thread-safe: Configure/SetActivity may be called from the GUI thread at any time.
      *       StatusChanged runs on the worker thread.

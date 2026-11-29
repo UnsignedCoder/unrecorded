@@ -432,7 +432,7 @@ void DiscordPresence::Run(std::stop_token Stop) {
             Activity = Wanted;
         }
         LastSend = Now;
-        if (!Write(DiscordFrame::Opcode::Frame, DiscordFrame::SetActivityJson(GetCurrentProcessId(), Activity, QString::number(++Nonce)))) {
+        if (!Write(DiscordFrame::Opcode::Frame, DiscordFrame::SetActivityJson(GetCurrentProcessId(), Activity, QString::number(++Nonce), DiscordFrame::IsBuiltInClientId(Id)))) {
             Report(Status::NotRunning);
             std::scoped_lock Guard(Lock);
             bDirty = true; // resend after reconnecting
