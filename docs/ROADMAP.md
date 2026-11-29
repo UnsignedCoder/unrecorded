@@ -587,6 +587,8 @@ For each page, first check the matching YTM page in the browser for **informatio
 
 **Exit M9:** clean-VM install, sign in, play, uninstall: done by the user in Windows Sandbox (2026-11-28). **`v1.0.0` released 2026-11-28** at [github.com/UnsignedCoder/unrecorded](https://github.com/UnsignedCoder/unrecorded/releases/tag/v1.0.0) (unsigned installer, portable zip, SHA256SUMS).
 
+- [x] **v1.0.1** (2026-11-29): the search scope highlight starts under the selected option (`SegmentedControl` uses `repeater.itemAt`), mute and volume hold on the fallback player (host mute, the script re-applies, a re-send on every page state change: ADR-0231), the Jam and Devices panels and menus are solid (ADR-0232), and the uninstaller removes an app-local WebView2Runtime folder. Own-code exploit review in `docs/SECURITY.md` "Own-code exploit review: 1.0.1". Released at [github.com/UnsignedCoder/unrecorded](https://github.com/UnsignedCoder/unrecorded/releases/tag/v1.0.1).
+
 ---
 
 ## Miscellaneous: separately shippable tools (only with the user's express permission at that time)

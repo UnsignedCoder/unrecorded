@@ -97,7 +97,7 @@ The full walkthrough, with more screenshots, is in the **[user guide](docs/USER_
 
 ## Install
 
-1. Download `Unrecorded-1.0.0-setup.exe` (per-user, no admin rights) or the portable zip from **[Releases](https://github.com/UnsignedCoder/unrecorded/releases/latest)**.
+1. Download `Unrecorded-1.0.1-setup.exe` (per-user, no admin rights) or the portable zip from **[Releases](https://github.com/UnsignedCoder/unrecorded/releases/latest)**.
 2. The installer isn't code-signed, so Windows SmartScreen says "Windows protected your PC": click **More info**, then **Run anyway**. Check the download against `SHA256SUMS`, or build it yourself from this source.
 3. Sign in with your Google account inside the app. Native playback needs **YouTube Music Premium**; without it, the app uses YouTube's own player.
 

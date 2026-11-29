@@ -1095,3 +1095,34 @@ flowchart LR
 **Residual risk:** same-user malware can still edit `accounts.json`, `queue.json` and the caches (the result is bounded and plain-text), and can squat the single-instance pipe name (forwarding fails closed). Removing an account still leaves its Google cookies in the shared session until a full sign-out (ADR-0220, stated in the dialog).
 
 Sources: [ZDI-21-1308 (CVE-2021-41379)](https://www.zerodayinitiative.com/advisories/zdi-21-1308), [ZDI-19-803 (CVE-2019-1253)](https://www.zerodayinitiative.com/advisories/ZDI-19-803/), [CyberArk, Follow the Link (CVE-2019-1161)](https://www.cyberark.com/threat-research-blog/follow-the-link-exploiting-symbolic-links-with-ease/), [Mozilla bug 1824420 (CVE-2023-4052)](https://bugzilla.mozilla.org/show_bug.cgi?id=1824420), [ZDI, abusing arbitrary file deletes](https://zerodayinitiative.com/blog/2022/3/16/abusing-arbitrary-file-deletes-to-escalate-privilege-and-other-great-tricks), [CWE-1386](https://cwe.mitre.org/data/definitions/1386.html), [Inno Setup DelTree](https://jrsoftware.org/ishelp/topic_isxfunc_deltree.htm), [Mozilla bug 1560695](https://bugzilla.mozilla.org/show_bug.cgi?id=1560695), [Atos, CVE-2023-37250](https://atos.net/en/lp/cybershield/roaming-and-racing-to-get-system-cve-2023-37250), [ZDI, privilege escalation techniques part 1](https://www.zerodayinitiative.com/blog/2024/7/29/breaking-barriers-and-assumptions-techniques-for-privilege-escalation-on-windows-part-1), [Electron protocol handler fix (CVE-2018-1000006)](https://electronjs.org/blog/protocol-handler-fix), [positive.security, URL open RCE](https://positive.security/blog/url-open-rce), [Qt, handling untrusted data](https://doc.qt.io/qtforpython-6.8/overviews/qtdoc-untrusteddata.html), [account switch state mix-up report](https://claudeissues.com/issue/85294-bug-desktop-account-switch-does-not-isolate-local-state-app-storage-is-not-accou), [Firefox Sync bug 972070](https://bugzilla.mozilla.org/show_bug.cgi?id=972070).
+
+### Own-code exploit review: 1.0.1 (2026-11-29)
+
+**Scope:** our code changed for 1.0.1 on top of `a84ad06`: the fallback player's volume path (`FallbackProtocol::PageSync`, `FallbackBackend::SendVolume` with `ICoreWebView2_8::put_IsMuted`, the controller script's `applyVolume` and `volumechange` handler, the `volume` command now accepted before a `<video>` exists; ADR-0231), `SegmentedControl`'s highlight, and `Surface`'s `solid`/`tint`/`base` (ADR-0232) as used by ContextMenu and the Jam and Devices panels. Method: how comparable features were really attacked (WebView/host bridges, page scripts that fight an injected controller, QML rendering of untrusted input), then whether our diff has the same weakness. Web content was read as data.
+
+```mermaid
+flowchart LR
+    E["engine: fixed-shape JSON<br/>(std::format of a clamped float)"] -->|PostWebMessageAsJson| S["controller script<br/>(isFinite, clamp 0..1)"]
+    P["YouTube page<br/>(untrusted)"] -->|"volumechange / media events"| S
+    S -->|"≤ 20 fixes/s"| V["video.volume / muted"]
+    P -->|"state messages<br/>(ParsePageMessage)"| G["PageSync: re-send<br/>only on a state or ad change"]
+    G --> E
+    E -->|"put_IsMuted"| W["WebView2 host mute<br/>(page can't undo)"]
+```
+
+**Findings:** none needing a fix.
+
+**Threats checked, not susceptible:**
+
+| Threat (precedent) | Why we're not exposed |
+|---|---|
+| **Message injection through the host-to-page bridge**: JSON built by string concatenation lets attacker-controlled text change the message or run script (Microsoft's WebView2 security guidance; the same class as the JS-bridge injection bugs in mobile WebViews) | Every outbound command is a fixed shape; the only variable is a float the engine clamped to 0..1 and passed through `PageVolume` (cube), printed by `std::format`. No page-supplied value is echoed back. The script range-checks again (`Number.isFinite`, clamp) and ignores anything else (tested: a string and an out-of-range value) |
+| **A hostile page driving the native side through the inbound channel** (WebView spoofing such as CVE-2023-24892; host objects exposed to any frame) | Unchanged: host objects off, messages accepted only from the top-level `https://music.youtube.com/` document and validated by `ParsePageMessage` (exact six keys). The new logic only decides *whether to re-send our own volume*; a page can't choose the value. A page flipping states fast gets at most two posted commands per message it sends (its own flood is the bound, as before) and the volume it gets is the user's |
+| **The page fighting an injected controller into a busy loop** (pages and extensions that keep re-setting media properties; event ping-pong between two writers) | `applyVolume` writes only when the element differs from the wanted value and at most 20 times a second; a page that keeps resetting simply wins until the next second or the next engine command. Tested with a scripted page that re-sets the volume on every `volumechange` |
+| **The page undoing mute to play audio the user muted** (sites unmuting media behind the user's back) | Mute is also applied at the WebView2 host level (`put_IsMuted`), which no page script can change; `video.muted` and `video.volume` are only the second layer |
+| **Rich text in QML** fetching `<img src>` (UNC → NTLM; Qt CVE-2025-12385 Text `<img>` size), **SVG/VectorImage QML injection** (CVE-2025-14576) | `SegmentedControl` labels stay `Text.PlainText`; no new Text, Image or VectorImage takes outside input. `Surface` colours come from validated theme tokens (hex only) or literals; `Qt.tint` and `Qt.rgba` only compute a colour |
+| **UI redress through translucent surfaces** (content behind a popup readable or mistaken for the popup's own) | ADR-0232 makes the panels and menus opaque, which removes the see-through effect rather than adding one |
+
+**Residual risk:** a compromised YouTube page can still move a non-zero `video.volume` briefly (until the next correction); it can't unmute a muted player. Same as before for everything else on the fallback (doc §8.1).
+
+Sources: [Microsoft, Develop secure WebView2 apps](https://learn.microsoft.com/en-IE/microsoft-edge/webview2/concepts/security), [CVE-2023-24892 (WebView2 spoofing)](https://www.wiz.io/vulnerability-database/cve/cve-2023-24892), [Qt, CVE-2025-14576 VectorImage QML injection](https://www.qt.io/blog/security-advisory-qml-code-injection-in-vectorimage), [Qt, Text component `<img>` size (CVE-2025-12385)](https://www.qt.io/blog/security-advisory-improper-validation-of-img-tag-size-in-text-component-parser?hsLang=en).
