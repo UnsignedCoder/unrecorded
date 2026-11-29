@@ -9,6 +9,10 @@ ContextMenu {
     property var track: ({})
     property var router: null
     property var playlistPicker: null
+    /** Set by the page that owns the list (a playlist you own): removes this row. Null hides it. */
+    property var removeAction: null
+    /** Label for removeAction (defaults to "Remove from this playlist"). */
+    property string removeText: ""
 
     readonly property string videoId: track.videoId || ""
     readonly property var firstArtist: (track.artists || []).find(a => a && a.id) || null
@@ -46,6 +50,13 @@ ContextMenu {
         iconName: "playlist-add"
         visible: menu.playlistPicker !== null
         onTriggered: menu.playlistPicker.openFor([menu.videoId], menu.track.title || "")
+    }
+    MenuItem {
+        objectName: "removeFromPlaylistItem"
+        text: menu.removeText !== "" ? menu.removeText : qsTr("Remove from this playlist")
+        iconName: "remove"
+        visible: menu.removeAction !== null
+        onTriggered: if (menu.removeAction) menu.removeAction()
     }
     MenuSeparator {}
     MenuItem {

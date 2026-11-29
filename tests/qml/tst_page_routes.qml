@@ -78,6 +78,7 @@ TestCase {
         verify(page.searchNoMatches)
         verify(page.searchComplete)
         verify(!page.focusResults()) // nothing to move into
+        verify(!page.removeTrack("no-such-row")) // the menu's remove finds nothing to remove
     }
 
     function test_artistPageStartsEmptyWithoutAnEngine() {

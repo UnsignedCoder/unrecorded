@@ -165,6 +165,7 @@ How sync and local search work: [engine/LIBRARY_AND_SEARCH.md](engine/LIBRARY_AN
 <p align="center"><img src="images/playlist.png" width="760" alt="A playlist page: cover, title, song count and length, Play, Shuffle, Radio and Download, and the song list"></p>
 
 - **Add to a playlist:** right-click a song and choose **Add to playlist…**, then pick one, or make a **New playlist** (private) with the song in it.
+- **Remove from a playlist:** in a playlist you own, right-click a song and choose **Remove from this playlist** (or press **Edit** and use the ✕ on each row).
 - **Duplicates:** if the song is already in that playlist, the app asks first: **Add anyway** or **Cancel**. When you add several songs and some are already there, it offers **Add only the new ones**.
 - **Reorder your own playlists:** on a playlist you made, press **Edit** and drag songs by their handle. The change is saved to your account straight away; if YouTube Music refuses it, the song slides back and a message says why. Typing in the filter turns dragging off (it would be unclear where a song lands). The up and down arrows do the same from the keyboard.
 - **Save the queue:** **Save** in the queue drawer makes a private playlist from it.

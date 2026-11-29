@@ -15,15 +15,17 @@ Item {
         const p = item ? item.mapToItem(host, x, y) : ({ x: x, y: y })
         menu.popup(p.x, p.y)
     }
-    function openTrack(track, item, x, y) {
+    function openTrack(track, item, x, y, extras) {
         cardMenu.close()
         trackMenu.track = track
+        trackMenu.removeAction = extras && typeof extras.remove === "function" ? extras.remove : null
+        trackMenu.removeText = extras && extras.removeText ? extras.removeText : ""
         popupAt(trackMenu, item, x, y)
     }
     function openCard(card, item, x, y) {
         if ((card.kind === "song" || card.kind === "video") && card.videoId) {
             openTrack({ videoId: card.videoId, title: card.title, thumbnail: card.thumbnail, artists: card.artists || [],
-                        artistsText: (card.artists || []).map(a => a.name).join(", "), explicit: card.explicit === true }, item, x, y)
+                        artistsText: (card.artists || []).map(a => a.name).join(", "), explicit: card.explicit === true }, item, x, y, null)
             return
         }
         trackMenu.close()

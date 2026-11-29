@@ -27,10 +27,10 @@ QtObject {
         return out
     }
 
-    function openTrack(track, item, x, y) {
+    function openTrack(track, item, x, y, extras) {
         if (!host || !track || !track.videoId)
             return false
-        host.openTrack(plainTrack(track), item, x, y)
+        host.openTrack(plainTrack(track), item, x, y, extras || null)
         return true
     }
 

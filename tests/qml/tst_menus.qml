@@ -130,6 +130,38 @@ TestCase {
         host.destroy()
     }
 
+    // A playlist you own passes a remove action through the row: the menu offers it, and only then.
+    function test_trackMenuOffersRemoveOnlyWithAnAction() {
+        const plain = shown(trackMenuComp, { track: tc.song })
+        verify(!entry(plain, "Remove from this playlist").visible)
+        let removed = 0
+        const own = shown(trackMenuComp, { track: tc.song, removeAction: () => ++removed })
+        verify(entry(own, "Remove from this playlist").visible)
+        entry(own, "Remove from this playlist").triggered()
+        compare(removed, 1)
+        plain.close()
+        own.close()
+        tryVerify(() => !plain.visible && !own.visible)
+
+        const host = createTemporaryObject(hostComp, tc)
+        const row = createTemporaryObject(rowComp, tc, { menuExtras: { remove: () => ++removed } })
+        mouseClick(row, 100, 20, Qt.RightButton)
+        const menus = host.children.concat(host.data).filter(o => o && o.track !== undefined && o.popup !== undefined)
+        tryVerify(() => menus[0].visible)
+        verify(entry(menus[0], "Remove from this playlist").visible)
+        entry(menus[0], "Remove from this playlist").triggered()
+        compare(removed, 2)
+        menus[0].close()
+        tryVerify(() => !menus[0].visible) // the exit transition ends before the next right-click
+        // The next row without extras must not inherit the previous row's action.
+        const other = createTemporaryObject(rowComp, tc)
+        mouseClick(other, 100, 20, Qt.RightButton)
+        tryVerify(() => menus[0].visible)
+        verify(!entry(menus[0], "Remove from this playlist").visible)
+        menus[0].close()
+        host.destroy()
+    }
+
     function test_cardsEmitMenuRequestsWithoutAHost() {
         const card = createTemporaryObject(cardComp, tc)
         const spy = spyOn(card, "menuRequested")

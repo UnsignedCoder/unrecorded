@@ -39,6 +39,21 @@ ListView {
     /** Every track is loaded, so "no matches" is final. */
     readonly property bool searchComplete: !tracks.loading && !tracks.loadingAll
     function setSearch(text) { tracks.filter = text }
+    /**
+     * Removes the row with this setVideoId (from the track menu). Looked up when the entry is
+     * chosen, not when the menu opened, since a background refresh can move rows meanwhile.
+     */
+    function removeTrack(setVideoId) {
+        for (let i = 0; i < tracks.count; ++i) {
+            const t = tracks.get(i)
+            if (t && t.setVideoId === setVideoId) {
+                tracks.removeAt(i)
+                EngineBridge.showToast(qsTr("Removed from “%1”").arg(tracks.header.title || qsTr("the playlist")))
+                return true
+            }
+        }
+        return false
+    }
     function focusResults() {
         if (tracks.count === 0)
             return false
@@ -370,6 +385,8 @@ ListView {
             current: PlayerBridge.hasTrack && PlayerBridge.track.videoId === rowItem.model.videoId
             onPlay: tracks.playAt(rowItem.index)
             onMenuRequested: (x, y) => page.trackMenu(tracks.get(rowItem.index), x, y)
+            // A playlist you own: the menu can remove this row (same edit as the ✕ in Edit mode).
+            menuExtras: tracks.editable && (rowItem.model.setVideoId || "") !== "" ? { remove: () => page.removeTrack(rowItem.model.setVideoId) } : null
             onArtistClicked: (id) => page.router.go("artist", { channelId: id })
             onAlbumClicked: (id) => page.router.go("album", { browseId: id })
         }

@@ -16,6 +16,11 @@ T.ItemDelegate {
     property bool showAlbum: true
     /** Open the shared TrackMenu (ItemMenus) on menu requests; false = the page handles menuRequested itself. */
     property bool autoMenu: true
+    /**
+     * Extra entries for the shared TrackMenu, or null. `{ remove: function, removeText: string }`
+     * adds a remove entry (a playlist you own: "Remove from this playlist").
+     */
+    property var menuExtras: null
     signal play()
     signal menuRequested(real x, real y)
     signal artistClicked(string artistId)
@@ -33,7 +38,7 @@ T.ItemDelegate {
     function openMenu(x, y) {
         menuRequested(x, y)
         if (autoMenu)
-            ItemMenus.openTrack(track, control, x, y)
+            ItemMenus.openTrack(track, control, x, y, menuExtras)
     }
     implicitHeight: 56
     hoverEnabled: true
