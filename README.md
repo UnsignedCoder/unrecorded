@@ -11,10 +11,10 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/UnsignedCoder/unrecorded/releases/latest"><b>Download</b></a> &nbsp;·&nbsp;
-  <a href="docs/USER_GUIDE.md"><b>User guide</b></a> &nbsp;·&nbsp;
-  <a href="docs/README.md"><b>Docs</b></a> &nbsp;·&nbsp;
-  <a href="https://github.com/sponsors/UnsignedCoder"><b>Sponsor</b></a>
+  <a href="https://github.com/UnsignedCoder/unrecorded/releases/latest"><img src="https://img.shields.io/badge/Download-for%20Windows-2ea44f?style=for-the-badge&logo=windows11&logoColor=white" alt="Download for Windows"></a>
+  <a href="docs/USER_GUIDE.md"><img src="https://img.shields.io/badge/User%20guide-1f6feb?style=for-the-badge&logo=bookstack&logoColor=white" alt="User guide"></a>
+  <a href="docs/README.md"><img src="https://img.shields.io/badge/Docs-6e7681?style=for-the-badge&logo=readthedocs&logoColor=white" alt="Docs"></a>
+  <a href="https://github.com/sponsors/UnsignedCoder"><img src="https://img.shields.io/badge/Sponsor-db61a2?style=for-the-badge&logo=githubsponsors&logoColor=white" alt="Sponsor on GitHub"></a>
 </p>
 
 <p align="center"><img src="docs/images/now-playing.png" width="900" alt="Unrecorded's Now Playing view: the cover art on a blurred cover background, with word-by-word synced lyrics beside it"></p>
