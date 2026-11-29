@@ -103,5 +103,36 @@ TestCase {
         verify(player.interacting, "the bar stays shown while the Jam panel is open")
         player.jamButton.panel.close()
     }
+
+    // 1.0.1: the Jam and Devices panels were see-through (a 92 % tint and no backdrop blur).
+    // Over a white page, a pixel inside the panel must be the opaque material, not lighter.
+    Component { id: whitePage; Rectangle { width: 1200; height: 760; color: "white"; z: -1 } }
+    function opaqueMaterial() {
+        const b = Theme.background, t = Theme.tooltip
+        const base = Qt.rgba(b.r, b.g, b.b, 1)
+        const m = Qt.tint(base, t)
+        return Qt.rgba(m.r, m.g, m.b, 1)
+    }
+    function verifyPanelIsSolid(popup) {
+        tryVerify(() => popup.opened)
+        wait(Theme.motion.normal + 100) // the enter transition has finished
+        verify(popup.background.solid, "solid material")
+        compare(popup.background.color.a, 1)
+        const img = grabImage(stage)
+        const s = img.width / stage.width
+        const p = popup.background.mapToItem(stage, popup.background.width / 2, 5)
+        const c = img.pixel(Math.round(p.x * s), Math.round(p.y * s))
+        const want = opaqueMaterial()
+        verify(Math.abs(c.r - want.r) < 0.03 && Math.abs(c.g - want.g) < 0.03 && Math.abs(c.b - want.b) < 0.03,
+               "nothing shows through: got " + c + ", want " + want)
+    }
+
+    function test_jamPanelIsSolid() {
+        createTemporaryObject(whitePage, stage)
+        const jam = createTemporaryObject(buttonComponent, stage)
+        jam.panel.open()
+        verifyPanelIsSolid(jam.panel)
+        jam.panel.close()
+    }
 }
 }

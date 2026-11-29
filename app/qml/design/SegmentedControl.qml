@@ -11,6 +11,8 @@ Rectangle {
     property int currentIndex: 0
     property string accessibleName: ""
     signal activated(int index)
+    /** Bumped whenever the Repeater adds or removes a segment (the highlight re-reads its target). */
+    property int itemsRevision: 0
 
     implicitWidth: segments.implicitWidth + 8
     implicitHeight: 36
@@ -29,28 +31,49 @@ Rectangle {
     Keys.onLeftPressed: select(currentIndex - 1)
     Keys.onRightPressed: select(currentIndex + 1)
 
-    // The sliding highlight under the selected segment.
+    // The sliding highlight under the selected segment. The segment comes from the Repeater,
+    // not from `segments.children`: the Row's children also hold the Repeater itself, and in a
+    // page built by an asynchronous Loader (every page, ADR-0039) the delegates are incubated
+    // one by one, so the child order and timing put the highlight under the wrong segment on a
+    // newly opened page (1.0.1). In that build `repeater.count` is already final before the
+    // delegates exist, so the binding re-runs on every itemAdded/itemRemoved instead.
     Rectangle {
-        readonly property Item target: segments.children[control.currentIndex] || null
+        id: highlight
+        objectName: "segmentHighlight"
+        readonly property Item target: control.itemsRevision >= 0 && control.currentIndex >= 0 && control.currentIndex < repeater.count
+                                       ? repeater.itemAt(control.currentIndex) : null
+        // No slide until the first placement: a page opening shows the pill where it belongs.
+        property bool placed: false
         x: 4 + (target ? target.x : 0)
         y: 4
         width: target ? target.width : 0
         height: control.height - 8
         radius: Theme.radius.pill
         color: Theme.textPrimary
-        Behavior on x { NumberAnimation { duration: Theme.motion.normal; easing.type: Easing.OutCubic } }
-        Behavior on width { NumberAnimation { duration: Theme.motion.normal; easing.type: Easing.OutCubic } }
+        visible: target !== null
+        Behavior on x { enabled: highlight.placed; NumberAnimation { duration: Theme.motion.normal; easing.type: Easing.OutCubic } }
+        Behavior on width { enabled: highlight.placed; NumberAnimation { duration: Theme.motion.normal; easing.type: Easing.OutCubic } }
+        Timer {
+            // One frame after the Row has laid out the segments; from then on, changes slide.
+            running: highlight.target !== null && !highlight.placed
+            interval: 0
+            onTriggered: highlight.placed = true
+        }
     }
     Row {
         id: segments
         x: 4
         anchors.verticalCenter: parent.verticalCenter
         Repeater {
+            id: repeater
             model: control.model
+            onItemAdded: control.itemsRevision++
+            onItemRemoved: control.itemsRevision++
             delegate: T.AbstractButton {
                 id: segment
                 required property string modelData
                 required property int index
+                objectName: "segment" + index
                 readonly property bool selected: index === control.currentIndex
                 text: modelData
                 implicitWidth: label.implicitWidth + Theme.spacing.l * 2

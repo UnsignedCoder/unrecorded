@@ -42,6 +42,25 @@ Item {
             wait(50)
         }
 
+        // ADR-0232: a solid surface is opaque over any base, dark or light, and keeps its tint.
+        function test_solidSurfaceIsOpaqueInDarkAndLightThemes() {
+            const cases = [
+                { base: Theme.background, tint: Theme.tooltip },
+                { base: "#ffffff", tint: "#ebf4f4f5" },     // a light theme's tint over its background
+                { base: "#80fafafa", tint: "#33000000" },   // even a translucent theme background
+            ]
+            for (const c of cases) {
+                const solid = createTemporaryObject(surfaceComp, root, { solid: true, base: c.base, tint: c.tint })
+                compare(solid.color.a, 1, "solid over " + c.base)
+                const t = Qt.color(c.tint), b = Qt.color(c.base)
+                const wantR = t.r * t.a + b.r * (1 - t.a)
+                verify(Math.abs(solid.color.r - wantR) < 0.02, "the tint shows: " + solid.color + " vs " + wantR)
+                const glass = createTemporaryObject(surfaceComp, root, { tint: c.tint })
+                compare(glass.color.a, Qt.color(c.tint).a, "not solid: the tint as it is")
+            }
+        }
+        Component { id: surfaceComp; Surface { width: 100; height: 50 } }
+
         function test_tooltipHasASizeABackgroundAndSitsAbove() {
             const tip = root.tooltipOf(button)
             verify(tip)

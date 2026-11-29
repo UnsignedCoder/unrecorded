@@ -18,6 +18,27 @@ TestCase {
     Component { id: historyComp; HistoryPage { width: 1000; height: 700; router: router } }
     Component { id: searchComp; SearchPage { width: 1000; height: 700; router: router; query: "daft punk"; scope: "library" } }
     Component { id: segmentedComp; SegmentedControl { model: ["YouTube Music", "Your library"] } }
+    Component { id: ytmSearchComp; SearchPage { width: 1000; height: 700; router: router; query: "daft punk"; scope: "ytm" } }
+    Component { id: threeWayComp; SegmentedControl { model: ["Fast", "Normal", "Relaxed"] } }
+    // Pages are built by an asynchronous Loader (AppShell, ADR-0039): the Repeater's delegates
+    // are incubated over several frames, after its count already says they exist.
+    Component {
+        id: asyncComp
+        Loader {
+            property int start: 0
+            asynchronous: true
+            sourceComponent: Component { SegmentedControl { model: ["YouTube Music", "Your library", "Third"] } }
+            onLoaded: item.currentIndex = start
+        }
+    }
+    Component {
+        id: asyncSearchComp
+        Loader {
+            asynchronous: true
+            width: 1000; height: 700
+            sourceComponent: Component { SearchPage { width: 1000; height: 700; router: router; query: "daft punk"; scope: "ytm" } }
+        }
+    }
     Component { id: emptyComp; EmptyState { title: "Nothing"; actionText: "Do it" } }
     Component {
         id: dropdownComp
@@ -140,6 +161,58 @@ TestCase {
         verify(state.visible)
         page.scope = "ytm"
         verify(!state.visible || !state.parent.visible)
+    }
+
+    // 1.0.1: on a newly opened search page the pill sat under "Your library" while
+    // "YouTube Music" was the selected scope. The highlight must cover the selected segment
+    // from the first frame, for every initial index, and follow later changes.
+    function highlightCovers(control, index) {
+        const h = findByName(control, "segmentHighlight")
+        const seg = findByName(control, "segment" + index)
+        verify(h, "highlight")
+        verify(seg, "segment " + index)
+        return h.visible && Math.abs(h.x - (4 + seg.x)) < 0.5 && Math.abs(h.width - seg.width) < 0.5 && seg.width > 0
+    }
+
+    function test_segmentHighlightStartsUnderTheSelectedSegment() {
+        for (let start = 0; start < 3; ++start) {
+            const s = createTemporaryObject(threeWayComp, tc, { currentIndex: start })
+            tryVerify(() => highlightCovers(s, start), 1000, "starts under segment " + start)
+            waitForRendering(s)
+            verify(highlightCovers(s, start), "stays under segment " + start)
+            s.currentIndex = (start + 1) % 3 // a binding change, as when the page's scope changes
+            tryVerify(() => highlightCovers(s, (start + 1) % 3), 2000)
+        }
+        const none = createTemporaryObject(threeWayComp, tc, { currentIndex: -1 }) // indexOf() missed
+        waitForRendering(none)
+        verify(!findByName(none, "segmentHighlight").visible, "no selection: no pill")
+        none.model = ["A", "B", "C", "D"] // model replaced: the pill follows the new delegates
+        none.currentIndex = 3
+        tryVerify(() => highlightCovers(none, 3), 2000)
+    }
+
+    function test_segmentHighlightInAnAsynchronouslyBuiltPage() {
+        for (let start = 0; start < 3; ++start) {
+            const loader = createTemporaryObject(asyncComp, tc, { start: start })
+            tryCompare(loader, "status", Loader.Ready, 5000)
+            tryVerify(() => highlightCovers(loader.item, start), 2000, "async, segment " + start)
+        }
+        const pageLoader = createTemporaryObject(asyncSearchComp, tc)
+        tryCompare(pageLoader, "status", Loader.Ready, 5000)
+        const toggle = findByName(pageLoader.item, "segmentHighlight").parent
+        compare(toggle.currentIndex, 0)
+        tryVerify(() => highlightCovers(toggle, 0), 2000, "async search page: under YouTube Music")
+    }
+
+    function test_newSearchPageHighlightsTheYouTubeMusicScope() {
+        for (const scope of ["ytm", "library"]) {
+            const page = createTemporaryObject(scope === "ytm" ? ytmSearchComp : searchComp, tc)
+            const toggle = findByName(page, "segmentHighlight").parent
+            compare(toggle.currentIndex, scope === "ytm" ? 0 : 1)
+            tryVerify(() => highlightCovers(toggle, toggle.currentIndex), 1000, scope)
+            waitForRendering(page)
+            verify(highlightCovers(toggle, toggle.currentIndex), scope + " after the first frame")
+        }
     }
 
     function test_segmentedControlClicksAndArrows() {

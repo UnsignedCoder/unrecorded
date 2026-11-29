@@ -190,6 +190,14 @@ TestCase {
 
     // v13: the "Default" marker in the account menu is the design MenuItem's badge.
     Component { id: badgeItemComp; MenuItem { text: "Ann"; iconName: "person" } }
+    // ADR-0232: menus are solid like the Jam and Devices panels; nothing shows through them.
+    function test_contextMenuIsSolid() {
+        const menu = createTemporaryObject(plainMenuComp, tc)
+        verify(menu.background.solid)
+        compare(menu.background.color.a, 1)
+    }
+    Component { id: plainMenuComp; ContextMenu { MenuItem { text: "One" } } }
+
     function test_menuItemBadgeShowsOnlyWhenSet() {
         const item = createTemporaryObject(badgeItemComp, tc)
         const badge = findChild(item, "menuItemBadge")

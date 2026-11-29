@@ -92,7 +92,7 @@ Item {
         implicitHeight: contentItem.implicitHeight + topPadding + bottomPadding
         onOpened: if (!Jam.active) roomName.forceActiveFocus()
 
-        background: Surface { radius: Theme.radius.l; elevated: true; color: Theme.tooltip }
+        background: Surface { radius: Theme.radius.l; elevated: true; solid: true; tint: Theme.tooltip }
         transformOrigin: T.Popup.Bottom
         enter: Transition {
             NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.motion.fast; easing.type: Easing.OutCubic }

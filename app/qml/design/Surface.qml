@@ -13,8 +13,21 @@ Rectangle {
     property bool elevated: false
     /** The edge colour (a dialog asking for something destructive tints it). */
     property color edgeColor: Theme.hairline
+    /** The material's tint (translucent in every built-in theme). */
+    property color tint: Theme.acrylicRaised
+    /**
+     * Opaque (ADR-0232): the tint is laid over an opaque base (the theme's background), so
+     * nothing behind shows through. For panels and menus that hold text and controls: with
+     * no backdrop blur, 8 % of the page through them read as see-through (1.0.1).
+     */
+    property bool solid: false
+    /** The base under a solid surface (the theme background, made opaque). */
+    property color base: Theme.background
 
-    color: Theme.acrylicRaised
+    /** `c` with full alpha. */
+    function opaque(c) { return Qt.rgba(c.r, c.g, c.b, 1) }
+
+    color: solid ? opaque(Qt.tint(opaque(base), tint)) : tint
     radius: Theme.radius.m
     border.width: 1
     border.color: edgeColor
