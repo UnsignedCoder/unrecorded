@@ -138,6 +138,36 @@ TEST(EngineApi, AudioSpectrumIsSilentAndNotLiveWithNothingPlaying) {
     E.SetAudioSpectrumEnabled(false);
 }
 
+// ADR-0234: a caller that loses the busy flag gets the last published frame, never Analyzer
+// mid-update. Two threads hammer it; every frame either caller sees must be a whole frame.
+TEST(EngineApi, AudioSpectrumFromTwoThreadsAtOnceGivesWholeFrames) {
+    auto Created = Engine::Create(Headless());
+    ASSERT_TRUE(Created) << Created.error().ToString();
+    Engine& E = **Created;
+    E.SetAudioSpectrumEnabled(true);
+    std::atomic<int> BadFrames = 0;
+    auto Hammer = [&] {
+        for (int Frame = 0; Frame < 2000; ++Frame) {
+            AudioSpectrum S;
+            (void)E.GetAudioSpectrum(S);
+            for (const float Band : S.Bands) {
+                if (!(Band >= 0.0f && Band <= 1.0f)) {
+                    ++BadFrames;
+                }
+            }
+            if (S.bLive) {
+                ++BadFrames; // nothing is playing
+            }
+        }
+    };
+    {
+        std::jthread A(Hammer);
+        std::jthread B(Hammer);
+    }
+    EXPECT_EQ(BadFrames.load(), 0);
+    E.SetAudioSpectrumEnabled(false);
+}
+
 TEST(EngineApi, SyncedLyricsComeFromTheCacheWithTheStoredNudge) {
     auto Created = Engine::Create(Headless());
     ASSERT_TRUE(Created) << Created.error().ToString();

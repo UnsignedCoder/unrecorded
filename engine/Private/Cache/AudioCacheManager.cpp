@@ -13,6 +13,7 @@
 
 #include "engine/Public/Cache/EncryptedFile.h"
 #include "engine/Public/Core/AtomicFile.h"
+#include "engine/Public/Core/FsNoThrow.h"
 #include "engine/Public/Core/Json.h"
 #include "engine/Public/Core/LogCategories.h"
 #include "engine/Public/Core/SafeFs.h"
@@ -160,10 +161,15 @@ Result<std::unique_ptr<AudioCacheManager>> AudioCacheManager::Create(const std::
     std::scoped_lock Lock(Manager->Mutex);
     if (bNewKey) {
         // Files sealed with a previous key can never be read again: remove them.
-        for (const auto& Item : std::filesystem::directory_iterator(Directory, Ec)) {
+        // Collect first, then delete: removing entries mid-walk is unspecified for the iterator.
+        std::vector<std::filesystem::path> Stale;
+        FsNoThrow::ForEachEntry(Directory, [&](const std::filesystem::directory_entry& Item) {
             if (Item.path().extension() == ".ytmc" || Item.path().filename() == InventoryName) {
-                std::filesystem::remove(Item.path(), Ec);
+                Stale.push_back(Item.path());
             }
+        });
+        for (const std::filesystem::path& Path : Stale) {
+            std::filesystem::remove(Path, Ec);
         }
     } else {
         Manager->LoadInventory();
@@ -299,14 +305,14 @@ void AudioCacheManager::SweepOrphans() {
     }
     std::error_code Ec;
     std::vector<std::filesystem::path> Orphans;
-    for (const auto& Item : std::filesystem::directory_iterator(Directory, Ec)) {
+    FsNoThrow::ForEachEntry(Directory, [&](const std::filesystem::directory_entry& Item) {
         const std::filesystem::path& Path = Item.path();
         const bool bTemp = Path.extension() == ".tmp";
         const bool bUnreferenced = Path.extension() == ".ytmc" && !Keep.contains(Path.filename());
         if (bTemp || bUnreferenced) {
             Orphans.push_back(Path);
         }
-    }
+    });
     for (const std::filesystem::path& Path : Orphans) {
         std::filesystem::remove(Path, Ec);
     }

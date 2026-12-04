@@ -372,6 +372,19 @@ TEST(SpotifyExport, MalformedFilesAreSkippedNotFatal) {
     EXPECT_TRUE(Lib.Liked.empty());
 }
 
+TEST(SpotifyExport, AFolderWithNonAnsiFileNamesImportsInsteadOfThrowing) {
+    // Regression (ADR-0234): the name check used path::string(), which throws on Windows for a
+    // character outside the ANSI code page, so picking this folder took the whole app down.
+    const std::filesystem::path Dir = TempDir("export-unicode");
+    WriteText(Dir / std::filesystem::path(L"日本語 メモ.txt"), "notes");
+    WriteText(Dir / "Playlist1.json", R"({"playlists":[{"name":"P","items":[]}]})");
+    Result<SourceLibrary> Lib;
+    ASSERT_NO_THROW(Lib = SpotifyExport::Import({Dir}));
+    ASSERT_TRUE(Lib) << Lib.error().ToString();
+    ASSERT_EQ(Lib->Playlists.size(), 1u);
+    EXPECT_EQ(Lib->Playlists[0].Name, "P");
+}
+
 TEST(SpotifyExport, ImportsAFolderByNameOnly) {
     const std::filesystem::path Dir = TempDir("export");
     WriteText(Dir / "YourLibrary.json", R"({"tracks":[{"artist":"A","album":"B","track":"C","uri":"spotify:track:0DiWol3AO6WpXZgp0goxAV"}]})");

@@ -120,7 +120,7 @@ flowchart TD
 - **Guard:** a plan with more than 25 removals, more than 10% of a pair of at least 20 songs, or any removal while one side reads as empty, waits as `needs_confirmation`. Declining pauses the pair.
 - **Snapshots and Undo:** before a plan that removes anything, both sides and the plan are saved in `snapshots/`. Undo applies the inverse of the last applied changes.
 - **Dry run:** "Preview" computes every pair's plan and shows it without applying.
-- Spotify's Liked Songs are re-read only when the first page (total and newest 50 ids) changed; playlists only when `snapshot_id` changed. YouTube Music's side comes from the synced library after a (coalesced) library refresh.
+- Spotify's Liked Songs are re-read only when the first page (total and newest 50 ids) changed; playlists only when `snapshot_id` changed. YouTube Music's side comes from the synced library after a (coalesced) library refresh. The refresh honours the worker's stop token, and a cancelled refresh ends the pass before anything is compared (ADR-0234).
 
 ## The user's steps
 

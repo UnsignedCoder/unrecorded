@@ -15,6 +15,8 @@
 #endif
 #include <windows.h>
 
+#include "engine/Public/Core/FsNoThrow.h"
+
 namespace unsignedhx {
 
 namespace {
@@ -24,10 +26,7 @@ namespace {
     std::vector<std::filesystem::path> TrustedRoots;
 
     /** UTF-8 text of a path for error messages (path::string() throws on unmappable characters). */
-    std::string ToUtf8(const std::filesystem::path& Path) {
-        const std::u8string Text = Path.u8string();
-        return std::string(Text.begin(), Text.end());
-    }
+    constexpr auto ToUtf8 = &FsNoThrow::ToUtf8;
 
     /** Absolute, lexically normal form without a trailing separator. */
     std::filesystem::path Normalise(const std::filesystem::path& Path) {

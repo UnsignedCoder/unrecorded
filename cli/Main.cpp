@@ -21,6 +21,7 @@
 #include "engine/Public/Auth/CookieJar.h"
 #include "engine/Public/Auth/CredentialStore.h"
 #include "engine/Public/Auth/LoginWindow.h"
+#include "engine/Public/Core/FsNoThrow.h"
 #include "engine/Public/Core/Json.h"
 #include "engine/Public/Core/LogCategories.h"
 #include "engine/Public/Core/Paths.h"
@@ -225,9 +226,9 @@ int main(int ArgCount, char** Args) {
         return RunConnectClientCommand(Argv);
     }
     if (Command == "paths") {
-        std::printf("data:     %s\nlocal:    %s\nlogs:     %s\ncache:    %s\nsettings: %s\n", Paths::GetDataDir().string().c_str(),
-                    Paths::GetLocalDir().string().c_str(), Paths::GetLogsDir().string().c_str(), Paths::GetCacheDir().string().c_str(),
-                    Paths::GetSettingsFile().string().c_str());
+        std::printf("data:     %s\nlocal:    %s\nlogs:     %s\ncache:    %s\nsettings: %s\n", FsNoThrow::ToUtf8(Paths::GetDataDir()).c_str(),
+                    FsNoThrow::ToUtf8(Paths::GetLocalDir()).c_str(), FsNoThrow::ToUtf8(Paths::GetLogsDir()).c_str(), FsNoThrow::ToUtf8(Paths::GetCacheDir()).c_str(),
+                    FsNoThrow::ToUtf8(Paths::GetSettingsFile()).c_str());
         return 0;
     }
 
@@ -530,7 +531,7 @@ int main(int ArgCount, char** Args) {
         std::ofstream(Dir / ("base_" + Config->PlayerId + ".js"), std::ios::binary) << Js->Body;
         std::ofstream(Dir / ("base_" + Config->PlayerId + ".pairs.json"), std::ios::binary) << Pairs.dump(2);
         std::printf("recorded player %s (%zu bytes, %zu sig + %zu n pairs) -> %s\n", Config->PlayerId.c_str(), Js->Body.size(), Solved->Sig.size(),
-                    Solved->N.size(), Dir.string().c_str());
+                    Solved->N.size(), FsNoThrow::ToUtf8(Dir).c_str());
         return 0;
     }
     if (Command == "canary") {
@@ -801,7 +802,7 @@ int main(int ArgCount, char** Args) {
         std::filesystem::create_directories(Dir);
         const std::filesystem::path Out = Dir / (std::string(Argv[5]) + ".json");
         std::ofstream(Out, std::ios::binary) << Response->dump(2);
-        std::printf("recorded -> %s (top-level keys:", Out.string().c_str());
+        std::printf("recorded -> %s (top-level keys:", FsNoThrow::ToUtf8(Out).c_str());
         for (const auto& [Key, Value] : Response->items()) {
             std::printf(" %s", Key.c_str());
         }
@@ -826,7 +827,7 @@ int main(int ArgCount, char** Args) {
         std::filesystem::create_directories(Dir);
         const std::filesystem::path Out = Dir / (std::string(Argv[4]) + ".json");
         std::ofstream(Out, std::ios::binary) << Response->dump(2);
-        std::printf("recorded -> %s\nnext: ytm-cli scrub %s tests/fixtures/<name>.json\n", Out.string().c_str(), Out.string().c_str());
+        std::printf("recorded -> %s\nnext: ytm-cli scrub %s tests/fixtures/<name>.json\n", FsNoThrow::ToUtf8(Out).c_str(), FsNoThrow::ToUtf8(Out).c_str());
         return 0;
     }
 

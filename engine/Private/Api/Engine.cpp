@@ -17,6 +17,8 @@
 #include "engine/Public/Cache/OfflineDownloader.h"
 #include "engine/Public/Cache/ThumbnailCache.h"
 #include "engine/Public/Core/AtomicFile.h"
+#include "engine/Public/Core/AwaitCompletion.h"
+#include "engine/Public/Core/FsNoThrow.h"
 #include "engine/Public/Core/IdentityBoundFile.h"
 #include "engine/Public/Core/Json.h"
 #include "engine/Public/Core/LogCategories.h"
@@ -153,10 +155,14 @@ struct Engine::Impl {
     // --- Visualizer (v12) ---
     /** Turns the tap's samples into levels; used by one caller at a time (SpectrumBusy). */
     SpectrumAnalyzer Analyzer;
-    /** Set while a GetAudioSpectrum call runs (lock-free guard; a concurrent caller gets the last result). */
+    /** Set while a GetAudioSpectrum call runs: only the caller that sets it touches Analyzer. */
     std::atomic_flag SpectrumBusy;
     /** When GetAudioSpectrum last ran (frame interval for the smoothing). Guarded by SpectrumBusy. */
     std::chrono::steady_clock::time_point LastSpectrumAt{};
+    /** Guards PublishedSpectrum: held only for one struct copy, never during the FFT (ADR-0234). */
+    std::mutex PublishedSpectrumMutex;
+    /** The last finished frame, which a caller that loses SpectrumBusy gets instead of reading Analyzer mid-update. */
+    AudioSpectrum PublishedSpectrum;
     PlaybackReporter Reporter{[this](const std::string& Url) { return InnerTube.SendStatsPing(Url); }};
 
     // --- State ---
@@ -749,7 +755,7 @@ struct Engine::Impl {
         if (Result<void> Moved = SafeFs::Rename(File, Quarantine, true); !Moved) { // link-safe (M0-10)
             YTM_LOG(LogQueue, Warning, "Couldn't quarantine queue.json: {}", Moved.error().ToString());
         }
-        YTM_LOG(LogQueue, Error, "Saved queue was unreadable ({}); moved to {} and starting empty", Loaded.error().ToString(), Quarantine.filename().string());
+        YTM_LOG(LogQueue, Error, "Saved queue was unreadable ({}); moved to {} and starting empty", Loaded.error().ToString(), FsNoThrow::ToUtf8(Quarantine.filename()));
     }
 
     /** v16: reads queue.json's "resume" point (validated: an 11-character video id, a position of 0 to 24 h). */
@@ -1967,7 +1973,10 @@ void Engine::SetAudioSpectrumEnabled(const bool bEnabled) {
 bool Engine::GetAudioSpectrum(AudioSpectrum& Out) {
     Impl& I = *Pimpl;
     if (I.SpectrumBusy.test_and_set(std::memory_order_acquire)) {
-        Out = I.Analyzer.GetCurrent();
+        // Another thread is inside Analyzer right now; reading it here was a data race. Hand
+        // back the last published frame instead.
+        std::scoped_lock Lock(I.PublishedSpectrumMutex);
+        Out = I.PublishedSpectrum;
         return false;
     }
     const auto Now = std::chrono::steady_clock::now();
@@ -1976,20 +1985,15 @@ bool Engine::GetAudioSpectrum(AudioSpectrum& Out) {
     const AudioTap& Tap = I.Native->GetPlayer().GetAudioTap();
     Out = Tap.IsEnabled() ? I.Analyzer.Update(Tap, Delta) : I.Analyzer.Decay(Delta);
     Out.bPcmAvailable = I.Controller && I.Controller->IsNativeLive();
+    {
+        std::scoped_lock Lock(I.PublishedSpectrumMutex);
+        I.PublishedSpectrum = Out;
+    }
     I.SpectrumBusy.clear(std::memory_order_release);
     return Out.bLive;
 }
 
 namespace {
-    /** Runs an asynchronous Engine command and waits for its completion (migration worker only). */
-    template <typename T, typename F>
-    Result<T> Await(F Start) {
-        auto Promise = std::make_shared<std::promise<Result<T>>>();
-        std::future<Result<T>> Future = Promise->get_future();
-        Start([Promise](Result<T> Outcome) { Promise->set_value(std::move(Outcome)); });
-        return Future.get();
-    }
-
     /**
      * The migration's YouTube Music side (ADR-0191): searches through MusicApi (account
      * RateLimiter), writes through the Engine's mutation commands (the library follows each edit).
@@ -2043,20 +2047,20 @@ namespace {
 
         bool IsSignedIn() override { return SignedIn(); }
 
-        Result<void> RefreshLibrary(const std::stop_token&) override {
-            Result<int> R = Await<int>([this](Completion<int> Done) { E.SyncLibrary(std::move(Done)); });
+        Result<void> RefreshLibrary(const std::stop_token& Token) override {
+            Result<int> R = AwaitCompletion::WaitUnlessStopped<int>(Token, [this](Completion<int> Done) { E.SyncLibrary(std::move(Done)); });
             return R ? Result<void>{} : Result<void>(std::unexpected(R.error()));
         }
 
         std::string AccountKey() override { return KeyOf(); }
 
         Result<void> SetLiked(const std::string& VideoId, const bool bLiked, const std::stop_token&) override {
-            return Await<void>([&](Completion<void> Done) { E.RateTrack(VideoId, bLiked ? LikeStatus::Like : LikeStatus::Indifferent, std::move(Done)); });
+            return AwaitCompletion::Wait<void>([&](Completion<void> Done) { E.RateTrack(VideoId, bLiked ? LikeStatus::Like : LikeStatus::Indifferent, std::move(Done)); });
         }
 
         Result<std::string> CreatePlaylist(const std::string& Title, const std::string& Description, const std::vector<std::string>& VideoIds,
                                            const std::stop_token&) override {
-            return Await<std::string>([&](Completion<std::string> Done) { E.CreatePlaylist(Title, Description, "PRIVATE", VideoIds, std::move(Done)); });
+            return AwaitCompletion::Wait<std::string>([&](Completion<std::string> Done) { E.CreatePlaylist(Title, Description, "PRIVATE", VideoIds, std::move(Done)); });
         }
 
         Result<void> AddToPlaylist(const std::string& PlaylistId, const std::vector<std::string>& VideoIds, const std::stop_token&) override {
@@ -2064,7 +2068,7 @@ namespace {
             for (const std::string& Id : VideoIds) {
                 Edits.push_back({.Action = PlaylistEdit::Kind::AddVideo, .VideoId = Id});
             }
-            return Await<void>([&](Completion<void> Done) { E.EditPlaylist(PlaylistId, Edits, std::move(Done)); });
+            return AwaitCompletion::Wait<void>([&](Completion<void> Done) { E.EditPlaylist(PlaylistId, Edits, std::move(Done)); });
         }
 
         Result<void> RemoveFromPlaylist(const std::string& PlaylistId, const std::vector<Track>& Entries, const std::stop_token&) override {
@@ -2072,15 +2076,15 @@ namespace {
             for (const Track& T : Entries) {
                 Edits.push_back({.Action = PlaylistEdit::Kind::RemoveVideo, .VideoId = T.VideoId, .SetVideoId = T.SetVideoId});
             }
-            return Await<void>([&](Completion<void> Done) { E.EditPlaylist(PlaylistId, Edits, std::move(Done)); });
+            return AwaitCompletion::Wait<void>([&](Completion<void> Done) { E.EditPlaylist(PlaylistId, Edits, std::move(Done)); });
         }
 
         Result<void> SaveAlbum(const std::string& AudioPlaylistId, const std::string& AlbumBrowseId, const std::stop_token&) override {
-            return Await<void>([&](Completion<void> Done) { E.RatePlaylist(AudioPlaylistId, LikeStatus::Like, std::move(Done), AlbumBrowseId); });
+            return AwaitCompletion::Wait<void>([&](Completion<void> Done) { E.RatePlaylist(AudioPlaylistId, LikeStatus::Like, std::move(Done), AlbumBrowseId); });
         }
 
         Result<void> Subscribe(const std::string& ChannelId, const std::string& Params, const std::stop_token&) override {
-            return Await<void>([&](Completion<void> Done) { E.SetSubscribed(ChannelId, true, std::move(Done), Params); });
+            return AwaitCompletion::Wait<void>([&](Completion<void> Done) { E.SetSubscribed(ChannelId, true, std::move(Done), Params); });
         }
 
     private:

@@ -871,6 +871,7 @@ flowchart LR
 | Infostealers lifting OAuth refresh tokens and app session files (Lumma, RedLine and others target Discord, Steam and browser token stores in plain or DPAPI-only files) | Refresh token sealed by `ApiKeyStore` (SecretProtector: TPM-wrapped over DPAPI where a TPM exists, ADR-0140); the access token only in memory; both wiped after use; never logged (`LogMigration` logs method and host only), never in `MigrationSnapshot` or QML; Disconnect deletes the file | Mitigated as far as a user-mode app can (malware running as the user can still call DPAPI/TPM) |
 | Following attacker-controlled pagination links (SSRF-like: a `next` URL pointing elsewhere sends the bearer token to another host) | `next` is followed only when it starts with the API base; `Call` refuses any URL off `ApiBase`; redirects off | Mitigated (test) |
 | Hostile `Retry-After` stalling a client forever | Waits at most 120 s (honouring the stop token), 3 retries; longer becomes RateLimited and the job pauses | Mitigated (test) |
+| A file in the picked export folder whose name is outside the ANSI code page (`path::string()` threw and crashed the app; 2026-12-04 review) | Names are matched as UTF-8 through `FsNoThrow` and the folder walk never throws (ADR-0234) | Fixed (test: `SpotifyExport.AFolderWithNonAnsiFileNamesImportsInsteadOfThrowing`) |
 | Malicious JSON in an imported file (deeply nested arrays, huge strings, wrong types; parser DoS) | Folder read by name only (YourLibrary.json, Playlist*.json), not recursive, 64 files of 64 MB; `ParseJson` depth and size limits; every field type-checked and truncated (`CleanText` drops control characters), caps per list; nothing used as a path, URL or command | Mitigated (tests: malformed, depth, nested folder) |
 | Injection through titles (Qt `Text` auto-detecting rich text: `<img src=\\host\share>` leaks NTLM hashes; markup in playlist names) | Every title from Spotify, YouTube Music or the export is shown with `Label`/`Toggle` (`Text.PlainText`); it is sent to YouTube Music only as playlist titles and search text through InnerTube JSON | Not exposed (QML test with `<img>` and `<script>` names) |
 | Sync tools wiping a library after a failed or partial read (the classic mass-deletion bug of two-way sync) | Guard: more than 25 removals, more than 10% of a pair, or any removal while one side reads empty → waits for the user; snapshots of both sides before any removal; Undo; adds before removals; the setup preview needs an explicit "I understand N songs will be removed" | Mitigated (tests) |
@@ -1164,3 +1165,38 @@ flowchart LR
 **Residual risk:** the song, artist, album and cover of what you play appear on your Discord profile while the setting is on (off by default; the Settings text says what is shared). Incognito isn't wired to presence because incognito only covers listening history today.
 
 Sources: [Discord support forum, IPC authentication](https://support.discord.com/hc/da/community/posts/360038666632-IPC-authentication), [unofficial IPC protocol notes (foxt/easy-presence)](https://github.com/foxt/easy-presence/blob/master/ipc.md), [ZDI-26-040, Discord `discord_rpc` search-path LPE (CVE-2026-0776)](https://zerodayinitiative.com/advisories/ZDI-26-040), [Kaspersky, Discord scams](https://www.kaspersky.com/resource-center/threats/discord-scams), [Check Point, hijacked Discord invites](https://research.checkpoint.com/2025/from-trust-to-threat-hijacked-discord-invites-used-for-multi-stage-malware-delivery/).
+### Own-code exploit review: file names, folder walks and two races (2026-12-04, ADR-0234)
+
+**Scope:** `engine/Public/Core/FsNoThrow.h` and its 13 call sites, which cover folder walks in the caches, history, account removal, diagnostics and migration, and path text in errors, logs and `ytm-cli`. Also `ThumbnailCache::TrimDiskLocked`, `Engine::GetAudioSpectrum`, `engine/Public/Core/AwaitCompletion.h`, `EngineYtmTarget::RefreshLibrary` and the sync pass's handling of a cancelled refresh.
+
+Method: how comparable software failed on hostile file names, on directory walks that race with deletion, and on stop/cancel handling. Then whether the diff has the same weakness. Web content was read as data.
+
+```mermaid
+flowchart LR
+    N["file name from the disk<br/>(user folder, export, cache)"] --> U["FsNoThrow::ToUtf8<br/>(never the ANSI code page)"]
+    D["folder"] --> W["FsNoThrow::ForEachEntry<br/>increment(Ec), no throw"]
+    W --> C["collect paths"] --> R["remove one entry at a time<br/>(folder already link-checked)"]
+```
+
+**Findings (fixed in this batch):**
+
+| ID | Finding | Severity | Fix | Test |
+|---|---|---|---|---|
+| R-01 | A file in a picked Spotify export folder with a name outside the ANSI code page made `path::string()` throw and took the app down. This is the same class as Elastic Defend's ESA-2024-24 / CVE-2024-37284: multibyte names it couldn't handle caused an uncaught exception and a crash | Medium (local DoS from a file you were sent) | Names are matched as UTF-8 | `SpotifyExport.AFolderWithNonAnsiFileNamesImportsInsteadOfThrowing`, `FsNoThrow.PathStringThrowsOnNonAnsiNamesWhichIsWhyThisExists` |
+| R-02 | A range-for over `directory_iterator` throws from `operator++` when reading the next entry fails (an entry deleted mid-walk, a share dropping); the error_code only covers opening | Low | `ForEachEntry` advances with `increment(Ec)` | `FsNoThrow.ForEachEntrySurvivesEntriesDeletedMidWalk` |
+| R-03 | `ThumbnailCache::TrimDiskLocked` added a failed `file_size` (`uintmax_t(-1)`) to its total, which then evicted the whole cache | Low | The entry is skipped | Code review |
+| R-04 | `GetAudioSpectrum`: a second caller read the analyzer while the first was writing it (a data race) | Low (latent; the UI is the only caller) | The losing caller copies the last published frame | `EngineApi.AudioSpectrumFromTwoThreadsAtOnceGivesWholeFrames` |
+| R-05 | `RefreshLibrary` ignored its stop token, so a stopped migration waited out a full library sync | Low | `AwaitCompletion::WaitUnlessStopped`; a cancelled refresh ends the pass | `AwaitCompletion.*`, `MigrationService.ACancelledLibraryRefreshEndsThePassBeforeAnythingIsApplied` |
+
+**Threats checked, not susceptible:**
+
+| Threat (precedent) | Why we're not exposed |
+|---|---|
+| **Symlink swap during a recursive delete** (Rust `remove_dir_all`, CVE-2022-21658: the symlink check and the delete were separate steps, so a link swapped in between redirected the deletion) | None of the changed walks recurse or delete a tree. They collect names in one folder and remove single entries with `std::filesystem::remove`, which unlinks a link itself rather than its target. The cache folders are checked with `SafeFs::RefuseLinks` first, and the app runs as the user, so there is no privilege to gain (M0-10). Trees are only deleted through `SafeFs::RemoveTree`, which this batch didn't change |
+| **Late completion writing into freed state after a cancel** (use-after-free in callback-based cancellation) | The completion owns the shared state (`shared_ptr`), so a call after the waiter has left writes into live memory. Tested by completing after a cancel |
+| **A "cancelled" mutation repeated by the next pass** (duplicate writes after an ambiguous timeout) | Mutations keep `AwaitCompletion::Wait`, which can't be cancelled; only the read uses the stoppable wait |
+| **Mojibake or injection through path text in logs** | `ToUtf8` passes bytes through unchanged; log lines already go through the Logger's formatting, and the text is the user's own paths |
+
+**Residual risk:** `ytm-cli` prints UTF-8 and doesn't switch the console code page, so non-ASCII paths can look garbled in an old console. It no longer crashes.
+
+Sources: [Elastic ESA-2024-24 (CVE-2024-37284)](https://discuss.elastic.co/t/elastic-defend-8-13-3-security-update-esa-2024-24/373441), [NVD CVE-2024-37284](https://nvd.nist.gov/vuln/detail/CVE-2024-37284), [Rust security advisory CVE-2022-21658](https://blog.rust-lang.org/2022/01/20/cve-2022-21658/), [cppreference, directory_iterator::increment](https://www.fi.muni.cz/~xvaclav/cppreference/en/cpp/filesystem/directory_iterator/increment.html), [Boost.Filesystem issue 113, failure mid-traversal](https://github.com/boostorg/filesystem/issues/113).

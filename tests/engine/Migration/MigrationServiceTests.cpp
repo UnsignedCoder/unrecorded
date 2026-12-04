@@ -642,6 +642,26 @@ TEST(MigrationService, APartialYouTubeMusicReadRemovesNothingFromSpotify) {
     EXPECT_EQ(H.Service->GetSnapshot().Pairs[0].Status, "error");
 }
 
+// ADR-0234: RefreshLibrary now honours the stop token. A refresh that ends cancelled must end the
+// pass too, before the half-refreshed library is compared with Spotify.
+TEST(MigrationService, ACancelledLibraryRefreshEndsThePassBeforeAnythingIsApplied) {
+    Harness H("sync-refresh-cancelled");
+    SmallSyncedWorld(H);
+    {
+        std::scoped_lock Lock(H.Ytm.M);
+        H.Ytm.Liked.erase(Vid("s0x"));
+    }
+    H.Ytm.RefreshFails = ErrorCode::Cancelled;
+    Waiter<void> Synced;
+    H.Service->SyncNow(Synced.Done());
+    (void)Synced.Get();
+    EXPECT_EQ(H.Spotify.Liked.size(), 19u) << "nothing may be applied from a library the refresh never finished";
+
+    H.Ytm.RefreshFails = ErrorCode::None;
+    SyncOnce(H);
+    EXPECT_EQ(H.Spotify.Liked.size(), 18u) << "the next whole pass applies the real removal";
+}
+
 TEST(MigrationService, ASyncNeverRunsAgainstAnotherSpotifyAccount) {
     Harness H("sync-other-spotify");
     SmallSyncedWorld(H);

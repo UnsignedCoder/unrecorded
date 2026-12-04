@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "engine/Public/Core/AtomicFile.h"
+#include "engine/Public/Core/FsNoThrow.h"
 #include "engine/Public/Core/LogCategories.h"
 #include "engine/Public/Core/SafeFs.h"
 #include "engine/Public/Crypto/Hash.h"
@@ -25,11 +26,11 @@ ThumbnailCache::ThumbnailCache(std::filesystem::path InDirectory, FetchFn InFetc
     }
     // Crash leftovers: a `.img.tmp` is never read, so it would sit there forever.
     std::vector<std::filesystem::path> Temps;
-    for (const auto& Item : std::filesystem::directory_iterator(Directory, Ec)) {
+    FsNoThrow::ForEachEntry(Directory, [&](const std::filesystem::directory_entry& Item) {
         if (Item.path().extension() == ".tmp") {
             Temps.push_back(Item.path());
         }
-    }
+    });
     for (const std::filesystem::path& Temp : Temps) {
         std::filesystem::remove(Temp, Ec);
     }
@@ -157,12 +158,22 @@ void ThumbnailCache::TrimDiskLocked() {
     std::error_code Ec;
     std::vector<std::pair<std::filesystem::file_time_type, std::filesystem::path>> Files;
     std::uint64_t Total = 0;
-    for (const auto& Item : std::filesystem::directory_iterator(Directory, Ec)) {
-        if (Item.path().extension() == ".img") {
-            Total += Item.file_size(Ec);
-            Files.emplace_back(Item.last_write_time(Ec), Item.path());
+    FsNoThrow::ForEachEntry(Directory, [&](const std::filesystem::directory_entry& Item) {
+        if (Item.path().extension() != ".img") {
+            return;
         }
-    }
+        // On failure file_size returns uintmax_t(-1), which would wrap Total: skip the file.
+        const std::uintmax_t Size = Item.file_size(Ec);
+        if (Ec) {
+            return;
+        }
+        const std::filesystem::file_time_type Time = Item.last_write_time(Ec);
+        if (Ec) {
+            return;
+        }
+        Total += Size;
+        Files.emplace_back(Time, Item.path());
+    });
     std::ranges::sort(Files);
     for (const auto& [Time, Path] : Files) {
         if (Total <= MaxDiskBytes) {

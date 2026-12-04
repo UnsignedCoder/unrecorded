@@ -8,6 +8,7 @@
 #include <sstream>
 
 #include "engine/Public/Core/AtomicFile.h"
+#include "engine/Public/Core/FsNoThrow.h"
 #include "engine/Public/Core/LogCategories.h"
 #include "engine/Public/Diagnostics/ZipWriter.h"
 
@@ -39,10 +40,10 @@ namespace {
     std::vector<std::filesystem::path> LogFiles(const std::filesystem::path& Dir) {
         std::vector<std::pair<int, std::filesystem::path>> Found;
         std::error_code Ec;
-        for (const auto& Entry : std::filesystem::directory_iterator(Dir, Ec)) {
-            const std::string Name = Entry.path().filename().string();
+        FsNoThrow::ForEachEntry(Dir, [&](const std::filesystem::directory_entry& Entry) {
+            const std::string Name = FsNoThrow::ToUtf8(Entry.path().filename());
             if (!Entry.is_regular_file(Ec) || !Name.starts_with("ytm.") || !Name.ends_with(".log")) {
-                continue;
+                return;
             }
             const std::string Middle = Name.substr(3, Name.size() - 7); // "" for ytm.log, ".N" for ytm.N.log
             if (Middle.empty()) {
@@ -51,7 +52,7 @@ namespace {
                        std::ranges::all_of(Middle.substr(1), [](char C) { return C >= '0' && C <= '9'; })) {
                 Found.emplace_back(std::stoi(Middle.substr(1)), Entry.path());
             }
-        }
+        });
         std::ranges::sort(Found);
         std::vector<std::filesystem::path> Out;
         for (auto& [Index, Path] : Found) {
@@ -64,12 +65,12 @@ namespace {
     std::vector<std::filesystem::path> CrashReports(const std::filesystem::path& Dir) {
         std::vector<std::filesystem::path> Out;
         std::error_code Ec;
-        for (const auto& Entry : std::filesystem::directory_iterator(Dir, Ec)) {
-            const std::string Name = Entry.path().filename().string();
+        FsNoThrow::ForEachEntry(Dir, [&](const std::filesystem::directory_entry& Entry) {
+            const std::string Name = FsNoThrow::ToUtf8(Entry.path().filename());
             if (Entry.is_regular_file(Ec) && Name.starts_with("crash-") && Name.ends_with(".txt")) {
                 Out.push_back(Entry.path());
             }
-        }
+        });
         std::ranges::sort(Out, std::greater<>());
         if (Out.size() > DiagnosticBundle::MaxCrashReports) {
             Out.resize(DiagnosticBundle::MaxCrashReports);
@@ -139,14 +140,14 @@ Result<std::filesystem::path> DiagnosticBundle::Write(const Request& In) {
     Included.push_back("about.txt");
 
     for (const std::filesystem::path& Log : LogFiles(In.LogsDir)) {
-        const std::string Name = "logs/" + Log.filename().string();
+        const std::string Name = "logs/" + FsNoThrow::ToUtf8(Log.filename());
         if (Result<void> Added = Zip.Add(Name, Redactor.Redact(Tail(ReadAll(Log), MaxLogBytes))); !Added) {
             return std::unexpected(Added.error());
         }
         Included.push_back(Name);
     }
     for (const std::filesystem::path& Report : CrashReports(In.LogsDir)) {
-        const std::string Name = "crashes/" + Report.filename().string();
+        const std::string Name = "crashes/" + FsNoThrow::ToUtf8(Report.filename());
         if (Result<void> Added = Zip.Add(Name, Redactor.Redact(ReadAll(Report))); !Added) {
             return std::unexpected(Added.error());
         }

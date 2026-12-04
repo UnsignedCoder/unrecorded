@@ -3,6 +3,7 @@
 #include <string>
 #include <system_error>
 
+#include "engine/Public/Core/FsNoThrow.h"
 #include "engine/Public/Core/LogCategories.h"
 #include "engine/Public/Core/Logger.h"
 
@@ -27,16 +28,15 @@ std::vector<std::filesystem::path> AccountFiles::AllForRemoval() const {
     // HistoryRecorder's quarantined and pre-migration copies: "<listening file>.<...>" ending in
     // one of these (the same rule HistoryRecorder::DeleteAll uses for the user's own history).
     const std::wstring Base = Listening.filename().wstring() + L".";
-    std::error_code Ec;
-    for (const auto& Item : std::filesystem::directory_iterator(Listening.parent_path(), Ec)) {
+    FsNoThrow::ForEachEntry(Listening.parent_path(), [&](const std::filesystem::directory_entry& Item) {
         const std::wstring Name = Item.path().filename().wstring();
         if (!Name.starts_with(Base)) {
-            continue;
+            return;
         }
         if (Name.ends_with(L".bak") || Name.ends_with(L".corrupt") || Name.ends_with(L".corrupt-wal") || Name.ends_with(L".corrupt-shm")) {
             Out.push_back(Item.path());
         }
-    }
+    });
     return Out;
 }
 
