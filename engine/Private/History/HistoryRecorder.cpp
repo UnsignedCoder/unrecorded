@@ -8,6 +8,7 @@
 #include <nlohmann/json.hpp>
 
 #include "engine/Public/Core/AtomicFile.h"
+#include "engine/Public/Core/FsNoThrow.h"
 #include "engine/Public/Core/LogCategories.h"
 #include "engine/Public/Core/SafeFs.h"
 
@@ -421,15 +422,15 @@ bool HistoryRecorder::PurgeResidue() {
     std::error_code Ec;
     const std::wstring Base = DbPath.filename().wstring() + L".";
     std::vector<std::filesystem::path> Residue;
-    for (const auto& Item : std::filesystem::directory_iterator(DbPath.parent_path(), Ec)) {
+    FsNoThrow::ForEachEntry(DbPath.parent_path(), [&](const std::filesystem::directory_entry& Item) {
         const std::wstring Name = Item.path().filename().wstring();
         if (!Name.starts_with(Base)) {
-            continue;
+            return;
         }
         if (Name.ends_with(L".bak") || Name.ends_with(L".corrupt") || Name.ends_with(L".corrupt-wal") || Name.ends_with(L".corrupt-shm")) {
             Residue.push_back(Item.path());
         }
-    }
+    });
     for (const std::filesystem::path& Path : Residue) {
         std::filesystem::remove(Path, Ec);
     }

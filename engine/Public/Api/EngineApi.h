@@ -524,8 +524,8 @@ namespace unsignedhx {
          *        a beat pulse, smoothed and normalised to 0..1.
          *
          * Computes on the caller's thread (one 2048-point FFT, tens of microseconds), never on the
-         * audio thread: call it once per frame from the UI tick. Lock-free; a second thread calling
-         * at the same time gets the previous result. With no fresh audio (paused, idle, the tap
+         * audio thread: call it once per frame from the UI tick. A second thread calling at the same
+         * time gets the last finished frame (a short mutex-guarded copy, never the FFT; ADR-0234). With no fresh audio (paused, idle, the tap
          * off) the levels ease to 0. On the WebView2 fallback there is no PCM:
          * `bPcmAvailable` is false.
          * @param Out The levels.

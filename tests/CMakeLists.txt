@@ -18,6 +18,8 @@ add_executable(ytm_engine_tests
         engine/Core/ProcessHardeningTests.cpp
         engine/Core/CrashReporterTests.cpp
         engine/Core/ListDiffTests.cpp
+        engine/Core/FsNoThrowTests.cpp
+        engine/Core/AwaitCompletionTests.cpp
         engine/Diagnostics/DiagnosticsTests.cpp
         engine/Auth/AccountIdentityTests.cpp
         engine/Auth/AccountDirectoryTests.cpp

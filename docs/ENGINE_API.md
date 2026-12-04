@@ -225,7 +225,7 @@ Additions only. `engine/Public/Audio/SpectrumAnalyzer.h` (`AudioSpectrum`, `Spec
 | Addition | What for |
 |---|---|
 | `Engine::SetAudioSpectrumEnabled(bool)` | Turns the Player's audio tap on while a visualizer is on screen. Off by default; off costs the audio callback one relaxed atomic load |
-| `Engine::GetAudioSpectrum(AudioSpectrum&)` → `bool` | Once per display frame from the UI tick: 32 log-spaced bands, RMS, peak and a beat pulse, smoothed, 0..1. Computed on the caller's thread, lock-free. Returns `bLive`; `bPcmAvailable` is false on the WebView2 fallback |
+| `Engine::GetAudioSpectrum(AudioSpectrum&)` → `bool` | Once per display frame from the UI tick: 32 log-spaced bands, RMS, peak and a beat pulse, smoothed, 0..1. Computed on the caller's thread; a concurrent caller gets the last finished frame (ADR-0234). Returns `bLive`; `bPcmAvailable` is false on the WebView2 fallback |
 | `PlaybackController::IsNativeLive()` | Whether the native Player (its clock and tap) belongs to the track on screen |
 | `Player::GetAudioTap()` | The tap itself (engine-internal users, tests) |
 

@@ -5,6 +5,7 @@
 #include <string_view>
 
 #include "engine/Public/Core/AtomicFile.h"
+#include "engine/Public/Core/FsNoThrow.h"
 #include "engine/Public/Core/Json.h"
 #include "engine/Public/Core/LogCategories.h"
 #include "engine/Public/Core/SafeFs.h"
@@ -103,7 +104,7 @@ Result<void> Settings::Load(const std::filesystem::path& InFilePath) {
     if (!Ec && FileSize <= MaxSettingsBytes) {
         std::ifstream File(FilePath, std::ios::binary);
         if (!File) {
-            return MakeError(ErrorCode::IoError, "Settings: cannot open " + FilePath.string());
+            return MakeError(ErrorCode::IoError, "Settings: cannot open " + FsNoThrow::ToUtf8(FilePath));
         }
         Text.resize(static_cast<std::size_t>(FileSize));
         File.read(Text.data(), static_cast<std::streamsize>(Text.size()));

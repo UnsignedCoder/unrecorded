@@ -136,7 +136,14 @@ namespace unsignedhx::MigrationTest {
             return Playlists;
         }
         bool IsSignedIn() override { return bSignedIn; }
-        Result<void> RefreshLibrary(const std::stop_token&) override { return {}; }
+        Result<void> RefreshLibrary(const std::stop_token&) override {
+            if (const ErrorCode Code = RefreshFails.load(); Code != ErrorCode::None) {
+                return MakeError(Code, "fake refresh failure");
+            }
+            return {};
+        }
+        /** Not None: RefreshLibrary fails with this code (Cancelled = the worker was stopped mid-refresh). */
+        std::atomic<ErrorCode> RefreshFails{ErrorCode::None};
         std::string AccountKey() override {
             std::scoped_lock Lock(M);
             return Account;

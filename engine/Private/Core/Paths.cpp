@@ -2,6 +2,7 @@
 
 #include <cstdlib>
 
+#include "engine/Public/Core/FsNoThrow.h"
 #include "engine/Public/Core/SafeFs.h"
 
 #ifdef _WIN32
@@ -52,10 +53,7 @@ namespace {
 #endif
 
     /** UTF-8 text of a path for log lines (std::filesystem::path::string() throws on unmappable characters). */
-    std::string ToUtf8(const std::filesystem::path& Path) {
-        const std::u8string Text = Path.u8string();
-        return std::string(Text.begin(), Text.end());
-    }
+    constexpr auto ToUtf8 = &FsNoThrow::ToUtf8;
 
     /** True if Path is a junction, symlink or other reparse point (never followed for a move). */
     bool IsReparsePoint(const std::filesystem::path& Path) {
@@ -179,7 +177,7 @@ Result<void> Paths::Initialise() {
         std::error_code Ec;
         std::filesystem::create_directories(Dir, Ec);
         if (Ec) {
-            return MakeError(ErrorCode::IoError, "Paths: cannot create " + Dir.string() + ": " + Ec.message());
+            return MakeError(ErrorCode::IoError, "Paths: cannot create " + ToUtf8(Dir) + ": " + Ec.message());
         }
     }
     return {};

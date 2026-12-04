@@ -5,6 +5,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "engine/Public/Core/FsNoThrow.h"
 #include "engine/Public/Core/Json.h"
 #include "engine/Public/Core/LogCategories.h"
 
@@ -27,7 +28,8 @@ namespace {
     }
 
     std::string LowerName(const std::filesystem::path& Path) {
-        std::string Name = Path.filename().string();
+        // A user's export folder can hold any file name; string() would throw on Windows.
+        std::string Name = FsNoThrow::ToUtf8(Path.filename());
         std::ranges::transform(Name, Name.begin(), [](const unsigned char C) { return static_cast<char>(std::tolower(C)); });
         return Name;
     }
@@ -183,14 +185,18 @@ Result<SourceLibrary> Import(const std::vector<std::filesystem::path>& FilesOrFo
     for (const std::filesystem::path& Picked : FilesOrFolder) {
         std::error_code Ec;
         if (std::filesystem::is_directory(Picked, Ec)) {
-            for (const auto& Entry : std::filesystem::directory_iterator(Picked, std::filesystem::directory_options::skip_permission_denied, Ec)) {
-                if (Files.size() >= MaxFiles) {
-                    break;
-                }
-                if (IsExportFileName(LowerName(Entry.path()))) {
-                    Files.push_back(Entry.path());
-                }
-            }
+            FsNoThrow::ForEachEntry(
+                Picked,
+                [&](const std::filesystem::directory_entry& Entry) {
+                    if (Files.size() >= MaxFiles) {
+                        return false;
+                    }
+                    if (IsExportFileName(LowerName(Entry.path()))) {
+                        Files.push_back(Entry.path());
+                    }
+                    return true;
+                },
+                std::filesystem::directory_options::skip_permission_denied);
         } else if (Files.size() < MaxFiles && IsExportFileName(LowerName(Picked))) {
             Files.push_back(Picked);
         }

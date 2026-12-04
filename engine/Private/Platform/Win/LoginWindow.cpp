@@ -13,6 +13,7 @@
 
 #include "engine/Private/Platform/Win/WebView2Environment.h"
 #include "engine/Public/Auth/WebView2Runtime.h"
+#include "engine/Public/Core/FsNoThrow.h"
 #include "engine/Public/Core/LogCategories.h"
 #include "engine/Public/Core/SafeFs.h"
 
@@ -334,7 +335,7 @@ Result<void> RemoveProfileDirectory(const std::filesystem::path& Directory, cons
             std::this_thread::sleep_for(Delay);
         }
     }
-    return MakeError(ErrorCode::IoError, std::format("could not delete {} ({})", Directory.filename().string(), Removed ? "still present" : Removed.error().Message));
+    return MakeError(ErrorCode::IoError, std::format("could not delete {} ({})", FsNoThrow::ToUtf8(Directory.filename()), Removed ? "still present" : Removed.error().Message));
 }
 
 Result<void> DeleteLoginProfile(const std::filesystem::path& ProfileDirectory) {

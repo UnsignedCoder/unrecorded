@@ -18,6 +18,7 @@ Based on the author's personal game-dev C++ style, adapted to a non-Unreal codeb
 - **Switches:** cover every enumerator explicitly with no `default:`, so the compiler flags new enumerators.
 - **Function size:** prefer one cohesive function over many one-line helpers. Split when logic is reused or an async boundary forces it.
 - **Honest stubs:** unimplemented work is a `// TODO:` or `@todo` with an actionable instruction. Never invent behaviour that wasn't asked for.
+- **Paths and folders:** never `path::string()` (it throws on Windows for a character outside the ANSI code page) and never a range-for over `directory_iterator` (`operator++` throws even with an error_code). Use `FsNoThrow::ToUtf8` and `FsNoThrow::ForEachEntry` (ADR-0234).
 - **Threads:** no blocking I/O on the GUI or audio threads. Background work goes through `TaskPool` and must honour the `stop_token`.
 - **Single-threaded first, then parallelise where it pays.** Build each feature correct and simple on one thread (one worker task) first, with tests. Then profile, and parallelise only the hot spots where a measured win exists: index building, library sync fan-out, prefetch/decode-ahead, parser batches. Record the before/after numbers in `docs/PERFORMANCE.md`. Threads that exist for correctness from day one: the GUI thread (must never block), the real-time audio thread, and TaskPool for I/O. Every shared structure documents its locking rule in its class doc comment.
 

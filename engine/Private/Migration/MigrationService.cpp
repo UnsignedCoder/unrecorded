@@ -10,6 +10,7 @@
 #include <nlohmann/json.hpp>
 
 #include "engine/Public/Core/AtomicFile.h"
+#include "engine/Public/Core/FsNoThrow.h"
 #include "engine/Public/Core/Json.h"
 #include "engine/Public/Core/LogCategories.h"
 #include "engine/Public/Migration/OAuthLoopback.h"
@@ -990,7 +991,8 @@ struct MigrationService::Impl {
         if (!Paced(Token)) {
             return MakeError(ErrorCode::Cancelled, "stopped");
         }
-        if (Result<void> R = Ytm.RefreshLibrary(Token); !R && NeedsUser(R.error().Code)) {
+        if (Result<void> R = Ytm.RefreshLibrary(Token); !R && (NeedsUser(R.error().Code) || R.error().Code == ErrorCode::Cancelled)) {
+            // Cancelled: stop here rather than compare against a library the refresh never finished.
             return std::unexpected(R.error());
         }
         std::vector<Track> Songs;
@@ -1147,11 +1149,11 @@ struct MigrationService::Impl {
         }
         std::vector<std::filesystem::path> Mine;
         std::error_code Ec;
-        for (const auto& Entry : std::filesystem::directory_iterator(Dir, Ec)) {
-            if (Entry.path().filename().string().starts_with(P.Id + "-")) {
+        FsNoThrow::ForEachEntry(Dir, [&](const std::filesystem::directory_entry& Entry) {
+            if (FsNoThrow::ToUtf8(Entry.path().filename()).starts_with(P.Id + "-")) {
                 Mine.push_back(Entry.path());
             }
-        }
+        });
         std::ranges::sort(Mine);
         while (Mine.size() > SnapshotsKept) {
             std::filesystem::remove(Mine.front(), Ec);

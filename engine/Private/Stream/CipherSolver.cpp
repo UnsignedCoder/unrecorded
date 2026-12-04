@@ -7,6 +7,7 @@
 #include <nlohmann/json.hpp>
 
 #include "engine/Public/Core/AtomicFile.h"
+#include "engine/Public/Core/FsNoThrow.h"
 #include "engine/Public/Core/Json.h"
 #include "engine/Public/Core/LogCategories.h"
 #include "engine/Public/Crypto/Hash.h"
@@ -36,7 +37,7 @@ function ytmSolve(requests) {
     Result<std::string> ReadText(const std::filesystem::path& Path) {
         std::ifstream In(Path, std::ios::binary);
         if (!In) {
-            return MakeError(ErrorCode::NotFound, "missing " + Path.filename().string());
+            return MakeError(ErrorCode::NotFound, "missing " + FsNoThrow::ToUtf8(Path.filename()));
         }
         std::ostringstream Out;
         Out << In.rdbuf();
