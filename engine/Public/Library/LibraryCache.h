@@ -6,6 +6,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <stop_token>
 #include <string>
 #include <vector>
@@ -74,7 +75,10 @@ namespace unsignedhx {
      * identity's file and bumps the epoch, so a sync that started for the previous identity can't
      * publish into the new one (Publish with ExpectedEpoch).
      *
-     * @note Thread-safe: MetadataFile, Current, CurrentChecksum, Epoch and OnUpdated are guarded by Mutex.
+     * @note Thread-safe: MetadataFile, Current, CurrentChecksum, Epoch, OnUpdated and Writer are
+     *       guarded by Mutex, which is only ever held for a few copies: GetLibrary (the GUI thread)
+     *       never waits for the disk. Everything that writes or rebinds (Publish, Update, Rebind,
+     *       LoadFromDisk) takes WriteMutex first and holds it across the file write (ADR-0235).
      */
     class LibraryCacheManager {
     public:
@@ -102,9 +106,16 @@ namespace unsignedhx {
         Result<bool> Update(const std::function<bool(LibrarySnapshot&)>& Edit, std::optional<std::uint64_t> ExpectedEpoch = std::nullopt);
         void SetUpdatedCallback(UpdatedCallback Callback);
 
+        /** @brief Writes metadata.json: WriteFileAtomic unless a test replaced it. */
+        using FileWriter = std::function<Result<void>(const std::filesystem::path&, std::span<const std::uint8_t>)>;
+        /** @brief Tests only: replaces the disk write (to hold a write open and check who waits for it). */
+        void SetFileWriterForTests(FileWriter Writer);
+
         /**
          * @brief Switches to another identity's file (account switch, 1.7.3): the current snapshot
          *        becomes empty and the epoch is bumped. Call LoadFromDisk() next for a warm start.
+         *        Waits for a Publish that is writing the previous identity's file, so no write lands
+         *        there after Rebind returns.
          *        Listeners are not notified (the engine publishes after loading).
          */
         void Rebind(std::filesystem::path InMetadataFile);
@@ -118,7 +129,7 @@ namespace unsignedhx {
 
         /** metadata.json of the active identity. */
         std::filesystem::path MetadataFile;
-        /** Serialises writers (Publish, Update) so a read-modify-publish is atomic. Taken before Mutex. */
+        /** Serialises writers (Publish, Update, Rebind, LoadFromDisk) so a read-modify-publish is atomic; held across the disk write. Taken before Mutex. */
         std::mutex WriteMutex;
         /** Guards every member below. */
         mutable std::mutex Mutex;
@@ -130,6 +141,8 @@ namespace unsignedhx {
         std::uint64_t Epoch = 0;
         /** Listener for published snapshots. */
         UpdatedCallback OnUpdated;
+        /** The disk write (WriteFileAtomic by default). */
+        FileWriter Writer;
     };
 
     /** @brief Sync progress for the UI ("Syncing playlists 4/12"). */

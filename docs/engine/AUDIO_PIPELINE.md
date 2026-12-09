@@ -37,7 +37,7 @@ stateDiagram-v2
 | Output | miniaudio on WASAPI shared mode, device enumeration and selection, follows default-device changes, optional exclusive mode. |
 | Player | Sample-accurate position clock. Seek via WebM Cues or MP4 sidx (range-request the right byte offset). Perceptual volume curve and mute. |
 | Gapless + crossfade | Crossfade 0–12s. The next track is pre-resolved and pre-decoded 15s ahead. |
-| Loudness | Gain from `loudnessDb` (like YTM's stable volume), with a limiter. |
+| Loudness | Gain from `loudnessDb` (like YTM's stable volume), then the output limiter (`PeakLimiter`, -0.1 dBFS, see "Output limiter" below). |
 | RateController | Variable-ratio resampling, Â±2%, for Jam drift correction. |
 | Jitter buffer | Configurable pre-roll, 2s in Jam mode (doc Â§10.3). |
 | PlaybackReporter | Hits the `playbackTracking` videostats and watchtime URLs so YTM history and recommendations keep learning. |
@@ -68,7 +68,7 @@ stateDiagram-v2
 
 - Ring buffer size and read-ahead depth outside Jam mode.
 - Stall detection threshold.
-- Limiter design (look-ahead or not) and target loudness.
+- Limiter design (look-ahead or not) and target loudness. *Answered (ADR-0235):* no look-ahead, instant attack, 100 ms release, ceiling -0.1 dBFS; see "Output limiter".
 - Resampler choice for RateController (swresample compensation vs. own) and its CPU cost.
 - Exact watchtime reporting cadence YTM expects.
 
@@ -79,16 +79,16 @@ flowchart LR
     SRC["IByteSource<br/>File | RangeFetcher | (P5) EncryptedCache"] --> DEC["MfDecoder<br/>Media Foundation AAC<br/>(ADR-0014: no FFmpeg)"]
     DEC -->|float PCM| DT["Decode thread<br/>gapless hand-over,<br/>equal-power crossfade"]
     DT -->|lock-free| RING[("SpscRing<br/>2 s jitter buffer")]
-    RING --> CB["Audio callback (RT)<br/>VariableRateResampler ±2%,<br/>volume × loudness gain"]
+    RING --> CB["Audio callback (RT)<br/>VariableRateResampler ±2%,<br/>volume × loudness gain → PeakLimiter"]
     CB --> MA["miniaudio<br/>WASAPI (default follows device changes)"]
     CB -. "media-time clock,<br/>track boundary" .-> POS["Position / TrackChanged"]
 ```
 
 | Piece | File | Notes |
 |---|---|---|
-| Byte sources | `Audio/ByteSource.h`, `Audio/RangeFetcher.h` | RangeFetcher: `&range=` chunks ≤10 MB, read-ahead thread, 403/410 → UrlRefresher + 1 retry, chunk observer (cache write-through), buffered ranges for the seek bar |
+| Byte sources | `Audio/ByteSource.h`, `Audio/RangeFetcher.h` | RangeFetcher: `&range=` chunks ≤10 MB, read-ahead thread, 403/410 → UrlRefresher + 1 retry, chunk observer (cache write-through), buffered ranges for the seek bar. A chunk is fetched by one thread; a waiter stopped while another thread fetches it returns `Cancelled` and leaves that fetch alone (ADR-0235) |
 | Decoder | `Platform/Win/MfDecoder.cpp` | Bytes pass the **MP4 validation gate** first (`Audio/Mp4Validator.h`, see below). IStream adapter → `MFCreateMFByteStreamOnStream`, content type `audio/mp4`, in-box MPEG-4 source and AAC decoder only. **Seek = 200 ms pre-roll + trim**: sample-exact and bit-identical to a from-start decode |
-| Player | `Audio/Player.h` | States Idle/Loading/Buffering/Playing/Paused/Ended/Error. Cubic volume curve. Media-time clock. Gapless `QueueNext`, crossfade 0–12 s, `SetPlaybackRate` (Jam), `SetTrackLoudnessDb` |
+| Player | `Audio/Player.h` | States Idle/Loading/Buffering/Playing/Paused/Ended/Error. Cubic volume curve. Media-time clock. Gapless `QueueNext`, crossfade 0–12 s, `SetPlaybackRate` (Jam), `SetTrackLoudnessDb`, output limiter. `PlayerOptions::bManualOutput` opens no device: the owner pulls samples with `RenderAudio` (tests) |
 | Ring | `Audio/SpscRing.h` | Lock-free SPSC. Flush performed by the consumer (single mover of the read index) |
 | Resampler | `Audio/VariableRateResampler.h` | Cubic Hermite, no allocation in the callback, transparent at 1.0 |
 | Devices | `ListOutputDevices()`, `PlayerOptions::DeviceId`, `Player::SetOutputDevice` (v3) | Unknown id → default device. `SetOutputDevice` reopens the device mid-track with the same format; the ring, decoder and clock are untouched, so playback continues where it was (player bar picker, 7.1.4) |
@@ -129,6 +129,30 @@ The bytes the decoder parses come from googlevideo or the cache, so they are hos
 - **Failure.** Every rule returns `ErrorCode::DecodeError` ("MP4 rejected: <rule>") and logs one `LogAudio` warning with the rule only, never a URL. A rejection during playback is sticky: every later read fails, Media Foundation stops cleanly, and the backend policy retries the track on the fallback player.
 
 Tests: `tests/engine/Audio/Mp4ValidatorTests.cpp` builds every malformed file in-test (oversized and parent-overflowing boxes, size 0/1 abuse, depth and box-count bombs, sample tables and `trun`s larger than their boxes, two tracks, a video track, Opus/AC-3/MP3/AAC Main/HE-AAC v2, 0/6 channels, `mfra`, hierarchical `sidx`, truncations). It also repackages real Media Foundation-encoded AAC frames into a YouTube-shaped stream (`sidx` + fragments + edit list) that must decode and seek through the whole hardened path.
+
+## Output limiter (4.6, ADR-0235)
+
+```mermaid
+flowchart LR
+    R["Resampler output<br/>(post-mix PCM)"] --> TAP["AudioTap<br/>(visualizer, pre-gain)"]
+    R --> G["× volume (cubic)<br/>× loudness gain<br/>(-20 .. +6 dB)"]
+    G --> P{"frame peak<br/>over -0.1 dBFS?"}
+    P -- "yes" --> A["attack: gain drops at once<br/>to ceiling / peak<br/>(same gain on every channel)"]
+    P -- "no" --> REL["release: gain recovers<br/>toward 1 (100 ms)"]
+    A & REL --> OUT["device<br/>(never a sample ≥ 1.0)"]
+```
+
+Loudness normalisation boosts a quiet-rated track by up to +6 dB, so a peak at -3 dBFS would reach +3 dBFS and clip in the device. Until 2026-12-09 nothing stopped it: the callback multiplied by the gain and handed the result to WASAPI. `PeakLimiter` (`Audio/PeakLimiter.h`) now sits after the gain:
+
+| Choice | Value | Why |
+|---|---|---|
+| Ceiling | -0.1 dBFS (0.98855) | Just under full scale, so a sample of 1.0 or more never reaches the device. Low enough to catch a boost or a decoder overshoot; high enough that an unboosted track at full volume (YouTube masters at or under 0 dBFS) is almost never touched |
+| Attack | Instant | With no look-ahead, only an instant attack guarantees that the frame that would pass the ceiling is already under it |
+| Release | 100 ms, exponential | Slow enough not to modulate a single waveform cycle (which is what makes a hard clip sound harsh), fast enough that a lone peak doesn't duck the following bars |
+| Linking | One gain per frame for all channels | The stereo image holds; a per-channel clip would shift it |
+| Look-ahead | None | A delay line would shift what is audible against the sample clock, which lyrics and the Jam read. The cost is that the attack is a gain step rather than a ramp; at the +6 dB maximum boost it is a ≤ 6 dB step on a peak, far less audible than clipping |
+
+Under the ceiling the output is bit-identical to the plain gain multiply. The limiter keeps three floats of state, is prepared in `Load` before the device starts and reset on every seek flush; in the callback it does not allocate, lock or log. Tests: `PeakLimiter.*` (transparent under the ceiling, never over it with +6 dB on a 0.9 sine, the stereo ratio held, not a hard clip, recovery and reset, silence, mono, zero gain) and `Player.LoudnessBoostIsLimitedBelowFullScaleWithoutClippingTheWaveform`, which pulls the Player's real output (`bManualOutput`) for a +0.9/-0.7 square wave boosted +6 dB (1.8 peaks before the fix).
 
 ## Playback reporting (4.9, 2026-11-26)
 
@@ -182,7 +206,7 @@ sequenceDiagram
     else tap off (default, minimised, hidden, setting off)
         CB-->>CB: one relaxed load, nothing copied
     end
-    CB->>CB: × volume × loudness gain → device
+    CB->>CB: × volume × loudness gain → PeakLimiter → device
     UI->>E: once per frame
     E->>TAP: ReadLatest(2048): copy, then check Claimed
     alt no new samples (paused, fallback, idle)

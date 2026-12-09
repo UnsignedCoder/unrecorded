@@ -224,6 +224,57 @@ TEST(HistoryRecorder, DeletingAnOpenPlayStopsItFromBeingCheckpointedBack) {
     EXPECT_TRUE(R.GetRecentPlays(10).empty());
 }
 
+namespace {
+    /** SUM(listened_ms) of daily_rollups, read through a separate connection. */
+    std::int64_t RollupMs(const std::filesystem::path& Db) {
+        sqlite3* H = nullptr;
+        const std::u8string Path = Db.u8string();
+        if (sqlite3_open_v2(reinterpret_cast<const char*>(Path.c_str()), &H, SQLITE_OPEN_READONLY, nullptr) != SQLITE_OK) {
+            sqlite3_close(H);
+            return -1;
+        }
+        sqlite3_stmt* S = nullptr;
+        sqlite3_prepare_v2(H, "SELECT COALESCE(SUM(listened_ms), 0) FROM daily_rollups;", -1, &S, nullptr);
+        const std::int64_t N = sqlite3_step(S) == SQLITE_ROW ? sqlite3_column_int64(S, 0) : -1;
+        sqlite3_finalize(S);
+        sqlite3_close(H);
+        return N;
+    }
+} // namespace
+
+TEST(HistoryRecorder, RebuiltRollupsCountOnlyPlaysThatEndedLikeTheStatsDo) {
+    // ADR-0235: deleting a play rebuilt its day's rollups from every row of that day, including
+    // a still-open play's checkpoint (counted again when it closes) and a crash-recovered play
+    // (which never gets a rollup and which the stats leave out).
+    const auto Db = FreshDb("rebuild-closed-only");
+    {
+        auto Rec = HistoryRecorder::Open(Db, "test");
+        ASSERT_TRUE(Rec);
+        (*Rec)->OnInstanceStarted("crashed", Song("crashedSng1"), {});
+        (*Rec)->OnProgress("crashed", 42'000);
+        (*Rec)->CheckpointNow();
+    }
+    auto Rec = HistoryRecorder::Open(Db, "test");
+    ASSERT_TRUE(Rec);
+    auto& R = **Rec;
+    ASSERT_EQ(R.GetRecoveredOnOpen(), 1);
+    Play(R, "kept", Song("keptSong001"));      // 60 s, ended
+    Play(R, "deleted", Song("deletedSng1"));   // 60 s, ended
+    R.OnInstanceStarted("open", Song("openSong001"), {});
+    R.OnProgress("open", 30'000);
+    R.CheckpointNow();
+    R.Flush();
+    ASSERT_EQ(RollupMs(Db), 120'000) << "only ended plays have rollups";
+
+    ASSERT_TRUE(R.DeletePlay("deleted"));
+    EXPECT_EQ(RollupMs(Db), 60'000) << "the rebuild must not pick up the open or the recovered play";
+
+    R.OnProgress("open", 50'000); // progress adds up: 80 s in all
+    R.OnEnded("open", PlayEndReason::Completed);
+    R.Flush();
+    EXPECT_EQ(RollupMs(Db), 140'000) << "the open play is counted once, when it ends";
+}
+
 TEST(HistoryRecorder, DeleteAllRemovesQuarantinedAndBackupCopies) {
     const auto Db = FreshDb("residue");
     const auto Dir = Db.parent_path();

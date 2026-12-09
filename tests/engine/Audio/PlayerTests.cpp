@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <mutex>
 #include <thread>
@@ -7,6 +9,7 @@
 
 #include "tests/common/TestTempDir.h"
 #include "engine/Public/Audio/AudioDecoder.h"
+#include "engine/Public/Audio/PeakLimiter.h"
 #include "engine/Public/Audio/Player.h"
 #include "AacTestFile.h"
 
@@ -183,6 +186,66 @@ TEST(Player, SeekAfterEndRestartsAndVolumeIsClamped) {
     EXPECT_FLOAT_EQ(P.GetVolume(), 0.0f);
     P.Stop();
     EXPECT_EQ(P.GetState(), PlayerState::Idle);
+}
+
+namespace {
+    /** A loud, synthetic decoder: a 100 Hz square wave at +0.9 left and -0.7 right (no file, no Media Foundation). */
+    class LoudSquareDecoder final : public IAudioDecoder {
+    public:
+        PcmFormat GetFormat() const override { return {44100, 2}; }
+        std::chrono::milliseconds GetDuration() const override { return 3000ms; }
+        Result<std::size_t> DecodeNext(std::vector<float>& Out) override {
+            if (Frame >= 3 * 44100) {
+                return std::size_t{0};
+            }
+            constexpr std::size_t Block = 1024;
+            for (std::size_t I = 0; I < Block; ++I, ++Frame) {
+                const float Sign = (Frame / 220) % 2 == 0 ? 1.0f : -1.0f;
+                Out.push_back(0.9f * Sign);
+                Out.push_back(-0.7f * Sign);
+            }
+            return Block;
+        }
+        Result<std::chrono::milliseconds> Seek(const std::chrono::milliseconds Position) override {
+            Frame = static_cast<std::size_t>(Position.count()) * 44;
+            return Position;
+        }
+
+    private:
+        std::size_t Frame = 0;
+    };
+} // namespace
+
+TEST(Player, LoudnessBoostIsLimitedBelowFullScaleWithoutClippingTheWaveform) {
+    // ADR-0235: a quiet-rated track gets up to +6 dB; peaks of 0.9 became 1.8 and clipped in the device.
+    Player P(PlayerOptions{.bManualOutput = true});
+    ASSERT_TRUE(P.Load(std::make_unique<LoudSquareDecoder>()));
+    P.SetTrackLoudnessDb(-6.0f); // +6 dB
+    P.Play();
+    std::vector<float> Out(512 * 2);
+    float Max = 0.0f;
+    int Checked = 0;
+    const auto Deadline = std::chrono::steady_clock::now() + 5s;
+    while (Checked < 2000 && std::chrono::steady_clock::now() < Deadline) {
+        P.RenderAudio(Out.data(), 512);
+        for (std::size_t F = 0; F < 512; ++F) {
+            const float L = Out[F * 2];
+            const float R = Out[F * 2 + 1];
+            Max = std::max({Max, std::fabs(L), std::fabs(R)});
+            if (std::fabs(L) > 0.5f) {
+                // One gain for both channels: the 9:7 ratio survives (a hard clip would make it 1:1).
+                EXPECT_NEAR(R / L, -0.7f / 0.9f, 1e-4f);
+                ++Checked;
+            }
+        }
+        if (Checked == 0) {
+            std::this_thread::sleep_for(5ms); // the decode thread is still filling the ring
+        }
+    }
+    ASSERT_GT(Checked, 0) << "no audio came out";
+    EXPECT_LE(Max, PeakLimiter::DefaultCeiling + 1e-6f) << "the device would clip";
+    EXPECT_GT(Max, 0.9f) << "limited to the ceiling, not turned down wholesale";
+    P.Stop();
 }
 
 TEST(Player, ExclusiveIsIgnoredOnTheNullBackend) {

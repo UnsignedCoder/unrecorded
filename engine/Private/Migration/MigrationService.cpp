@@ -512,12 +512,31 @@ struct MigrationService::Impl {
         return TrackMatcher::Classify(Song, *Results);
     }
 
+    /** Phases in which RunJob has work to do (Matching, Writing). */
+    static bool IsRunnablePhase(const MigrationPhase Phase) {
+        switch (Phase) {
+            case MigrationPhase::Matching:
+            case MigrationPhase::Writing:
+                return true;
+            case MigrationPhase::Idle:
+            case MigrationPhase::Review:
+            case MigrationPhase::Done:
+            case MigrationPhase::Cancelled:
+            case MigrationPhase::Failed:
+                return false;
+        }
+        return false;
+    }
+
     // --- The job runner (worker thread) ---
     void RunJob(const std::stop_token& PoolToken) {
         std::stop_source Local;
         {
             std::scoped_lock Lock(Mutex);
-            if (!Job || Job->bPaused || bRunning) {
+            // Only a job that still has work runs. A run queued behind other worker work can find
+            // the job cancelled (or finished) by then; running it anyway turned "nothing to do"
+            // into Done and saved a cancelled migration as finished (ADR-0235).
+            if (!Job || Job->bPaused || bRunning || !IsRunnablePhase(Job->Phase)) {
                 return;
             }
             if (Job->AccountKey != Ytm.AccountKey()) {
@@ -547,7 +566,9 @@ struct MigrationService::Impl {
             SourceTrack Song;
             {
                 std::scoped_lock Lock(Mutex);
-                if (!Job || Job->bPaused) {
+                // Cancel() sets the phase and then stops this run; between the loop's stop check
+                // and this lock the phase is the one to trust.
+                if (!Job || Job->bPaused || Token.stop_requested() || !IsRunnablePhase(Job->Phase)) {
                     break;
                 }
                 if (Job->AccountKey != Ytm.AccountKey()) {

@@ -87,7 +87,11 @@ Result<void> RangeFetcher::EnsureChunk(const std::uint64_t Index, const std::sto
     {
         std::unique_lock Lock(Mutex);
         // Another thread (read-ahead) may already be fetching it: wait instead of duplicating.
-        Cv.wait(Lock, Token, [&] { return !InFlight.contains(Index); });
+        // A stop while waiting leaves the chunk to that thread: its in-flight mark is not ours to
+        // erase, and fetching it here too would repeat the request (ADR-0235).
+        if (!Cv.wait(Lock, Token, [&] { return !InFlight.contains(Index); })) {
+            return MakeError(ErrorCode::Cancelled, "stopped while another thread fetched the chunk");
+        }
         if (Chunks.contains(Index)) {
             return {};
         }

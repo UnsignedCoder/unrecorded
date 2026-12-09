@@ -354,6 +354,50 @@ TEST(MigrationService, PauseCancelAndAccountSwitch) {
     EXPECT_EQ(Refused.Get().error().Code, ErrorCode::NotSignedIn);
 }
 
+TEST(MigrationService, ACancelBeforeTheWorkerPicksTheJobUpStaysCancelled) {
+    // ADR-0235 (verifying a suspected bug): RunJob's guard checked for a job, a pause and a run in
+    // progress, but not the phase. A job cancelled while its run was still queued behind other
+    // worker work ran anyway: Next() has nothing to do in Cancelled, and "nothing to do" outside
+    // Matching meant Done, so a cancelled migration was saved as finished.
+    Harness H("cancel-queued");
+    FillCatalog(H.Ytm);
+    H.Start();
+    ImportExport(H);
+
+    // Hold the single worker on a review search.
+    std::promise<void> Entered;
+    std::promise<void> Release;
+    std::shared_future<void> Released = Release.get_future().share();
+    std::atomic<bool> bHeld{false};
+    H.Ytm.BeforeSearch = [&Entered, Released, &bHeld] {
+        if (!bHeld.exchange(true)) {
+            Entered.set_value();
+            Released.wait();
+        }
+    };
+    Waiter<std::vector<MatchCandidate>> Search;
+    H.Service->SearchForReview("any", "alpha", Search.Done());
+    Entered.get_future().wait();
+
+    Waiter<void> Started;
+    H.Service->StartMigration({}, Started.Done()); // queues the run behind the search
+    ASSERT_TRUE(Started.Get());
+    H.Service->Cancel();
+    ASSERT_EQ(H.Service->GetSnapshot().Phase, MigrationPhase::Cancelled);
+
+    Release.set_value();
+    (void)Search.Get();
+    // The worker is FIFO: once a search queued after the run has answered, the run is over.
+    Waiter<std::vector<MatchCandidate>> After;
+    H.Service->SearchForReview("any", "bravo", After.Done());
+    (void)After.Get();
+    const MigrationSnapshot S = H.Service->GetSnapshot();
+    EXPECT_EQ(S.Phase, MigrationPhase::Cancelled) << "now " << MigrationPhaseName(S.Phase);
+    EXPECT_FALSE(S.bRunning);
+    EXPECT_EQ(H.Ytm.Writes.load(), 0) << "nothing written for a cancelled migration";
+    EXPECT_TRUE(H.Ytm.Liked.empty());
+}
+
 TEST(MigrationService, SpotifySignInWithPkceStoresOnlyASealedRefreshToken) {
     Harness H("connect");
     H.Start();

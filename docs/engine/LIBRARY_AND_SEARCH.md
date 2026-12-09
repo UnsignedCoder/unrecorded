@@ -86,6 +86,7 @@ flowchart LR
 
 - **`metadata.json`** follows doc Â§3.6 and is validated against `resources/metadata_schema.json` on every write.
 - **LibraryCacheManager** follows doc Â§4.3 exactly: warm start in milliseconds, `ReloadAsync`, checksum diff, `library-updated` event, pending-update swap.
+- **Checksum and locking (ADR-0235):** the checksum is of the snapshot's JSON with `fetched_at` set to 0, computed the same way on the warm start and on every publish (the warm start used to hash the file's text, fetched time included, so the first sync of every session rewrote the file and re-rendered the library). `GetLibrary` (the GUI thread) only takes the snapshot mutex, which is never held across the disk write; writers, `Rebind` and `LoadFromDisk` are serialised by a separate writer mutex held across it, so an account switch waits for a write in progress and nothing lands in the previous account's file afterwards.
 - **SearchEngine** follows doc Â§4.2: inverted index; weights title 3, artist 2, album 1; prefix bonus 1.5; Levenshtein with threshold `min(2, len/3)` only on misses; stop words; CamelCase split.
 - **Deviation from the doc:** Unicode case-folding and diacritic stripping replace the doc's ASCII-only rule, because global libraries need it.
 - Two entry points: `SearchInScope` (e.g. in-playlist search) and `SearchLibraryWide`.

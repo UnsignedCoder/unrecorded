@@ -34,6 +34,16 @@ namespace {
         return Out;
     }
 
+    /**
+     * Checksum of a snapshot's JSON without fetched_at, so an unchanged library doesn't re-render
+     * the UI. The warm start and Publish must both use it, on JSON from LibrarySnapshot::ToJson,
+     * or the first sync of a session never matches (ADR-0235).
+     */
+    std::string ComparableChecksum(nlohmann::json Json) {
+        Json["fetched_at"] = 0;
+        return Hash::ToHex(Hash::Sha256(Json.dump()));
+    }
+
     nlohmann::json CardsJson(const std::vector<Card>& Cards) {
         nlohmann::json A = nlohmann::json::array();
         for (const Card& C : Cards) {
@@ -160,7 +170,15 @@ void LibraryCacheManager::SetUpdatedCallback(UpdatedCallback Callback) {
     OnUpdated = std::move(Callback);
 }
 
+void LibraryCacheManager::SetFileWriterForTests(FileWriter InWriter) {
+    std::scoped_lock Lock(Mutex);
+    Writer = std::move(InWriter);
+}
+
 void LibraryCacheManager::Rebind(std::filesystem::path InMetadataFile) {
+    // Waits for a write in progress: once Rebind returns, nothing lands in the previous
+    // identity's file (its files may be deleted next, RemoveAccount). Readers never wait.
+    std::scoped_lock Write(WriteMutex);
     std::scoped_lock Lock(Mutex);
     MetadataFile = std::move(InMetadataFile);
     Current = std::make_shared<const LibrarySnapshot>();
@@ -174,6 +192,7 @@ std::uint64_t LibraryCacheManager::GetEpoch() const {
 }
 
 Result<void> LibraryCacheManager::LoadFromDisk() {
+    std::scoped_lock Write(WriteMutex); // a Publish can't replace the file mid-read or be overwritten by this older copy
     std::filesystem::path Source;
     std::uint64_t StartEpoch = 0;
     {
@@ -195,12 +214,14 @@ Result<void> LibraryCacheManager::LoadFromDisk() {
         YTM_LOG(LogLibrary, Warning, "Cached library rejected: {}", Snapshot.error().ToString());
         return std::unexpected(Snapshot.error());
     }
+    // The same checksum Publish computes (not a hash of the file's text, which includes fetched_at).
+    const std::string Checksum = ComparableChecksum(Snapshot->ToJson());
     std::scoped_lock Lock(Mutex);
     if (Epoch != StartEpoch) {
         return MakeError(ErrorCode::Cancelled, "the account changed while the library was loading");
     }
     Current = std::make_shared<const LibrarySnapshot>(std::move(*Snapshot));
-    CurrentChecksum = Hash::ToHex(Hash::Sha256(Text));
+    CurrentChecksum = Checksum;
     YTM_LOG(LogLibrary, Info, "Warm start: {} playlists from cache", Current->Playlists.size());
     return {};
 }
@@ -225,12 +246,9 @@ Result<bool> LibraryCacheManager::PublishLocked(LibrarySnapshot Snapshot, const 
     if (Result<LibrarySnapshot> Check = LibrarySnapshot::FromJson(Json); !Check) {
         return std::unexpected(Check.error());
     }
-    // Checksum ignores fetched_at so an unchanged library doesn't re-render the UI.
-    nlohmann::json Comparable = Json;
-    Comparable["fetched_at"] = 0;
-    const std::string Checksum = Hash::ToHex(Hash::Sha256(Comparable.dump()));
-    UpdatedCallback Callback;
-    std::shared_ptr<const LibrarySnapshot> Published;
+    const std::string Checksum = ComparableChecksum(Json);
+    std::filesystem::path Target;
+    FileWriter Write;
     {
         std::scoped_lock Lock(Mutex);
         if (ExpectedEpoch && *ExpectedEpoch != Epoch) {
@@ -239,16 +257,26 @@ Result<bool> LibraryCacheManager::PublishLocked(LibrarySnapshot Snapshot, const 
         if (Checksum == CurrentChecksum) {
             return false;
         }
-        std::error_code Ec;
-        std::filesystem::create_directories(MetadataFile.parent_path(), Ec);
-        // Durable, link-safe replace (SafeFs rules, M0-10).
-        const std::string Text = Json.dump();
-        if (Result<void> Written = WriteFileAtomic(MetadataFile, std::span(reinterpret_cast<const std::uint8_t*>(Text.data()), Text.size())); !Written) {
-            return MakeError(ErrorCode::IoError, "metadata write failed: " + Written.error().Message);
-        }
-        Current = std::make_shared<const LibrarySnapshot>(std::move(Snapshot));
+        Target = MetadataFile;
+        Write = Writer;
+    }
+    // The disk write runs without Mutex, so GetLibrary (the GUI thread) never waits for the disk
+    // (ADR-0235). The caller holds WriteMutex, which Rebind and LoadFromDisk take as well, so
+    // the epoch and the target file can't change until this publish is done.
+    std::error_code Ec;
+    std::filesystem::create_directories(Target.parent_path(), Ec);
+    // Durable, link-safe replace (SafeFs rules, M0-10).
+    const std::string Text = Json.dump();
+    const std::span<const std::uint8_t> Bytes(reinterpret_cast<const std::uint8_t*>(Text.data()), Text.size());
+    if (Result<void> Written = Write ? Write(Target, Bytes) : WriteFileAtomic(Target, Bytes); !Written) {
+        return MakeError(ErrorCode::IoError, "metadata write failed: " + Written.error().Message);
+    }
+    UpdatedCallback Callback;
+    std::shared_ptr<const LibrarySnapshot> Published = std::make_shared<const LibrarySnapshot>(std::move(Snapshot));
+    {
+        std::scoped_lock Lock(Mutex);
+        Current = Published;
         CurrentChecksum = Checksum;
-        Published = Current;
         Callback = OnUpdated;
     }
     if (Callback) {

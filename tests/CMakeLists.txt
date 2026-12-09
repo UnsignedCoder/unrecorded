@@ -39,6 +39,7 @@ add_executable(ytm_engine_tests
         engine/Audio/DecoderTests.cpp
         engine/Audio/Mp4EditListTests.cpp
         engine/Audio/Mp4ValidatorTests.cpp
+        engine/Audio/PeakLimiterTests.cpp
         engine/Audio/PlayerTests.cpp
         engine/Audio/RangeFetcherTests.cpp
         engine/Audio/ResamplerTests.cpp
@@ -72,6 +73,7 @@ add_executable(ytm_engine_tests
         engine/Playback/PlaybackReporterTests.cpp
         engine/Playback/PlaybackControllerTests.cpp
         engine/Api/EngineApiTests.cpp
+        engine/Api/EngineLayoutTests.cpp
         engine/Lyrics/LrcParserTests.cpp
         engine/Lyrics/LyricsSyncTests.cpp
         engine/Lyrics/LyricsProviderTests.cpp
@@ -104,7 +106,9 @@ add_custom_command(TARGET ytm_engine_tests POST_BUILD
 target_compile_definitions(ytm_engine_tests PRIVATE YTM_TEST_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
         # Gitignored: third-party captures (e.g. player base.js) that must not be committed.
         YTM_LOCAL_FIXTURES_DIR="${CMAKE_SOURCE_DIR}/local/fixtures"
-        YTM_JAM_PROTOCOL_DIR="${CMAKE_SOURCE_DIR}/protocol/jam")
+        YTM_JAM_PROTOCOL_DIR="${CMAKE_SOURCE_DIR}/protocol/jam"
+        # Structural checks that read engine sources (EngineLayoutTests).
+        YTM_ENGINE_SOURCE_DIR="${CMAKE_SOURCE_DIR}/engine")
 
 # Tests named LIVE_* hit the real account; they get the "live" label and are excluded from the default preset.
 gtest_discover_tests(ytm_engine_tests

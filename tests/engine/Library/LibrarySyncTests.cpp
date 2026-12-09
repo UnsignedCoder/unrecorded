@@ -2,7 +2,10 @@
 
 #include <atomic>
 #include <fstream>
+#include <future>
 #include <map>
+#include <span>
+#include <thread>
 
 #include <nlohmann/json.hpp>
 
@@ -155,6 +158,85 @@ TEST(LibraryCache, IdenticalPublishIsANoOpAndCallbackFiresOnChange) {
     S.FetchedAtUnix = 200; // only the timestamp differs
     EXPECT_FALSE(*Cache.Publish(S));
     EXPECT_EQ(Updates.load(), 1);
+}
+
+namespace {
+    /** One liked song, fetched at FetchedAt. */
+    LibrarySnapshot OneSongLibrary(const std::int64_t FetchedAt) {
+        LibrarySnapshot S;
+        Playlist P;
+        P.Id = "LM";
+        P.Title = "Liked";
+        P.Tracks.push_back(MakeTrack("dQw4w9WgXcQ"));
+        P.TrackCount = 1;
+        S.Playlists.push_back(P);
+        S.FetchedAtUnix = FetchedAt;
+        return S;
+    }
+
+    std::string ReadText(const std::filesystem::path& File) {
+        std::ifstream In(File, std::ios::binary);
+        return {std::istreambuf_iterator<char>(In), std::istreambuf_iterator<char>()};
+    }
+} // namespace
+
+TEST(LibraryCache, AnUnchangedLibraryAfterAWarmStartIsNotRewrittenOrRepublished) {
+    // ADR-0235: the warm start hashed the file's text (with its fetched_at) while Publish hashes
+    // with fetched_at = 0, so the first sync of every session rewrote the file and re-rendered the UI.
+    const auto File = FreshFile();
+    {
+        LibraryCacheManager Cache(File);
+        ASSERT_TRUE(*Cache.Publish(OneSongLibrary(100)));
+    }
+    const std::string Before = ReadText(File);
+    LibraryCacheManager Warm(File);
+    ASSERT_TRUE(Warm.LoadFromDisk());
+    std::atomic<int> Updates{0};
+    Warm.SetUpdatedCallback([&](std::shared_ptr<const LibrarySnapshot>) { ++Updates; });
+    const Result<bool> Published = Warm.Publish(OneSongLibrary(200));
+    ASSERT_TRUE(Published);
+    EXPECT_FALSE(*Published) << "same library, only a newer fetch time";
+    EXPECT_EQ(Updates.load(), 0);
+    EXPECT_EQ(ReadText(File), Before) << "the file is not rewritten";
+}
+
+TEST(LibraryCache, ReadersNeverWaitForTheDiskWrite) {
+    // ADR-0235: Publish held the snapshot mutex across the atomic file write (write, flush,
+    // rename), so GetLibrary on the GUI thread waited for the disk.
+    const auto File = FreshFile();
+    LibraryCacheManager Cache(File);
+    std::promise<void> Entered;
+    std::promise<void> Release;
+    std::shared_future<void> Released = Release.get_future().share();
+    Cache.SetFileWriterForTests([&Entered, Released](const std::filesystem::path&, std::span<const std::uint8_t>) -> Result<void> {
+        Entered.set_value();
+        Released.wait(); // a slow disk
+        return {};
+    });
+    std::thread Writer([&] { EXPECT_TRUE(*Cache.Publish(OneSongLibrary(1))); });
+    Entered.get_future().wait();
+
+    std::future<std::size_t> Read = std::async(std::launch::async, [&] { return Cache.GetLibrary()->Playlists.size(); });
+    const bool bReadReturned = Read.wait_for(std::chrono::seconds(2)) == std::future_status::ready;
+    EXPECT_TRUE(bReadReturned) << "GetLibrary blocked on the file write";
+    // A rebind (account switch, then possibly deleting that account's files) does wait for the
+    // write, so no write lands in an account's folder after the switch away from it.
+    std::atomic<bool> bRebound{false};
+    std::thread Rebinder([&] {
+        Cache.Rebind(File.parent_path() / "metadata_other.json");
+        bRebound = true;
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    EXPECT_FALSE(bRebound.load()) << "the rebind must wait for the write in progress";
+
+    Release.set_value();
+    Writer.join();
+    Rebinder.join();
+    if (bReadReturned) {
+        EXPECT_EQ(Read.get(), 0u) << "the new snapshot is visible only after its write";
+    }
+    EXPECT_TRUE(bRebound.load());
+    EXPECT_TRUE(Cache.GetLibrary()->Playlists.empty()) << "the rebind came after the publish";
 }
 
 TEST(LibraryCache, SchemaRejectsCorruptOrMalformedFiles) {

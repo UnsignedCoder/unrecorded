@@ -17,14 +17,12 @@ void DriftController::Reset() {
     }
 }
 
-double DriftController::Median() const {
+DriftController::MiddlePair DriftController::Middle() const {
     std::array<double, 16> Sorted{};
     std::copy_n(Recent.begin(), Count, Sorted.begin());
     std::sort(Sorted.begin(), Sorted.begin() + static_cast<std::ptrdiff_t>(Count));
-    if (Count % 2 == 1) {
-        return Sorted[Count / 2];
-    }
-    return (Sorted[Count / 2 - 1] + Sorted[Count / 2]) / 2.0;
+    // Odd count: both are the median. Even count: the two middle samples.
+    return {Sorted[(Count - 1) / 2], Sorted[Count / 2]};
 }
 
 DriftDecision DriftController::Update(const double DriftMs, const double ExpectedMs, const double NowLocalMs, const double CurrentRate) {
@@ -48,12 +46,18 @@ DriftDecision DriftController::Update(const double DriftMs, const double Expecte
     Recent[Next] = DriftMs;
     Next = (Next + 1) % Config.Window;
     Count = std::min(Count + 1, Config.Window);
-    const double Smoothed = Median();
+    const MiddlePair Mid = Middle();
+    const double Smoothed = (Mid.Low + Mid.High) / 2.0;
     const double Magnitude = std::abs(Smoothed);
     Out.SmoothedDriftMs = Smoothed;
 
     // A large drift seeks as soon as two samples agree (a single sample might be one stale pulse).
-    if (Magnitude > Config.HardSeekMs && Count >= std::min<std::size_t>(2, Config.Window)) {
+    // With an even count the median is the mean of the middle pair, which one stale pulse can pull
+    // past the limit on its own (0 and 700 ms average 350): the whole middle pair must be past the
+    // limit, on the same side (ADR-0235).
+    const bool bMiddleFarAhead = Mid.Low > Config.HardSeekMs;
+    const bool bMiddleFarBehind = Mid.High < -Config.HardSeekMs;
+    if ((bMiddleFarAhead || bMiddleFarBehind) && Count >= std::min<std::size_t>(2, Config.Window)) {
         State = DriftState::Seeking;
         SeekAtLocalMs = NowLocalMs;
         bLearnLead = true;

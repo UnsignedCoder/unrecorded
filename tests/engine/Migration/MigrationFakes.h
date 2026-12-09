@@ -71,8 +71,13 @@ namespace unsignedhx::MigrationTest {
         int FailSearches = 0;
         ErrorCode FailCode = ErrorCode::RateLimited;
         std::mutex M;
+        /** Called at the start of every SearchSongs, outside M (a test holds the worker busy with it). */
+        std::function<void()> BeforeSearch;
 
         Result<std::vector<Track>> SearchSongs(const std::string& Query, const std::stop_token&) override {
+            if (BeforeSearch) {
+                BeforeSearch();
+            }
             std::scoped_lock Lock(M);
             ++Searches;
             if (FailSearches > 0) {

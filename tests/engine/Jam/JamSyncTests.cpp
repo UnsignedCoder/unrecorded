@@ -158,6 +158,29 @@ TEST(DriftController, HardSeekNeedsTwoSamplesThenSettlesAndLearnsTheLead) {
     EXPECT_EQ(D.Update(-400, 30'000, 2100, 1.0).SeekToMs, 30'040);
 }
 
+TEST(DriftController, OneStaleSampleNeverHardSeeksEvenWhenItPullsTheMeanPastTheLimit) {
+    // ADR-0235: the median of an even count is the mean of the middle pair, so a fresh window
+    // holding one in-sync sample and one stale pulse (0 and 700 ms: mean 350 > 300) used to seek.
+    DriftController D;
+    D.Update(0, 1000, 0, 1.0);
+    EXPECT_NE(D.Update(700, 1000, 100, 1.0).Action, DriftDecision::Kind::Seek) << "only one of two samples is past the limit";
+    D.Reset();
+    D.Update(-100, 1000, 200, 1.0);
+    EXPECT_NE(D.Update(-650, 1000, 300, 1.0).Action, DriftDecision::Kind::Seek) << "same when behind";
+    // Four samples, two in sync and two past the limit: the middle pair disagrees, so wait for one more.
+    D.Reset();
+    D.Update(0, 1000, 400, 1.0);
+    D.Update(0, 1000, 500, 1.0);
+    D.Update(700, 1000, 600, 1.0);
+    EXPECT_NE(D.Update(700, 1000, 700, 1.0).Action, DriftDecision::Kind::Seek);
+    // The fifth sample makes the majority: now it seeks.
+    EXPECT_EQ(D.Update(700, 1000, 800, 1.0).Action, DriftDecision::Kind::Seek);
+    // Two samples that are both past the limit still seek at once.
+    DriftController Fresh;
+    Fresh.Update(350, 1000, 0, 1.0);
+    EXPECT_EQ(Fresh.Update(900, 1000, 100, 1.0).Action, DriftDecision::Kind::Seek);
+}
+
 TEST(DriftController, HardSeekOnlyModeNeverChangesRate) {
     DriftConfig Config;
     Config.bHardSeekOnly = true;

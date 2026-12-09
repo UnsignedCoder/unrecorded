@@ -134,7 +134,7 @@ With the **fallback backend** there is no rate control, so the client runs in ha
 
 **As built (ADR-0074):**
 - **Measurement:** `drift = local sample-clock position − expected`. For guests, expected is the host's last pulse moved forward to now, `pos_ms + (server_now − sampled_at_server_ms)`. The pulse is used only while it is fresh (under 3 s), from the current playback epoch, and says playing; otherwise expected comes from the room schedule.
-- **Smoothing:** thresholds see the median of the last 5 measurements (10 Hz), so one late pulse can't trigger a seek. A hard seek needs two samples that agree.
+- **Smoothing:** thresholds see the median of the last 5 measurements (10 Hz), so one late pulse can't trigger a seek. A hard seek needs two samples that agree: the whole middle pair of the window must be over 300 ms on the same side. With two samples that means both of them; the median of an even count is the mean of the middle pair, and one stale pulse used to pull that mean over the limit on its own (0 and 700 ms average 350; ADR-0235).
 - **Hysteresis:** correction starts above 50 ms and stops under 20 ms.
 - **Rate:** `1 − drift / 1.5 s`, clamped to ±2%. At the cap a guest gains or loses 20 ms per second, so 50 ms closes in about 2.5 s and 100 ms in about 5 s. A 300 ms drift would take 15 s, which is why anything over 300 ms seeks instead.
 - **Seeks:** aim at the expected position plus a learned seek lead. Measurements are ignored for 1.2 s while the seek settles. After that, the first measurement moves the lead by half the residual (kept between 0 and 1000 ms).
@@ -313,7 +313,7 @@ A real process kill also ran live, with three `ytm-cli jam-client` processes:
 ## Open questions / to fill in during implementation
 
 - **Ping samples and refresh interval:** implemented as proposed (8 on connect, 4 every 30 s, a window of 16). Confirm with drift-meter numbers.
-- **Hysteresis:** answered. Correction starts at 50 ms and stops at 20 ms; a hard seek needs two samples over 300 ms.
+- **Hysteresis:** answered. Correction starts at 50 ms and stops at 20 ms; a hard seek needs two samples over 300 ms (the whole middle pair of the window, ADR-0235).
 - **Smoothing:** answered. The median of 5 measurements at 10 Hz.
 - **Seek target:** answered. The expected position plus an adaptive seek lead.
 - **Still open:** should the host correct towards the server schedule when its own playback stalls? Today the room follows the host (ADR-0074).

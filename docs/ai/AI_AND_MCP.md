@@ -118,7 +118,7 @@ stateDiagram-v2
 | Raw `plays` | 2 years (setting) | Deleted (single play, range or all) |
 | In-memory open plays | Until the play ends | Dropped, so a 15 s checkpoint can't write the deleted play back |
 | `tracks` / `artists` / `track_artists` | While a play references them | Rows no remaining play references are deleted |
-| Daily rollups | Coarsened to **monthly per-artist** after the raw period (own setting) | Rebuilt from what remains, orphans deleted |
+| Daily rollups | Coarsened to **monthly per-artist** after the raw period (own setting) | Rebuilt from the plays that remain and ended normally (`closed_by='end'`, as the stats count them; an open play's checkpoint and a crash-recovered play are left out, ADR-0235), orphans deleted |
 | `ai_actions` audit log | 90 days | Deleted |
 | Migration backups (`listening.db.v<N>.bak`) | Last 2 | Deleted on every deletion |
 | Quarantined copy (`listening.db.corrupt`, `-wal`, `-shm`) | Until the user deletes history | Deleted on every deletion |

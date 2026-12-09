@@ -2,6 +2,8 @@
 
 #include <atomic>
 #include <fstream>
+#include <future>
+#include <map>
 #include <mutex>
 #include <thread>
 
@@ -117,6 +119,80 @@ TEST(RangeFetcher, ObserverSeesEveryChunkForWriteThroughCaching) {
     EXPECT_EQ(Bytes, 250'000u) << "each chunk must be fetched and observed exactly once";
     EXPECT_EQ(Server.Calls.load(), 3);
     EXPECT_EQ(Reassembled, Server.Blob);
+}
+
+namespace unsignedhx {
+    /** Reaches RangeFetcher::EnsureChunk with a stop token the test controls. */
+    struct RangeFetcherTestAccess {
+        static Result<void> EnsureChunk(RangeFetcher& F, const std::uint64_t Index, const std::stop_token& Token) { return F.EnsureChunk(Index, Token); }
+    };
+} // namespace unsignedhx
+
+TEST(RangeFetcher, AStoppedWaiterLeavesTheChunkToTheThreadFetchingIt) {
+    // ADR-0235: EnsureChunk ignored what the stoppable wait returned. A waiter stopped while
+    // another thread fetched the chunk went on to fetch it too and then erased the owner's
+    // in-flight mark, so a third reader fetched it a third time.
+    constexpr std::uint64_t Chunk = 16 * 1024; // the smallest chunk RangeFetcher allows
+    const std::string Blob = Pattern(8 * Chunk);
+    std::mutex M;
+    std::map<std::uint64_t, int> Calls;
+    std::promise<void> Entered;
+    std::promise<void> Release;
+    std::shared_future<void> Released = Release.get_future().share();
+    RangeFetcher::FetchFn Fn = [&](const std::string&, const std::uint64_t Start, const std::uint64_t End, const std::stop_token& Token) -> Result<std::string> {
+        int Call = 0;
+        {
+            std::scoped_lock Lock(M);
+            Call = ++Calls[Start];
+        }
+        if (Start == 5 * Chunk && Call == 1) {
+            Entered.set_value();
+            Released.wait(); // the owner's request is slow
+        }
+        if (Token.stop_requested()) {
+            return MakeError(ErrorCode::Cancelled, "stopped"); // as HttpClient does
+        }
+        return Blob.substr(static_cast<std::size_t>(Start), static_cast<std::size_t>(End - Start + 1));
+    };
+    RangeFetcher Fetcher("https://new", Blob.size(), Fn, {.ChunkBytes = Chunk, .ReadAheadChunks = 0});
+
+    std::string Out(10, '\0');
+    std::thread Owner([&] { EXPECT_TRUE(Fetcher.ReadAt(5 * Chunk, std::as_writable_bytes(std::span(Out)))); });
+    bool bReleased = false;
+    // However the test ends, the owner's request finishes and its thread is joined.
+    const auto Finish = [&] {
+        if (!bReleased) {
+            bReleased = true;
+            Release.set_value();
+        }
+        if (Owner.joinable()) {
+            Owner.join();
+        }
+    };
+    struct Guard {
+        decltype(Finish)& F;
+        ~Guard() { F(); }
+    } Finally{Finish};
+    ASSERT_EQ(Entered.get_future().wait_for(5s), std::future_status::ready) << "chunk 5 was never requested";
+
+    std::stop_source Stop;
+    std::future<Result<void>> Stopped = std::async(std::launch::async, [&] { return RangeFetcherTestAccess::EnsureChunk(Fetcher, 5, Stop.get_token()); });
+    std::this_thread::sleep_for(100ms); // let it wait on the owner
+    Stop.request_stop();
+    ASSERT_EQ(Stopped.wait_for(5s), std::future_status::ready);
+    const Result<void> StoppedResult = Stopped.get();
+    ASSERT_FALSE(StoppedResult) << "a stopped waiter must not report the chunk as ready";
+    EXPECT_EQ(StoppedResult.error().Code, ErrorCode::Cancelled);
+
+    // A later reader still finds the chunk in flight and waits for the owner instead of fetching.
+    std::future<Result<void>> Third = std::async(std::launch::async, [&] { return RangeFetcherTestAccess::EnsureChunk(Fetcher, 5, {}); });
+    std::this_thread::sleep_for(100ms);
+    Finish();
+    ASSERT_EQ(Third.wait_for(5s), std::future_status::ready);
+    EXPECT_TRUE(Third.get());
+    EXPECT_EQ(Out, Blob.substr(5 * Chunk, 10));
+    std::scoped_lock Lock(M);
+    EXPECT_EQ(Calls[5 * Chunk], 1) << "chunk 5 must be requested exactly once";
 }
 
 TEST(RangeFetcher, DecoderStreamsAacThroughIt) {
