@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <numbers>
 #include <vector>
 
@@ -88,6 +89,44 @@ TEST(PeakLimiter, GainRecoversAfterAPeakAndResetStartsAtUnity) {
     L.Process(Burst.data(), 1, 2, 4.0f);
     L.Reset();
     EXPECT_EQ(L.GetEnvelope(), 1.0f);
+}
+
+TEST(PeakLimiter, NaNAndInfSamplesComeOutAsSilenceAndNeverPoisonTheGain) {
+    // ADR-0235 (R-06, R-07): std::max ignores a NaN, so it passed through untouched; an Inf drove
+    // the gain to 0 and Inf x 0 made NaN. Either can reach the device as full-scale noise.
+    PeakLimiter L;
+    L.Prepare(44100);
+    constexpr float NaN = std::numeric_limits<float>::quiet_NaN();
+    constexpr float Inf = std::numeric_limits<float>::infinity();
+    std::vector<float> Block = {0.5f, NaN, Inf, 0.5f, -Inf, -0.25f, 0.3f, 0.3f};
+    L.Process(Block.data(), 4, 2, 1.5f);
+    for (const float S : Block) {
+        ASSERT_TRUE(std::isfinite(S));
+        EXPECT_LE(std::fabs(S), PeakLimiter::DefaultCeiling + 1e-6f);
+    }
+    EXPECT_EQ(Block[1], 0.0f);
+    EXPECT_EQ(Block[2], 0.0f);
+    EXPECT_EQ(Block[4], 0.0f);
+    EXPECT_FLOAT_EQ(Block[0], 0.75f) << "the finite neighbour of a NaN is processed normally";
+    EXPECT_FLOAT_EQ(L.GetEnvelope(), 1.0f) << "a bad sample must not leave the gain reduced";
+    // Audio after the bad frames is unaffected.
+    std::vector<float> After = Sine(256, 0.4f);
+    const std::vector<float> Expected = After;
+    L.Process(After.data(), 256, 2, 1.0f);
+    EXPECT_EQ(After, Expected);
+}
+
+TEST(PeakLimiter, ANonFiniteGainMutesInsteadOfMakingNaN) {
+    PeakLimiter L;
+    L.Prepare(44100);
+    for (const float Gain : {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity()}) {
+        std::vector<float> Block = Sine(128, 0.5f);
+        L.Process(Block.data(), 128, 2, Gain);
+        for (const float S : Block) {
+            ASSERT_EQ(S, 0.0f) << "gain " << Gain;
+        }
+        EXPECT_TRUE(std::isfinite(L.GetEnvelope()));
+    }
 }
 
 TEST(PeakLimiter, SilenceZeroGainAndMonoAreHandled) {

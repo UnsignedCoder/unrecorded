@@ -116,7 +116,8 @@ void Player::SetState(const PlayerState NewState) {
 }
 
 void Player::SetVolume(const float Linear) {
-    const float Clamped = std::clamp(Linear, 0.0f, 1.0f);
+    // std::clamp passes a NaN straight through; a non-finite volume means silence (R-07).
+    const float Clamped = std::isfinite(Linear) ? std::clamp(Linear, 0.0f, 1.0f) : 0.0f;
     Volume.store(Clamped);
     // Cubic curve: perceptually even steps on a linear slider.
     Gain.store(Clamped * Clamped * Clamped);
@@ -129,13 +130,14 @@ std::chrono::milliseconds Player::GetPosition() const {
 }
 
 void Player::SetPlaybackRate(const double Rate) {
-    PlaybackRate.store(std::clamp(Rate, 0.5, 2.0));
+    PlaybackRate.store(std::isfinite(Rate) ? std::clamp(Rate, 0.5, 2.0) : 1.0); // a NaN would pass std::clamp
 }
 
 void Player::SetTrackLoudnessDb(const float LoudnessDb) {
     // Attenuate loud tracks fully; boost quiet ones at most +6 dB. The limiter in RenderAudio
     // keeps a boosted peak under full scale (ADR-0235).
-    const float GainDb = std::clamp(-LoudnessDb, -20.0f, 6.0f);
+    // loudnessDb comes from YouTube's /player response: a non-finite value means no normalisation (R-07).
+    const float GainDb = std::isfinite(LoudnessDb) ? std::clamp(-LoudnessDb, -20.0f, 6.0f) : 0.0f;
     NormalisationGain.store(std::pow(10.0f, GainDb / 20.0f));
 }
 

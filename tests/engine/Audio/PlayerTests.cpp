@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <mutex>
 #include <thread>
 #include <vector>
@@ -245,6 +246,70 @@ TEST(Player, LoudnessBoostIsLimitedBelowFullScaleWithoutClippingTheWaveform) {
     ASSERT_GT(Checked, 0) << "no audio came out";
     EXPECT_LE(Max, PeakLimiter::DefaultCeiling + 1e-6f) << "the device would clip";
     EXPECT_GT(Max, 0.9f) << "limited to the ceiling, not turned down wholesale";
+    P.Stop();
+}
+
+namespace {
+    /** A 0.5 square wave with a NaN, an Inf and a -Inf in every 1024 samples (a broken or hostile decode). */
+    class NonFiniteDecoder final : public IAudioDecoder {
+    public:
+        PcmFormat GetFormat() const override { return {44100, 2}; }
+        std::chrono::milliseconds GetDuration() const override { return 2000ms; }
+        Result<std::size_t> DecodeNext(std::vector<float>& Out) override {
+            if (Frame >= 2 * 44100) {
+                return std::size_t{0};
+            }
+            constexpr std::size_t Block = 1024;
+            for (std::size_t I = 0; I < Block * 2; ++I) {
+                const std::size_t N = Frame * 2 + I;
+                // Sparse: the resampler's cubic interpolation spreads each one over its neighbours.
+                Out.push_back(N % 1024 == 101 ? std::numeric_limits<float>::quiet_NaN()
+                              : N % 1024 == 400 ? std::numeric_limits<float>::infinity()
+                              : N % 1024 == 777 ? -std::numeric_limits<float>::infinity()
+                              : ((N / 440) % 2 == 0 ? 0.5f : -0.5f));
+            }
+            Frame += Block;
+            return Block;
+        }
+        Result<std::chrono::milliseconds> Seek(const std::chrono::milliseconds Position) override { return Position; }
+
+    private:
+        std::size_t Frame = 0;
+    };
+} // namespace
+
+TEST(Player, NonFiniteSamplesVolumeLoudnessAndRateNeverReachTheDevice) {
+    // ADR-0235 (R-06, R-07): NaN or Inf handed to a device can come out as full-scale noise, and
+    // std::clamp passes a NaN through, so the setters' clamps alone didn't stop one.
+    Player P(PlayerOptions{.bManualOutput = true});
+    P.SetVolume(std::numeric_limits<float>::quiet_NaN());
+    EXPECT_EQ(P.GetVolume(), 0.0f);
+    P.SetPlaybackRate(std::numeric_limits<double>::quiet_NaN());
+    EXPECT_EQ(P.GetPlaybackRate(), 1.0);
+    P.SetVolume(1.0f);
+    P.SetTrackLoudnessDb(std::numeric_limits<float>::quiet_NaN()); // treated as "no normalisation"
+    ASSERT_TRUE(P.Load(std::make_unique<NonFiniteDecoder>()));
+    P.Play();
+    std::vector<float> Out(512 * 2);
+    int Audible = 0;
+    const auto Deadline = std::chrono::steady_clock::now() + 5s;
+    while (Audible < 2000 && std::chrono::steady_clock::now() < Deadline) {
+        P.RenderAudio(Out.data(), 512);
+        for (const float S : Out) {
+            ASSERT_TRUE(std::isfinite(S)) << "a non-finite sample reached the device";
+            ASSERT_LE(std::fabs(S), 1.0f);
+            Audible += std::fabs(S) > 0.25f ? 1 : 0;
+        }
+        if (Audible == 0) {
+            std::this_thread::sleep_for(5ms);
+        }
+    }
+    EXPECT_GT(Audible, 0) << "the finite samples still play (at unity loudness gain)";
+    P.SetTrackLoudnessDb(std::numeric_limits<float>::infinity());
+    P.RenderAudio(Out.data(), 512);
+    for (const float S : Out) {
+        ASSERT_TRUE(std::isfinite(S));
+    }
     P.Stop();
 }
 
