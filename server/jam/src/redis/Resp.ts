@@ -27,6 +27,8 @@ export const MAX_BULK_BYTES = 8 * 1024 * 1024;
 export const MAX_ARRAY_LENGTH = 1_000_000;
 /** Deepest nesting accepted. */
 export const MAX_DEPTH = 8;
+/** Longest line (type byte plus text, without the CRLF) accepted: simple strings, errors, lengths. */
+export const MAX_LINE_BYTES = 65536;
 
 const CRLF = Buffer.from('\r\n');
 
@@ -114,13 +116,20 @@ export class RespParser {
     return n;
   }
 
-  /** One CRLF-terminated line (without the CRLF), or undefined. Lines are capped at 64 KiB. */
+  /**
+   * One CRLF-terminated line (without the CRLF), or undefined. Lines are capped at MAX_LINE_BYTES
+   * whether or not their CRLF has arrived: checking only the unterminated case let a long line
+   * through when it came in one chunk with its CRLF (ADR-0236).
+   */
   private Line(): string | undefined {
     const end = this.Buf.indexOf(CRLF, this.Pos);
     if (end < 0) {
-      if (this.Buf.length - this.Pos > 65536) throw new RespProtocolError('line too long');
+      // A lone CR at the end may be the first half of the CRLF: it isn't part of the line.
+      const pending = this.Buf.length - this.Pos - (this.Buf[this.Buf.length - 1] === 13 ? 1 : 0);
+      if (pending > MAX_LINE_BYTES) throw new RespProtocolError('line too long');
       return undefined;
     }
+    if (end - this.Pos > MAX_LINE_BYTES) throw new RespProtocolError('line too long');
     const s = this.Buf.toString('utf8', this.Pos, end);
     this.Pos = end + 2;
     return s;

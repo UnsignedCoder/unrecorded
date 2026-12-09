@@ -70,6 +70,51 @@ TEST(SseParser, AllLineEndingsAndSplitsGiveTheSameEvents) {
     }
 }
 
+// ADR-0236: an empty chunk between the CR and the LF of a CRLF reset the CR state, so the LF
+// read as a blank line and dispatched the event early: one event became two.
+TEST(SseParser, ACrLfSplitByAnEmptyChunkIsStillOneLineEnding) {
+    std::vector<SseEvent> Events;
+    SseParser Parser([&](const SseEvent& E) {
+        Events.push_back(E);
+        return true;
+    });
+    ASSERT_TRUE(Parser.Feed("data: a\r"));
+    ASSERT_TRUE(Parser.Feed(""));
+    ASSERT_TRUE(Parser.Feed("\ndata: b\r\n\r\n"));
+    ASSERT_TRUE(Parser.Finish());
+    ASSERT_EQ(Events.size(), 1u);
+    EXPECT_EQ(Events[0].Data, "a\nb");
+}
+
+// Every way of cutting a CRLF stream into three chunks (empty ones included) gives the events
+// of the whole stream (WHATWG SSE: line endings are CRLF, LF or CR, wherever the chunks fall).
+TEST(SseParser, EveryThreeWayChunkingMatchesTheWholeStream) {
+    const std::string Stream = "event: e\r\ndata: one\r\ndata: two\r\n\r\n: c\r\rdata: three\n\ndata: four\r\n\r\n";
+    const auto Whole = ParseAll(Stream);
+    ASSERT_EQ(Whole.size(), 3u);
+    EXPECT_EQ(Whole[0].Data, "one\ntwo");
+    for (std::size_t A = 0; A <= Stream.size(); ++A) {
+        for (std::size_t B = A; B <= Stream.size(); ++B) {
+            std::vector<SseEvent> Events;
+            SseParser Parser([&](const SseEvent& E) {
+                Events.push_back(E);
+                return true;
+            });
+            const std::string_view View(Stream);
+            ASSERT_TRUE(Parser.Feed(View.substr(0, A)));
+            ASSERT_TRUE(Parser.Feed(View.substr(A, B - A)));
+            ASSERT_TRUE(Parser.Feed(View.substr(B)));
+            ASSERT_TRUE(Parser.Feed(""));
+            ASSERT_TRUE(Parser.Finish());
+            ASSERT_EQ(Events.size(), Whole.size()) << "cuts " << A << ", " << B;
+            for (std::size_t I = 0; I < Events.size(); ++I) {
+                ASSERT_EQ(Events[I].Data, Whole[I].Data) << "cuts " << A << ", " << B;
+                ASSERT_EQ(Events[I].Event, Whole[I].Event) << "cuts " << A << ", " << B;
+            }
+        }
+    }
+}
+
 TEST(SseParser, SkipsTheBomAndDropsAnUnterminatedLastEvent) {
     const auto Events = ParseAll("\xEF\xBB\xBF" "data: x\n\ndata: half");
     ASSERT_EQ(Events.size(), 1u);

@@ -18,7 +18,7 @@ flowchart LR
     MAP -- 200 --> P["Parser<br/>JsonPath navigator"]
     MAP -- 401 --> RA["re-auth"]
     MAP -- 403 --> FB["Forbidden / BotCheck"]
-    MAP -- 429 --> BO["backoff + retry"]
+    MAP -- 429 --> BO["backoff + retry<br/>(reads only, ADR-0236)"]
     P --> M["Canonical model<br/>validated vs metadata_schema.json"]
     P -. "missing path" .-> DR["LogParserDrift"]
 ```
@@ -85,6 +85,19 @@ Shared renderer helpers: `musicResponsiveListItemRenderer`, `musicTwoRowItemRend
 | 2.4.4 album in library | `RatePlaylist(audioPlaylistId, Like/Indifferent)` | `like/like` / `like/removelike` with `target.playlistId` = the album's `OLAK5uy_…`. Not a feedback token: the album header's "Save to library" `toggleButtonRenderer` carries this `likeEndpoint` | `Album::bInLibrary` (the toggle's `isToggled`) |
 | 2.4.5 subscribe | `SetSubscribed(channelId, bool, token, params)` | `subscription/subscribe` with `channelIds` and the button's `params`; `subscription/unsubscribe`. The channel is the subscribe button's `channelId`, which differs from the artist page id | `Artist::bSubscribed`, a moment later |
 | 2.4.6 remove from history | `SendFeedback({token})` | `feedback` with the row's `REMOVE_FROM_HISTORY` menu token (`Track::FeedbackHistoryRemoveToken`) | the history page, after a lag of seconds |
+
+**Retries never repeat a mutation (ADR-0236).** `HttpClient` retries a request twice on a timeout, a dropped connection, 429 or 5xx, but only if it is idempotent. `InnerTubeClient::IsReadOnlyEndpoint` names the reads (`browse`, `next`, `search`, `player`, `music/get_queue`, `music/get_search_suggestions`, `account/account_menu`, `account/accounts_list`); every other endpoint, including any added later, is sent as `HttpReplay::NotIdempotent` and is retried only when the connection never opened (DNS or connect failure), because a retry after the server may have acted would create a second playlist or add a track twice. A 401 still gets one context refresh and one resend for every endpoint: the server refused it, so nothing changed. A mutation that times out is reported as failed even though it may have happened on the server; the next read of that page shows the real state. A failed action the user repeats is a decision they make, not one the engine makes for them.
+
+```mermaid
+flowchart LR
+    F["attempt failed"] --> I{"read endpoint?"}
+    I -- yes --> R1{"timeout, network,<br/>429 or 5xx?"}
+    R1 -- yes --> RT["back off, retry (max 2)"]
+    R1 -- no --> E["return"]
+    I -- no --> R2{"connection never opened?<br/>(DNS / connect)"}
+    R2 -- yes --> RT
+    R2 -- no --> E
+```
 
 **Recorded fixtures:** every read parser has a real, scrubbed and shrunk capture in `tests/fixtures/recorded/` (`RecordedFixtures.*`) and a `LIVE_` smoke test (`LiveParsers.*`). Observations from the 2026-11-26 recording: a bare `next` (no playlist or radio) returns just the track; the library songs tab starts with a "Shuffle all" row (no video) and the playlists grid with the "New playlist" tile (no browse id); the whole history of a young account fits one page with no continuation.
 

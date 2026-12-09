@@ -177,7 +177,7 @@ Result<void> JsSandbox::EnsureStarted() {
     SetHandleInformation(State->StdinWrite, HANDLE_FLAG_INHERIT, 0);
     SetHandleInformation(State->StdoutRead, HANDLE_FLAG_INHERIT, 0);
 
-    // --- AppContainer with zero capabilities (ADR-0010, M6 security pass) ---
+    // --- AppContainer with zero capabilities (ADR-0010b, M6 security pass) ---
     // Low integrity alone still lets an escaped script *read* the user's files (cookies.bin),
     // call DPAPI as the user and open sockets. An AppContainer with no capabilities has no
     // network and no access to the user profile; it is low integrity implicitly. Fail closed:

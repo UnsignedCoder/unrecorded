@@ -1249,3 +1249,40 @@ flowchart LR
 **Residual risk:** a hostile stream can still make playback silent for the samples it corrupts (by design: silence instead of noise). The limiter is a sample-peak limiter: inter-sample peaks after the DAC can exceed -0.1 dBFS by a fraction of a dB.
 
 Sources: [Mozilla bug 1633747](https://bugzilla.mozilla.org/show_bug.cgi?id=1633747), [cppreference, std::clamp (NaN behaviour follows from its comparisons)](https://en.cppreference.com/w/cpp/algorithm/clamp), [cppreference, floating-integral and floating-point conversions (out-of-range is undefined)](https://en.cppreference.com/w/cpp/language/implicit_conversion).
+
+### Own-code exploit review: retries and parsers (2026-12-10, ADR-0236)
+
+**Scope:** the ADR-0236 diff: `HttpClient` (retry policy, `IsLoopbackHttpUrl`), `InnerTubeClient` (`Post`, `PostAs`, `IsReadOnlyEndpoint`), `SpotifyClient::Call`, `McpSession::Dispatch`, `CookieJar::ParseNetscapeFile`/`ParseExpiry`, `StreamParsing::UrlDecode`, `SseParser::Feed`, `RateLimiter`, `InnerTubeConfig::FromJson`, `LibrarySnapshot::FromJson` and the Jam server's `RespParser`.
+
+Method: how comparable clients failed on automatic retries of state-changing requests, on host names that look like IP literals, and on JSON-RPC framing, then whether the diff has the same weakness. Web content was read as data.
+
+```mermaid
+flowchart LR
+    REQ["request failed"] --> ID{"idempotent?<br/>(read endpoint, GET)"}
+    ID -- yes --> RT["retry: timeout, network,<br/>429, 5xx"]
+    ID -- no --> NS{"connection never opened?"}
+    NS -- yes --> RT
+    NS -- no --> F["fail: the server may have acted"]
+```
+
+**Findings (fixed in this batch):**
+
+| ID | Finding | Severity | Fix | Test |
+|---|---|---|---|---|
+| R-10 | InnerTube mutations were retried twice on a timeout, a dropped connection, 429 or 5xx, so a request the server had already carried out ran again: a second playlist, a track added twice, repeated feedback. RFC 9110 9.2.2: a client should not automatically retry a non-idempotent request. `SpotifyClient::Call` re-sent a POST (adding playlist items) on 502/503 | Medium (duplicate changes in the user's account; more account traffic) | `HttpRequest::Replay`; POST and every InnerTube endpoint outside the read allowlist are retried only when the connection never opened; Spotify POSTs only on 429 | `HttpClient.OnlyIdempotentRequestsAreRetriedAfterReachingTheServer`, `HttpClient.ANonIdempotentPostReachesALocalServerOnceEvenOnA5xx`, `InnerTubeClient.OnlyReadEndpointsCountAsSafeToRepeat` |
+| R-11 | `http://127.0.0.1./` and `http://127.0.0.1.evil/` passed the "literal loopback IP" check. curl treats a trailing dot as a DNS name (the same parsing gap behind curl's CVE-2022-30115, HSTS bypass via a trailing dot, and CVE-2022-27779, cookies for a trailing-dot TLD), so plain http, with an assistant API key if one was set, could go wherever that name resolved, with the proxy bypassed | Medium (needs a hostile assistant endpoint setting; the user enters it) | Exactly four octets, no trailing dot, no empty port | `HttpClient.LoopbackCheckAcceptsOnlyExactLiterals` |
+| R-12 | MCP: a `jsonrpc` that was a number made `value()` throw; the catch answered -32602 or nothing, so a client got the wrong error or hung waiting | Low (protocol conformance; no crash, the catch held) | Type-checked; -32600 Invalid Request with the id when readable (JSON-RPC 2.0 section 5.1) | `McpCore.ANonStringJsonrpcIsInvalidRequestWithTheIdWhenReadable`, golden transcript |
+| R-13 | cookies.txt expiry read with an unchecked `from_chars`: `never` or an overflowing value became 0 and `-5` stayed -5, both kept as session cookies; `123abc` became 123 | Low (a malformed file the user imports keeps cookies it shouldn't) | `CookieJar::ParseExpiry`: digits, optional fraction, empty or 0 for a session cookie; anything else drops the line | `CookieJar.ExpiryIsReadCheckedAndABadOneInvalidatesTheLine` |
+| R-14 | Parser robustness: `%-1` decoded to 0xFF in `UrlDecode` (from_chars takes a sign); an empty SSE chunk split a CRLF and one event into two; a wrong-typed field in the cached context or `metadata.json` threw an uncaught `type_error` (local DoS from a damaged file), and a cached context with a future `fetched_at` was reused forever; the RESP parser's 64 KiB line cap didn't hold when the CRLF came in the same chunk; `RateLimiter::Acquire` over its capacity never returned | Low | Two hex digits; empty chunks keep the CR state; type- and range-checked reads; the cap holds for every line; over-capacity requests are refused at once | `StreamParsing.QueryHelpersRoundTrip`, `SseParser.ACrLfSplitByAnEmptyChunkIsStillOneLineEnding`, `SseParser.EveryThreeWayChunkingMatchesTheWholeStream`, `ContextBootstrap.WrongTypedCachedFieldsReadAsMissing` (also `IsWithinTtl`), `LibraryCache.WrongTypedFieldsTheSchemaAllowsReadAsMissing`, `RESP: the line cap holds whether or not the CRLF came with the line`, `RateLimiter.ARequestOverCapacityIsRefusedAtOnce` |
+
+**Threats checked, not susceptible:**
+
+| Threat | Why we're not exposed |
+|---|---|
+| A 401 resend repeating a mutation | A 401 is a refusal before the action; the one context refresh and resend stays for every endpoint |
+| A POST that never reached the server being lost instead of retried | DNS, proxy-resolve and connect failures are still retried for every request: nothing was sent |
+| Other look-alike loopback hosts (`0x7f.0.0.1`, `127.000.0.1`, `127.1`, `localhost`, `a@127.0.0.1`, `127.0.0.1%2e`) | Refused already, or by the exact-four-octets rule; covered by the loopback tests |
+
+**Residual risk:** curl transparently reconnects once when a reused connection turns out to be dead before any response; that is libcurl's behaviour, not our retry loop, and not changed here. A mutation that timed out is reported as failed even if the server applied it; the next read shows the real state.
+
+Sources: [RFC 9110 section 9.2.2, idempotent methods](https://www.rfc-editor.org/rfc/rfc9110#section-9.2.2), [curl CVE-2022-30115](https://curl.se/docs/CVE-2022-30115.html), [curl CVE-2022-27779](https://curl.se/docs/CVE-2022-27779.html), [JSON-RPC 2.0 specification](https://www.jsonrpc.org/specification).

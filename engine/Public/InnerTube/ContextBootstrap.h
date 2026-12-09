@@ -96,6 +96,15 @@ namespace unsignedhx {
          */
         static Result<InnerTubeConfig> ExtractYtcfg(std::string_view Html);
 
+        /**
+         * @brief True if a cached config fetched at FetchedAtUnix is younger than MaxAge at Now.
+         *        A fetch time more than five minutes in the future (a clock that was ahead, a
+         *        damaged cache file) is stale: `Now - FetchedAt < Ttl` alone kept such a config
+         *        forever (ADR-0236).
+         * @note Public and pure for tests.
+         */
+        static bool IsWithinTtl(std::int64_t FetchedAtUnix, std::int64_t Now, std::chrono::seconds MaxAge);
+
     private:
         /** Shared HTTP client. */
         HttpClient& Http;

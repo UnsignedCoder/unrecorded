@@ -114,8 +114,16 @@ void McpSession::HandleMessage(const std::string_view Message) {
 }
 
 void McpSession::Dispatch(const Json& Msg) {
-    if (!Msg.is_object() || Msg.value("jsonrpc", "") != "2.0") {
+    if (!Msg.is_object()) {
         ReplyError(nullptr, McpErrors::InvalidRequest, "Invalid Request");
+        return;
+    }
+    // Type-checked: value("jsonrpc", "") threw on a number, and the catch in HandleMessage
+    // answered -32602 or nothing at all. JSON-RPC 2.0 says -32600, with the id when it can be
+    // read (ADR-0236).
+    if (const auto Version = Msg.find("jsonrpc"); Version == Msg.end() || !Version->is_string() || Version->get_ref<const std::string&>() != "2.0") {
+        const auto RequestId = Msg.find("id");
+        ReplyError(RequestId != Msg.end() && IsValidId(*RequestId) ? *RequestId : Json(nullptr), McpErrors::InvalidRequest, "Invalid Request");
         return;
     }
     const bool bHasId = Msg.contains("id");

@@ -13,9 +13,10 @@ namespace unsignedhx {
     /**
      * @brief The Google session cookies the engine signs requests with.
      *
-     * Only cookies for youtube.com and google.com domains are kept. Everything else in an
-     * imported cookie file is dropped. Values are secrets: never log them, never hand this
-     * object to the UI layer.
+     * Only cookies for youtube.com and its subdomains are kept. Everything else in an imported
+     * cookie file is dropped, google.com included: a browser never sends Google-account cookies
+     * to YouTube, and same-name ones (SID, SAPISID) would overwrite YouTube's. Values are
+     * secrets: never log them, never hand this object to the UI layer.
      *
      * @warning Holds credentials in memory. Keep its lifetime inside the auth subsystem.
      * @see CredentialStore (encrypted at rest), SapisidHash
@@ -53,12 +54,22 @@ namespace unsignedhx {
          *
          * Lines are `domain \t includeSubdomains \t path \t secure \t expiry \t name \t value`.
          * `#HttpOnly_` prefixed lines are real cookies, other `#` lines are comments.
-         * Expired cookies (expiry > 0 and < NowUnixSeconds) and foreign domains are skipped.
-         * @return The jar, or ParseError if no YouTube/Google cookies were found.
+         * Expired cookies (expiry > 0 and < NowUnixSeconds), lines whose expiry isn't a number
+         * (ParseExpiry) and domains other than youtube.com are skipped.
+         * @return The jar, or ParseError if no YouTube cookies were found.
          */
         static Result<CookieJar> ParseNetscapeFile(std::string_view Content, std::int64_t NowUnixSeconds);
 
-        /** @brief True for domains we accept cookies from (youtube.com, google.com and subdomains). */
+        /**
+         * @brief Reads a cookies.txt expiry field: unsigned whole seconds, optionally with a
+         *        fraction (dropped); 0 or empty (what Python's MozillaCookieJar and yt-dlp
+         *        write) means a session cookie.
+         * @return The seconds (0 for a session cookie), or nullopt for anything else (sign,
+         *         spaces, letters, overflow): the line is invalid (ADR-0236). Public for tests.
+         */
+        static std::optional<std::int64_t> ParseExpiry(std::string_view Text);
+
+        /** @brief True for domains we accept cookies from: youtube.com and its subdomains only (not google.com). */
         static bool IsAllowedDomain(std::string_view Domain);
 
     private:

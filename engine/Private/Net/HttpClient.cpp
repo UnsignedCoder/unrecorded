@@ -164,6 +164,11 @@ namespace {
     bool IsRetryableStatus(const long Status) {
         return Status == 429 || Status == 500 || Status == 502 || Status == 503 || Status == 504;
     }
+
+    /** curl failed before a connection was open: no byte of the request can have reached the server. */
+    bool FailedBeforeConnect(const CURLcode Code) {
+        return Code == CURLE_COULDNT_RESOLVE_HOST || Code == CURLE_COULDNT_RESOLVE_PROXY || Code == CURLE_COULDNT_CONNECT;
+    }
 } // namespace
 
 HttpClient::HttpClient(std::string InUserAgent) : UserAgent(std::move(InUserAgent)) {
@@ -236,31 +241,40 @@ bool HttpClient::IsLoopbackHttpUrl(const std::string_view Url) {
                 return false;
             }
             Port = After.substr(1);
+            if (Port.empty()) {
+                return false;
+            }
         }
         if (Host != "[::1]") {
             return false;
         }
     } else {
+        bool bHasPort = false;
         if (const std::size_t Colon = Authority.find(':'); Colon != std::string_view::npos) {
             Host = Authority.substr(0, Colon);
             Port = Authority.substr(Colon + 1);
+            bHasPort = true;
         }
+        if (bHasPort && Port.empty()) {
+            return false; // "127.0.0.1:" is not a literal anyone writes on purpose
+        }
+        // Exactly four dot-separated octets: "127.0.0.1." (trailing dot) is a DNS name to curl,
+        // which resolves it and would skip the proxy for whatever it resolves to (ADR-0236).
         int Octets[4] = {};
         int Index = 0;
-        std::size_t Begin = 0;
-        while (Index < 4) {
-            const std::size_t Dot = Host.find('.', Begin);
-            const std::string_view Part = Host.substr(Begin, Dot == std::string_view::npos ? std::string_view::npos : Dot - Begin);
-            if (!ParseOctet(Part, Octets[Index])) {
+        std::string_view Remaining = Host;
+        while (true) {
+            const std::size_t Dot = Remaining.find('.');
+            if (Index == 4 || !ParseOctet(Remaining.substr(0, Dot), Octets[Index])) {
                 return false;
             }
             ++Index;
             if (Dot == std::string_view::npos) {
                 break;
             }
-            Begin = Dot + 1;
+            Remaining.remove_prefix(Dot + 1); // an empty part after a trailing dot fails ParseOctet next round
         }
-        if (Index != 4 || Host.find('.', Begin) != std::string_view::npos || Octets[0] != 127) {
+        if (Index != 4 || Octets[0] != 127) {
             return false;
         }
     }
@@ -275,6 +289,24 @@ bool HttpClient::IsLoopbackHttpUrl(const std::string_view Url) {
         }
     }
     return true;
+}
+
+bool HttpClient::IsIdempotent(const HttpRequest& Request) {
+    switch (Request.Replay) {
+        case HttpReplay::Idempotent:    return true;
+        case HttpReplay::NotIdempotent: return false;
+        case HttpReplay::ByMethod:      break;
+    }
+    return Request.Method != HttpMethod::Post;
+}
+
+bool HttpClient::IsRetryable(const bool bIdempotent, const Result<HttpResponse>& Outcome, const bool bNeverSent) {
+    if (!bIdempotent) {
+        // The server may have acted on it: a retry would repeat the change (ADR-0236).
+        return !Outcome && bNeverSent && Outcome.error().Code == ErrorCode::NetworkUnavailable;
+    }
+    return Outcome ? IsRetryableStatus(Outcome->Status)
+                   : (Outcome.error().Code == ErrorCode::NetworkUnavailable || Outcome.error().Code == ErrorCode::Timeout);
 }
 
 std::string HttpClient::DescribeForLog(const HttpMethod Method, const std::string_view Url) {
@@ -298,10 +330,11 @@ Result<HttpResponse> HttpClient::Send(const HttpRequest& Request, const std::sto
     std::mutex SleepMutex;
     std::condition_variable_any SleepCv;
 
+    const bool bIdempotent = IsIdempotent(Request);
     for (int Attempt = 0;; ++Attempt) {
-        Result<HttpResponse> Outcome = PerformOnce(Request, Token);
-        const bool bRetryable = Outcome ? IsRetryableStatus(Outcome->Status)
-                                        : (Outcome.error().Code == ErrorCode::NetworkUnavailable || Outcome.error().Code == ErrorCode::Timeout);
+        bool bNeverSent = false;
+        Result<HttpResponse> Outcome = PerformOnce(Request, Token, bNeverSent);
+        const bool bRetryable = IsRetryable(bIdempotent, Outcome, bNeverSent);
         // A streamed body may already have reached its consumer: never replay it (the assistant
         // handles 429/529 itself, honouring retry-after).
         const int MaxRetries = Request.OnBodyChunk ? 0 : Request.MaxRetries;
@@ -338,7 +371,8 @@ Result<HttpResponse> HttpClient::Send(const HttpRequest& Request, const std::sto
     }
 }
 
-Result<HttpResponse> HttpClient::PerformOnce(const HttpRequest& Request, const std::stop_token& Token) {
+Result<HttpResponse> HttpClient::PerformOnce(const HttpRequest& Request, const std::stop_token& Token, bool& bOutNeverSent) {
+    bOutNeverSent = false;
     CURL* Curl = static_cast<CURL*>(AcquireHandle());
     if (!Curl) {
         return MakeError(ErrorCode::Unknown, "curl_easy_init failed");
@@ -418,6 +452,7 @@ Result<HttpResponse> HttpClient::PerformOnce(const HttpRequest& Request, const s
     if (Code == CURLE_OK) {
         return Response;
     }
+    bOutNeverSent = FailedBeforeConnect(Code);
     if (Context.bTooLarge) {
         return MakeError(ErrorCode::IoError, std::format("response exceeded {} bytes", Request.MaxResponseBytes));
     }

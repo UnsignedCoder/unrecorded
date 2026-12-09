@@ -1,4 +1,4 @@
-# ytm-jsbox: the out-of-process JavaScript sandbox (ADR-0010). Deliberately tiny and isolated:
+# ytm-jsbox: the out-of-process JavaScript sandbox (ADR-0010b; out of process since ADR-0010). Deliberately tiny and isolated:
 # no engine code, no network code. Just QuickJS + a JSON line protocol.
 find_package(qjs CONFIG REQUIRED)
 find_package(nlohmann_json CONFIG REQUIRED)

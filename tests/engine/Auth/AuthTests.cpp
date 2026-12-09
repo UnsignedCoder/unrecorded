@@ -78,6 +78,34 @@ TEST(CookieJar, ParsesNetscapeFileAndFiltersDomainsAndExpiry) {
     EXPECT_TRUE(Jar->HasSignedInSession());
 }
 
+// ADR-0236: the expiry was read with an unchecked from_chars: "abc" and an overflowing value
+// became 0 and "-5" stayed -5 (both kept as session cookies), "123abc" became 123. Fake values only.
+TEST(CookieJar, ExpiryIsReadCheckedAndABadOneInvalidatesTheLine) {
+    EXPECT_EQ(CookieJar::ParseExpiry("0"), 0);
+    EXPECT_EQ(CookieJar::ParseExpiry(""), 0) << "session cookie as Python's MozillaCookieJar and yt-dlp write it";
+    EXPECT_EQ(CookieJar::ParseExpiry("2000000000"), 2'000'000'000);
+    EXPECT_EQ(CookieJar::ParseExpiry("4102444800"), 4'102'444'800LL) << "past 2038";
+    EXPECT_EQ(CookieJar::ParseExpiry("1767225600.75"), 1'767'225'600) << "a fraction is dropped";
+    for (const char* Bad : {"abc", "-5", "+5", "123abc", " 123", "123 ", "1.", ".5", "1.2.3", "1e9", "0x10", "99999999999999999999"}) {
+        EXPECT_FALSE(CookieJar::ParseExpiry(Bad)) << "'" << Bad << "'";
+    }
+    const std::string File =
+        ".youtube.com\tTRUE\t/\tTRUE\t2000000000\tSAPISID\tsapi\n"
+        ".youtube.com\tTRUE\t/\tTRUE\t2000000000\tSID\tsid\n"
+        ".youtube.com\tTRUE\t/\tTRUE\tnever\tWORD\tx\n"
+        ".youtube.com\tTRUE\t/\tTRUE\t-5\tNEGATIVE\tx\n"
+        ".youtube.com\tTRUE\t/\tTRUE\t99999999999999999999\tHUGE\tx\n"
+        ".youtube.com\tTRUE\t/\tTRUE\t1000abc\tPARTIAL\tx\n"
+        ".youtube.com\tTRUE\t/\tTRUE\t\tSESSION\tx\n";
+    const auto Jar = CookieJar::ParseNetscapeFile(File, 1'800'000'000);
+    ASSERT_TRUE(Jar);
+    EXPECT_EQ(Jar->Size(), 3u) << "only the well-formed lines";
+    EXPECT_TRUE(Jar->Get("SESSION")) << "an empty expiry is a session cookie";
+    for (const char* Name : {"WORD", "NEGATIVE", "HUGE", "PARTIAL"}) {
+        EXPECT_FALSE(Jar->Get(Name)) << Name;
+    }
+}
+
 TEST(CookieJar, DomainAllowlist) {
     EXPECT_TRUE(CookieJar::IsAllowedDomain(".youtube.com"));
     EXPECT_TRUE(CookieJar::IsAllowedDomain("music.youtube.com"));

@@ -188,6 +188,34 @@ TEST(McpCore, OversizeAndDeepMessagesAreRejected) {
     EXPECT_EQ(Json::parse(*Out.Next())["error"]["code"], McpErrors::ParseError);
 }
 
+// ADR-0236: value("jsonrpc", "") threw on a number; the catch answered -32602, or nothing
+// without a readable id. JSON-RPC 2.0: -32600 Invalid Request, with the id when it can be read.
+TEST(McpCore, ANonStringJsonrpcIsInvalidRequestWithTheIdWhenReadable) {
+    ToolRegistry Registry;
+    TaskPool Pool(1);
+    Collector Out;
+    McpSession Session(TestConfig(), Registry, {}, {}, Pool, AiCaller{}, Out.Sink());
+    const auto Expect = [&](const std::string& Message, const Json& Id) {
+        Session.HandleMessage(Message);
+        const std::optional<std::string> Got = Out.Next();
+        ASSERT_TRUE(Got) << "no reply to " << Message;
+        const Json Reply = Json::parse(*Got);
+        EXPECT_EQ(Reply["jsonrpc"], "2.0");
+        EXPECT_EQ(Reply["error"]["code"], McpErrors::InvalidRequest) << Message;
+        EXPECT_EQ(Reply["id"], Id) << Message;
+    };
+    Expect(R"({"jsonrpc":2.0,"id":5,"method":"ping"})", 5);
+    Expect(R"({"jsonrpc":2,"id":"abc","method":"initialize","params":{"protocolVersion":"2025-11-25"}})", "abc");
+    Expect(R"({"jsonrpc":null,"id":6,"method":"ping"})", 6);
+    Expect(R"({"jsonrpc":["2.0"],"id":7,"method":"ping"})", 7);
+    Expect(R"({"id":8,"method":"ping"})", 8);
+    Expect(R"({"jsonrpc":2,"method":"ping"})", nullptr);
+    Expect(R"({"jsonrpc":2,"id":{"x":1},"method":"ping"})", nullptr); // an unusable id reads as null
+    Expect(R"({"jsonrpc":2,"id":1.5,"method":"ping"})", nullptr);
+    Session.HandleMessage(R"({"jsonrpc":"2.0","id":9,"method":"ping"})");
+    EXPECT_TRUE(Json::parse(*Out.Next()).contains("result")) << "the session still works";
+}
+
 // Deterministic mutation fuzzing of the JSON-RPC framing (the libFuzzer target is the same entry
 // point, see docs/TESTING.md). Invariants: never crashes or throws, every reply is valid JSON-RPC.
 TEST(McpCore, FuzzFramingNeverCrashesAndAlwaysAnswersWellFormed) {

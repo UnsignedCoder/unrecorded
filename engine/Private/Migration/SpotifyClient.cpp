@@ -133,6 +133,8 @@ Result<void> SpotifyClient::TokenRequest(const std::string& Form, const std::sto
     Request.Url = Endpoints.AccountsBase + "/api/token";
     Request.Headers = {{"Content-Type", "application/x-www-form-urlencoded"}, {"Accept", "application/json"}};
     Request.Body = Form;
+    // A POST, so the one retry only covers a connection that never opened (ADR-0236): an
+    // authorization code is single-use, and a resent grant after Spotify answered would fail.
     Request.MaxRetries = 1;
     Request.MaxResponseBytes = 64 * 1024;
     Request.bFollowRedirects = false;
@@ -281,7 +283,9 @@ Result<nlohmann::json> SpotifyClient::Call(const HttpMethod Method, const std::s
             ApiKeyStore::WipeSecret(AccessToken); // forces a refresh on the next loop
             continue;
         }
-        if (Status == 429 || Status == 502 || Status == 503) {
+        // A 429 is refused before any work; a 502/503 may come after the server acted, so a POST
+        // (adding playlist items) isn't sent again on it: the items would be added twice (ADR-0236).
+        if (Status == 429 || ((Status == 502 || Status == 503) && Method != HttpMethod::Post)) {
             int Seconds = Status == 429 ? 5 : 2;
             if (const auto It = Response->Headers.find("retry-after"); It != Response->Headers.end()) {
                 int Parsed = 0;

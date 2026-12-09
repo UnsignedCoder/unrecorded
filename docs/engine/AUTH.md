@@ -32,7 +32,7 @@ sequenceDiagram
     end
 ```
 
-If Google blocks the embedded login, the user imports a Netscape `cookies.txt` instead. It lands in the same `CredentialStore`.
+If Google blocks the embedded login, the user imports a Netscape `cookies.txt` instead. It lands in the same `CredentialStore`. `CookieJar::ParseNetscapeFile` keeps youtube.com cookies only (never google.com's, whose same-name `SID`/`SAPISID` would overwrite YouTube's) and drops expired ones. The expiry is read checked (`CookieJar::ParseExpiry`, ADR-0236): unsigned seconds, an optional fraction, or empty/0 for a session cookie; a line with anything else there (`never`, `-5`, `123abc`, an overflowing number) is skipped as invalid instead of being kept as a never-expiring session cookie.
 
 ## Request signing
 

@@ -22,6 +22,13 @@ namespace unsignedhx {
 namespace StreamParsing {
 
 std::string UrlDecode(std::string_view Text) {
+    // Exactly two hex digits after '%'. from_chars alone took "%-1" as -1 (it accepts a sign).
+    const auto HexValue = [](const char Digit) -> int {
+        if (Digit >= '0' && Digit <= '9') { return Digit - '0'; }
+        if (Digit >= 'a' && Digit <= 'f') { return Digit - 'a' + 10; }
+        if (Digit >= 'A' && Digit <= 'F') { return Digit - 'A' + 10; }
+        return -1;
+    };
     std::string Out;
     Out.reserve(Text.size());
     for (std::size_t I = 0; I < Text.size(); ++I) {
@@ -29,10 +36,10 @@ std::string UrlDecode(std::string_view Text) {
         if (C == '+') {
             Out.push_back(' ');
         } else if (C == '%' && I + 2 < Text.size()) {
-            int Value = 0;
-            const auto [Ptr, Ec] = std::from_chars(Text.data() + I + 1, Text.data() + I + 3, Value, 16);
-            if (Ec == std::errc() && Ptr == Text.data() + I + 3) {
-                Out.push_back(static_cast<char>(Value));
+            const int High = HexValue(Text[I + 1]);
+            const int Low = HexValue(Text[I + 2]);
+            if (High >= 0 && Low >= 0) {
+                Out.push_back(static_cast<char>(High * 16 + Low));
                 I += 2;
             } else {
                 Out.push_back(C);

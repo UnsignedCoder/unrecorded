@@ -4,7 +4,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { encodeCommand, RespError, RespParser, RespProtocolError } from '../../src/redis/Resp.ts';
+import { encodeCommand, MAX_LINE_BYTES, RespError, RespParser, RespProtocolError } from '../../src/redis/Resp.ts';
 import { WriteAheadBuffer } from '../../src/redis/WriteAheadBuffer.ts';
 import { rendezvous } from '../../src/cluster/Membership.ts';
 import { Flags } from '../../src/flags/Flags.ts';
@@ -32,6 +32,30 @@ test('RESP: hostile replies are refused, not allocated', () => {
   assert.throws(() => new RespParser().Feed(Buffer.from(':1e9\r\n')), RespProtocolError);
   assert.throws(() => new RespParser().Feed(Buffer.from('*1\r\n'.repeat(20))), RespProtocolError);
   assert.throws(() => new RespParser().Feed(Buffer.alloc(70000, 0x41)), RespProtocolError);
+});
+
+test('RESP: the line cap holds whether or not the CRLF came with the line (ADR-0236)', () => {
+  const longLine = Buffer.from('+' + 'a'.repeat(MAX_LINE_BYTES) + '\r\n'); // one byte over: type byte + cap
+  // All at once, CRLF included: this used to pass.
+  assert.throws(() => new RespParser().Feed(longLine), RespProtocolError);
+  // Split anywhere: always refused, never accepted.
+  for (const cut of [1, 1000, 60000, longLine.length - 2, longLine.length - 1]) {
+    const p = new RespParser();
+    assert.throws(() => {
+      p.Feed(longLine.subarray(0, cut));
+      p.Feed(longLine.subarray(cut));
+    }, RespProtocolError, `cut at ${cut}`);
+  }
+  // Exactly at the cap: accepted however it is split, including between the CR and the LF.
+  const atCap = Buffer.from('+' + 'b'.repeat(MAX_LINE_BYTES - 1) + '\r\n');
+  for (const cut of [0, 1, 30000, atCap.length - 2, atCap.length - 1, atCap.length]) {
+    const p = new RespParser();
+    const out = [...p.Feed(atCap.subarray(0, cut)), ...p.Feed(atCap.subarray(cut))];
+    assert.equal(out.length, 1, `cut at ${cut}`);
+    assert.equal((out[0] as string).length, MAX_LINE_BYTES - 1);
+  }
+  // Error replies and length lines go through the same cap.
+  assert.throws(() => new RespParser().Feed(Buffer.from('-' + 'e'.repeat(MAX_LINE_BYTES) + '\r\n')), RespProtocolError);
 });
 
 test('write-ahead buffer: replays in order, stops at the first failure, coalesces per key, drops past the caps', async () => {

@@ -33,22 +33,27 @@ namespace unsignedhx {
 
         /**
          * @brief Takes Tokens immediately if available. Never blocks.
-         * @return True if the tokens were taken.
+         * @return True if the tokens were taken; false for a request the bucket can never
+         *         satisfy (more than its capacity, negative or NaN).
          */
         bool TryAcquire(double Tokens = 1.0);
 
         /**
          * @brief Blocks until Tokens are available (plus random jitter), or the stop token fires.
          * @param Token Cancellation, usually the TaskPool token.
-         * @return False if cancelled before the tokens were taken.
+         * @return False if cancelled before the tokens were taken, and at once (no wait) for a
+         *         request the bucket can never satisfy: more than its capacity, negative or NaN (ADR-0236).
          * @warning Sleeps the calling thread. Never call it on the UI or audio thread.
          */
         bool Acquire(const std::stop_token& Token, double Tokens = 1.0);
 
-        /** @brief How long until Tokens would be available (zero if available now). */
+        /** @brief How long until Tokens would be available (zero if available now; milliseconds::max() if never). */
         std::chrono::milliseconds GetWaitTime(double Tokens = 1.0);
 
     private:
+        /** True if the bucket can ever hold Tokens: 0 <= Tokens <= Capacity (NaN is not). Capacity is fixed, so no lock. */
+        bool IsSatisfiable(double Tokens) const;
+
         /** Adds tokens for the time elapsed since the last refill. Caller holds Mutex. */
         void Refill();
 

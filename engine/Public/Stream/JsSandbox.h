@@ -11,10 +11,12 @@
 
 namespace unsignedhx {
     /**
-     * @brief Runs third-party JavaScript (YouTube's cipher/n-param snippets) out of process (ADR-0010).
+     * @brief Runs third-party JavaScript (YouTube's cipher/n-param snippets) out of process
+     *        (ADR-0010) in a capability-less AppContainer (ADR-0010b).
      *
      * The child (`ytm-jsbox.exe`) is launched with:
-     * - a **low-integrity token**: it can't write to the user's files or registry
+     * - an **AppContainer token with zero capabilities** (implicitly low integrity): no network,
+     *   no access to the user's files (cookies.bin) or registry, process mitigations on (ADR-0010b)
      * - a **job object**: 512 MB memory cap, one process (no children), killed with the job
      *   handle, UI restrictions (no clipboard/desktop/global atoms), die on unhandled exception
      * - **only its two pipe handles inherited** (explicit handle list)

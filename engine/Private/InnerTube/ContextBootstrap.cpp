@@ -1,7 +1,9 @@
 #include "engine/Public/InnerTube/ContextBootstrap.h"
 
+#include <cstdint>
 #include <format>
 #include <fstream>
+#include <limits>
 
 #include <nlohmann/json.hpp>
 
@@ -63,6 +65,25 @@ namespace {
         const auto It = Json.find(Key);
         return (It != Json.end() && It->is_boolean()) ? It->get<bool>() : bDefault;
     }
+
+    /**
+     * An integer in [Min, Max], else Default. json::value() throws on a string or object, and
+     * nothing above catches it: a damaged cache file or an odd ytcfg took the engine down (ADR-0236).
+     */
+    std::int64_t IntOr(const nlohmann::json& Json, const char* Key, const std::int64_t Default, const std::int64_t Min, const std::int64_t Max) {
+        const auto It = Json.find(Key);
+        if (It == Json.end() || !It->is_number_integer()) {
+            return Default;
+        }
+        if (It->is_number_unsigned()) {
+            const std::uint64_t Value = It->get<std::uint64_t>();
+            return Value <= static_cast<std::uint64_t>(Max) && static_cast<std::int64_t>(Value) >= Min ? static_cast<std::int64_t>(Value) : Default;
+        }
+        const std::int64_t Value = It->get<std::int64_t>();
+        return Value >= Min && Value <= Max ? Value : Default;
+    }
+
+    constexpr std::int64_t IntMax = std::numeric_limits<int>::max();
 } // namespace
 
 nlohmann::json InnerTubeConfig::ToJson() const {
@@ -80,7 +101,7 @@ InnerTubeConfig InnerTubeConfig::FromJson(const nlohmann::json& Json) {
     }
     Config.ClientName = StringOr(Json, "client_name", Config.ClientName);
     Config.ClientVersion = StringOr(Json, "client_version");
-    Config.ClientNameId = Json.value("client_name_id", 67);
+    Config.ClientNameId = static_cast<int>(IntOr(Json, "client_name_id", 67, 1, IntMax));
     Config.ApiKey = StringOr(Json, "api_key");
     Config.VisitorData = StringOr(Json, "visitor_data");
     Config.Hl = StringOr(Json, "hl", Config.Hl);
@@ -91,10 +112,9 @@ InnerTubeConfig InnerTubeConfig::FromJson(const nlohmann::json& Json) {
     Config.bIsSubscriber = BoolOr(Json, "is_subscriber", false);
     Config.SessionIndex = StringOr(Json, "session_index", "0");
     Config.DataSyncId = StringOr(Json, "datasync_id");
-    Config.FetchedAtUnix = Json.value("fetched_at", std::int64_t{0});
-    if (const auto It = Json.find("authuser"); It != Json.end() && It->is_number_integer()) {
-        Config.FetchedForAuthUser = It->get<int>();
-    }
+    // A wrong-typed or out-of-range field reads as missing: fetched_at 0 is stale, so the cache refetches.
+    Config.FetchedAtUnix = IntOr(Json, "fetched_at", 0, 0, std::numeric_limits<std::int64_t>::max());
+    Config.FetchedForAuthUser = static_cast<int>(IntOr(Json, "authuser", Config.FetchedForAuthUser, 0, IntMax));
     return Config;
 }
 
@@ -130,9 +150,7 @@ Result<InnerTubeConfig> ContextBootstrap::ExtractYtcfg(const std::string_view Ht
     Config.bIsSubscriber = BoolOr(Merged, "IS_SUBSCRIBER", false);
     Config.SessionIndex = StringOr(Merged, "SESSION_INDEX", "0");
     Config.DataSyncId = StringOr(Merged, "DATASYNC_ID");
-    if (const auto Ctx = Merged.find("INNERTUBE_CONTEXT_CLIENT_NAME"); Ctx != Merged.end() && Ctx->is_number_integer()) {
-        Config.ClientNameId = Ctx->get<int>();
-    }
+    Config.ClientNameId = static_cast<int>(IntOr(Merged, "INNERTUBE_CONTEXT_CLIENT_NAME", Config.ClientNameId, 1, IntMax));
     if (const auto Players = Merged.find("WEB_PLAYER_CONTEXT_CONFIGS"); Players != Merged.end() && Players->is_object()) {
         for (const auto& [Name, Player] : Players->items()) {
             if (Player.is_object() && Player.contains("jsUrl") && Player["jsUrl"].is_string()) {
@@ -147,6 +165,14 @@ Result<InnerTubeConfig> ContextBootstrap::ExtractYtcfg(const std::string_view Ht
         Config.PlayerId = Config.PlayerJsUrl.substr(Start, Config.PlayerJsUrl.find('/', Start) - Start);
     }
     return Config;
+}
+
+bool ContextBootstrap::IsWithinTtl(const std::int64_t FetchedAtUnix, const std::int64_t Now, const std::chrono::seconds MaxAge) {
+    constexpr std::int64_t AllowedSkew = 300; // a clock corrected by a few minutes isn't a reason to refetch
+    if (FetchedAtUnix < 0 || FetchedAtUnix > Now + AllowedSkew) {
+        return false; // from the future: a clock that was ahead, or a damaged file
+    }
+    return Now - FetchedAtUnix < MaxAge.count();
 }
 
 ContextBootstrap::ContextBootstrap(HttpClient& InHttp, std::filesystem::path InCacheFile, const std::chrono::seconds InTtl)
@@ -173,7 +199,7 @@ Result<InnerTubeConfig> ContextBootstrap::Get(const CookieJar* Cookies, const bo
             }
         }
     }
-    if (Cached && !bForceRefresh && !Cached->ClientVersion.empty() && Now - Cached->FetchedAtUnix < Ttl.count() &&
+    if (Cached && !bForceRefresh && !Cached->ClientVersion.empty() && IsWithinTtl(Cached->FetchedAtUnix, Now, Ttl) &&
         Cached->bLoggedIn == bWantLoggedIn && (!bWantLoggedIn || Cached->FetchedForAuthUser == AuthUser)) {
         return *Cached;
     }

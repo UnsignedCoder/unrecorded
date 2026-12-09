@@ -260,3 +260,35 @@ TEST(LibraryCache, SchemaRejectsCorruptOrMalformedFiles) {
     Bad.Playlists.push_back(P);
     EXPECT_FALSE(Cache.Publish(Bad)) << "never persist something unreadable";
 }
+
+// ADR-0236: the schema leaves some fields untyped; json::value() threw on a wrong type, uncaught.
+TEST(LibraryCache, WrongTypedFieldsTheSchemaAllowsReadAsMissing) {
+    const auto File = FreshFile();
+    {
+        std::ofstream(File) << R"({"schema_version":1,"fetched_at":4102444800,"playlists":[{"playlist_id":"PLx","title":"Mix","track_count":2,
+            "description":7,"author":["a"],"privacy":{"p":1},"thumbnail_url":false,"tracks":[]}]})";
+    }
+    LibraryCacheManager Cache(File);
+    Result<void> Loaded;
+    ASSERT_NO_THROW(Loaded = Cache.LoadFromDisk());
+    ASSERT_TRUE(Loaded) << Loaded.error().ToString();
+    const auto Library = Cache.GetLibrary();
+    ASSERT_EQ(Library->Playlists.size(), 1u);
+    const Playlist& List = Library->Playlists[0];
+    EXPECT_EQ(List.Title, "Mix");
+    EXPECT_EQ(List.TrackCount, 2);
+    EXPECT_TRUE(List.Description.empty());
+    EXPECT_TRUE(List.Author.empty());
+    EXPECT_TRUE(List.Privacy.empty());
+    EXPECT_TRUE(List.ThumbnailUrl.empty());
+    EXPECT_EQ(Library->FetchedAtUnix, 4'102'444'800LL) << "a time past 2038 is kept";
+
+    // The same document through FromJson directly, and one the schema would reject never throws either.
+    nlohmann::json Json = nlohmann::json::parse(R"({"schema_version":1,"fetched_at":0,"playlists":[{"playlist_id":"PLy","title":"t","track_count":0,
+        "owned":"yes","tracks":[]}]})");
+    EXPECT_NO_THROW((void)LibrarySnapshot::FromJson(Json));
+    Json["playlists"] = "not an array";
+    Result<LibrarySnapshot> Rejected;
+    EXPECT_NO_THROW(Rejected = LibrarySnapshot::FromJson(Json));
+    EXPECT_FALSE(Rejected);
+}

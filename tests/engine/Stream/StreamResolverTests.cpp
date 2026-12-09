@@ -20,6 +20,14 @@ using namespace unsignedhx::StreamParsing;
 TEST(StreamParsing, QueryHelpersRoundTrip) {
     EXPECT_EQ(UrlDecode("a%2Bb+c%3D%zz"), "a+b c=%zz");
     EXPECT_EQ(UrlDecode("trailing%4"), "trailing%4");
+    // ADR-0236: exactly two hex digits. from_chars took a sign, so "%-1" decoded to byte 0xFF.
+    EXPECT_EQ(UrlDecode("%-1"), "%-1");
+    EXPECT_EQ(UrlDecode("a%-1b"), "a%-1b");
+    EXPECT_EQ(UrlDecode("%+1"), "% 1") << "'+' is never a sign here; it decodes to a space as usual";
+    EXPECT_EQ(UrlDecode("%0x"), "%0x");
+    EXPECT_EQ(UrlDecode("% 1"), "% 1");
+    EXPECT_EQ(UrlDecode("%41%6a%6A%ff"), std::string("Ajj\xff"));
+    EXPECT_EQ(UrlDecode("%41"), "A") << "at the very end too";
     EXPECT_EQ(UrlEncode("a b/=&"), "a%20b%2F%3D%26");
     const auto Q = ParseQuery("s=AB%3DCD&sp=sig&url=https%3A%2F%2Fx.googlevideo.com%2Fvideoplayback%3Fn%3Dabc%26itag%3D140");
     EXPECT_EQ(Q.at("s"), "AB=CD");

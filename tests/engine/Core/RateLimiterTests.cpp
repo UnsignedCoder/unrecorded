@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <limits>
 #include <thread>
 
 #include "engine/Public/Core/RateLimiter.h"
@@ -56,6 +57,21 @@ TEST(RateLimiter, MatchesJamDocReactionBucket) {
         Allowed += Limiter.TryAcquire() ? 1 : 0;
     }
     EXPECT_EQ(Allowed, 3);
+}
+
+// ADR-0236: asking for more than the bucket ever holds used to wait forever (with no stop token).
+TEST(RateLimiter, ARequestOverCapacityIsRefusedAtOnce) {
+    FakeClock Clock;
+    RateLimiter Limiter(3, 1.0, 0ms, Clock.Fn());
+    const auto Start = std::chrono::steady_clock::now();
+    EXPECT_FALSE(Limiter.Acquire(std::stop_token{}, 4.0)) << "never satisfiable: refused, not waited on";
+    EXPECT_LT(std::chrono::steady_clock::now() - Start, 1s);
+    EXPECT_FALSE(Limiter.TryAcquire(4.0));
+    EXPECT_EQ(Limiter.GetWaitTime(4.0), std::chrono::milliseconds::max());
+    EXPECT_FALSE(Limiter.Acquire(std::stop_token{}, -1.0)) << "a negative count would add tokens";
+    EXPECT_FALSE(Limiter.TryAcquire(std::numeric_limits<double>::quiet_NaN()));
+    EXPECT_TRUE(Limiter.Acquire(std::stop_token{}, 3.0)) << "exactly the capacity is fine";
+    EXPECT_FALSE(Limiter.TryAcquire()) << "and it was taken";
 }
 
 TEST(RateLimiter, AcquireBlocksThenSucceedsAndIsCancellable) {

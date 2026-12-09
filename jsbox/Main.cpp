@@ -1,4 +1,4 @@
-// ytm-jsbox: sandboxed JavaScript evaluator (ADR-0010).
+// ytm-jsbox: sandboxed JavaScript evaluator (ADR-0010b; out of process since ADR-0010).
 //
 // Runs YouTube's signature / n-parameter transform snippets so the engine process never
 // executes third-party JavaScript. The engine launches this at low integrity inside a job
