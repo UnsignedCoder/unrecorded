@@ -801,7 +801,8 @@ flowchart LR
 
 **Open, accepted:**
 
-- OS patches: `dnf-automatic` applies security updates daily; reboots for kernel updates are manual (`dnf needs-restarting -r` through SSM).
+- OS patches: reboots for kernel updates are manual (`dnf needs-restarting -r` through SSM). **Corrected 2026-12-10 (ADR-0237):** the `dnf-automatic` setup described here installed nothing, because AL2023 keeps `dnf` on the AMI's release and ships fixes only in newer releases. A daily timer now runs `dnf upgrade --releasever=latest --security`, at a different hour on each node.
+- **Found 2026-12-10, fixed by ADR-0237:** Caddy's whole certificate folder, its private keys included, was mounted into the Jam container, and both containers ran as uid 1000. A compromised Jam process could therefore read the TLS key of the IP certificate. The Jam server needs only the certificates. It now runs as uid 10001 and mounts a root-owned folder of `openssl x509` copies of them, never Caddy's storage. The diagram above shows the state at the time of the pass.
 - The deploy bucket name contains a mistyped account id; harmless, but don't read meaning into it.
 - The built-in addresses are bare IPs: if an Elastic IP is ever released, a stranger could get the address and serve a valid certificate for it. **Since ADR-0190 (server authentication, below) builds that pin the server keys refuse such a server and send it nothing**; builds from before it still trust TLS alone and would talk to it. So: never release the Elastic IPs while pre-ADR-0190 builds are in use, and don't terminate the instances (their disks hold the only copies of the identity keys). Moving to a domain name is still the way to change addresses.
 
