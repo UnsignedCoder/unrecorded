@@ -55,7 +55,9 @@ namespace unsignedhx {
      *        rate within ±2%, over 300 ms a hard seek.
      *
      * Each measurement is `drift = local position - expected position`. The median of the last
-     * Window samples is what the thresholds see, so one late pulse doesn't trigger a seek.
+     * Window samples is what the thresholds see, so one late pulse doesn't trigger a seek. A hard
+     * seek needs the whole middle pair past HardSeekMs (with two samples: both of them), since
+     * the median of an even count is a mean that one stale pulse can drag over the limit.
      * Correction starts above DeadbandMs and keeps going until the drift is under ExitMs. The
      * rate is proportional: `1 - drift / ConvergeSeconds`, clamped to ±MaxRateDelta. At the cap
      * a 2% change removes 20 ms per second, so 50 ms closes in about 2.5 s and 300 ms in 15 s.
@@ -93,8 +95,15 @@ namespace unsignedhx {
         const DriftConfig& GetConfig() const { return Config; }
 
     private:
-        /** Median of the filled part of the window. */
-        double Median() const;
+        /** The two middle samples of the filled part of the window (equal for an odd count). */
+        struct MiddlePair {
+            /** Lower middle sample. */
+            double Low = 0.0;
+            /** Upper middle sample. */
+            double High = 0.0;
+        };
+        /** Middle pair of the filled part of the window: their mean is the median. */
+        MiddlePair Middle() const;
 
         /** Thresholds. */
         DriftConfig Config;

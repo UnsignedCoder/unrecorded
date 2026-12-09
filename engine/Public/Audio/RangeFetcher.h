@@ -75,6 +75,9 @@ namespace unsignedhx {
         static FetchFn MakeHttpFetch(HttpClient& Http);
 
     private:
+        /** Tests drive EnsureChunk with their own stop token (RangeFetcherTests). */
+        friend struct RangeFetcherTestAccess;
+
         /** Ensures a chunk is resident, fetching it if needed (caller must not hold Mutex). */
         Result<void> EnsureChunk(std::uint64_t Index, const std::stop_token& Token);
         /** Fetch with one expiry refresh/retry. Called without Mutex held. */

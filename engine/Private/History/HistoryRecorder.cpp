@@ -127,7 +127,9 @@ namespace {
 
     /**
      * Writer thread: deletes the plays a filter selects and rebuilds the rollups of the days they
-     * touched from what remains (rollups must not outlive deleted plays). DaysSql and DeleteSql
+     * touched from what remains (rollups must not outlive deleted plays). Only plays that ended
+     * count, as in ClosePlay and StatsService: an open play's checkpoint row gets its rollup when
+     * it ends, and a crash-recovered row never gets one (ADR-0235). DaysSql and DeleteSql
      * share the filter's parameters; Bind sets them on a statement. Runs in one transaction.
      */
     template <typename BindFn>
@@ -148,7 +150,7 @@ namespace {
             bOk = bOk && Clear.Step() == SQLITE_DONE;
             Statement Rebuild(H, R"sql(INSERT INTO daily_rollups(day, video_id, listened_ms, plays)
                                        SELECT ?1, video_id, SUM(listened_ms), SUM(CASE WHEN sampled=0 THEN 1 ELSE 0 END) FROM plays
-                                       WHERE (started_at + utc_offset_min*60)/86400 = ?1 GROUP BY video_id;)sql");
+                                       WHERE (started_at + utc_offset_min*60)/86400 = ?1 AND closed_by = 'end' GROUP BY video_id;)sql");
             Rebuild.Bind(1, D);
             bOk = bOk && Rebuild.Step() == SQLITE_DONE;
         }

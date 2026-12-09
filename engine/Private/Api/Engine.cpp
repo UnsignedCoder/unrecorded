@@ -252,7 +252,14 @@ struct Engine::Impl {
         }
         return InstallKey;
     }
-    /** Last: destroyed first, so queued work never outlives what it touches. */
+    // Every data member is declared above the pool: members are destroyed in reverse order, and
+    // a pool task (ResolveIdentity) reads these two (ADR-0235; EngineLayout test).
+    /** The default account key from the options (validated in Create; empty = none). */
+    std::string DefaultAccountKey;
+    /** The identity settings.json remembered at Create (the startup basis when there is no default). */
+    AccountIdentity RememberedIdentity;
+
+    /** Last data member: destroyed first, which joins the pool, so queued work never outlives what it touches. */
     TaskPool Pool{4};
 
     /** The year's summary for Liner Notes (pool only). Imported history is never part of it (StatsService reads plays only). */
@@ -506,11 +513,6 @@ struct Engine::Impl {
         /** A 401/403 as a non-default identity: is it still in the session? */
         Rejected,
     };
-
-    /** The default account key from the options (validated in Create; empty = none). */
-    std::string DefaultAccountKey;
-    /** The identity settings.json remembered at Create (the startup basis when there is no default). */
-    AccountIdentity RememberedIdentity;
 
     /**
      * Matches the identity against a fresh accounts list (one rate-limited request), records the

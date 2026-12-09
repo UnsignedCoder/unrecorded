@@ -1,12 +1,16 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
+#include <limits>
 #include <mutex>
 #include <thread>
 #include <vector>
 
 #include "tests/common/TestTempDir.h"
 #include "engine/Public/Audio/AudioDecoder.h"
+#include "engine/Public/Audio/PeakLimiter.h"
 #include "engine/Public/Audio/Player.h"
 #include "AacTestFile.h"
 
@@ -183,6 +187,130 @@ TEST(Player, SeekAfterEndRestartsAndVolumeIsClamped) {
     EXPECT_FLOAT_EQ(P.GetVolume(), 0.0f);
     P.Stop();
     EXPECT_EQ(P.GetState(), PlayerState::Idle);
+}
+
+namespace {
+    /** A loud, synthetic decoder: a 100 Hz square wave at +0.9 left and -0.7 right (no file, no Media Foundation). */
+    class LoudSquareDecoder final : public IAudioDecoder {
+    public:
+        PcmFormat GetFormat() const override { return {44100, 2}; }
+        std::chrono::milliseconds GetDuration() const override { return 3000ms; }
+        Result<std::size_t> DecodeNext(std::vector<float>& Out) override {
+            if (Frame >= 3 * 44100) {
+                return std::size_t{0};
+            }
+            constexpr std::size_t Block = 1024;
+            for (std::size_t I = 0; I < Block; ++I, ++Frame) {
+                const float Sign = (Frame / 220) % 2 == 0 ? 1.0f : -1.0f;
+                Out.push_back(0.9f * Sign);
+                Out.push_back(-0.7f * Sign);
+            }
+            return Block;
+        }
+        Result<std::chrono::milliseconds> Seek(const std::chrono::milliseconds Position) override {
+            Frame = static_cast<std::size_t>(Position.count()) * 44;
+            return Position;
+        }
+
+    private:
+        std::size_t Frame = 0;
+    };
+} // namespace
+
+TEST(Player, LoudnessBoostIsLimitedBelowFullScaleWithoutClippingTheWaveform) {
+    // ADR-0235: a quiet-rated track gets up to +6 dB; peaks of 0.9 became 1.8 and clipped in the device.
+    Player P(PlayerOptions{.bManualOutput = true});
+    ASSERT_TRUE(P.Load(std::make_unique<LoudSquareDecoder>()));
+    P.SetTrackLoudnessDb(-6.0f); // +6 dB
+    P.Play();
+    std::vector<float> Out(512 * 2);
+    float Max = 0.0f;
+    int Checked = 0;
+    const auto Deadline = std::chrono::steady_clock::now() + 5s;
+    while (Checked < 2000 && std::chrono::steady_clock::now() < Deadline) {
+        P.RenderAudio(Out.data(), 512);
+        for (std::size_t F = 0; F < 512; ++F) {
+            const float L = Out[F * 2];
+            const float R = Out[F * 2 + 1];
+            Max = std::max({Max, std::fabs(L), std::fabs(R)});
+            if (std::fabs(L) > 0.5f) {
+                // One gain for both channels: the 9:7 ratio survives (a hard clip would make it 1:1).
+                EXPECT_NEAR(R / L, -0.7f / 0.9f, 1e-4f);
+                ++Checked;
+            }
+        }
+        if (Checked == 0) {
+            std::this_thread::sleep_for(5ms); // the decode thread is still filling the ring
+        }
+    }
+    ASSERT_GT(Checked, 0) << "no audio came out";
+    EXPECT_LE(Max, PeakLimiter::DefaultCeiling + 1e-6f) << "the device would clip";
+    EXPECT_GT(Max, 0.9f) << "limited to the ceiling, not turned down wholesale";
+    P.Stop();
+}
+
+namespace {
+    /** A 0.5 square wave with a NaN, an Inf and a -Inf in every 1024 samples (a broken or hostile decode). */
+    class NonFiniteDecoder final : public IAudioDecoder {
+    public:
+        PcmFormat GetFormat() const override { return {44100, 2}; }
+        std::chrono::milliseconds GetDuration() const override { return 2000ms; }
+        Result<std::size_t> DecodeNext(std::vector<float>& Out) override {
+            if (Frame >= 2 * 44100) {
+                return std::size_t{0};
+            }
+            constexpr std::size_t Block = 1024;
+            for (std::size_t I = 0; I < Block * 2; ++I) {
+                const std::size_t N = Frame * 2 + I;
+                // Sparse: the resampler's cubic interpolation spreads each one over its neighbours.
+                Out.push_back(N % 1024 == 101 ? std::numeric_limits<float>::quiet_NaN()
+                              : N % 1024 == 400 ? std::numeric_limits<float>::infinity()
+                              : N % 1024 == 777 ? -std::numeric_limits<float>::infinity()
+                              : ((N / 440) % 2 == 0 ? 0.5f : -0.5f));
+            }
+            Frame += Block;
+            return Block;
+        }
+        Result<std::chrono::milliseconds> Seek(const std::chrono::milliseconds Position) override { return Position; }
+
+    private:
+        std::size_t Frame = 0;
+    };
+} // namespace
+
+TEST(Player, NonFiniteSamplesVolumeLoudnessAndRateNeverReachTheDevice) {
+    // ADR-0235 (R-06, R-07): NaN or Inf handed to a device can come out as full-scale noise, and
+    // std::clamp passes a NaN through, so the setters' clamps alone didn't stop one.
+    Player P(PlayerOptions{.bManualOutput = true});
+    P.SetVolume(std::numeric_limits<float>::quiet_NaN());
+    EXPECT_EQ(P.GetVolume(), 0.0f);
+    P.SetPlaybackRate(std::numeric_limits<double>::quiet_NaN());
+    EXPECT_EQ(P.GetPlaybackRate(), 1.0);
+    P.SetVolume(1.0f);
+    P.SetTrackLoudnessDb(std::numeric_limits<float>::quiet_NaN()); // treated as "no normalisation"
+    ASSERT_TRUE(P.Load(std::make_unique<NonFiniteDecoder>()));
+    P.Play();
+    std::vector<float> Out(512 * 2);
+    int Audible = 0;
+    const auto Deadline = std::chrono::steady_clock::now() + 5s;
+    while (Audible < 2000 && std::chrono::steady_clock::now() < Deadline) {
+        P.RenderAudio(Out.data(), 512);
+        for (const float S : Out) {
+            ASSERT_TRUE(std::isfinite(S)) << "a non-finite sample reached the device";
+            ASSERT_LE(std::fabs(S), 1.0f);
+            Audible += std::fabs(S) > 0.25f ? 1 : 0;
+        }
+        if (Audible == 0) {
+            std::this_thread::sleep_for(5ms);
+        }
+    }
+    EXPECT_GT(Audible, 0) << "the finite samples still play (at unity loudness gain)";
+    P.SetTrackLoudnessDb(std::numeric_limits<float>::infinity());
+    P.RenderAudio(Out.data(), 512);
+    for (const float S : Out) {
+        ASSERT_TRUE(std::isfinite(S));
+    }
+    P.Stop();
 }
 
 TEST(Player, ExclusiveIsIgnoredOnTheNullBackend) {

@@ -116,7 +116,8 @@ void Player::SetState(const PlayerState NewState) {
 }
 
 void Player::SetVolume(const float Linear) {
-    const float Clamped = std::clamp(Linear, 0.0f, 1.0f);
+    // std::clamp passes a NaN straight through; a non-finite volume means silence (R-07).
+    const float Clamped = std::isfinite(Linear) ? std::clamp(Linear, 0.0f, 1.0f) : 0.0f;
     Volume.store(Clamped);
     // Cubic curve: perceptually even steps on a linear slider.
     Gain.store(Clamped * Clamped * Clamped);
@@ -129,12 +130,14 @@ std::chrono::milliseconds Player::GetPosition() const {
 }
 
 void Player::SetPlaybackRate(const double Rate) {
-    PlaybackRate.store(std::clamp(Rate, 0.5, 2.0));
+    PlaybackRate.store(std::isfinite(Rate) ? std::clamp(Rate, 0.5, 2.0) : 1.0); // a NaN would pass std::clamp
 }
 
 void Player::SetTrackLoudnessDb(const float LoudnessDb) {
-    // Attenuate loud tracks fully; boost quiet ones at most +6 dB to avoid clipping.
-    const float GainDb = std::clamp(-LoudnessDb, -20.0f, 6.0f);
+    // Attenuate loud tracks fully; boost quiet ones at most +6 dB. The limiter in RenderAudio
+    // keeps a boosted peak under full scale (ADR-0235).
+    // loudnessDb comes from YouTube's /player response: a non-finite value means no normalisation (R-07).
+    const float GainDb = std::isfinite(LoudnessDb) ? std::clamp(-LoudnessDb, -20.0f, 6.0f) : 0.0f;
     NormalisationGain.store(std::pow(10.0f, GainDb / 20.0f));
 }
 
@@ -150,6 +153,7 @@ void Player::RenderAudio(float* Out, const std::uint32_t FrameCount) {
     if (const std::uint64_t Flushes = R->GetFlushCount(); Flushes != SeenFlushes) {
         SeenFlushes = Flushes;
         Resampler->Reset(); // drop pre-seek history so no stale audio leaks out
+        Limiter.Reset();    // the gain reduction belonged to the audio before the seek
         ConsumedSinceFlush = 0;
     }
     if (!bOutputRunning.load(std::memory_order_acquire)) {
@@ -189,12 +193,11 @@ void Player::RenderAudio(float* Out, const std::uint32_t FrameCount) {
         Tap.Push(Out, Produced, Ch);
     }
 
+    // Volume x loudness gain, then the limiter (plan 4.6, ADR-0235): the +6 dB boost of a quiet
+    // track, or a decoder overshoot, never reaches the device as a sample at or over full scale.
+    // Under the ceiling this is exactly the plain multiply. Real-time safe: no allocation, no locks.
     const float G = Gain.load(std::memory_order_relaxed) * NormalisationGain.load(std::memory_order_relaxed);
-    if (G != 1.0f) {
-        for (std::size_t I = 0; I < Produced * Ch; ++I) {
-            Out[I] *= G;
-        }
-    }
+    Limiter.Process(Out, Produced, Ch, G);
     if (Produced < FrameCount) {
         std::fill(Out + Produced * Ch, Out + Samples, 0.0f);
         if (!bDecodeFinished.load(std::memory_order_acquire)) {
@@ -204,6 +207,9 @@ void Player::RenderAudio(float* Out, const std::uint32_t FrameCount) {
 }
 
 void Player::StartDevice(const PcmFormat& Format) {
+    if (Options.bManualOutput) {
+        return; // the owner calls RenderAudio itself
+    }
     auto* Bundle = new DeviceBundle();
     ma_device_config Config = ma_device_config_init(ma_device_type_playback);
     Config.playback.format = ma_format_f32;
@@ -307,6 +313,7 @@ Result<void> Player::Load(std::unique_ptr<IAudioDecoder> InDecoder) {
     Channels.store(Format.Channels);
     SampleRate.store(Format.SampleRate);
     Tap.SetSampleRate(Format.SampleRate);
+    Limiter.Prepare(Format.SampleRate); // the device is stopped here, so the callback is not running
     Resampler = std::make_unique<VariableRateResampler>(Format.Channels, ResamplerBlockFrames);
     SeenFlushes = 0;
     ConsumedSinceFlush = 0;

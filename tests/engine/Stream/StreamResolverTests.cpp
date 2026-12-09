@@ -39,6 +39,19 @@ TEST(StreamParsing, ExtractsSignatureTimestamp) {
     EXPECT_EQ(ExtractSignatureTimestamp(""), 0);
 }
 
+TEST(StreamParsing, AnOutOfRangeLoudnessIsIgnored) {
+    // ADR-0235 (R-07): loudnessDb is response data. 1e300 is valid JSON but overflows the float
+    // the player takes (undefined behaviour); anything implausible means "no normalisation".
+    for (const char* Value : {"1e300", "-1e300", "101", "-100.5"}) {
+        const auto Response = nlohmann::json::parse(std::string(R"({"playerConfig": {"audioConfig": {"loudnessDb": )") + Value + "}}}");
+        EXPECT_FALSE(ParsePlayerResponse(Response).LoudnessDb.has_value()) << Value;
+    }
+    const auto Plausible = nlohmann::json::parse(R"({"playerConfig": {"audioConfig": {"loudnessDb": 12.5}}})");
+    const PlayerInfo Info = ParsePlayerResponse(Plausible);
+    ASSERT_TRUE(Info.LoudnessDb);
+    EXPECT_DOUBLE_EQ(*Info.LoudnessDb, 12.5);
+}
+
 TEST(StreamParsing, ParsesPlayerResponseAndSelectsAac) {
     const auto Response = nlohmann::json::parse(R"({
         "playabilityStatus": {"status": "OK"},

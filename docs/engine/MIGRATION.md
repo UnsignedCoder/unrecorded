@@ -97,6 +97,8 @@ stateDiagram-v2
     Writing --> Cancelled: Cancel
 ```
 
+Only a job in Matching or Writing runs: a run that was queued behind other worker work (a source load, a sync pass, a review search) and finds the job cancelled or finished by the time it starts does nothing, and the runner re-checks the phase and its stop token under the lock before every step. Before ADR-0235 such a run turned "nothing to do" into Done and saved a cancelled migration as finished.
+
 A song in Liked Songs and three playlists is searched once. Writes are recorded per destination, and before writing the job checks what is already there (liked songs from the synced library, the playlist's current entries), so a re-run or a resumed job never duplicates. A lost `job.json` still finds the playlists it made by title and marker. `job.json` and `matches.json` are written at most every 5 s (atomic), and at once whenever a playlist is created.
 
 ## Two-way sync

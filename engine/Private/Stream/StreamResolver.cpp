@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cmath>
 #include <fstream>
 #include <regex>
 #include <sstream>
@@ -183,7 +184,11 @@ PlayerInfo ParsePlayerResponse(const nlohmann::json& Response) {
     }
     const nlohmann::json::json_pointer LoudnessPtr("/playerConfig/audioConfig/loudnessDb");
     if (Response.contains(LoudnessPtr) && Response[LoudnessPtr].is_number()) {
-        Info.LoudnessDb = Response[LoudnessPtr].get<double>();
+        // Response data: keep only a plausible finite value, so the later cast to float is defined
+        // (a JSON number like 1e300 overflows float) and the gain stays sane (ADR-0235, R-07).
+        if (const double Db = Response[LoudnessPtr].get<double>(); std::isfinite(Db) && Db >= -100.0 && Db <= 100.0) {
+            Info.LoudnessDb = Db;
+        }
     }
     for (const auto& [Pointer, Target] : {std::pair{"/playbackTracking/videostatsPlaybackUrl/baseUrl", &Info.Tracking.PlaybackUrl},
                                           std::pair{"/playbackTracking/videostatsWatchtimeUrl/baseUrl", &Info.Tracking.WatchtimeUrl}}) {

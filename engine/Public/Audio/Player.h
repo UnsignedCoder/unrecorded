@@ -11,6 +11,7 @@
 
 #include "engine/Public/Audio/AudioDecoder.h"
 #include "engine/Public/Audio/AudioTap.h"
+#include "engine/Public/Audio/PeakLimiter.h"
 #include "engine/Public/Audio/SpscRing.h"
 #include "engine/Public/Audio/VariableRateResampler.h"
 #include "engine/Public/Core/Result.h"
@@ -43,6 +44,11 @@ namespace unsignedhx {
     struct PlayerOptions {
         /** Use miniaudio's null backend (no audio device): tests and CI. */
         bool bNullOutput = false;
+        /**
+         * No device at all: nothing calls RenderAudio but the owner, which pulls the output
+         * itself (tests that check the samples a device would get). Overrides bNullOutput.
+         */
+        bool bManualOutput = false;
         /** Device Id from ListOutputDevices(); empty = system default (follows default-device changes). */
         std::string DeviceId;
         /**
@@ -61,8 +67,8 @@ namespace unsignedhx {
      * Threads:
      * - **caller** (engine worker): Load/Play/Pause/Seek/Stop. Returns quickly.
      * - **decode thread** (owned): pulls PCM from the decoder into the ring and handles seeks.
-     * - **audio callback** (miniaudio, real-time): reads the ring, applies volume, counts
-     *   frames. No locks, allocation or logging there.
+     * - **audio callback** (miniaudio, real-time): reads the ring, applies volume and loudness
+     *   gain through the limiter, counts frames. No locks, allocation or logging there.
      *
      * Position is sample-accurate: the base position of the last seek plus frames actually
      * delivered to the device since then. The lyrics sync (P8) and the Jam drift
@@ -119,7 +125,8 @@ namespace unsignedhx {
         /**
          * @brief Loudness normalisation from the track's `loudnessDb` (YTM's "stable volume").
          * Positive values (louder than reference) are attenuated to match; quiet tracks are
-         * boosted at most +6 dB. Pass 0 to disable for this track.
+         * boosted at most +6 dB, and the output limiter (PeakLimiter, -0.1 dBFS) keeps a boosted
+         * peak from clipping. Pass 0 to disable for this track.
          */
         void SetTrackLoudnessDb(float LoudnessDb);
 
@@ -192,6 +199,8 @@ namespace unsignedhx {
         std::atomic<std::uint32_t> SampleRate{44100};
         /** Visualizer tap: the callback is its only producer (lock-free, overwriting). */
         AudioTap Tap;
+        /** Output limiter after volume and loudness gain. Callback-only (prepared in Load before the device starts). */
+        PeakLimiter Limiter;
 
         // --- Track transitions (gapless / crossfade) ---
         /** Ring frame index (since last flush) where the next track starts; UINT64_MAX = none. Written by decode thread, read by callback. */

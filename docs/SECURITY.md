@@ -1200,3 +1200,51 @@ flowchart LR
 **Residual risk:** `ytm-cli` prints UTF-8 and doesn't switch the console code page, so non-ASCII paths can look garbled in an old console. It no longer crashes.
 
 Sources: [Elastic ESA-2024-24 (CVE-2024-37284)](https://discuss.elastic.co/t/elastic-defend-8-13-3-security-update-esa-2024-24/373441), [NVD CVE-2024-37284](https://nvd.nist.gov/vuln/detail/CVE-2024-37284), [Rust security advisory CVE-2022-21658](https://blog.rust-lang.org/2022/01/20/cve-2022-21658/), [cppreference, directory_iterator::increment](https://www.fi.muni.cz/~xvaclav/cppreference/en/cpp/filesystem/directory_iterator/increment.html), [Boost.Filesystem issue 113, failure mid-traversal](https://github.com/boostorg/filesystem/issues/113).
+
+### Own-code exploit review: limiter and races (2026-12-09, ADR-0235)
+
+**Scope:** the ADR-0235 diff: `PeakLimiter` and `Player::RenderAudio` (with the volume, loudness and rate setters), `loudnessDb` parsing in `StreamResolver`, `DriftController`'s hard-seek rule, the rollup rebuild in `HistoryRecorder`, `LibraryCacheManager` locking and checksum, `Engine::Impl` member order, `RangeFetcher::EnsureChunk` and `MigrationService::RunJob`.
+
+Method: how comparable software failed on non-finite audio data, untrusted gain metadata, shutdown ordering, cancellation and duplicate requests, then whether the diff has the same weakness. Web content was read as data.
+
+```mermaid
+flowchart LR
+    Y["/player response<br/>loudnessDb (untrusted)"] --> V{"finite and<br/>-100..100 dB?"}
+    V -- no --> N["no normalisation"]
+    V -- yes --> G["gain -20..+6 dB"]
+    D["decoder PCM<br/>(hostile stream)"] --> S{"sample finite?"}
+    S -- no --> Z["0 (silence)"]
+    S -- yes --> L["PeakLimiter<br/>≤ -0.1 dBFS"]
+    G --> L
+    Z --> L
+    L --> DEV["device: finite, under full scale"]
+```
+
+**Findings (fixed in this batch):**
+
+| ID | Finding | Severity | Fix | Test |
+|---|---|---|---|---|
+| R-06 | A NaN sample passed through the new limiter untouched: `std::max(Peak, NaN)` keeps `Peak`, and the multiply keeps the NaN. A device handed NaN can emit full-scale noise; the same class as Firefox bug 1633747 (NaN in the audio graph reaching the output) | Medium (loud output from a broken or hostile stream) | Every non-finite sample becomes 0 before peak detection, in the callback, without allocation or locks | `PeakLimiter.NaNAndInfSamplesComeOutAsSilenceAndNeverPoisonTheGain`, `Player.NonFiniteSamplesVolumeLoudnessAndRateNeverReachTheDevice` |
+| R-07 | An Inf sample drove the frame gain to 0 and `Inf × 0` made NaN; a non-finite gain did the same for every sample. `std::clamp(NaN, lo, hi)` returns NaN, so `SetVolume`, `SetTrackLoudnessDb` and `SetPlaybackRate` didn't stop one. And `loudnessDb` is response data: a valid JSON number such as `1e300` overflowed the cast to float (undefined behaviour) | Medium | The limiter mutes on a non-finite gain; the setters treat a non-finite value as 0 volume, no normalisation, rate 1.0; `ParsePlayerResponse` keeps `loudnessDb` only when finite and within ±100 dB | `PeakLimiter.ANonFiniteGainMutesInsteadOfMakingNaN`, `Player.NonFiniteSamplesVolumeLoudnessAndRateNeverReachTheDevice`, `StreamParsing.AnOutOfRangeLoudnessIsIgnored` |
+
+**Reviewed, no change:**
+
+| ID | Item | Why it stays |
+|---|---|---|
+| R-08 | One migration write already in flight when the user presses Cancel can still complete | The write was started before the cancel and is a single, idempotent edit (a like, a playlist add); stopping mid-request would leave its outcome unknown and the next run dedupes against the library. After it, the runner sees the stop token and the Cancelled phase and writes nothing more (`MigrationService.ACancelBeforeTheWorkerPicksTheJobUpStaysCancelled`) |
+| R-09 | `PageCache::Rebind` and `DetailPageCache::Rebind`, called next to `LibraryCacheManager::Rebind` on an account switch, were not audited for the same write-after-switch question | Outside this diff. Follow-up: check that neither can write a page file into the previous account's folder after its Rebind returns |
+
+**Threats checked, not susceptible:**
+
+| Threat | Why we're not exposed |
+|---|---|
+| Use-after-destroy at shutdown (pool tasks reading members destroyed before the pool joins) | The pool is `Engine::Impl`'s last data member, so it joins before anything else is destroyed; `EngineLayout.TheTaskPoolIsTheLastDataMemberOfEngineImpl` keeps it so |
+| A write landing in a removed account's folder (data left behind after the user removed the account) | The file write moved outside the snapshot mutex but stays under `WriteMutex`, which `Rebind` now takes: an account switch waits for the write, and `RemoveAccount` refuses the account in use, so it only deletes files of an identity that has already been switched away from (`LibraryCache.ReadersNeverWaitForTheDiskWrite` checks the wait) |
+| Lock-order deadlock from `Rebind`/`LoadFromDisk` taking `WriteMutex` | Order is always `WriteMutex` then `Mutex`. The publish callback (`Engine` `OnLibrary`) takes `StateMutex` while `WriteMutex` is held, which it already did; no caller holds `StateMutex` while calling `Rebind`, `LoadFromDisk`, `Publish` or `Update`. `Rebind` is called with `IdentityMutex` held (`ApplyIdentity`), and nothing that runs under `WriteMutex` (the edits, the callback) takes `IdentityMutex` |
+| Request amplification against the account (one chunk fetched several times) | A stopped waiter now returns `Cancelled` without fetching or touching the owner's in-flight mark (`RangeFetcher.AStoppedWaiterLeavesTheChunkToTheThreadFetchingIt`: one request per chunk) |
+| A Jam participant forcing seeks with forged or stale pulses | A seek now needs the whole middle pair of five samples past 300 ms; one bad pulse can't do it, and a participant who controls every pulse is the host, who can seek the room anyway |
+| Tampered history counts through the rollup rebuild | The rebuild counts only `closed_by = 'end'` rows, the same rows the stats and `ClosePlay` count; the database is the user's own file |
+
+**Residual risk:** a hostile stream can still make playback silent for the samples it corrupts (by design: silence instead of noise). The limiter is a sample-peak limiter: inter-sample peaks after the DAC can exceed -0.1 dBFS by a fraction of a dB.
+
+Sources: [Mozilla bug 1633747](https://bugzilla.mozilla.org/show_bug.cgi?id=1633747), [cppreference, std::clamp (NaN behaviour follows from its comparisons)](https://en.cppreference.com/w/cpp/algorithm/clamp), [cppreference, floating-integral and floating-point conversions (out-of-range is undefined)](https://en.cppreference.com/w/cpp/language/implicit_conversion).
