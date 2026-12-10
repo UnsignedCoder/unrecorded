@@ -68,7 +68,7 @@ sequenceDiagram
     participant LE as Let's Encrypt
     UD->>S3: get setup.sh, check its SHA-256 (pinned in user data)
     UD->>N: run with JAM_PUBLIC_IP, IMAGE_TAG, IMAGE_SHA256, ...
-    N->>N: dnf: docker + dnf-automatic (security updates applied daily), sshd off
+    N->>N: dnf: docker; daily OS update timer (latest AL2023 release, security only, ADR-0237); sshd off
     N->>S3: get jam.part0..7
     N->>N: reassemble, check IMAGE_SHA256, else stop
     N->>D: docker load; pull caddy by digest
@@ -83,9 +83,11 @@ Files: [`server/jam/deploy/aws/setup.sh`](../../server/jam/deploy/aws/setup.sh) 
 
 | Container | Hardening |
 |---|---|
-| `jam` (`unrecorded-jam:0.2.0`, image SHA-256 of the tarball `573c26dd…09b722c`) | user `node`, `--read-only`, `--cap-drop ALL`, `no-new-privileges`, 256 MiB (no swap), 100 pids, 1.5 CPUs, restart unless-stopped; network `jam-int` is `--internal`: no published port, no route out; `JAM_TRUST_PROXY=1` (Caddy replaces client `X-Forwarded-For` with the peer address) |
+| `jam` (`unrecorded-jam:0.2.0`, image SHA-256 of the tarball `573c26dd…09b722c`) | uid/gid 10001 (`--user`; since ADR-0237, not Caddy's 1000), `--read-only`, `--cap-drop ALL`, `no-new-privileges`, 256 MiB (no swap), 100 pids, 1.5 CPUs, restart unless-stopped; network `jam-int` is `--internal`: no published port, no route out; `JAM_TRUST_PROXY=1` (Caddy replaces client `X-Forwarded-For` with the peer address) |
 | `caddy` (`caddy:2.11.9-alpine@sha256:003a9780…26836f0`) | user 1000, `--read-only` (tmpfs `/tmp`, state in `/var/lib/unrecorded-jam/caddy`), `--cap-drop ALL`, `no-new-privileges`, 128 MiB, 100 pids; admin API off; HTTP challenge and redirects off (port 80 never opens); `default_sni` = the IP, since clients send no SNI for an IP; logs at WARN (no access log) |
-| Host | Docker log rotation (10 MB x 3), `icc` off, `live-restore`; IMDSv2 required with hop limit 1 (containers can't reach the metadata service: checked); only 443 listens publicly (checked with `ss`); sshd disabled; SSM agent for administration |
+| Host | Docker log rotation (10 MB x 3), `icc` off, `live-restore`; IMDSv2 required with hop limit 1 (containers can't reach the metadata service: checked); only 443 listens publicly (checked with `ss`); sshd disabled; SSM agent for administration; daily OS updates (below) |
+
+**OS updates (ADR-0237).** AL2023 locks `dnf` to the release the AMI was built from, and security fixes ship only in newer releases ([AWS: Manage package and operating system updates in AL2023](https://docs.aws.amazon.com/linux/al2023/ug/managing-repos-os-updates.html), [Deterministic upgrades](https://docs.aws.amazon.com/linux/al2023/ug/deterministic-upgrades.html)). So `dnf-automatic`, which we used until ADR-0237, installed nothing. setup.sh now disables `dnf-automatic.timer` and installs `unrecorded-jam-os-update.timer`. It runs daily at 03:00 UTC on eu-1 and 09:00 UTC on us-1 (up to 30 minutes later), so an update reaches one node hours before the other. By default (`JAM_OS_UPDATES=security`, saved in `node.env`) it runs `dnf -y --refresh upgrade --releasever=latest --security`. With `JAM_OS_UPDATES=all` it installs every update in the latest release, which is what AWS recommends and also moves the release lock. It never reboots: each run ends with the output of `dnf needs-restarting -r` in the journal. A Docker package update restarts the daemon, and `live-restore` keeps the containers running. To check a node: `systemctl list-timers unrecorded-jam-os-update.timer`, `journalctl -u unrecorded-jam-os-update.service -n 30`, `rpm -q system-release`. After a kernel update, reboot at a quiet hour through SSM (`dnf needs-restarting -r`, then `reboot`). The containers restart by themselves.
 
 ### Updating the server
 
@@ -115,9 +117,10 @@ Look at a node: SSM Session Manager (browser shell) or Run Command with `docker 
 ```mermaid
 flowchart LR
     subgraph NODE["each node, /etc/unrecorded-jam/identity (root only, encrypted EBS)"]
-        CUR["current.pem<br/>root:1000 0440"] -- "bind mount, read-only" --> J["jam container<br/>signs proofs"]
+        CUR["current.pem<br/>root:10001 0440"] -- "bind mount, read-only" --> J["jam container, uid 10001<br/>signs proofs"]
         NEXT["next.pem<br/>root 0400<br/>never mounted"]
-        CADDY["caddy certificates<br/>(read-only mount)"] -- "leaf SHA-256s" --> J
+        CADDY["caddy storage, uid 1000 only<br/>(certificates and their keys)"] -- "jam-cert-sync (root):<br/>openssl x509 copies, no keys" --> COPIES["jam-tls-certs<br/>root, 0444, read-only mount"]
+        COPIES -- "leaf SHA-256s" --> J
     end
     SETUP["setup.sh<br/>(openssl genpkey, first run)"] --> CUR & NEXT
     SETUP -- "public halves only:<br/>jam-server-keys current=... next=..." --> SSM["SSM Run Command output"]
@@ -127,9 +130,9 @@ flowchart LR
 
 Each server has its own Ed25519 identity key, so an address that ever changes hands (a released Elastic IP, for example) can't impersonate it even with a valid certificate (JAM_PROTOCOL.md, "Server authentication").
 
-- **Where it is made and lives.** `setup.sh` makes two keys on the node on its first run (`openssl genpkey -algorithm ed25519`): `current.pem` and `next.pem` in `/etc/unrecorded-jam/identity/` (directory root-only, 0700, on the encrypted root volume). `current.pem` is bind-mounted read-only into the Jam container at `/run/jam-identity/server-key.pem` (`JAM_SERVER_KEY_FILE`; readable by the container's uid 1000 through the mount only, since the directories above it are root-only). `next.pem` is never mounted: a compromise of the internet-facing container can't reach it. Neither private key is ever in the repository, the app, the logs (the server logs only the public fingerprint), the S3 bucket, an EBS snapshot we make, or the dev PC.
-- **Public keys.** Every full `setup.sh` run prints `[jam-setup] jam-server-keys server=<id> current=<base64url> next=<base64url>`; `bash /opt/unrecorded-jam/setup.sh --print-keys` prints it alone (SSM Run Command). Those two values go into `JamBuiltinServer::Keys` (current, next). The node also mounts Caddy's certificate folder read-only (`JAM_TLS_CERT_DIR=/run/jam-tls-certs`) so its proofs list the certificate it serves.
-- **Health.** The in-node health check counts the node as up only if `POST /v1/server-auth` answers with the certificate it is serving in its list (`jam_up=1 signed=1` in the journal). A node that lost its key or can't read Caddy's certificates is refused by every installed app, so `service-down` alarms on it like any other outage.
+- **Where it is made and lives.** `setup.sh` makes two keys on the node on its first run (`openssl genpkey -algorithm ed25519`): `current.pem` and `next.pem` in `/etc/unrecorded-jam/identity/` (directory root-only, 0700, on the encrypted root volume). `current.pem` is bind-mounted read-only into the Jam container at `/run/jam-identity/server-key.pem` (`JAM_SERVER_KEY_FILE`; `root:10001 0440`, readable by the container's uid 10001 through the mount only, since the directories above it are root-only). `next.pem` is never mounted: a compromise of the internet-facing container can't reach it. Neither private key is ever in the repository, the app, the logs (the server logs only the public fingerprint), the S3 bucket, an EBS snapshot we make, or the dev PC.
+- **Public keys.** Every full `setup.sh` run prints `[jam-setup] jam-server-keys server=<id> current=<base64url> next=<base64url>`; `bash /opt/unrecorded-jam/setup.sh --print-keys` prints it alone (SSM Run Command). Those two values go into `JamBuiltinServer::Keys` (current, next). The proofs list the certificate the node serves (`JAM_TLS_CERT_DIR=/run/jam-tls-certs`). Since ADR-0237 that folder is not Caddy's storage, which also holds the certificates' private keys. It is `/var/lib/unrecorded-jam/jam-tls-certs`: root copies only the certificates there (`openssl x509` output, 0444) whenever Caddy's site folder changes (`unrecorded-jam-cert-sync.path`) and once a minute (`unrecorded-jam-cert-sync.timer`). The server rescans every 30 s. To check: `journalctl -u unrecorded-jam-cert-sync.service -n 10`, `find /var/lib/unrecorded-jam/jam-tls-certs -type f`, `docker exec jam ls -R /run/jam-tls-certs` (only `.crt` files).
+- **Health.** The in-node health check counts the node as up only if `POST /v1/server-auth` answers with the certificate it is serving in its list (`jam_up=1 signed=1` in the journal). A node that lost its key or doesn't have a copy of the certificate Caddy serves is refused by every installed app, so `service-down` alarms on it like any other outage.
 
 **Deployed keys** (made on the nodes 2026-11-28 01:44 / 01:46 UTC, pinned in `JamServers.cpp`; public values only; fingerprint = first 16 hex digits of SHA-256 of the raw key, as the app and the server log show it):
 
