@@ -52,8 +52,10 @@ namespace unsignedhx {
         /** Device Id from ListOutputDevices(); empty = system default (follows default-device changes). */
         std::string DeviceId;
         /**
-         * WASAPI exclusive mode (plan 4.3.4): bit-exact output that bypasses the Windows
-         * mixer; other apps go silent while it plays. Falls back to shared mode (and logs it)
+         * WASAPI exclusive mode (plan 4.3.4): output that bypasses the Windows mixer; other
+         * apps go silent while it plays. Bit-exact only when the device runs at the track's
+         * format and volume x loudness gain is 1: otherwise miniaudio converts to the device
+         * format and the callback scales the samples. Falls back to shared mode (and logs it)
          * if the device refuses. Exclusive streams don't follow default-device changes.
          */
         bool bExclusive = false;
@@ -70,12 +72,13 @@ namespace unsignedhx {
      * - **audio callback** (miniaudio, real-time): reads the ring, applies volume and loudness
      *   gain through the limiter, counts frames. No locks, allocation or logging there.
      *
-     * Position is sample-accurate: the base position of the last seek plus frames actually
-     * delivered to the device since then. The lyrics sync (P8) and the Jam drift
-     * controller (P10) read this clock.
+     * Position is sample-accurate media time: the base position of the last seek (or track
+     * boundary) plus the source frames the callback's resampler has consumed since then (at a
+     * playback rate other than 1 this differs from the frames handed to the device). The lyrics
+     * sync (P8) and the Jam drift controller (P10) read this clock.
      *
-     * @note Phase 4 scope so far: single track. Gapless/crossfade (4.5), loudness (4.6) and
-     *       rate control (4.7) build on this.
+     * @note Gapless (QueueNext) and crossfade are implemented and tested here, but the app
+     *       does not queue a next track yet, so neither is heard in the app.
      */
     class Player {
     public:
@@ -177,6 +180,8 @@ namespace unsignedhx {
         void SetState(PlayerState NewState);
         void StartDevice(const PcmFormat& Format);
         void StopDevice();
+        /** Callback (or Load with no device running): the single writer of the position clock. */
+        void PublishPosition(long long BaseMs, std::uint64_t Frames);
 
         PlayerOptions Options;
 
@@ -190,8 +195,16 @@ namespace unsignedhx {
         /** Callback-thread only (created in Load before the device starts). */
         std::unique_ptr<VariableRateResampler> Resampler;
         std::uint64_t SeenFlushes = 0;
+        /**
+         * The position clock: BasePositionMs + FramesSinceBase. Written only by the callback (and by
+         * Load while no device runs) through PublishPosition, a seqlock, so GetPosition never pairs
+         * one update's base with another's frame count.
+         */
+        std::atomic<std::uint32_t> PositionSeq{0};
         std::atomic<std::uint64_t> FramesSinceBase{0};
         std::atomic<long long> BasePositionMs{0};
+        /** The target of the seek being flushed: set by the decode thread before RequestFlush, applied by the callback with the flush. */
+        std::atomic<long long> PendingSeekBaseMs{0};
         std::atomic<long long> DurationMs{0};
         std::atomic<std::uint64_t> Underruns{0};
         std::atomic<bool> bDecodeFinished{false};

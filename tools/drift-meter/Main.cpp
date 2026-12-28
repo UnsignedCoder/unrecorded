@@ -74,7 +74,7 @@ namespace {
             "  --write-wav <prefix> capture only: save <prefix>-a.wav and <prefix>-b.wav (aligned, 48 kHz)\n"
             "\n"
             "Lag sign: lag > 0 means A plays LATER than B (A is behind); lag < 0 means A is ahead.\n"
-            "capture uses WASAPI process loopback (Windows 10 2004+): each PID's process tree is captured\n"
+            "capture uses WASAPI process loopback (documented from Windows build 20348): each PID's process tree is captured\n"
             "on one QPC clock. wav assumes both files were started at the same instant.\n"
             "Ctrl+C ends a capture early; the audio so far is analysed.\n"
             "\n"

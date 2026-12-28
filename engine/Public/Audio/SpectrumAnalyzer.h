@@ -132,7 +132,7 @@ namespace unsignedhx {
             float TiltDb = 0.0f;
         };
         std::array<BandBins, AudioSpectrum::BandCount> Bins{};
-        /** Bands at or below this index form the bass used by the beat detector. */
+        /** How many bands, from band 0, form the bass used by the beat detector (a count, not an index). */
         std::size_t BassBands = 6;
         float MappedRate = 0.0f;
 

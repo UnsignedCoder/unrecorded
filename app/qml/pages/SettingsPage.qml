@@ -552,7 +552,7 @@ Flickable {
             }
             Toggle {
                 width: parent.width
-                text: qsTr("Exclusive mode (bit-exact; other apps go silent) · after a restart")
+                text: qsTr("Exclusive mode (bypasses the Windows mixer; other apps go silent) · after a restart")
                 info: qsTr("Gives Unrecorded sole use of the audio device, so Windows doesn't resample or mix the sound on its way out. Other apps can't play audio while it is on.")
                 checked: page.setting("playback.exclusive") === true
                 onToggled: page.save("playback.exclusive", checked)

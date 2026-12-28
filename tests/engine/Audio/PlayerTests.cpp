@@ -313,6 +313,97 @@ TEST(Player, NonFiniteSamplesVolumeLoudnessAndRateNeverReachTheDevice) {
     P.Stop();
 }
 
+namespace {
+    /** A constant level on both channels; reports DeclaredMs as its duration but decodes ActualMs. */
+    class LevelDecoder final : public IAudioDecoder {
+    public:
+        LevelDecoder(const float InLevel, const long long InDeclaredMs, const long long InActualMs)
+            : Level(InLevel), DeclaredMs(InDeclaredMs), ActualFrames(static_cast<std::size_t>(InActualMs) * 441 / 10) {}
+        PcmFormat GetFormat() const override { return {44100, 2}; }
+        std::chrono::milliseconds GetDuration() const override { return std::chrono::milliseconds{DeclaredMs}; }
+        Result<std::size_t> DecodeNext(std::vector<float>& Out) override {
+            const std::size_t Block = std::min<std::size_t>(1024, ActualFrames - std::min(Frame, ActualFrames));
+            Out.insert(Out.end(), Block * 2, Level);
+            Frame += Block;
+            return Block;
+        }
+        Result<std::chrono::milliseconds> Seek(const std::chrono::milliseconds Position) override {
+            Frame = static_cast<std::size_t>(Position.count()) * 441 / 10;
+            return Position;
+        }
+
+    private:
+        float Level;
+        long long DeclaredMs;
+        std::size_t ActualFrames;
+        std::size_t Frame = 0;
+    };
+
+    /** Renders Ms of audio in 10 ms blocks and returns the last block's first sample. */
+    float RenderFor(Player& P, const int Ms) {
+        std::vector<float> Out(441 * 2);
+        for (int I = 0; I < Ms / 10; ++I) {
+            P.RenderAudio(Out.data(), 441);
+            std::this_thread::sleep_for(1ms); // let the decode thread keep the ring topped up
+        }
+        return Out[0];
+    }
+} // namespace
+
+TEST(Player, ACrossfadeQueuedPastTheDeclaredEndStillFadesTheNextTrackIn) {
+    // The fade length was Total - FramesWritten, which wrapped to ~2^64 when the decoder had
+    // already written more than its declared duration: the next track then played at ~0 gain
+    // until the old one ran out, and its opening was lost.
+    Player P(PlayerOptions{.bManualOutput = true, .BufferLength = 250ms});
+    std::atomic<int> Changes{0};
+    P.SetTrackChangedCallback([&] { ++Changes; });
+    P.SetCrossfade(200ms);
+    ASSERT_TRUE(P.Load(std::make_unique<LevelDecoder>(0.5f, 500, 6000))); // says 0.5 s, plays 6 s
+    P.Play();
+    EXPECT_NEAR(RenderFor(P, 1000), 0.5f, 1e-3f);
+    ASSERT_TRUE(P.QueueNext(std::make_unique<LevelDecoder>(0.25f, 6000, 6000)));
+    // Ring (250 ms) + fade (200 ms) + slack, long before the old track's real end at 6 s.
+    EXPECT_NEAR(RenderFor(P, 1000), 0.25f, 1e-3f) << "the next track is faded in over the set length";
+    EXPECT_EQ(Changes.load(), 1);
+    EXPECT_LT(P.GetPosition().count(), 1000) << "the clock follows the new track";
+    P.Stop();
+}
+
+TEST(Player, TheClockMovesStraightToTheSeekTargetAndOnlyForward) {
+    // The seek's base used to be stored by the decode thread while the callback stored the frame
+    // count, and GetPosition read the two separately: a reader could pair the new base with the
+    // old frames (a position that never existed, then a jump back). Both now change together.
+    Player P(PlayerOptions{.bManualOutput = true, .BufferLength = 250ms});
+    ASSERT_TRUE(P.Load(std::make_unique<LevelDecoder>(0.5f, 10000, 10000)));
+    P.Play();
+    RenderFor(P, 300);
+    std::atomic<bool> bStop{false};
+    std::atomic<int> Backwards{0};
+    std::thread Reader([&] {
+        long long Previous = -1;
+        while (!bStop.load()) {
+            const long long Ms = P.GetPosition().count();
+            if (Ms >= 5000) {
+                Backwards += (Previous >= 5000 && Ms < Previous) ? 1 : 0;
+                Previous = Ms;
+            }
+        }
+    });
+    P.Seek(5000ms);
+    const auto Deadline = std::chrono::steady_clock::now() + 5s;
+    while (P.GetPosition().count() < 5000 && std::chrono::steady_clock::now() < Deadline) {
+        RenderFor(P, 10);
+    }
+    EXPECT_LT(P.GetPosition().count(), 5100) << "the clock restarts at the target, not target + old frames";
+    RenderFor(P, 200);
+    bStop.store(true);
+    Reader.join();
+    EXPECT_GE(P.GetPosition().count(), 5150);
+    EXPECT_LE(P.GetPosition().count(), 5300);
+    EXPECT_EQ(Backwards.load(), 0);
+    P.Stop();
+}
+
 TEST(Player, ExclusiveIsIgnoredOnTheNullBackend) {
     Player P(PlayerOptions{.bNullOutput = true, .bExclusive = true});
     ASSERT_TRUE(P.Load(Decoder(0.5)));

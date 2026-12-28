@@ -99,6 +99,21 @@ TEST(Mp4EditList, FindsTheAudioTracksPrimingAndTheEdtsOffset) {
     EXPECT_EQ(Edit1->MediaTime, 2112u);
 }
 
+TEST(Mp4EditList, ThePrimingRoundTripsThroughMediaFoundationTimeToTheExactFrameCount) {
+    // The decoder turns the priming into 100 ns units and back into frames. Truncating both
+    // ways kept one priming sample (1600 of 44100 came back as 1599).
+    for (const std::uint32_t Rate : {44100u, 48000u, 22050u}) {
+        for (std::uint64_t Priming = 1; Priming <= 4096; ++Priming) {
+            const Mp4EditList Edit{.MediaTime = Priming, .Timescale = Rate};
+            ASSERT_EQ(Mp4EditList::FramesIn100ns(Edit.Priming100ns(), Rate), Priming) << Priming << " at " << Rate;
+        }
+    }
+    EXPECT_EQ(Mp4EditList::FramesIn100ns(0, 44100), 0u);
+    EXPECT_EQ(Mp4EditList::FramesIn100ns(-5, 44100), 0u);
+    EXPECT_EQ(Mp4EditList::FramesIn100ns(10'000'000, 0), 0u);
+    EXPECT_EQ((Mp4EditList{.MediaTime = 1600, .Timescale = 0}).Priming100ns(), 0);
+}
+
 TEST(Mp4EditList, LeavesFilesWithoutAUsableEditListAlone) {
     BytesSource NoEdts(MakeFile("soun", 1600, false, /*bWithEdts*/ false));
     EXPECT_FALSE(Mp4EditList::Find(NoEdts));

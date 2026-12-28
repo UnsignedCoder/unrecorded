@@ -159,6 +159,21 @@ std::optional<Mp4EditList> Mp4EditList::Find(IByteSource& Source) {
     return Out;
 }
 
+std::int64_t Mp4EditList::Priming100ns() const {
+    if (Timescale == 0) {
+        return 0;
+    }
+    // Find caps MediaTime at 10 s of the timescale, so this cannot overflow.
+    return static_cast<std::int64_t>((MediaTime * 10'000'000ull + Timescale / 2) / Timescale);
+}
+
+std::uint64_t Mp4EditList::FramesIn100ns(const std::int64_t Span100ns, const std::uint32_t SampleRate) {
+    if (Span100ns <= 0 || SampleRate == 0) {
+        return 0;
+    }
+    return (static_cast<std::uint64_t>(Span100ns) * SampleRate + 5'000'000ull) / 10'000'000ull;
+}
+
 EditListMaskSource::EditListMaskSource(std::shared_ptr<IByteSource> InInner, const std::uint64_t InEdtsTypeOffset)
     : Inner(std::move(InInner)), TypeOffsets{InEdtsTypeOffset} {}
 

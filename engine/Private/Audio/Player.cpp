@@ -123,10 +123,36 @@ void Player::SetVolume(const float Linear) {
     Gain.store(Clamped * Clamped * Clamped);
 }
 
+void Player::PublishPosition(const long long BaseMs, const std::uint64_t Frames) {
+    // Seqlock writer (one writer only): odd while the pair is being changed.
+    const std::uint32_t Seq = PositionSeq.load(std::memory_order_relaxed);
+    PositionSeq.store(Seq + 1, std::memory_order_relaxed);
+    std::atomic_thread_fence(std::memory_order_release);
+    BasePositionMs.store(BaseMs, std::memory_order_relaxed);
+    FramesSinceBase.store(Frames, std::memory_order_relaxed);
+    PositionSeq.store(Seq + 2, std::memory_order_release);
+}
+
 std::chrono::milliseconds Player::GetPosition() const {
-    const auto Frames = FramesSinceBase.load(std::memory_order_acquire);
+    // Seqlock reader: the base and the frame count always come from the same update. Reading
+    // them one at a time could pair a seek's new base with the old track's frame count.
+    long long BaseMs = 0;
+    std::uint64_t Frames = 0;
+    for (;;) {
+        const std::uint32_t Before = PositionSeq.load(std::memory_order_acquire);
+        if ((Before & 1u) != 0) {
+            std::this_thread::yield(); // the callback is mid-update (a few instructions)
+            continue;
+        }
+        BaseMs = BasePositionMs.load(std::memory_order_relaxed);
+        Frames = FramesSinceBase.load(std::memory_order_relaxed);
+        std::atomic_thread_fence(std::memory_order_acquire);
+        if (PositionSeq.load(std::memory_order_relaxed) == Before) {
+            break;
+        }
+    }
     const auto Rate = SampleRate.load();
-    return std::chrono::milliseconds{BasePositionMs.load() + static_cast<long long>(Frames * 1000 / (Rate ? Rate : 1))};
+    return std::chrono::milliseconds{BaseMs + static_cast<long long>(Frames * 1000 / (Rate ? Rate : 1))};
 }
 
 void Player::SetPlaybackRate(const double Rate) {
@@ -155,13 +181,15 @@ void Player::RenderAudio(float* Out, const std::uint32_t FrameCount) {
         Resampler->Reset(); // drop pre-seek history so no stale audio leaks out
         Limiter.Reset();    // the gain reduction belonged to the audio before the seek
         ConsumedSinceFlush = 0;
+        // The only flush is a seek's: the clock restarts at its target with the ring's new audio.
+        PublishPosition(PendingSeekBaseMs.load(std::memory_order_acquire), 0);
     }
     if (!bOutputRunning.load(std::memory_order_acquire)) {
         std::fill(Out, Out + Samples, 0.0f);
         return;
     }
 
-    // Always through the resampler: transparent at 1.0, Â±2% for Jam drift correction.
+    // Always through the resampler: transparent at 1.0, up to 2% either way for Jam drift correction.
     const double Rate = PlaybackRate.load(std::memory_order_relaxed);
     const auto Pull = [R, Ch](float* Dst, const std::size_t MaxFrames) { return R->Read(Dst, MaxFrames * Ch) / Ch; };
     std::size_t Produced = 0;
@@ -173,12 +201,11 @@ void Player::RenderAudio(float* Out, const std::uint32_t FrameCount) {
         const std::uint64_t Boundary = PendingBoundary.load(std::memory_order_acquire);
         if (Boundary != UINT64_MAX && ConsumedSinceFlush + Consumed >= Boundary) {
             // The queued track just became audible: restart the clock at its first sample.
-            BasePositionMs.store(0, std::memory_order_relaxed);
-            FramesSinceBase.store(ConsumedSinceFlush + Consumed - Boundary, std::memory_order_release);
+            PublishPosition(0, ConsumedSinceFlush + Consumed - Boundary);
             PendingBoundary.store(UINT64_MAX, std::memory_order_release);
             bTrackChanged.store(true, std::memory_order_release);
-        } else {
-            FramesSinceBase.fetch_add(Consumed, std::memory_order_release);
+        } else if (Consumed > 0) {
+            PublishPosition(BasePositionMs.load(std::memory_order_relaxed), FramesSinceBase.load(std::memory_order_relaxed) + Consumed);
         }
         ConsumedSinceFlush += Consumed;
         Produced += Got;
@@ -320,8 +347,8 @@ Result<void> Player::Load(std::unique_ptr<IAudioDecoder> InDecoder) {
     PendingBoundary.store(UINT64_MAX);
     bTrackChanged.store(false);
     DurationMs.store(Decoder->GetDuration().count());
-    BasePositionMs.store(0);
-    FramesSinceBase.store(0);
+    PendingSeekBaseMs.store(0);
+    PublishPosition(0, 0); // no device is running yet, so this is the only writer
     Underruns.store(0);
     bDecodeFinished.store(false);
     bOutputRunning.store(false);
@@ -498,14 +525,13 @@ void Player::DecodeLoop(const std::stop_token Token) {
             A.clear(); AOffset = 0; B.clear(); BOffset = 0;
             bFading = false; bCurrentEnded = false; FadeDone = 0;
             PendingBoundary.store(UINT64_MAX);
+            PendingSeekBaseMs.store(SeekTo, std::memory_order_release); // the callback restarts the clock with the flush
             Ring->RequestFlush();
             while (Ring->IsFlushPending() && !Token.stop_requested()) {
                 std::this_thread::sleep_for(std::chrono::milliseconds{1});
             }
             WrittenSinceFlush = 0;
             CurrentFramesWritten = static_cast<std::uint64_t>(SeekTo) * Rate / 1000;
-            BasePositionMs.store(SeekTo);
-            FramesSinceBase.store(0, std::memory_order_release);
             bDecodeFinished.store(false);
             if (State.load() == PlayerState::Ended) {
                 SetState(bOutputRunning.load() ? PlayerState::Playing : PlayerState::Paused);
@@ -548,7 +574,11 @@ void Player::DecodeLoop(const std::stop_token Token) {
             const std::uint64_t Total = TotalFramesOf(*Decoder);
             if (Total > CrossfadeFrames && CurrentFramesWritten + CrossfadeFrames >= Total) {
                 bFading = true;
-                FadeFrames = Total - CurrentFramesWritten;
+                // The decoder can run past its declared duration (or the track was queued late):
+                // Total - CurrentFramesWritten would wrap to ~2^64, the fade-in would stay silent
+                // and the next track's opening would be lost under the old one. Fade over the
+                // set length instead; the old track is silent after it until it runs out.
+                FadeFrames = CurrentFramesWritten < Total ? Total - CurrentFramesWritten : CrossfadeFrames;
                 FadeDone = 0;
                 PendingBoundary.store(WrittenSinceFlush); // the new track's clock starts with the fade
             }

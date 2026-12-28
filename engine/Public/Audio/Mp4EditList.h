@@ -40,6 +40,20 @@ namespace unsignedhx {
          *         or malformed edit list). Never fails: a file we can't read is left alone.
          */
         static std::optional<Mp4EditList> Find(IByteSource& Source);
+
+        /**
+         * @brief The priming as Media Foundation time (100 ns units), rounded to the nearest unit.
+         *        Truncating here and again in FramesIn100ns kept one priming sample (1600 of
+         *        44100 came back as 1599 frames).
+         */
+        std::int64_t Priming100ns() const;
+
+        /**
+         * @brief The number of frames in a span of 100 ns units at SampleRate, rounded to the
+         *        nearest frame (a 100 ns time is already rounded, so truncating can lose a frame).
+         * @return 0 for a span of 0 or less, or a SampleRate of 0.
+         */
+        static std::uint64_t FramesIn100ns(std::int64_t Span100ns, std::uint32_t SampleRate);
     };
 
     /**

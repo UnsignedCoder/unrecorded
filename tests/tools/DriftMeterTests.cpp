@@ -7,6 +7,7 @@
 #include <complex>
 #include <cstdint>
 #include <filesystem>
+#include <limits>
 #include <numbers>
 #include <random>
 #include <string>
@@ -610,6 +611,39 @@ TEST(DriftMeterWav, Pcm16AndFloatRoundTrip) {
             EXPECT_NEAR(Decoded->Interleaved[I], Audio.Interleaved[I], Tolerance) << I;
         }
     }
+}
+
+TEST(DriftMeterWav, A16BitFileWritesBackBitIdentical) {
+    // Encode scaled by 32767 while Parse divides by 32768: every read-then-write shrank the
+    // samples by one part in 32768 and changed the data. Every 16-bit code must survive.
+    PcmAudio Audio;
+    Audio.SampleRate = 48000;
+    Audio.Channels = 1;
+    for (int Code = -32768; Code <= 32767; ++Code) {
+        Audio.Interleaved.push_back(static_cast<float>(Code) / 32768.0F);
+    }
+    auto First = WavFile::Encode(Audio, WavSampleFormat::Pcm16);
+    ASSERT_TRUE(First);
+    auto Decoded = WavFile::Parse(*First);
+    ASSERT_TRUE(Decoded);
+    EXPECT_EQ(Decoded->Interleaved, Audio.Interleaved) << "decoding gives back the exact codes";
+    auto Second = WavFile::Encode(*Decoded, WavSampleFormat::Pcm16);
+    ASSERT_TRUE(Second);
+    EXPECT_EQ(*Second, *First) << "re-encoding the decoded file changes nothing";
+
+    PcmAudio Edges;
+    Edges.SampleRate = 48000;
+    Edges.Channels = 1;
+    Edges.Interleaved = {1.0F, 2.0F, -1.0F, -2.0F, std::numeric_limits<float>::quiet_NaN()};
+    auto EdgeBytes = WavFile::Encode(Edges, WavSampleFormat::Pcm16);
+    ASSERT_TRUE(EdgeBytes);
+    auto EdgeDecoded = WavFile::Parse(*EdgeBytes);
+    ASSERT_TRUE(EdgeDecoded);
+    EXPECT_FLOAT_EQ(EdgeDecoded->Interleaved[0], 32767.0F / 32768.0F) << "+1.0 clips to the top code";
+    EXPECT_FLOAT_EQ(EdgeDecoded->Interleaved[1], 32767.0F / 32768.0F);
+    EXPECT_FLOAT_EQ(EdgeDecoded->Interleaved[2], -1.0F);
+    EXPECT_FLOAT_EQ(EdgeDecoded->Interleaved[3], -1.0F);
+    EXPECT_FLOAT_EQ(EdgeDecoded->Interleaved[4], 0.0F);
 }
 
 TEST(DriftMeterWav, ParsesExtensibleOddChunksAndTruncatedData) {

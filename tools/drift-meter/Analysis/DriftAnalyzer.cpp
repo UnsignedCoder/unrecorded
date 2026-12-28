@@ -9,7 +9,7 @@
 
 namespace unsignedhx {
     namespace {
-        /** Pre-emphasis coefficient: a gentle high-shelf, ~+20 dB at Nyquist relative to DC. */
+        /** Pre-emphasis coefficient: 1 - 0.95 z^-1, about +32 dB at Nyquist relative to DC (1.95 / 0.05). */
         constexpr double PreEmphasisCoefficient = 0.95;
         /** Second peaks below this are clamped here so the ratio stays finite. */
         constexpr double SecondPeakFloor = 1e-3;

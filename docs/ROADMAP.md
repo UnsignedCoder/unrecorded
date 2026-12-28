@@ -298,9 +298,9 @@ ytm-desktop/
   - [x] 4.1.3 Exposes `buffered_ranges` for the UI seek bar.
   - [x] 4.1.4 Writes through to the cache pipeline (Phase 5).
 - [x] 4.2 **Decoder:**
-  - [x] 4.2.1 FFmpeg with a custom `AVIOContext` reading from the ring buffer.
+  - [x] 4.2.1 FFmpeg with a custom `AVIOContext` reading from the ring buffer. *Superseded by ADR-0014: Media Foundation behind our MP4 validation gate.*
   - [x] 4.2.2 WebM/Opus and MP4/AAC, output as float32 PCM.
-  - [x] 4.2.3 swresample to the device rate.
+  - [x] 4.2.3 swresample to the device rate. *Superseded: the device is opened at the track's rate; WASAPI or miniaudio converts if needed.*
 - [x] 4.3 **Output:**
   - [x] 4.3.1 miniaudio on WASAPI shared mode.
   - [x] 4.3.2 Device enumeration and selection.

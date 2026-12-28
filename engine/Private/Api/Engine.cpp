@@ -1981,7 +1981,8 @@ bool Engine::GetAudioSpectrum(AudioSpectrum& Out) {
         // back the last published frame instead.
         std::scoped_lock Lock(I.PublishedSpectrumMutex);
         Out = I.PublishedSpectrum;
-        return false;
+        return Out.bLive; // the documented contract on both paths
+
     }
     const auto Now = std::chrono::steady_clock::now();
     const float Delta = I.LastSpectrumAt == std::chrono::steady_clock::time_point{} ? 1.0f / 60.0f : std::chrono::duration<float>(Now - I.LastSpectrumAt).count();

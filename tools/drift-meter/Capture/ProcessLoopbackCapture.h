@@ -55,7 +55,9 @@ namespace unsignedhx {
      * Each stream is activated with ActivateAudioInterfaceAsync on
      * VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK and
      * PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE, so only the audio of that process
-     * tree is heard (Windows 10 2004, build 19041, or later). Both streams deliver 48 kHz
+     * tree is heard. Microsoft documents Windows build 20348 (Windows 11, Server 2022) as the
+     * minimum for these activation parameters; Windows 10 2004 (build 19041) often has them
+     * too, but that is not guaranteed. Both streams deliver 48 kHz
      * 16-bit stereo, converted by the audio engine.
      *
      * Alignment: every packet carries the QPC instant of its first frame
