@@ -141,12 +141,16 @@ Result<ModelTurn> AssistantSession::Request(const AssistantRequestSpec& Spec, co
         Http.MaxRetries = 0;
         Http.MaxResponseBytes = 16 * 1024 * 1024;
 
-        std::unique_ptr<IStreamDecoder> Decoder = Adapter->MakeDecoder([&OnEvent](const std::string& Delta) {
+        // Set only when text actually reached the user: a retry after that would show the answer
+        // twice. Receiving bytes (message_start, an error event) isn't showing anything, so a
+        // stream that fails before its first text delta can still be retried.
+        bool bShowedText = false;
+        std::unique_ptr<IStreamDecoder> Decoder = Adapter->MakeDecoder([&OnEvent, &bShowedText](const std::string& Delta) {
+            bShowedText = true;
             if (OnEvent) {
                 OnEvent(AssistantTurnEvent{AssistantTurnEvent::Kind::TextDelta, Delta, false});
             }
         });
-        bool bShowedText = false;
         Error StreamError{ErrorCode::None, ""};
         SseParser Parser([&](const SseEvent& Event) {
             Result<void> Ok = Decoder->OnEvent(Event);
@@ -156,10 +160,7 @@ Result<ModelTurn> AssistantSession::Request(const AssistantRequestSpec& Spec, co
             }
             return !Token.stop_requested();
         });
-        Http.OnBodyChunk = [&](const std::string_view Chunk) {
-            bShowedText = true;
-            return Parser.Feed(Chunk).has_value();
-        };
+        Http.OnBodyChunk = [&](const std::string_view Chunk) { return Parser.Feed(Chunk).has_value(); };
 
         Result<HttpResponse> Response = Send(Http, Token);
         // The request (and its headers) held the key: wipe our copy now.
@@ -170,7 +171,23 @@ Result<ModelTurn> AssistantSession::Request(const AssistantRequestSpec& Spec, co
             ApiKeyStore::WipeSecret(It->second);
         }
 
+        // Tokens the provider reported (message_start carries the input count) are billed whether
+        // or not the answer completes: record them on every path out of this attempt, once.
+        bool bUsageRecorded = false;
+        const auto RecordUsage = [&](const ModelTurn& Seen) {
+            if (!bUsageRecorded && (Seen.InputTokens > 0 || Seen.OutputTokens > 0)) {
+                Ledger.Record(Provider, Seen.InputTokens, Seen.OutputTokens);
+            }
+            bUsageRecorded = true;
+        };
+        const auto RecordPartialUsage = [&] {
+            if (!bUsageRecorded) {
+                RecordUsage(Decoder->TakeTurn());
+            }
+        };
+
         if (StreamError.Code != ErrorCode::None) {
+            RecordPartialUsage();
             if (StreamError.Code == ErrorCode::RateLimited && Attempt < Limits.MaxRetries && !bShowedText) {
                 if (!WaitFor(std::chrono::seconds{2 * (Attempt + 1)}, Token)) {
                     return MakeError(ErrorCode::Cancelled, "stopped");
@@ -180,12 +197,16 @@ Result<ModelTurn> AssistantSession::Request(const AssistantRequestSpec& Spec, co
             return std::unexpected(StreamError);
         }
         if (!Response) {
+            RecordPartialUsage();
             if (Token.stop_requested()) {
                 return MakeError(ErrorCode::Cancelled, "stopped");
             }
             return std::unexpected(Response.error());
         }
         const long Status = Response->Status;
+        if (Status < 200 || Status >= 300) {
+            RecordPartialUsage(); // an error body carries no usage today; harmless if one ever does
+        }
         if (Status >= 300 && Status < 400) {
             return MakeError(ErrorCode::HttpError, "the provider answered with a redirect; redirects are refused so the key can't follow them", static_cast<int>(Status));
         }
@@ -207,10 +228,11 @@ Result<ModelTurn> AssistantSession::Request(const AssistantRequestSpec& Spec, co
             return MakeError(Code, std::format("the provider refused the request (HTTP {}){}{}", Status, Message.empty() ? "" : ": ", Message), static_cast<int>(Status));
         }
         if (Result<void> Done = Parser.Finish(); !Done) {
+            RecordPartialUsage();
             return std::unexpected(Done.error());
         }
         ModelTurn Turn = Decoder->TakeTurn();
-        Ledger.Record(Provider, Turn.InputTokens, Turn.OutputTokens);
+        RecordUsage(Turn);
         if (!Turn.bComplete) {
             return MakeError(ErrorCode::NetworkUnavailable, "the answer was cut off; try again");
         }
@@ -297,8 +319,23 @@ Result<AssistantTurnOutcome> AssistantSession::RunTurn(const std::string& UserTe
             break;
         }
 
+        // Every tool_use in History must be answered by a tool_result in the next message, or the
+        // provider rejects the whole conversation (HTTP 400) on the next request. A cancel in the
+        // middle therefore answers the calls that didn't finish before it returns.
         ChatMessage Results{ChatMessage::Role::User, {}};
-        for (const ChatBlock* Call : Calls) {
+        const auto StopWithResults = [&](const std::size_t FirstUnanswered) -> Result<AssistantTurnOutcome> {
+            for (std::size_t I = FirstUnanswered; I < Calls.size(); ++I) {
+                Results.Blocks.push_back(ChatBlock{.Type = ChatBlock::Kind::ToolResult, .Text = "Not finished: the user stopped this answer.",
+                                                   .ToolUseId = Calls[I]->ToolUseId, .bIsError = true});
+            }
+            History.push_back(std::move(Results));
+            return MakeError(ErrorCode::Cancelled, "stopped");
+        };
+        for (std::size_t CallIndex = 0; CallIndex < Calls.size(); ++CallIndex) {
+            const ChatBlock* Call = Calls[CallIndex];
+            if (Token.stop_requested()) {
+                return StopWithResults(CallIndex);
+            }
             ChatBlock Answer{.Type = ChatBlock::Kind::ToolResult, .ToolUseId = Call->ToolUseId};
             if (Outcome.ToolCalls >= Limits.MaxToolCallsPerTurn) {
                 Answer.Text = "Not run: the tool-call limit for this answer is reached. Answer with what you have.";
@@ -324,7 +361,7 @@ Result<AssistantTurnOutcome> AssistantSession::RunTurn(const std::string& UserTe
                 Result<ToolResult> Ran = Tools->Call(Call->ToolName, Call->Input, Context);
                 if (!Ran) {
                     if (Ran.error().Code == ErrorCode::Cancelled || Token.stop_requested()) {
-                        return MakeError(ErrorCode::Cancelled, "stopped");
+                        return StopWithResults(CallIndex);
                     }
                     Answer.Text = Ran.error().Code == ErrorCode::NotFound ? "Unknown tool." : "The tool failed.";
                     Answer.bIsError = true;

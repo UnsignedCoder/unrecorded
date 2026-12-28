@@ -127,10 +127,28 @@ void QueueModel::PlayNext(const std::vector<Track>& Tracks, const std::string& S
     while (Insert < Items.size() && Items[Insert].bUserAdded) {
         ++Insert; // after earlier "play next" items, so they keep their order
     }
+    // Shuffled, remember them right after the current track (and earlier "play next" items) in the
+    // original order too, so turning shuffle off still plays them next instead of moving them to
+    // the end of the queue (review batch 4).
+    std::size_t OriginalInsert = OriginalOrder.size();
+    if (bShuffled && !Items.empty()) {
+        const std::uint64_t CurrentId = Items[Current].ItemId;
+        const auto CurrentAt = std::ranges::find(OriginalOrder, CurrentId);
+        if (CurrentAt != OriginalOrder.end()) {
+            std::unordered_set<std::uint64_t> UserAddedIds;
+            for (const QueueItem& I : Items) {
+                if (I.bUserAdded) { UserAddedIds.insert(I.ItemId); }
+            }
+            OriginalInsert = static_cast<std::size_t>(CurrentAt - OriginalOrder.begin()) + 1;
+            while (OriginalInsert < OriginalOrder.size() && UserAddedIds.contains(OriginalOrder[OriginalInsert])) {
+                ++OriginalInsert;
+            }
+        }
+    }
     for (const Track& T : Tracks) {
         const QueueItem Item{T, NextId(), true, Source};
         Items.insert(Items.begin() + static_cast<std::ptrdiff_t>(Insert++), Item);
-        OriginalOrder.push_back(Item.ItemId);
+        OriginalOrder.insert(OriginalOrder.begin() + static_cast<std::ptrdiff_t>(OriginalInsert++), Item.ItemId);
     }
     Touch();
 }

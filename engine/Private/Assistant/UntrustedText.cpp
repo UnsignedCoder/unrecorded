@@ -1,5 +1,7 @@
 #include "engine/Public/Assistant/UntrustedText.h"
 
+#include "engine/Public/Mcp/OutputSanitizer.h"
+
 namespace unsignedhx::UntrustedText {
 
 namespace {
@@ -55,17 +57,6 @@ namespace {
         }
     }
 
-    bool IsInvisibleCarrier(const char32_t C) {
-        return (C >= 0xE0000 && C <= 0xE007F)            // Tag characters (ASCII smuggling)
-               || (C >= 0x202A && C <= 0x202E)           // bidi embeddings / overrides
-               || (C >= 0x2066 && C <= 0x2069)           // bidi isolates
-               || C == 0x200E || C == 0x200F || C == 0x061C // directional marks
-               || (C >= 0x200B && C <= 0x200D) || C == 0x2060 || C == 0xFEFF // zero-width
-               || (C >= 0xFE00 && C <= 0xFE0F) || (C >= 0xE0100 && C <= 0xE01EF) // variation selectors
-               || (C >= 0x80 && C <= 0x9F)               // C1 controls
-               || C == 0x7F;
-    }
-
     nlohmann::json CleanJsonAt(const nlohmann::json& Value, const std::size_t MaxStringBytes, const int Depth) {
         if (Depth > 32) {
             return nullptr;
@@ -97,7 +88,8 @@ std::string Clean(const std::string_view Text, const std::size_t MaxBytes, const
     std::size_t I = 0;
     while (I < Text.size()) {
         const char32_t C = Decode(Text, I);
-        bool bDrop = IsInvisibleCarrier(C);
+        // The list shared with the MCP output sanitiser; C0 controls are decided just below.
+        bool bDrop = Mcp::IsInvisibleOrHostile(C);
         char32_t Emit = C;
         if (C < 0x20) {
             if ((C == '\n' || C == '\t') && bKeepNewlines) {

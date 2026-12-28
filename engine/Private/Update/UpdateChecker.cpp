@@ -118,7 +118,21 @@ std::strong_ordering SemVer::operator<=>(const SemVer& Other) const {
         const bool bNumA = IsNumeric(A[I]);
         const bool bNumB = IsNumeric(B[I]);
         if (bNumA && bNumB) {
-            if (const auto C = *ParseNumber(A[I]) <=> *ParseNumber(B[I]); C != 0) {
+            // Compared as digit strings, not through ParseNumber: a SemVer built directly (not by
+            // Parse) can hold a number past its range, and dereferencing that empty optional was
+            // undefined behaviour. Leading zeros dropped, then shorter is smaller, then by digits.
+            std::string_view NumA = A[I];
+            std::string_view NumB = B[I];
+            while (NumA.size() > 1 && NumA.front() == '0') {
+                NumA.remove_prefix(1);
+            }
+            while (NumB.size() > 1 && NumB.front() == '0') {
+                NumB.remove_prefix(1);
+            }
+            if (const auto C = NumA.size() <=> NumB.size(); C != 0) {
+                return C;
+            }
+            if (const auto C = NumA.compare(NumB) <=> 0; C != 0) {
                 return C;
             }
         } else if (bNumA != bNumB) {

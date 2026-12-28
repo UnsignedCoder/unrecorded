@@ -56,8 +56,8 @@ namespace unsignedhx {
         std::vector<AiActivityEntry> List() const;
         /** @brief Marks an entry undone (and no longer undoable). False if unknown. */
         bool MarkUndone(std::uint64_t Id);
-        /** @brief Marks every undoable entry not undoable (the queue moved on past one-step undo). */
-        void ClearUndoable();
+        /** @brief Marks one entry not undoable (its undo record is gone). False if unknown or already not undoable. */
+        bool MarkNotUndoable(std::uint64_t Id);
         /** @brief Removes every entry. */
         void Clear();
         /** @brief Called after every change (the Qt model refreshes). */

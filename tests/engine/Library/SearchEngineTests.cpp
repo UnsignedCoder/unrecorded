@@ -49,6 +49,10 @@ TEST(SearchEngine, LevenshteinWithCap) {
     EXPECT_EQ(SearchEngine::Levenshtein("rhapsody", "rapsody", 2), 1);
     EXPECT_EQ(SearchEngine::Levenshtein("kitten", "sitting", 3), 3);
     EXPECT_EQ(SearchEngine::Levenshtein("abc", "xyzxyz", 2), 3) << "cap+1 when exceeded";
+    // Each row's minimum stays within the cap but the final distance (4) is above it.
+    EXPECT_EQ(SearchEngine::Levenshtein("aa", "bbbb", 2), 3) << "cap+1 when the last cell exceeds the cap";
+    EXPECT_EQ(SearchEngine::Levenshtein("ab", "ba", 1), 2);
+    EXPECT_EQ(SearchEngine::Levenshtein("", "", 0), 0);
 }
 
 TEST(SearchEngine, TitleOutranksAlbumAndAccentsDontMatter) {

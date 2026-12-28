@@ -74,6 +74,18 @@ TEST(RateLimiter, ARequestOverCapacityIsRefusedAtOnce) {
     EXPECT_FALSE(Limiter.TryAcquire()) << "and it was taken";
 }
 
+// Review batch 4: TryAcquire forgave 1e-9 of refill rounding but GetWaitTime didn't, so a bucket
+// a hair under one token said "wait 1 ms" for a request TryAcquire would grant at once.
+TEST(RateLimiter, WaitTimeAndTryAcquireAgreeOnRoundingDust) {
+    FakeClock Clock;
+    RateLimiter Limiter(1, 0.5, 0ms, Clock.Fn());
+    ASSERT_TRUE(Limiter.TryAcquire());
+    Clock.Now += 2s - 1ns; // refills to 1 - 5e-10 tokens
+    EXPECT_EQ(Limiter.GetWaitTime().count(), 0) << "TryAcquire grants this, so there is nothing to wait for";
+    EXPECT_TRUE(Limiter.TryAcquire());
+    EXPECT_GT(Limiter.GetWaitTime().count(), 0);
+}
+
 TEST(RateLimiter, AcquireBlocksThenSucceedsAndIsCancellable) {
     RateLimiter Limiter(1, 50.0); // real clock: one token every 20ms
     std::stop_source Stop;

@@ -188,8 +188,18 @@ namespace unsignedhx {
 
         /**
          * @brief One-step undo of an AI write, from the toast or the activity panel.
+         *
+         * queue_add: the AI's items are removed, at any time. queue_replace: while the queue is
+         * untouched the snapshot is restored exactly; once playback has only moved on (the next
+         * song started, nothing edited) the replaced songs go back after the current song and
+         * the AI's songs that haven't played yet are removed. After any edit of the queue the
+         * replace can't be undone, and its activity entry stops offering Undo.
+         *
+         * The newest MaxUndoRecords writes keep an undo record; an older entry stops offering
+         * Undo when its record is dropped, so the panel never shows a button that can't work.
+         *
          * @param ActivityId The write's activity entry.
-         * @return NotFound if nothing to undo; InvalidState if the queue changed since a
+         * @return NotFound if nothing to undo; InvalidState if the queue was edited since a
          *         queue_replace (restoring would discard the user's edits).
          */
         Result<void> Undo(std::uint64_t ActivityId);
@@ -205,10 +215,20 @@ namespace unsignedhx {
         static const char* UntrustedNotice();
 
     private:
+        /** Undo records kept (the newest writes). */
+        static constexpr std::size_t MaxUndoRecords = 20;
+
         /** What undo needs for one write. */
         struct UndoRecord {
+            /** Item ids the write added (queue_add: removed by undo; queue_replace: the AI's songs). */
             std::vector<std::uint64_t> AddedItems;
+            /** queue_replace only: the whole queue before it, for an exact restore. */
             std::optional<nlohmann::json> Snapshot;
+            /** queue_replace only: the upcoming items it removed, re-inserted if playback moved on. */
+            std::vector<ToolQueueItem> RemovedItems;
+            /** queue_replace only: every item id right after it (unchanged = nothing was edited). */
+            std::vector<std::uint64_t> ItemIdsAfter;
+            /** Queue revision right after the write. */
             std::uint64_t RevisionAfter = 0;
         };
 

@@ -1,10 +1,14 @@
 #pragma once
 #include <atomic>
+#include <cctype>
+#include <charconv>
 #include <chrono>
 #include <condition_variable>
+#include <cstdio>
 #include <deque>
 #include <mutex>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <vector>
 
@@ -22,6 +26,12 @@ namespace unsignedhx::TestSupport {
      * Each accepted connection reads one request (headers + Content-Length body), records it, and
      * answers with the next scripted response: status, headers, then the body in the given chunks
      * (with an optional pause between them, so SSE really streams). Connection: close.
+     *
+     * A socket that can't be bound or listened on leaves IsListening() false, prints why to
+     * stderr and points Url() at port 0, so the test fails at once instead of timing out (the
+     * header is shared by GoogleTest and Qt Test runners, so it reports without either). The
+     * worker waits for request bytes in 50 ms select() slices and the destructor shuts down the
+     * connection being served, so a client that never finishes its request can't make it hang.
      */
     class FakeLlmServer {
     public:
@@ -53,17 +63,32 @@ namespace unsignedhx::TestSupport {
             Addr.sin_family = AF_INET;
             Addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
             Addr.sin_port = 0;
-            bind(Listener, reinterpret_cast<sockaddr*>(&Addr), sizeof(Addr));
-            listen(Listener, 8);
             int Len = sizeof(Addr);
-            getsockname(Listener, reinterpret_cast<sockaddr*>(&Addr), &Len);
+            if (Listener == INVALID_SOCKET || bind(Listener, reinterpret_cast<sockaddr*>(&Addr), sizeof(Addr)) != 0 || listen(Listener, 8) != 0 ||
+                getsockname(Listener, reinterpret_cast<sockaddr*>(&Addr), &Len) != 0) {
+                std::fprintf(stderr, "FakeLlmServer: could not listen on 127.0.0.1 (WSA error %d)\n", WSAGetLastError());
+                if (Listener != INVALID_SOCKET) {
+                    closesocket(Listener);
+                    Listener = INVALID_SOCKET;
+                }
+                return;
+            }
             Port = ntohs(Addr.sin_port);
             Worker = std::thread([this] { Serve(); });
         }
 
         ~FakeLlmServer() {
             bStopping = true;
-            closesocket(Listener);
+            if (Listener != INVALID_SOCKET) {
+                closesocket(Listener); // unblocks accept()
+            }
+            {
+                // Unblocks a recv() or send() on the connection being served; the worker closes it.
+                std::scoped_lock Lock(ClientMutex);
+                if (Current != INVALID_SOCKET) {
+                    shutdown(Current, SD_BOTH);
+                }
+            }
             if (Worker.joinable()) {
                 Worker.join();
             }
@@ -72,6 +97,9 @@ namespace unsignedhx::TestSupport {
 
         FakeLlmServer(const FakeLlmServer&) = delete;
         FakeLlmServer& operator=(const FakeLlmServer&) = delete;
+
+        /** @brief True when the listening socket is up. */
+        bool IsListening() const { return Port != 0; }
 
         /** @brief "http://127.0.0.1:<port>" plus Path. */
         std::string Url(const std::string& Path = {}) const { return "http://127.0.0.1:" + std::to_string(Port) + Path; }
@@ -104,7 +132,14 @@ namespace unsignedhx::TestSupport {
                 if (Client == INVALID_SOCKET) {
                     return;
                 }
-                Recorded In = ReadRequest(Client);
+                {
+                    std::scoped_lock Lock(ClientMutex);
+                    Current = Client;
+                    if (bStopping) {
+                        shutdown(Client, SD_BOTH); // the destructor ran between accept and here
+                    }
+                }
+                Recorded In = ReadRequest(Client, bStopping);
                 Reply Out;
                 {
                     std::scoped_lock Lock(Mutex);
@@ -135,16 +170,38 @@ namespace unsignedhx::TestSupport {
                     send(Client, Chunk.data(), static_cast<int>(Chunk.size()), 0);
                 }
                 shutdown(Client, SD_SEND);
+                {
+                    std::scoped_lock Lock(ClientMutex);
+                    Current = INVALID_SOCKET;
+                }
                 closesocket(Client);
             }
         }
 
-        static Recorded ReadRequest(SOCKET Client) {
+        static Recorded ReadRequest(SOCKET Client, const std::atomic<bool>& bStop) {
             std::string Data;
             char Buffer[8192];
             std::size_t HeadEnd = std::string::npos;
             std::size_t Want = 0;
             while (true) {
+                // Wait in short select() slices, not in recv(): shutdown() from another thread
+                // doesn't reliably wake a blocking recv() on Windows, so a stalled client would
+                // keep the destructor in join().
+                bool bReadable = false;
+                while (!bReadable && !bStop) {
+                    fd_set Readable;
+                    FD_ZERO(&Readable);
+                    FD_SET(Client, &Readable);
+                    timeval Slice{0, 50'000};
+                    const int Ready = select(0, &Readable, nullptr, nullptr, &Slice);
+                    if (Ready == SOCKET_ERROR) {
+                        break;
+                    }
+                    bReadable = Ready > 0;
+                }
+                if (!bReadable) {
+                    break;
+                }
                 const int N = recv(Client, Buffer, sizeof(Buffer), 0);
                 if (N <= 0) {
                     break;
@@ -159,7 +216,15 @@ namespace unsignedhx::TestSupport {
                         }
                         const std::size_t Cl = Lower.find("content-length:");
                         if (Cl != std::string::npos) {
-                            Want = static_cast<std::size_t>(std::stoul(Lower.substr(Cl + 15)));
+                            // from_chars, not stoul: a malformed length must not throw on this
+                            // thread (that would terminate the whole test run). Unparseable is 0.
+                            std::size_t Pos = Cl + 15;
+                            while (Pos < Lower.size() && (Lower[Pos] == ' ' || Lower[Pos] == '\t')) {
+                                ++Pos;
+                            }
+                            std::size_t Parsed = 0;
+                            const std::from_chars_result Parse = std::from_chars(Lower.data() + Pos, Lower.data() + Lower.size(), Parsed);
+                            Want = Parse.ec == std::errc{} && Parsed <= (64u << 20) ? Parsed : 0;
                         }
                     }
                 }
@@ -176,6 +241,10 @@ namespace unsignedhx::TestSupport {
         SOCKET Listener = INVALID_SOCKET;
         int Port = 0;
         std::atomic<bool> bStopping{false};
+        /** Guards Current between the worker and the destructor. */
+        std::mutex ClientMutex;
+        /** The connection being served, or INVALID_SOCKET. */
+        SOCKET Current = INVALID_SOCKET;
         mutable std::mutex Mutex;
         std::deque<Reply> Script;
         std::vector<Recorded> Received;

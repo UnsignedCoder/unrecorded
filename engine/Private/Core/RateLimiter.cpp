@@ -6,6 +6,11 @@
 
 namespace unsignedhx {
 
+namespace {
+    /** Refill arithmetic leaves sub-nanotoken dust; TryAcquire and GetWaitTime must agree on it. */
+    constexpr double TokenTolerance = 1e-9;
+} // namespace
+
 RateLimiter::RateLimiter(const double InCapacity, const double InRefillPerSecond, const std::chrono::milliseconds InMaxJitter, NowFunction InNow)
     : Capacity(std::max(InCapacity, 1.0)),
       RefillPerSecond(std::max(InRefillPerSecond, 0.001)),
@@ -26,7 +31,7 @@ void RateLimiter::Refill() {
 
 bool RateLimiter::IsSatisfiable(const double Tokens) const {
     // NaN fails every comparison, so it lands here too; a negative count would add tokens.
-    return Tokens >= 0.0 && Tokens <= Capacity + 1e-9;
+    return Tokens >= 0.0 && Tokens <= Capacity + TokenTolerance;
 }
 
 bool RateLimiter::TryAcquire(const double Tokens) {
@@ -35,7 +40,7 @@ bool RateLimiter::TryAcquire(const double Tokens) {
     }
     std::scoped_lock Lock(Mutex);
     Refill();
-    if (Available + 1e-9 < Tokens) {
+    if (Available + TokenTolerance < Tokens) {
         return false;
     }
     Available -= Tokens;
@@ -48,7 +53,9 @@ std::chrono::milliseconds RateLimiter::GetWaitTime(const double Tokens) {
     }
     std::scoped_lock Lock(Mutex);
     Refill();
-    if (Available >= Tokens) {
+    // Same tolerance as TryAcquire: "wait 1 ms" for a request TryAcquire would grant now made
+    // Acquire sleep for nothing.
+    if (Available + TokenTolerance >= Tokens) {
         return std::chrono::milliseconds{0};
     }
     const double Seconds = (Tokens - Available) / RefillPerSecond;

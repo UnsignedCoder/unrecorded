@@ -678,15 +678,39 @@ Result<void> MusicToolset::RegisterAll(ToolRegistry& Registry) {
                      }
                      Undo.AddedItems = std::move(*Added);
                  }
-                 const std::uint64_t After = Host.GetQueue().Revision;
+                 const ToolQueueState AfterState = Host.GetQueue();
+                 const std::uint64_t After = AfterState.Revision;
                  Undo.RevisionAfter = After;
+                 if (bReplace) {
+                     // What a later undo needs once playback has moved on (the revision changes
+                     // with every new song, so the exact restore alone stopped working then).
+                     std::set<std::uint64_t> BeforeIds;
+                     for (const ToolQueueItem& Item : Before.Items) {
+                         BeforeIds.insert(Item.ItemId);
+                     }
+                     for (std::size_t I = Before.Items.empty() ? 0 : Before.CurrentIndex + 1; I < Before.Items.size(); ++I) {
+                         Undo.RemovedItems.push_back(Before.Items[I]);
+                     }
+                     for (const ToolQueueItem& Item : AfterState.Items) {
+                         Undo.ItemIdsAfter.push_back(Item.ItemId);
+                         if (!BeforeIds.contains(Item.ItemId)) {
+                             Undo.AddedItems.push_back(Item.ItemId);
+                         }
+                     }
+                 }
                  const std::uint64_t EntryId = Log(Context, Name, ConsentVerdictName(Consent.Verdict), Proposal.Summary, true);
+                 std::vector<std::uint64_t> Dropped;
                  {
                      std::scoped_lock Lock(Mutex);
                      Undos[EntryId] = std::move(Undo);
-                     while (Undos.size() > 20) {
+                     while (Undos.size() > MaxUndoRecords) {
+                         Dropped.push_back(Undos.begin()->first);
                          Undos.erase(Undos.begin());
                      }
+                 }
+                 // The panel must stop offering Undo for a write whose record is gone.
+                 for (const std::uint64_t Old : Dropped) {
+                     Activity.MarkNotUndoable(Old);
                  }
                  ToolResult R;
                  R.Structured = {{"applied", true}, {"revision", After}, {"added", Tracks.size()}};
@@ -752,13 +776,49 @@ Result<void> MusicToolset::Undo(const std::uint64_t ActivityId) {
         Record = It->second;
     }
     if (Record.Snapshot) {
-        // A replace restores the whole queue, but only if nobody touched it since: restoring over
-        // the user's later edits would destroy them.
-        if (Host.GetQueue().Revision != Record.RevisionAfter) {
-            return MakeError(ErrorCode::InvalidState, "the queue changed since the AI replaced it");
+        const ToolQueueState Now = Host.GetQueue();
+        std::vector<std::uint64_t> NowIds;
+        for (const ToolQueueItem& Item : Now.Items) {
+            NowIds.push_back(Item.ItemId);
         }
-        if (Result<void> Restored = Host.RestoreQueue(*Record.Snapshot); !Restored) {
-            return Restored;
+        if (Now.Revision == Record.RevisionAfter) {
+            // Untouched: the exact queue from before, position included.
+            if (Result<void> Restored = Host.RestoreQueue(*Record.Snapshot); !Restored) {
+                return Restored;
+            }
+        } else if (NowIds == Record.ItemIdsAfter) {
+            // Only playback moved (a new song started: the revision changes, the items don't).
+            // Restoring the snapshot would jump playback back, so the replaced songs go back
+            // after the current one and the AI's songs that haven't played yet go. Inserting
+            // first, against the revision just read, means a concurrent edit changes nothing.
+            std::vector<Track> Songs;
+            std::string Source;
+            for (const ToolQueueItem& Item : Record.RemovedItems) {
+                Songs.push_back(Item.Song);
+                Source = Source.empty() || Source == Item.Source ? Item.Source : std::string("user");
+            }
+            if (!Songs.empty()) {
+                if (Result<std::vector<std::uint64_t>> Back = Host.InsertUpcoming(Songs, 0, Source.empty() ? "user" : Source, Now.Revision); !Back) {
+                    return MakeError(ErrorCode::InvalidState, "the queue changed since the AI replaced it");
+                }
+            }
+            std::vector<std::uint64_t> Unplayed;
+            const std::set<std::uint64_t> Added(Record.AddedItems.begin(), Record.AddedItems.end());
+            for (std::size_t I = Now.Items.empty() ? 0 : Now.CurrentIndex + 1; I < Now.Items.size(); ++I) {
+                if (Added.contains(Now.Items[I].ItemId)) {
+                    Unplayed.push_back(Now.Items[I].ItemId);
+                }
+            }
+            Host.RemoveItems(Unplayed);
+        } else {
+            // The user edited the queue: restoring over it would destroy their edits, and item
+            // ids are never reused, so this can't become possible again.
+            {
+                std::scoped_lock Lock(Mutex);
+                Undos.erase(ActivityId);
+            }
+            Activity.MarkNotUndoable(ActivityId);
+            return MakeError(ErrorCode::InvalidState, "the queue changed since the AI replaced it");
         }
     } else {
         Host.RemoveItems(Record.AddedItems); // safe at any time: only the AI's own items go

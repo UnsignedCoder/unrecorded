@@ -13,11 +13,11 @@ namespace unsignedhx::UntrustedText {
      * We can't stop a model from reading injected instructions, so the rules are:
      * - third-party text reaches the model **only as quoted data**: inside a tool result or a data
      *   block wrapped by QuoteForModel(), never in the system prompt or as our own prose
-     * - invisible carriers are removed before the model or the user sees text: Unicode Tag
-     *   characters (U+E0000..E007F, "ASCII smuggling"), bidi controls (U+202A..202E,
-     *   U+2066..2069, U+200E/200F, U+061C), zero-width characters (U+200B..200D, U+2060, U+FEFF),
-     *   variation selectors (U+FE00..FE0F, U+E0100..E01EF), C0/C1 controls; malformed UTF-8 becomes
-     *   U+FFFD
+     * - invisible carriers are removed before the model or the user sees text: exactly the
+     *   characters Mcp::IsInvisibleOrHostile() lists (one list shared with the MCP output
+     *   sanitiser: Unicode Tag characters, bidi controls, zero-width and invisible format
+     *   characters, variation selectors, C0/C1 controls, private-use and noncharacters);
+     *   malformed UTF-8 becomes U+FFFD
      *
      * The ToolRegistry's own output sanitiser runs first for tool results; this is defence in
      * depth and covers text that doesn't come through a tool (Liner Notes stats, the user's own

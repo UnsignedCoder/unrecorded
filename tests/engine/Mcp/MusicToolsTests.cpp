@@ -11,6 +11,7 @@
 #include "engine/Public/Mcp/OutputSanitizer.h"
 #include "engine/Public/Queue/QueueModel.h"
 #include "engine/Public/Stats/StatsService.h"
+#include "tests/common/TestTempDir.h"
 
 using namespace unsignedhx;
 using Json = nlohmann::json;
@@ -334,6 +335,79 @@ TEST(MusicTools, ReplaceIsNeverGrantedAndUndoRestoresTheSnapshot) {
     R.Gate.SetPresenter(nullptr);
 }
 
+// Review batch 4: the consent dialog promises a replace can be undone, but every new song bumps
+// the queue revision, so undo failed as soon as the next song started. Now, while only playback
+// moved, the replaced songs come back after the current one and the AI's unplayed songs go; after
+// a real edit the entry stops offering Undo.
+TEST(MusicTools, ReplaceUndoStillWorksAfterTheNextSongStarts) {
+    Rig R;
+    R.Host.Catalog = {MakeTrack("newtrack001", "New one"), MakeTrack("newtrack002", "New two")};
+    AutoPresenter Ui(R.Gate, ConsentChoice::AllowOnce);
+    R.Gate.SetPresenter(&Ui);
+    const auto Before = R.Host.Queue.GetItems();
+    ASSERT_EQ(Before.size(), 5u);
+    auto Replaced = R.Call("queue_replace", {{"video_ids", {"newtrack001", "newtrack002"}}, {"expected_revision", R.Host.GetQueue().Revision}});
+    ASSERT_TRUE(Replaced);
+    ASSERT_FALSE(Replaced->bIsError) << Replaced->ErrorText;
+    ASSERT_TRUE(R.Host.Queue.Next().has_value()); // the first AI song starts: the revision moves on
+    ASSERT_EQ(R.Host.Queue.GetCurrent()->Song.VideoId, "newtrack001");
+
+    ASSERT_TRUE(R.Tools.Undo(R.Log.List().back().Id));
+    const auto After = R.Host.Queue.GetItems();
+    std::vector<std::string> Ids;
+    for (const QueueItem& I : After) {
+        Ids.push_back(I.Song.VideoId);
+    }
+    const std::vector<std::string> Expected = {Before[0].Song.VideoId, "newtrack001", Before[1].Song.VideoId, Before[2].Song.VideoId,
+                                               Before[3].Song.VideoId, Before[4].Song.VideoId};
+    EXPECT_EQ(Ids, Expected) << "the playing AI song stays, the unplayed one goes, the replaced songs come back next";
+    EXPECT_EQ(R.Host.Queue.GetCurrent()->Song.VideoId, "newtrack001") << "playback isn't moved";
+    EXPECT_FALSE(R.Log.List().back().bUndoable);
+
+    // After a real edit the replace can't be undone, and the panel stops offering it.
+    auto Again = R.Call("queue_replace", {{"video_ids", {"newtrack002"}}, {"expected_revision", R.Host.GetQueue().Revision}});
+    ASSERT_FALSE(Again->bIsError);
+    R.Host.Queue.AddToQueue({MakeTrack(Id(77), "User added")});
+    const std::uint64_t Entry = R.Log.List().back().Id;
+    EXPECT_TRUE(R.Log.List().back().bUndoable);
+    const auto Refused = R.Tools.Undo(Entry);
+    ASSERT_FALSE(Refused);
+    EXPECT_EQ(Refused.error().Code, ErrorCode::InvalidState);
+    EXPECT_FALSE(R.Log.List().back().bUndoable) << "no Undo button for a write that can never be undone";
+    R.Gate.SetPresenter(nullptr);
+}
+
+// Review batch 4: only the newest 20 writes keep an undo record, but older entries still showed
+// Undo, and pressing it said "Nothing to undo". A dropped record now clears the entry's flag.
+TEST(MusicTools, AWriteWhoseUndoRecordIsDroppedStopsOfferingUndo) {
+    Rig R;
+    for (int I = 0; I < 21; ++I) {
+        R.Host.Catalog.push_back(MakeTrack(Id(2000 + I), "Track " + std::to_string(I)));
+    }
+    AutoPresenter Ui(R.Gate, ConsentChoice::AllowWithGrant);
+    R.Gate.SetPresenter(&Ui);
+    std::vector<std::uint64_t> Entries;
+    for (int I = 0; I < 21; ++I) {
+        auto Added = R.Call("queue_add", {{"video_ids", {Id(2000 + I)}}, {"position", 0}, {"expected_revision", R.Host.GetQueue().Revision}});
+        ASSERT_TRUE(Added);
+        ASSERT_FALSE(Added->bIsError) << I << ": " << Added->ErrorText;
+        Entries.push_back(R.Log.List().back().Id);
+    }
+    const auto Find = [&](const std::uint64_t Id) {
+        for (const AiActivityEntry& E : R.Log.List()) {
+            if (E.Id == Id) {
+                return E;
+            }
+        }
+        return AiActivityEntry{};
+    };
+    EXPECT_FALSE(Find(Entries.front()).bUndoable) << "the oldest write's record was dropped";
+    EXPECT_FALSE(R.Tools.Undo(Entries.front()));
+    EXPECT_TRUE(Find(Entries[1]).bUndoable);
+    EXPECT_TRUE(R.Tools.Undo(Entries[1]));
+    R.Gate.SetPresenter(nullptr);
+}
+
 TEST(MusicTools, GrantBudgetHoldsAcrossCalls) {
     Rig R;
     for (int I = 0; I < 40; ++I) {
@@ -400,7 +474,7 @@ TEST(MusicTools, AiBucketLimitsInnerTubeTraffic) {
 }
 
 TEST(MusicTools, ExcludeKnownFiltersOnOurSideAndIncognitoNeverLeaks) {
-    const auto Dir = std::filesystem::temp_directory_path() / "ytm-mcp-tests" / "known";
+    const auto Dir = Testing::TestTempDir("ytm-mcp-tests") / "known";
     std::filesystem::remove_all(Dir);
     std::filesystem::create_directories(Dir);
     auto Rec = HistoryRecorder::Open(Dir / "listening.db", "test");

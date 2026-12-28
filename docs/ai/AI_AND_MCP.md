@@ -17,7 +17,7 @@ Connect the app to an AI of the user's choice. The app keeps a database of what 
 Every title, artist name, playlist name, description and search result comes from untrusted third parties, so **an AI that reads them can be prompt-injected.** We can't make an external model ignore injected text. What we can do:
 - **limit what any AI is able to do:** no account writes in the MVP, budgets, validation
 - **make everything visible:** consent shows app-computed effects; an activity log records every call
-- **make it reversible:** one-step undo of every AI write
+- **make it reversible:** one-step undo of every AI queue write (`queue_add`, `queue_replace`); `playback_control` (play, pause, skip) has nothing to undo
 
 An external client's model may also pass our tool output to its other tools (web fetch and so on). We disclose that and can't control it (B2).
 
@@ -291,7 +291,7 @@ flowchart TD
     J -- guest --> R
     J -- host --> G
     J -- no --> G{Active grant for<br/>this tool + client<br/>with budget left?}
-    G -- yes, queue_add only --> X[Snapshot queue, apply, log, toast with Undo]
+    G -- "yes (queue_add, playback_control)" --> X[Apply, log; a queue write keeps an undo record and shows a toast with Undo]
     G -- no --> P{Pending prompts<br/>for client < 1?}
     P -- no --> R
     P -- yes --> D["Consent dialog<br/>app-computed diff (canonical titles)<br/>Deny default, 700ms button lock,<br/>timeout = deny"]
@@ -301,11 +301,11 @@ flowchart TD
     D -- Allow once / budgeted grant --> X
 ```
 
-- **Session grants:** one tool, one client, with a budget (e.g. `queue_add` ≤ 30 tracks per 15 min). **No grant is offered for `queue_replace` or for anything that would empty the queue.**
+- **Session grants:** one tool, one client, with a budget (`queue_add` ≤ 30 tracks per 15 min; `playback_control` ≤ 20 actions per 15 min). Only those two tools are grantable. **No grant is offered for `queue_replace` or for anything that would empty the queue.**
 - **The dialog shows the app's own computed effect:** the track list from canonical metadata, the count, and the before/after queue diff. **Never the AI's free text as a reason.**
 - **Jam (M3):** guests can't use AI writes. For a host, the dialog warns that the change affects all participants. `playback_control` is refused for guests.
 - **Concurrency (M3):** writes need `expected_revision`, so a stale AI view can't clobber the user's edits.
-- **Undo:** every AI write snapshots the queue first, with one-step undo from the toast and the activity panel.
+- **Undo:** each queue write keeps an undo record, with one-step undo from the toast and the activity panel. `queue_add` undo removes the AI's own items, at any time. `queue_replace` snapshots the queue first: while the queue is untouched undo restores it exactly; once playback has only moved on (the next song started) the replaced songs go back after the current song and the AI's songs that haven't played yet are removed; after the user edits the queue it can't be undone and the entry stops offering Undo. The newest 20 writes keep a record; older entries stop offering Undo. `playback_control` is logged but not undoable.
 - **Minimised or tray:** a toast opens the dialog. **A toast button never approves.**
 - **Accessibility:** full keyboard support and `Accessible.name` on the dialog and the panel.
 - **Recommendations (M12):** a setting, on by default, stops AI-sourced plays from being reported to YTM ("AI sessions don't train my recommendations"). AI plays can also be excluded from Liner Notes.

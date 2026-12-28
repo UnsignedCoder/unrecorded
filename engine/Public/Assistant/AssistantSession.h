@@ -101,7 +101,12 @@ namespace unsignedhx {
      *
      * Retries: 429, 529 and 503 (and the providers' rate-limit/overloaded stream errors) are
      * retried up to MaxRetries times, waiting `retry-after` (capped) or a backoff, and only if no
-     * text was shown yet. The stop token cancels everything, including the wait.
+     * text was shown yet. The stop token cancels everything, including the wait. A cancel while
+     * tools run answers every unfinished call with an error result, so the history the session
+     * keeps is still valid for the provider (each tool_use has its tool_result).
+     *
+     * Spend: the usage a response reported is recorded in the SpendLedger on every path out of
+     * a request (error, cancel, cut-off stream, retry), not only for a completed answer.
      *
      * @note Not thread-safe: one turn at a time (the service serialises them).
      */

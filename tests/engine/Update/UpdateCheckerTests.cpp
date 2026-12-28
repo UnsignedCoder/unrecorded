@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <compare>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -57,6 +58,19 @@ TEST(SemVer, OrdersBySemverPrecedence) {
     EXPECT_FALSE(UpdateChecker::IsNewer("1.2.0", "1.2.0"));
     EXPECT_FALSE(UpdateChecker::IsNewer("1.1.0", "1.2.0")) << "never offers a downgrade";
     EXPECT_FALSE(UpdateChecker::IsNewer("garbage", "1.0.0"));
+}
+
+// Review batch 4: two numeric pre-release identifiers were compared through *ParseNumber, which
+// is empty for a number Parse would refuse (2^31 and up); a SemVer built directly could hold one,
+// and the dereference was undefined behaviour.
+TEST(SemVer, HugeNumericPreReleaseIdentifiersCompareWithoutParsing) {
+    const SemVer Huge{1, 0, 0, "rc.99999999999999999999"};
+    const SemVer Small{1, 0, 0, "rc.2"};
+    EXPECT_GT(Huge, Small);
+    EXPECT_LT(Small, Huge);
+    EXPECT_EQ(Huge, (SemVer{1, 0, 0, "rc.99999999999999999999"}));
+    EXPECT_LT((SemVer{1, 0, 0, "rc.99999999999999999998"}), Huge);
+    EXPECT_EQ((SemVer{1, 0, 0, "rc.10"} <=> SemVer{1, 0, 0, "rc.9"}), std::strong_ordering::greater) << "numeric, not text";
 }
 
 TEST(UpdateChecker, ParsesARealShapedReleaseAndIgnoresItsUrls) {
