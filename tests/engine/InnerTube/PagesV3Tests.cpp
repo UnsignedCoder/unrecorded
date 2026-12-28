@@ -9,6 +9,7 @@
 #include "engine/Public/Cache/AudioCacheManager.h"
 #include "engine/Public/Cache/OfflineDownloader.h"
 #include "engine/Public/InnerTube/Parsers/Pages.h"
+#include "tests/common/TestTempDir.h"
 
 using namespace unsignedhx;
 using nlohmann::json;
@@ -156,7 +157,7 @@ TEST(PagesV3, AlbumKeepsTheCarouselsUnderItsTracks) {
 }
 
 TEST(OfflineDownloader, DownloadsPinsSkipsDuplicatesAndReportsFailures) {
-    const auto Dir = std::filesystem::temp_directory_path() / "ytm-cache-tests" / "offline";
+    const auto Dir = Testing::TestTempDir("ytm-cache-tests") / "offline";
     std::filesystem::remove_all(Dir);
     auto Cache = AudioCacheManager::Create(Dir / "audio", Dir / "key.bin", 64ull * 1024 * 1024);
     ASSERT_TRUE(Cache) << Cache.error().ToString();

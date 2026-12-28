@@ -15,11 +15,12 @@
 #include "engine/Public/Auth/CredentialStore.h"
 #include "engine/Public/Cache/AudioCacheManager.h"
 #include "engine/Public/Crypto/SecretProtector.h"
+#include "tests/common/TestTempDir.h"
 
 using namespace unsignedhx;
 
 // M0-09 (ADR-0140). TPM cases use a per-process test key name and delete it afterwards, so they
-// never touch the real profile's key; without a usable TPM they skip. Files live under %TEMP%.
+// never touch the real profile's key; without a usable TPM they skip. Files live in the test process's own scratch folder (Testing::TestTempDir).
 
 namespace {
     /** A TPM key name private to this test process. */
@@ -34,7 +35,7 @@ namespace {
     std::vector<std::uint8_t> Bytes(const std::string& Text) { return {Text.begin(), Text.end()}; }
 
     std::filesystem::path Scratch(const char* Name) {
-        const auto Dir = std::filesystem::temp_directory_path() / "ytm-secret-tests" / Name;
+        const auto Dir = Testing::TestTempDir("ytm-secret-tests") / Name;
         std::error_code Ec;
         std::filesystem::remove_all(Dir, Ec);
         std::filesystem::create_directories(Dir);

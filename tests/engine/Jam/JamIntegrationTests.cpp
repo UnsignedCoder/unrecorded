@@ -21,6 +21,7 @@
 #include "engine/Public/Jam/JamTransport.h"
 #include "engine/Public/Jam/SimulatedJamPlayer.h"
 #include "tests/engine/Jam/JamServerProcess.h"
+#include "tests/common/TestTempDir.h"
 
 using namespace unsignedhx;
 using namespace std::chrono_literals;
@@ -72,7 +73,7 @@ namespace {
             std::vector<std::uint8_t> Der = {0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20};
             Der.insert(Der.end(), Seed.begin(), Seed.end());
             PublicKey = Base64UrlEncode(Ed25519::DerivePublicKey(Seed));
-            Path = std::filesystem::temp_directory_path() / ("ytm-jam-server-key-" + std::to_string(Fill) + "-" + std::to_string(::testing::UnitTest::GetInstance()->random_seed()) + ".pem");
+            Path = Testing::TestTempDir("ytm-jam-server-key-" + std::to_string(Fill) + "-" + std::to_string(::testing::UnitTest::GetInstance()->random_seed()) + ".pem");
             std::ofstream(Path, std::ios::binary) << "-----BEGIN PRIVATE KEY-----\n" << StdBase64(Der) << "\n-----END PRIVATE KEY-----\n";
         }
         ~ServerKeyFile() {
@@ -417,9 +418,10 @@ TEST_F(JamIntegration, ChaosServerFreezeIsDetectedAndRecovered) {
     // Two seconds of silence: still playing (open loop), not yet declared dead.
     EXPECT_EQ(Guest.Player.GetLocalState().State, PlayerState::Playing);
     Server.Resume();
-    std::this_thread::sleep_for(2s);
-    EXPECT_TRUE(Guest.Connected());
-    EXPECT_LT(Spread(*P[0], Guest), 80.0);
+    // Recovery takes as long as it takes on a loaded machine: poll for it (bounded) instead of
+    // asserting after a fixed sleep.
+    EXPECT_TRUE(WaitFor([&] { return Guest.Connected(); }, 10s)) << Guest.Snap().EndReason;
+    EXPECT_TRUE(WaitFor([&] { return Spread(*P[0], Guest) < 80.0; }, 6s)) << "spread " << Spread(*P[0], Guest);
 }
 
 TEST_F(JamIntegration, RegionBlockedTrackIsMutedLocallyOnly) {

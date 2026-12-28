@@ -7,6 +7,7 @@
 #include "engine/Public/InnerTube/ContextBootstrap.h"
 #include "engine/Public/InnerTube/InnerTubeClient.h"
 #include "engine/Public/Net/HttpClient.h"
+#include "tests/common/TestTempDir.h"
 
 using namespace unsignedhx;
 
@@ -15,7 +16,7 @@ using namespace unsignedhx;
 // response", because the point is to observe.
 TEST(StreamSpike, LIVE_PlayerResponseShapeSignedOut) {
     HttpClient Http(DefaultUserAgent);
-    ContextBootstrap Bootstrap(Http, std::filesystem::temp_directory_path() / "ytm-spike-context.json", std::chrono::seconds(0));
+    ContextBootstrap Bootstrap(Http, Testing::TestTempDir("ytm-spike-context.json"), std::chrono::seconds(0));
     InnerTubeClient Client(Http, Bootstrap);
     auto Config = Client.GetConfig(true);
     ASSERT_TRUE(Config) << Config.error().ToString();

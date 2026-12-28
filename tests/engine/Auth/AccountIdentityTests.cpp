@@ -14,6 +14,7 @@
 #include "engine/Public/InnerTube/InnerTubeClient.h"
 #include "engine/Public/Library/LibraryCache.h"
 #include "engine/Public/Net/HttpClient.h"
+#include "tests/common/TestTempDir.h"
 
 using namespace unsignedhx;
 using nlohmann::json;
@@ -249,7 +250,7 @@ TEST(InnerTubeIdentity, HeadersCarryAuthUserAndPageIdAndTheSameSapisidHash) {
 
 TEST(InnerTubeIdentity, ClientDefaultsToTheFirstAccountAndRemembersTheChoice) {
     HttpClient Http{"test"};
-    ContextBootstrap Bootstrap{Http, std::filesystem::temp_directory_path() / "ytm-identity-test-context.json"};
+    ContextBootstrap Bootstrap{Http, Testing::TestTempDir("ytm-identity-test-context.json")};
     InnerTubeClient Client{Http, Bootstrap};
     EXPECT_TRUE(Client.GetIdentity().IsDefault());
     Client.SetIdentity(*AccountIdentity::Make(1, "100000000000000000001"));
@@ -268,7 +269,7 @@ TEST(ContextBootstrapIdentity, CachedConfigRemembersTheAuthUserItWasFetchedFor) 
 // --- Per-identity library ---
 
 TEST(LibraryRebind, RebindEmptiesTheSnapshotAndDropsAStaleSyncResult) {
-    const auto Dir = std::filesystem::temp_directory_path() / "ytm-library-rebind";
+    const auto Dir = Testing::TestTempDir("ytm-library-rebind");
     std::filesystem::remove_all(Dir);
     LibraryCacheManager Cache(Dir / "metadata.json");
     LibrarySnapshot First;

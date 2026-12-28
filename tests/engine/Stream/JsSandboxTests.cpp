@@ -6,6 +6,7 @@
 #include <nlohmann/json.hpp>
 
 #include "engine/Public/Stream/JsSandbox.h"
+#include "tests/common/TestTempDir.h"
 
 using namespace unsignedhx;
 using namespace std::chrono_literals;
@@ -91,7 +92,7 @@ TEST(JsSandbox, ChildIsACapabilitylessAppContainerWithMitigations) {
 namespace {
     /** Runs the box directly (no sandbox: a protocol test) with Input on stdin; its stdout lines. */
     std::vector<std::string> RunBoxRaw(const std::string& Input) {
-        const auto Dir = std::filesystem::temp_directory_path() / ("ytm-jsbox-raw-" + std::to_string(GetCurrentProcessId()));
+        const auto Dir = Testing::TestTempDir("ytm-jsbox-raw-" + std::to_string(GetCurrentProcessId()));
         std::filesystem::create_directories(Dir);
         std::ofstream(Dir / "in.txt", std::ios::binary) << Input;
         SECURITY_ATTRIBUTES Inherit{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};

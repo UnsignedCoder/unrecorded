@@ -8,6 +8,7 @@
 
 #include "engine/Public/Playback/FallbackBackend.h"
 #include "engine/Public/Stream/JsSandbox.h"
+#include "tests/common/TestTempDir.h"
 
 using namespace unsignedhx;
 using namespace unsignedhx::FallbackProtocol;
@@ -230,7 +231,7 @@ TEST(FallbackProtocol, ControllerScriptHoldsTheWantedVolumeAgainstThePage) {
 }
 
 TEST(FallbackBackend, RejectsBadIdsAndCommandsBeforeStart) {
-    FallbackBackend Backend(FallbackOptions{.ProfileDirectory = std::filesystem::temp_directory_path() / "ytm-fallback-unused"});
+    FallbackBackend Backend(FallbackOptions{.ProfileDirectory = Testing::TestTempDir("ytm-fallback-unused")});
     EXPECT_EQ(Backend.Load("not-an-id").error().Code, ErrorCode::InvalidArgument);
     EXPECT_EQ(Backend.Load("dQw4w9WgXcQ").error().Code, ErrorCode::InvalidState);
     Backend.Play(); // no window yet: must be a harmless no-op
@@ -240,7 +241,7 @@ TEST(FallbackBackend, RejectsBadIdsAndCommandsBeforeStart) {
 
 // The real thing: YouTube Music's own player in the hidden WebView2, muted.
 TEST(FallbackBackend, LIVE_PlaysPausesAndSeeks) {
-    FallbackBackend Backend(FallbackOptions{.ProfileDirectory = std::filesystem::temp_directory_path() / "ytm-fallback-profile"});
+    FallbackBackend Backend(FallbackOptions{.ProfileDirectory = Testing::TestTempDir("ytm-fallback-profile")});
     ASSERT_TRUE(Backend.Start());
     std::atomic<int> Changes{0};
     Backend.SetStateCallback([&](PlayerState) { ++Changes; });

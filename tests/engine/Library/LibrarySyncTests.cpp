@@ -10,6 +10,7 @@
 #include <nlohmann/json.hpp>
 
 #include "engine/Public/Library/LibraryCache.h"
+#include "tests/common/TestTempDir.h"
 
 using namespace unsignedhx;
 
@@ -64,7 +65,7 @@ namespace {
     };
 
     std::filesystem::path FreshFile() {
-        const auto Dir = std::filesystem::temp_directory_path() / "ytm-library-tests";
+        const auto Dir = Testing::TestTempDir("ytm-library-tests");
         std::filesystem::create_directories(Dir);
         const auto Path = Dir / ("metadata_" + std::to_string(::testing::UnitTest::GetInstance()->random_seed()) + "_" +
                                  ::testing::UnitTest::GetInstance()->current_test_info()->name() + ".json");

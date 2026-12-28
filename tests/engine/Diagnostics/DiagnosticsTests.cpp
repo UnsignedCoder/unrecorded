@@ -13,6 +13,7 @@
 #include "engine/Public/Diagnostics/BundleRedactor.h"
 #include "engine/Public/Diagnostics/DiagnosticBundle.h"
 #include "engine/Public/Diagnostics/ZipWriter.h"
+#include "tests/common/TestTempDir.h"
 
 using namespace unsignedhx;
 
@@ -223,7 +224,7 @@ TEST(ZipWriter, WindowsTarExtractsIt) {
     if (!std::filesystem::exists(Tar)) {
         GTEST_SKIP() << "no tar.exe";
     }
-    const std::filesystem::path Dir = std::filesystem::temp_directory_path() / "ytm-zip-tar-test";
+    const std::filesystem::path Dir = Testing::TestTempDir("ytm-zip-tar-test");
     std::error_code Ec;
     std::filesystem::remove_all(Dir, Ec);
     std::filesystem::create_directories(Dir / "out");
@@ -251,7 +252,7 @@ TEST(DiagnosticBundle, TailStartsAtALineBoundary) {
 }
 
 TEST(DiagnosticBundle, CollectsRedactedLogsAndCrashReports) {
-    const std::filesystem::path Root = std::filesystem::temp_directory_path() / "ytm-bundle-test";
+    const std::filesystem::path Root = Testing::TestTempDir("ytm-bundle-test");
     std::error_code Ec;
     std::filesystem::remove_all(Root, Ec);
     std::filesystem::create_directories(Root / "logs");

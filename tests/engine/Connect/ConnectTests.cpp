@@ -24,6 +24,7 @@
 #include "engine/Public/Crypto/X25519.h"
 #include "engine/Public/Jam/JamIdentity.h"
 #include "engine/Public/Jam/JamProtocol.h"
+#include "tests/common/TestTempDir.h"
 
 using namespace unsignedhx;
 
@@ -582,7 +583,7 @@ TEST(ConnectQr, EncodesThePairingLinkAndDecodesBack) {
 // --- Group file ---
 
 TEST(ConnectGroupStoreTests, RoundTripsUnderDpapiAndForgets) {
-    const std::filesystem::path Dir = std::filesystem::temp_directory_path() / ("ytm-connect-store-" + std::to_string(std::rand()));
+    const std::filesystem::path Dir = Testing::TestTempDir("ytm-connect-store-" + std::to_string(std::rand()));
     const std::filesystem::path File = Dir / "connect-group.bin";
     Result<std::optional<ConnectGroupRecord>> None = ConnectGroupStore::Load(File);
     ASSERT_TRUE(None);

@@ -22,6 +22,7 @@
 #include <windows.h>
 
 #include <crtdbg.h>
+#include "tests/common/TestTempDir.h"
 
 using namespace unsignedhx;
 
@@ -48,7 +49,7 @@ namespace {
      * given way, then returns the report it wrote ("" if none).
      */
     std::string CrashChildAndReadReport(const std::wstring& Mode, DWORD& OutExitCode) {
-        const std::filesystem::path Dir = std::filesystem::temp_directory_path() / (L"ytm-crash-test-" + Mode + L"-" + std::to_wstring(GetCurrentProcessId()));
+        const std::filesystem::path Dir = Testing::TestTempDir("ytm-crash-test") / (L"ytm-crash-test-" + Mode + L"-" + std::to_wstring(GetCurrentProcessId()));
         std::error_code Ec;
         std::filesystem::remove_all(Dir, Ec);
         std::filesystem::create_directories(Dir, Ec);

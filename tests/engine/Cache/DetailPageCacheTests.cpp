@@ -9,13 +9,14 @@
 #include <nlohmann/json.hpp>
 
 #include "engine/Public/Cache/DetailPageCache.h"
+#include "tests/common/TestTempDir.h"
 
 using namespace unsignedhx;
 
 // ADR-0211: albums and artists on disk, per identity, bounded, versioned, validated on load.
 namespace {
     std::filesystem::path Fresh(const char* Name) {
-        const auto Dir = std::filesystem::temp_directory_path() / "ytm-detail-cache-tests" / Name;
+        const auto Dir = Testing::TestTempDir("ytm-detail-cache-tests") / Name;
         std::filesystem::remove_all(Dir);
         std::filesystem::create_directories(Dir);
         return Dir;

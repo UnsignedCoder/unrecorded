@@ -122,7 +122,7 @@ gtest_discover_tests(ytm_engine_tests
 
 # libFuzzer targets (plan 13.7 / 13.10). Off by default: MSVC's /fsanitize=fuzzer needs the
 # ASan runtime. Built from the parser sources alone so the instrumented code is just the parser.
-option(YTM_BUILD_FUZZERS "Build libFuzzer targets (MSVC /fsanitize=fuzzer,address)" OFF)
+option(YTM_BUILD_FUZZERS "Build libFuzzer targets (MSVC /fsanitize=fuzzer /fsanitize=address)" OFF)
 if (YTM_BUILD_FUZZERS AND MSVC)
     add_executable(ytm_fuzz_sse fuzz/SseParserFuzz.cpp ${PROJECT_SOURCE_DIR}/engine/Private/Assistant/SseParser.cpp ${PROJECT_SOURCE_DIR}/engine/Private/Core/Result.cpp)
     target_include_directories(ytm_fuzz_sse PRIVATE ${PROJECT_SOURCE_DIR})

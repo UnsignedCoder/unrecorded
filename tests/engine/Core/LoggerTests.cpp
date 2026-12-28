@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "engine/Public/Core/Logger.h"
+#include "tests/common/TestTempDir.h"
 
 using namespace unsignedhx;
 
@@ -22,7 +23,7 @@ namespace {
     }
 
     std::filesystem::path FreshLogDir(const char* Name) {
-        auto Dir = std::filesystem::temp_directory_path() / "ytm-logger-tests" / Name;
+        auto Dir = Testing::TestTempDir("ytm-logger-tests") / Name;
         std::filesystem::remove_all(Dir);
         return Dir;
     }

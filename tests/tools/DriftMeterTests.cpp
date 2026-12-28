@@ -18,6 +18,7 @@
 #include "tools/drift-meter/Analysis/Fft.h"
 #include "tools/drift-meter/Analysis/SignalPrep.h"
 #include "tools/drift-meter/Analysis/WavFile.h"
+#include "tests/common/TestTempDir.h"
 
 using namespace unsignedhx;
 
@@ -217,7 +218,7 @@ namespace {
         /** @brief Creates the directory. */
         ScratchDir() {
             std::random_device Device;
-            Path = std::filesystem::temp_directory_path() / ("ytm-drift-meter-tests-" + std::to_string(Device()));
+            Path = Testing::TestTempDir("ytm-drift-meter-tests-" + std::to_string(Device()));
             std::filesystem::create_directories(Path);
         }
         /** @brief Removes the directory and everything in it (best effort). */

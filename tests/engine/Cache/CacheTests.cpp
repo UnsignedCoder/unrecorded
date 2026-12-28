@@ -16,6 +16,7 @@
 #include "engine/Public/Crypto/AesGcm.h"
 #include "engine/Public/Crypto/Hash.h"
 #include "../Audio/AacTestFile.h"
+#include "tests/common/TestTempDir.h"
 
 using namespace unsignedhx;
 
@@ -29,7 +30,7 @@ namespace {
     }
 
     std::filesystem::path Fresh(const char* Name) {
-        const auto Dir = std::filesystem::temp_directory_path() / "ytm-cache-tests" / Name;
+        const auto Dir = Testing::TestTempDir("ytm-cache-tests") / Name;
         std::filesystem::remove_all(Dir);
         std::filesystem::create_directories(Dir);
         return Dir;

@@ -1,6 +1,6 @@
 // MigrationService end to end against fakes: FakeYtm (no YouTube Music account) and FakeSpotify
 // (no Spotify), with the real OAuth loopback listener for the sign-in. Every directory is under
-// %TEMP%\ytm-tests-migration: nothing here touches the real profile or a real account.
+// Testing::TestTempDir("ytm-tests-migration"): nothing here touches the real profile or a real account.
 #include <gtest/gtest.h>
 
 #include <chrono>
@@ -18,6 +18,7 @@
 #include "engine/Public/Migration/MigrationService.h"
 #include "engine/Public/Migration/Pkce.h"
 #include "tests/engine/Migration/MigrationFakes.h"
+#include "tests/common/TestTempDir.h"
 
 using namespace unsignedhx;
 using namespace unsignedhx::MigrationTest;
@@ -27,7 +28,7 @@ namespace {
     const std::string ClientId = "0123456789abcdef0123456789abcdef";
 
     std::filesystem::path FreshDir(const std::string& Name) {
-        const std::filesystem::path Dir = std::filesystem::temp_directory_path() / "ytm-tests-migration" / ("svc-" + Name);
+        const std::filesystem::path Dir = Testing::TestTempDir("ytm-tests-migration") / ("svc-" + Name);
         std::error_code Ec;
         std::filesystem::remove_all(Dir, Ec);
         std::filesystem::create_directories(Dir);
@@ -96,7 +97,7 @@ namespace {
         std::unique_ptr<MigrationService> Service;
         std::atomic<int> Published{0};
 
-        explicit Harness(const std::string& Name, const bool bFresh = true) : Dir(bFresh ? FreshDir(Name) : std::filesystem::temp_directory_path() / "ytm-tests-migration" / ("svc-" + Name)) {}
+        explicit Harness(const std::string& Name, const bool bFresh = true) : Dir(bFresh ? FreshDir(Name) : Testing::TestTempDir("ytm-tests-migration") / ("svc-" + Name)) {}
 
         void Start() {
             MigrationServiceOptions O;

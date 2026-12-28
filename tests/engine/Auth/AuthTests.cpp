@@ -9,6 +9,7 @@
 #include "engine/Public/Auth/CredentialStore.h"
 #include "engine/Public/Auth/SapisidHash.h"
 #include "engine/Public/Crypto/Hash.h"
+#include "tests/common/TestTempDir.h"
 
 using namespace unsignedhx;
 
@@ -146,7 +147,7 @@ TEST(CookieJar, HeaderLeavesOutCookiesThatWouldSplitTheHeader) {
 // --- CredentialStore (DPAPI) ---
 
 TEST(CredentialStore, RoundTripsAndNeverStoresPlaintext) {
-    const auto Path = std::filesystem::temp_directory_path() / "ytm-cred-tests" / "cookies.bin";
+    const auto Path = Testing::TestTempDir("ytm-cred-tests") / "cookies.bin";
     std::filesystem::create_directories(Path.parent_path());
     std::filesystem::remove(Path);
     CredentialStore Store(Path);
@@ -170,7 +171,7 @@ TEST(CredentialStore, RoundTripsAndNeverStoresPlaintext) {
 }
 
 TEST(CredentialStore, TamperedFileFailsClosed) {
-    const auto Path = std::filesystem::temp_directory_path() / "ytm-cred-tests" / "tampered.bin";
+    const auto Path = Testing::TestTempDir("ytm-cred-tests") / "tampered.bin";
     std::filesystem::create_directories(Path.parent_path());
     CredentialStore Store(Path);
     CookieJar Jar;

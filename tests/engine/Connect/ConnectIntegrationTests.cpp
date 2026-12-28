@@ -22,6 +22,7 @@
 #include "engine/Public/Jam/JamIdentity.h"
 #include "engine/Public/Jam/JamTransport.h"
 #include "tests/engine/Jam/JamServerProcess.h"
+#include "tests/common/TestTempDir.h"
 
 using namespace unsignedhx;
 using namespace std::chrono_literals;
@@ -89,8 +90,8 @@ namespace {
     class ConnectE2E : public ::testing::Test {
     protected:
         void SetUp() override {
-            Dir = std::filesystem::temp_directory_path() / ("ytm-connect-e2e-" + std::to_string(::testing::UnitTest::GetInstance()->random_seed()) + "-" +
-                                                            ::testing::UnitTest::GetInstance()->current_test_info()->name());
+            Dir = Testing::TestTempDir("ytm-connect-e2e-" + std::to_string(::testing::UnitTest::GetInstance()->random_seed()) + "-" +
+                                       ::testing::UnitTest::GetInstance()->current_test_info()->name());
             std::filesystem::create_directories(Dir);
         }
         void TearDown() override {

@@ -7,6 +7,7 @@
 #include "engine/Public/Assistant/AssistantService.h"
 #include "engine/Public/LinerNotes/LinerNotes.h"
 #include "tests/engine/Assistant/FakeLlmServer.h"
+#include "tests/common/TestTempDir.h"
 
 using namespace unsignedhx;
 using TestSupport::FakeLlmServer;
@@ -17,7 +18,7 @@ using nlohmann::json;
 
 namespace {
     std::filesystem::path FreshDir(const char* Name) {
-        const auto Dir = std::filesystem::temp_directory_path() / "ytm-assistant-service-tests" / Name;
+        const auto Dir = Testing::TestTempDir("ytm-assistant-service-tests") / Name;
         std::filesystem::remove_all(Dir);
         std::filesystem::create_directories(Dir);
         return Dir;

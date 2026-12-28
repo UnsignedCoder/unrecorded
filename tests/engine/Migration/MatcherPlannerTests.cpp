@@ -13,6 +13,7 @@
 #include "engine/Public/Migration/SyncPlanner.h"
 #include "engine/Public/Migration/TrackMatcher.h"
 #include "tests/engine/Migration/MigrationFakes.h"
+#include "tests/common/TestTempDir.h"
 
 using namespace unsignedhx;
 using namespace unsignedhx::MigrationTest;
@@ -28,7 +29,7 @@ namespace {
     }
 
     std::filesystem::path TempFile(const std::string& Name) {
-        const std::filesystem::path Dir = std::filesystem::temp_directory_path() / "ytm-tests-migration";
+        const std::filesystem::path Dir = Testing::TestTempDir("ytm-tests-migration");
         std::filesystem::create_directories(Dir);
         std::error_code Ec;
         std::filesystem::remove(Dir / Name, Ec);

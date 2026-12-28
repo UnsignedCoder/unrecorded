@@ -5,6 +5,7 @@
 
 #include "engine/Public/Cache/ArtworkIdentity.h"
 #include "engine/Public/Cache/ThumbnailCache.h"
+#include "tests/common/TestTempDir.h"
 
 using namespace unsignedhx;
 
@@ -91,7 +92,7 @@ TEST(ArtworkIdentity, AlbumsAndArtistsKeepTheirCoverTracksAndShelves) {
 }
 
 TEST(ThumbnailCache, HoldsTellsWhetherAPictureIsCachedWithoutFetching) {
-    const auto Dir = std::filesystem::temp_directory_path() / "ytm-thumb-holds-test";
+    const auto Dir = Testing::TestTempDir("ytm-thumb-holds-test");
     std::filesystem::remove_all(Dir);
     int Fetches = 0;
     ThumbnailCache Cache(Dir, [&](const std::string&, const std::stop_token&) -> Result<std::string> {

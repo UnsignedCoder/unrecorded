@@ -16,6 +16,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include "tests/common/TestTempDir.h"
 #endif
 
 using namespace unsignedhx;
@@ -24,7 +25,7 @@ using namespace std::chrono_literals;
 namespace {
     /** A fake profile folder with a nested "Cookies" file. */
     std::filesystem::path MakeFakeProfile(const char* Name) {
-        const auto Dir = std::filesystem::temp_directory_path() / std::format("ytm-{}-{}", Name, std::chrono::steady_clock::now().time_since_epoch().count());
+        const auto Dir = Testing::TestTempDir(std::format("ytm-{}-{}", Name, std::chrono::steady_clock::now().time_since_epoch().count()));
         std::filesystem::create_directories(Dir / "EBWebView" / "Default" / "Network");
         std::ofstream(Dir / "EBWebView" / "Default" / "Network" / "Cookies") << "not a real cookie store";
         return Dir;
@@ -32,7 +33,7 @@ namespace {
 } // namespace
 
 TEST(LoginProfile, MissingFolderIsSuccess) {
-    const auto Dir = std::filesystem::temp_directory_path() / "ytm-no-such-profile-folder";
+    const auto Dir = Testing::TestTempDir("ytm-no-such-profile-folder");
     std::filesystem::remove_all(Dir);
     EXPECT_TRUE(RemoveProfileDirectory(Dir, 1, 0ms));
     EXPECT_TRUE(DeleteLoginProfile(Dir)); // never starts WebView2 for a folder that isn't there

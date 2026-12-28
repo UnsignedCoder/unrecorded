@@ -5,3 +5,5 @@
 *.png binary
 # Vendored files are hash-pinned (CipherSolver verifies SHA-256): never convert line endings.
 third_party/** -text
+# Fuzz seeds are raw bytes: CR, CRLF and BOM are the point of them, so never convert.
+tests/fuzz/corpus/** -text
