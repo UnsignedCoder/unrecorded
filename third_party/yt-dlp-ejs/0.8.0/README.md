@@ -1,7 +1,7 @@
 # yt-dlp-ejs 0.8.0 (vendored)
 
 JavaScript challenge solver (YouTube signature + n-parameter) by the yt-dlp project.
-Runs **only** inside `ytm-jsbox` (low-integrity, job-confined, no host APIs), see ADR-0010 and ADR-0016.
+Runs **only** inside `ytm-jsbox` (a capability-less AppContainer, job-confined, no host APIs), see ADR-0010b and ADR-0016.
 
 | | |
 |---|---|

@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <fstream>
+#include <limits>
 #include <unordered_map>
 
 #include <nlohmann/json.hpp>
@@ -42,6 +44,40 @@ namespace {
     std::string ComparableChecksum(nlohmann::json Json) {
         Json["fetched_at"] = 0;
         return Hash::ToHex(Hash::Sha256(Json.dump()));
+    }
+
+    /** Key's string, or "" when missing or not a string. */
+    std::string TextField(const nlohmann::json& Object, const char* Key) {
+        const auto It = Object.find(Key);
+        return It != Object.end() && It->is_string() ? It->get<std::string>() : std::string();
+    }
+
+    /** Key's boolean, or Default when missing or not a boolean. */
+    bool FlagField(const nlohmann::json& Object, const char* Key, const bool bDefault) {
+        const auto It = Object.find(Key);
+        return It != Object.end() && It->is_boolean() ? It->get<bool>() : bDefault;
+    }
+
+    /** Key's integer in [0, Max], or Default when missing, not an integer or out of range. */
+    std::int64_t IntField(const nlohmann::json& Object, const char* Key, const std::int64_t Default,
+                          const std::int64_t Max = std::numeric_limits<int>::max()) {
+        const auto It = Object.find(Key);
+        if (It == Object.end() || !It->is_number_integer()) {
+            return Default;
+        }
+        if (It->is_number_unsigned()) {
+            const std::uint64_t Value = It->get<std::uint64_t>();
+            return Value <= static_cast<std::uint64_t>(Max) ? static_cast<std::int64_t>(Value) : Default;
+        }
+        const std::int64_t Value = It->get<std::int64_t>();
+        return Value >= 0 && Value <= Max ? Value : Default;
+    }
+
+    /** Key's array, or an empty one when missing or not an array. */
+    const nlohmann::json& ArrayField(const nlohmann::json& Object, const char* Key) {
+        static const nlohmann::json Empty = nlohmann::json::array();
+        const auto It = Object.find(Key);
+        return It != Object.end() && It->is_array() ? *It : Empty;
     }
 
     nlohmann::json CardsJson(const std::vector<Card>& Cards) {
@@ -122,19 +158,25 @@ Result<LibrarySnapshot> LibrarySnapshot::FromJson(const nlohmann::json& Json) {
         return std::unexpected(Valid.error());
     }
     LibrarySnapshot S;
-    S.SchemaVersion = Json.value("schema_version", 1);
-    S.FetchedAtUnix = Json.value("fetched_at", std::int64_t{0});
-    for (const auto& P : Json["playlists"]) {
+    // Type-checked reads (ADR-0236): the schema leaves description, author, privacy and
+    // thumbnail_url untyped, and json::value() throws on a wrong type, which nothing above
+    // catches. A field of the wrong type reads as missing.
+    S.SchemaVersion = static_cast<int>(IntField(Json, "schema_version", 1));
+    S.FetchedAtUnix = IntField(Json, "fetched_at", 0, std::numeric_limits<std::int64_t>::max());
+    for (const auto& P : ArrayField(Json, "playlists")) {
+        if (!P.is_object()) {
+            continue;
+        }
         Playlist List;
-        List.Id = P.value("playlist_id", "");
-        List.Title = P.value("title", "");
-        List.Description = P.value("description", "");
-        List.Author = P.value("author", "");
-        List.Privacy = P.value("privacy", "");
-        List.TrackCount = P.value("track_count", 0);
-        List.ThumbnailUrl = P.value("thumbnail_url", "");
-        List.bOwned = P.value("owned", false);
-        for (const auto& T : P["tracks"]) {
+        List.Id = TextField(P, "playlist_id");
+        List.Title = TextField(P, "title");
+        List.Description = TextField(P, "description");
+        List.Author = TextField(P, "author");
+        List.Privacy = TextField(P, "privacy");
+        List.TrackCount = static_cast<int>(IntField(P, "track_count", 0));
+        List.ThumbnailUrl = TextField(P, "thumbnail_url");
+        List.bOwned = FlagField(P, "owned", false);
+        for (const auto& T : ArrayField(P, "tracks")) {
             List.Tracks.push_back(TrackFromJson(T));
         }
         S.Playlists.push_back(std::move(List));

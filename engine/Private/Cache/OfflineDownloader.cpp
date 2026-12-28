@@ -92,7 +92,7 @@ void OfflineDownloader::Run(std::stop_token Token) {
             }
         } else if (Result<DownloadedTrack> Track = Download(VideoId, Token); !Track) {
             Error = Track.error().Message;
-        } else if (Result<void> Stored = Cache.Store(VideoId, Track->Bytes, Track->Itag); !Stored) {
+        } else if (Result<void> Stored = Cache.Store(VideoId, Track->Bytes, Track->Itag, Track->LoudnessDb); !Stored) {
             Error = Stored.error().Message;
         } else if (Result<void> Pinned = Cache.SetPinned(VideoId, true); !Pinned) {
             Error = Pinned.error().Message;

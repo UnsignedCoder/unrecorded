@@ -40,8 +40,8 @@ namespace unsignedhx {
         /**
          * @brief Seeks so the next DecodeNext starts at (or just before) Position.
          * @return The actual start position of the next decoded chunk.
-         * @note AAC seeks land on a frame boundary (≈23ms granularity at 44.1k). The player
-         *       trims the leading samples to hit Position exactly.
+         * @note AAC seeks land on a frame boundary (≈23ms granularity at 44.1k). The decoder
+         *       drops the leading samples itself, so the next chunk starts at Position.
          */
         virtual Result<std::chrono::milliseconds> Seek(std::chrono::milliseconds Position) = 0;
     };

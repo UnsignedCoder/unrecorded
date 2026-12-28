@@ -1,4 +1,4 @@
-# ytm-jsbox: the out-of-process JavaScript sandbox (ADR-0010). Deliberately tiny and isolated:
+# ytm-jsbox: the out-of-process JavaScript sandbox (ADR-0010b; out of process since ADR-0010). Deliberately tiny and isolated:
 # no engine code, no network code. Just QuickJS + a JSON line protocol.
 find_package(qjs CONFIG REQUIRED)
 find_package(nlohmann_json CONFIG REQUIRED)
@@ -16,11 +16,13 @@ if (MSVC)
     target_link_options(ytm-jsbox PRIVATE /STACK:33554432)
 endif ()
 # Dynamic CRT like the rest of the triplet (qjs.lib is /MD). Isolation comes from the
-# low-integrity token + job object the engine launches it with, not from the CRT choice.
+# capability-less AppContainer + job object the engine launches it with (JsSandbox.cpp), not
+# from the CRT choice.
 
 # The vetted yt-dlp-ejs solver (third_party/yt-dlp-ejs, ADR-0016) ships next to the box.
 # CipherSolver checks both files' SHA-256 before loading them.
 set(YTM_EJS_DIR ${PROJECT_SOURCE_DIR}/third_party/yt-dlp-ejs/0.8.0)
 add_custom_command(TARGET ytm-jsbox POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_FILE_DIR:ytm-jsbox>/ejs
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${YTM_EJS_DIR}/core.min.js ${YTM_EJS_DIR}/lib.min.js ${YTM_EJS_DIR}/LICENSE $<TARGET_FILE_DIR:ytm-jsbox>/ejs/)
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${YTM_EJS_DIR}/core.min.js ${YTM_EJS_DIR}/lib.min.js ${YTM_EJS_DIR}/LICENSE $<TARGET_FILE_DIR:ytm-jsbox>/ejs/
+        VERBATIM)

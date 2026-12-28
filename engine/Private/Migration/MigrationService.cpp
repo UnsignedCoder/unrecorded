@@ -1505,6 +1505,16 @@ void MigrationService::ConnectSpotify(const std::string& ClientId, const std::ui
         const auto Run = [&]() -> Result<void> {
             Result<std::string> Verifier = Pkce::MakeVerifier();
             Result<std::string> State = Pkce::MakeState();
+            // Wiped on every way out (a failed bind, no browser, a failed wait), not only after
+            // the exchange (ADR-0238).
+            struct WipeOnExit {
+                Result<std::string>& Secret;
+                ~WipeOnExit() {
+                    if (Secret) {
+                        ApiKeyStore::WipeSecret(*Secret);
+                    }
+                }
+            } WipeVerifier{Verifier};
             if (!Verifier || !State) {
                 return MakeError(ErrorCode::CryptoError, "the system random number generator failed");
             }
@@ -1523,7 +1533,6 @@ void MigrationService::ConnectSpotify(const std::string& ClientId, const std::ui
             }
             Result<void> Exchanged = I.Spotify.ExchangeCode(ClientId, *Code, Redirect, *Verifier, Local.get_token());
             ApiKeyStore::WipeSecret(*Code);
-            ApiKeyStore::WipeSecret(*Verifier);
             if (!Exchanged) {
                 return Exchanged;
             }

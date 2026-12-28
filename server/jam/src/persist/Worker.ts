@@ -19,6 +19,8 @@ export const SUMMARY_GROUP = 'jam-persist';
 const ID22 = /^[A-Za-z0-9_-]{22}$/;
 const VIDEO = /^[A-Za-z0-9_-]{11}$/;
 const MAX_TIME = 8_640_000_000_000_000;
+/** The CHECK on peak_participants and distinct_participants in db/migrations/0001_room_summaries.sql. */
+export const MAX_PARTICIPANTS = 100_000;
 
 function count(v: unknown, max = 10_000_000): v is number {
   return Number.isSafeInteger(v) && (v as number) >= 0 && (v as number) <= max;
@@ -43,7 +45,10 @@ export function parseSummary(text: string): RoomSummary | null {
   if (s['v'] !== 1 || typeof s['sessionId'] !== 'string' || !ID22.test(s['sessionId'])) return null;
   if (!time(s['createdAtMs']) || !time(s['closedAtMs']) || (s['closedAtMs'] as number) < (s['createdAtMs'] as number)) return null;
   if (s['closeReason'] !== 'expired' && s['closeReason'] !== 'shutdown') return null;
-  for (const k of ['peakParticipants', 'distinctParticipants', 'queueAdds', 'chatMessages', 'hostChanges', 'failovers']) if (!count(s[k])) return null;
+  // The participant counts match the table's CHECK (0..100,000, 0001_room_summaries.sql): a
+  // value between that and the general cap failed in Postgres, was rethrown and stayed pending.
+  for (const k of ['peakParticipants', 'distinctParticipants']) if (!count(s[k], MAX_PARTICIPANTS)) return null;
+  for (const k of ['queueAdds', 'chatMessages', 'hostChanges', 'failovers']) if (!count(s[k])) return null;
   const plays = s['plays'];
   const reactions = s['reactions'];
   if (!Array.isArray(plays) || plays.length > 1000 || !Array.isArray(reactions) || reactions.length > 2000) return null;

@@ -174,7 +174,7 @@ flowchart LR
 
 **No new dependencies.** Everything is first-party code over the existing HttpClient, nlohmann (via `ParseJson`) and CNG hashing.
 
-**Residual risk:** LRCLIB content is user-contributed, so a matching but wrong or offensive lyric can still be shown (confidence cut-off and duration match limit it); the cache and offsets files are plaintext (lyrics are public text; the ids are hashed).
+**Residual risk:** LRCLIB content is user-contributed, so a matching but wrong or offensive lyric can still be shown (confidence cut-off and duration match limit it); the cache and offsets files are plaintext (lyrics are public text). The file names and offset keys are an unkeyed SHA-256 of the video id, which anyone with a candidate id can recompute, and each cache file holds its id in plain text, so the folder shows which songs had lyrics looked up (ADR-0238 corrects the earlier "the ids are hashed").
 
 ### M8 lyrics UI mini pass (2026-11-26, app half of Phase 8)
 
@@ -264,7 +264,7 @@ flowchart LR
 | Threat | Exposure | Fix / status | Test |
 |---|---|---|---|
 | A hijacked or spoofed update answer delivers code | None by design | The app never downloads or runs an update (ADR-0081). It shows a banner, and the user installs from the browser (SmartScreen, download protections) | review; `UpdateChecker.*` |
-| A tampered answer steers the browser elsewhere | Low | Only `tag_name` is read; it must be `v` + strict semver from URL-safe characters; the page URL is rebuilt from it under the fixed `github.com/blackingg/ytm-desktop/releases/tag/` prefix, re-checked by `UpdateBridge` and by `ExternalUrlGuard`. `html_url`, asset URLs, names and notes are ignored (the fixture points them at `evil.example`) | `ParsesARealShapedReleaseAndIgnoresItsUrls`, `RefusesDraftsPrereleasesAndOddTags` |
+| A tampered answer steers the browser elsewhere | Low | Only `tag_name` is read; it must be `v` + strict semver from URL-safe characters; the page URL is rebuilt from it under the fixed `github.com/UnsignedCoder/unrecorded/releases/tag/` prefix, re-checked by `UpdateBridge` and by `ExternalUrlGuard`. `html_url`, asset URLs, names and notes are ignored (the fixture points them at `evil.example`) | `ParsesARealShapedReleaseAndIgnoresItsUrls`, `RefusesDraftsPrereleasesAndOddTags` |
 | Redirect, plain HTTP, oversized or deep JSON | Low | Pinned URL, HttpClient refuses http, no redirects (a 3xx is an error), 256 KB cap, depth 16, no retries | `SendsOnePinnedNoRedirectRequestWithACap`, `NoUpdateWhenCurrentOrNoReleaseOrError` |
 | Downgrade or "fake older latest" | Low | Offered only if strictly newer by semver precedence; drafts and pre-releases refused | `OrdersBySemverPrecedence` |
 | Privacy of the check | Info | Default on, once a day; one anonymous GET (IP and version only, `Unrecorded/<v>` UA, no cookies or tokens); a toggle in Settings > About | `SendsOnePinnedNoRedirectRequestWithACap` |
@@ -868,7 +868,7 @@ flowchart LR
 | CSRF / login injection through the redirect (an attacker's own code delivered to the victim's callback, linking the attacker's account) | `state` (32 random bytes) compared in constant time; a wrong or missing state is refused and doesn't end the wait; first occurrence of each parameter wins | Mitigated (tests: wrong state, strays, duplicates) |
 | Localhost web servers in desktop apps reachable from any web page (Zoom 2019: a local server let any site start calls; DNS-rebinding attacks on local APIs) | The listener exists only during a sign-in (at most 3 minutes), serves one path, accepts one good request then closes; it performs no action other than handing the code to the waiting sign-in; it binds 127.0.0.1, not `localhost` | Mitigated |
 | Reflected XSS / open redirect on OAuth callback pages | Fixed answer pages that echo nothing, `Content-Security-Policy: default-src 'none'`, `nosniff`, `no-store`, `no-referrer`; no redirect | Not exposed |
-| Slowloris-style hold of the listener | 5 s and 8 KB per request, sequential accept, 8 strays end the attempt | Mitigated |
+| Slowloris-style hold of the listener | 5 s and 8 KB per request, sequential accept; strays are answered and ignored without limit (ADR-0227), so only the 3-minute timeout ends the attempt | Mitigated |
 | Infostealers lifting OAuth refresh tokens and app session files (Lumma, RedLine and others target Discord, Steam and browser token stores in plain or DPAPI-only files) | Refresh token sealed by `ApiKeyStore` (SecretProtector: TPM-wrapped over DPAPI where a TPM exists, ADR-0140); the access token only in memory; both wiped after use; never logged (`LogMigration` logs method and host only), never in `MigrationSnapshot` or QML; Disconnect deletes the file | Mitigated as far as a user-mode app can (malware running as the user can still call DPAPI/TPM) |
 | Following attacker-controlled pagination links (SSRF-like: a `next` URL pointing elsewhere sends the bearer token to another host) | `next` is followed only when it starts with the API base; `Call` refuses any URL off `ApiBase`; redirects off | Mitigated (test) |
 | Hostile `Retry-After` stalling a client forever | Waits at most 120 s (honouring the stop token), 3 retries; longer becomes RateLimited and the job pauses | Mitigated (test) |
@@ -1249,3 +1249,75 @@ flowchart LR
 **Residual risk:** a hostile stream can still make playback silent for the samples it corrupts (by design: silence instead of noise). The limiter is a sample-peak limiter: inter-sample peaks after the DAC can exceed -0.1 dBFS by a fraction of a dB.
 
 Sources: [Mozilla bug 1633747](https://bugzilla.mozilla.org/show_bug.cgi?id=1633747), [cppreference, std::clamp (NaN behaviour follows from its comparisons)](https://en.cppreference.com/w/cpp/algorithm/clamp), [cppreference, floating-integral and floating-point conversions (out-of-range is undefined)](https://en.cppreference.com/w/cpp/language/implicit_conversion).
+
+### Own-code exploit review: retries and parsers (2026-12-10, ADR-0236)
+
+**Scope:** the ADR-0236 diff: `HttpClient` (retry policy, `IsLoopbackHttpUrl`), `InnerTubeClient` (`Post`, `PostAs`, `IsReadOnlyEndpoint`), `SpotifyClient::Call`, `McpSession::Dispatch`, `CookieJar::ParseNetscapeFile`/`ParseExpiry`, `StreamParsing::UrlDecode`, `SseParser::Feed`, `RateLimiter`, `InnerTubeConfig::FromJson`, `LibrarySnapshot::FromJson` and the Jam server's `RespParser`.
+
+Method: how comparable clients failed on automatic retries of state-changing requests, on host names that look like IP literals, and on JSON-RPC framing, then whether the diff has the same weakness. Web content was read as data.
+
+```mermaid
+flowchart LR
+    REQ["request failed"] --> ID{"idempotent?<br/>(read endpoint, GET)"}
+    ID -- yes --> RT["retry: timeout, network,<br/>429, 5xx"]
+    ID -- no --> NS{"connection never opened?"}
+    NS -- yes --> RT
+    NS -- no --> F["fail: the server may have acted"]
+```
+
+**Findings (fixed in this batch):**
+
+| ID | Finding | Severity | Fix | Test |
+|---|---|---|---|---|
+| R-10 | InnerTube mutations were retried twice on a timeout, a dropped connection, 429 or 5xx, so a request the server had already carried out ran again: a second playlist, a track added twice, repeated feedback. RFC 9110 9.2.2: a client should not automatically retry a non-idempotent request. `SpotifyClient::Call` re-sent a POST (adding playlist items) on 502/503 | Medium (duplicate changes in the user's account; more account traffic) | `HttpRequest::Replay`; POST and every InnerTube endpoint outside the read allowlist are retried only when the connection never opened; Spotify POSTs only on 429 | `HttpClient.OnlyIdempotentRequestsAreRetriedAfterReachingTheServer`, `HttpClient.ANonIdempotentPostReachesALocalServerOnceEvenOnA5xx`, `InnerTubeClient.OnlyReadEndpointsCountAsSafeToRepeat` |
+| R-11 | `http://127.0.0.1./` and `http://127.0.0.1.evil/` passed the "literal loopback IP" check. curl treats a trailing dot as a DNS name (the same parsing gap behind curl's CVE-2022-30115, HSTS bypass via a trailing dot, and CVE-2022-27779, cookies for a trailing-dot TLD), so plain http, with an assistant API key if one was set, could go wherever that name resolved, with the proxy bypassed | Medium (needs a hostile assistant endpoint setting; the user enters it) | Exactly four octets, no trailing dot, no empty port | `HttpClient.LoopbackCheckAcceptsOnlyExactLiterals` |
+| R-12 | MCP: a `jsonrpc` that was a number made `value()` throw; the catch answered -32602 or nothing, so a client got the wrong error or hung waiting | Low (protocol conformance; no crash, the catch held) | Type-checked; -32600 Invalid Request with the id when readable (JSON-RPC 2.0 section 5.1) | `McpCore.ANonStringJsonrpcIsInvalidRequestWithTheIdWhenReadable`, golden transcript |
+| R-13 | cookies.txt expiry read with an unchecked `from_chars`: `never` or an overflowing value became 0 and `-5` stayed -5, both kept as session cookies; `123abc` became 123 | Low (a malformed file the user imports keeps cookies it shouldn't) | `CookieJar::ParseExpiry`: digits, optional fraction, empty or 0 for a session cookie; anything else drops the line | `CookieJar.ExpiryIsReadCheckedAndABadOneInvalidatesTheLine` |
+| R-14 | Parser robustness: `%-1` decoded to 0xFF in `UrlDecode` (from_chars takes a sign); an empty SSE chunk split a CRLF and one event into two; a wrong-typed field in the cached context or `metadata.json` threw an uncaught `type_error` (local DoS from a damaged file), and a cached context with a future `fetched_at` was reused forever; the RESP parser's 64 KiB line cap didn't hold when the CRLF came in the same chunk; `RateLimiter::Acquire` over its capacity never returned | Low | Two hex digits; empty chunks keep the CR state; type- and range-checked reads; the cap holds for every line; over-capacity requests are refused at once | `StreamParsing.QueryHelpersRoundTrip`, `SseParser.ACrLfSplitByAnEmptyChunkIsStillOneLineEnding`, `SseParser.EveryThreeWayChunkingMatchesTheWholeStream`, `ContextBootstrap.WrongTypedCachedFieldsReadAsMissing` (also `IsWithinTtl`), `LibraryCache.WrongTypedFieldsTheSchemaAllowsReadAsMissing`, `RESP: the line cap holds whether or not the CRLF came with the line`, `RateLimiter.ARequestOverCapacityIsRefusedAtOnce` |
+
+**Threats checked, not susceptible:**
+
+| Threat | Why we're not exposed |
+|---|---|
+| A 401 resend repeating a mutation | A 401 is a refusal before the action; the one context refresh and resend stays for every endpoint |
+| A POST that never reached the server being lost instead of retried | DNS, proxy-resolve and connect failures are still retried for every request: nothing was sent |
+| Other look-alike loopback hosts (`0x7f.0.0.1`, `127.000.0.1`, `127.1`, `localhost`, `a@127.0.0.1`, `127.0.0.1%2e`) | Refused already, or by the exact-four-octets rule; covered by the loopback tests |
+
+**Residual risk:** curl transparently reconnects once when a reused connection turns out to be dead before any response; that is libcurl's behaviour, not our retry loop, and not changed here. A mutation that timed out is reported as failed even if the server applied it; the next read shows the real state.
+
+Sources: [RFC 9110 section 9.2.2, idempotent methods](https://www.rfc-editor.org/rfc/rfc9110#section-9.2.2), [curl CVE-2022-30115](https://curl.se/docs/CVE-2022-30115.html), [curl CVE-2022-27779](https://curl.se/docs/CVE-2022-27779.html), [JSON-RPC 2.0 specification](https://www.jsonrpc.org/specification).
+
+### Own-code exploit review: OS, network, security and parsing findings (2026-12-10, ADR-0238)
+
+**Scope:** the ADR-0238 diff: the signer checks in `release.yml`, `ci.yml`, `tools/dev-shell.ps1`, `tools/package.ps1`, `tools/signing-selftest.ps1` and `tools/webview2-fixed.ps1`; the delay-load hook (`ProcessHardening.cpp`); `JsSandbox::Start`/`Inspect` and `ytm-jsbox`; `ShellRegistration` (Run key); `AesGcm`, `Hash`, `EncryptedFile`; the secret wipes in `Hash::HkdfSha256`, `ConnectPairing` and `MigrationService::ConnectSpotify`; `AudioCacheManager`'s key load; `ThumbnailCache::RewriteSize`; `Mp4EditList`; `CookieJar::ToHeader`; `ContextBootstrap::ExtractYtcfg`; `HttpClient`'s proxy; the Jam gateway's close codes.
+
+Method: each finding from the OS, networking, security and parsing lessons was checked against the code at 9f3bff8 and fixed only when the code was wrong; where a test could fail before the fix it does. Web content was read as data.
+
+**Findings (fixed in this batch):**
+
+| ID | Finding | Severity | Fix | Test |
+|---|---|---|---|---|
+| R-15 | Release and CI trusted vcpkg, Inno Setup and the WebView2 runtime when the signer subject merely *contained* `O=Microsoft Corporation` or `O=Pyrsys B.V.`: any valid Authenticode certificate whose subject held that text (in a CN or OU, say) passed | Medium (a build-tool swap in CI would sign and ship) | Exact, case-sensitive subject for vcpkg and ISCC (checked against the installed copies); the O= attribute anchored to a whole RDN where Microsoft's CN varies (WebView2, self-test, `webview2-fixed.ps1`) | Manual: the subjects of the local vcpkg.exe and ISCC.exe match the pinned strings (no workflow test harness) |
+| R-16 | The delay-load hook returned null when System32 had no loadable copy; delayimp then called `LoadLibraryEx(Name, nullptr, 0)`, whose search starts in the application folder, so a DLL planted next to the exe loaded | Medium (needs write access to the install folder, which a per-user install gives the user's own processes) | The hook raises delayimp's own `ERROR_MOD_NOT_FOUND` exception instead | `ProcessHardening.ADelayLoadMissingFromSystem32FailsInsteadOfSearchingTheExeFolder` |
+| R-17 | JS sandbox: `CreateJobObjectW`, both `SetInformationJobObject` calls, `SetHandleInformation` and `InitializeProcThreadAttributeList` were unchecked, so the box could run with no CPU, memory or process limits; a failed second `CreatePipe` leaked the first pipe's child end | Medium (the limits are the second wall after the AppContainer) | Every call checked, fail closed (no box, the fallback plays); handles closed on each error path; `Inspect` reads the job limits back from the kernel | `JsSandbox.ChildIsACapabilitylessAppContainerWithMitigations` (now asserts the job limits) |
+| R-18 | `ytm-jsbox`: a request field of the wrong type made `json::value()` throw, and a result holding a lone surrogate made `dump()` throw; nothing caught either, so the box died with every call in flight | Low (local DoS of native playback; the engine restarts the box) | Type-checked readers with clamped ranges; replies dumped with `error_handler_t::replace` | `JsSandbox.WrongTypedRequestFieldsGetRepliesNotACrash`, `JsSandbox.ALoneSurrogateInAResultIsReplacedNotFatal` |
+| R-19 | The Run-key reader passed `RRF_RT_REG_SZ` without `RRF_NOEXPAND`, which also accepts `REG_EXPAND_SZ` and returns it expanded: a `%VAR%` command read as ours | Low | `RRF_NOEXPAND`: an expandable value counts as absent | `ytm_platform_tests` `ShellRegistrationWritesAndRemovesHkcuKeys` (a REG_EXPAND_SZ Run value reads as absent) |
+| R-20 | CNG lengths are `ULONG`: `AesGcm::Seal/Open/RandomBytes` and `HmacSha256` cast `size_t` down, so input over 4 GiB was processed only in part; `Hash::Digest` ignored `BCryptHash`'s status and could return a zero digest; `EncryptedFile` let a file reach more than 2^32 chunks (the u32 index in the nonce wraps: nonce reuse under one key) and trusted any plaintext size in the header | Medium in principle, Low in practice (needs > 4 GiB in one call or a 16 TiB file) | Refused over `ULONG`; the hash feeds pieces and aborts on a CNG failure; `EncryptedFile::ChunkCount` caps at 2^32 on write and on open | `AesGcm.InputsOver4GiBAreRefusedNotTruncated`, `EncryptedFile.ChunkCountStopsBeforeTheIndexWraps` |
+| R-21 | Secrets left in freed memory: HKDF's key stream past the requested length and on its error path; the Spotify PKCE verifier on every exit but success; the Connect group secret's encoded copies in `Grant` and `OnGranted`, and a generated key when `Begin` failed | Low (memory disclosure needs a second bug or a dump) | Wiped on every path (`SecureZeroMemory` on the JSON's own string via `get_ref`, a scope guard for the verifier) | None: local buffers aren't observable from a test |
+| R-22 | `AudioCacheManager` read a key file it couldn't open (locked by an antivirus scan or a backup) as empty, judged the key unusable and made a new one: the whole cache became unreadable | Low (data loss: every cached track refetched) | A read failure is an `IoError`: no cache this run, the key is kept | `AudioCacheManager.ALockedKeyFileIsAnErrorNotANewKey` |
+| R-23 | Remote input with super-linear cost: `ThumbnailCache` ran `std::regex` (recursive backtracking in MSVC) on a URL from a response; `ExtractYtcfg` scanned to the end of the page for every unclosed `ytcfg.set({`, quadratic | Low (DoS from a hostile or broken response) | A linear suffix scan with the regex's exact semantics; 64 markers at most, 8 MiB per object | `ThumbnailCache.SizeRewriteMatchesTheOldPatternAndIsLinear`, `ContextBootstrap.ManyUnclosedYtcfgMarkersCostLinearTime` |
+| R-24 | `Mp4EditList` read the `mdhd` version byte before checking the box had one: an empty `mdhd` at the end of `moov` read one byte past the buffer | Low (the decoder's MP4 gate rejects such a file first) | Bounds check before the read | `Mp4EditList.AnEmptyMdhdAtTheEndOfTheMoovIsNotReadPastTheBuffer` |
+| R-25 | `CookieJar::ToHeader` joined names and values unchecked: a stored or imported cookie holding `;` added cookies, and CR/LF added header lines | Low (the cookies come from the user's own file or YouTube's answers) | Cookies with `;` or control characters (and `=` or a space in the name) are left out of the header | `CookieJar.HeaderLeavesOutCookiesThatWouldSplitTheHeader` |
+| R-26 | `HttpClient` used the Windows proxy for every host, ignoring the bypass list, so intranet or excluded hosts went through the proxy | Low (privacy and reachability) | The bypass list becomes `CURLOPT_NOPROXY` (`*.x`, IPv4 `a.b.*` as CIDR, `<local>` as loopback, `*`); entries curl can't express keep the proxy | `HttpClient.ProxyBypassListBecomesCurlNoProxy` |
+
+**Threats checked, not susceptible:**
+
+| Threat | Why we're not exposed |
+|---|---|
+| Widening the proxy bypass by translation (a pattern that bypasses more than Windows would) | Only exact forms are translated; any other wildcard, `host:port` and malformed entries are dropped, so those hosts keep the proxy |
+| A delay-loaded DLL found in the current directory | `SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)` leaves the current directory out of every search (the application folder is in it, which is why the hook no longer hands a miss back to delayimp) |
+| Cookie values with `=` (base64 padding in real Google cookies) being dropped | `=` is allowed in values; only names refuse it |
+
+**Residual risk:** a PAC script (`lpszAutoConfigUrl`) and proxy auto-detection are still not evaluated, and the proxy is read once per run; the Jam transport uses WinHTTP's automatic proxy and is unaffected. WinINet's `<local>` (any dotless name) is narrowed to the loopback names, so dotless intranet hosts still use the proxy. The signer pins must be updated by hand when Microsoft or Pyrsys renews a certificate with a different subject; the build then fails closed.
+
+Sources: [Delay load helper and hooks](https://learn.microsoft.com/en-us/cpp/build/reference/understanding-the-helper-function), [RegGetValueW flags](https://learn.microsoft.com/en-us/windows/win32/api/winreg/nf-winreg-reggetvaluew), [WinHttpGetIEProxyConfigForCurrentUser](https://learn.microsoft.com/en-us/windows/win32/api/winhttp/nf-winhttp-winhttpgetieproxyconfigforcurrentuser), [CURLOPT_NOPROXY](https://curl.se/libcurl/c/CURLOPT_NOPROXY.html), [RFC 6265 section 4.1.1](https://www.rfc-editor.org/rfc/rfc6265#section-4.1.1), [NIST SP 800-38D section 8.3 (GCM invocation limits)](https://csrc.nist.gov/pubs/sp/800/38/d/final).

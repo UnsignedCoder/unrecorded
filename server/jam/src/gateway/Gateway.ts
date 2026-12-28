@@ -33,7 +33,8 @@ export const CLOSE = {
   roomClosed: 4004,
   replaced: 4005,
   flood: 4008,
-  slowReader: 4009,
+  // No code for a slow reader: its socket is terminated (the client sees 1006), because a close
+  // frame would queue behind the very backlog that tripped the cap (ADR-0238, JAM_PROTOCOL.md).
 } as const;
 
 type Phase = 'handshake' | 'joining' | 'attached' | 'closed';

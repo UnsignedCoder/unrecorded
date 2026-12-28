@@ -1,7 +1,9 @@
 #include "engine/Public/InnerTube/ContextBootstrap.h"
 
+#include <cstdint>
 #include <format>
 #include <fstream>
+#include <limits>
 
 #include <nlohmann/json.hpp>
 
@@ -18,11 +20,20 @@ namespace {
         return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
     }
 
-    /** Finds the end of the JSON object starting at Text[Start] == '{' (string-aware). npos if unbalanced. */
-    std::size_t FindObjectEnd(const std::string_view Text, const std::size_t Start) {
+    /** Largest ytcfg object read; the same cap ParseJson applies to it. */
+    constexpr std::size_t MaxYtcfgBytes = 8ull * 1024 * 1024;
+    /** ytcfg.set({ calls looked at per page. The real page has a handful (recon 2026-11-25). */
+    constexpr int MaxYtcfgBlocks = 64;
+
+    /**
+     * Finds the end of the JSON object starting at Text[Start] == '{' (string-aware), looking at
+     * most MaxBytes ahead. npos if unbalanced within that span.
+     */
+    std::size_t FindObjectEnd(const std::string_view Text, const std::size_t Start, const std::size_t MaxBytes) {
         std::size_t Depth = 0;
         bool bInString = false;
-        for (std::size_t Index = Start; Index < Text.size(); ++Index) {
+        const std::size_t Limit = Text.size() - Start > MaxBytes ? Start + MaxBytes : Text.size();
+        for (std::size_t Index = Start; Index < Limit; ++Index) {
             const char Character = Text[Index];
             if (bInString) {
                 if (Character == '\\') {
@@ -63,6 +74,25 @@ namespace {
         const auto It = Json.find(Key);
         return (It != Json.end() && It->is_boolean()) ? It->get<bool>() : bDefault;
     }
+
+    /**
+     * An integer in [Min, Max], else Default. json::value() throws on a string or object, and
+     * nothing above catches it: a damaged cache file or an odd ytcfg took the engine down (ADR-0236).
+     */
+    std::int64_t IntOr(const nlohmann::json& Json, const char* Key, const std::int64_t Default, const std::int64_t Min, const std::int64_t Max) {
+        const auto It = Json.find(Key);
+        if (It == Json.end() || !It->is_number_integer()) {
+            return Default;
+        }
+        if (It->is_number_unsigned()) {
+            const std::uint64_t Value = It->get<std::uint64_t>();
+            return Value <= static_cast<std::uint64_t>(Max) && static_cast<std::int64_t>(Value) >= Min ? static_cast<std::int64_t>(Value) : Default;
+        }
+        const std::int64_t Value = It->get<std::int64_t>();
+        return Value >= Min && Value <= Max ? Value : Default;
+    }
+
+    constexpr std::int64_t IntMax = std::numeric_limits<int>::max();
 } // namespace
 
 nlohmann::json InnerTubeConfig::ToJson() const {
@@ -80,7 +110,7 @@ InnerTubeConfig InnerTubeConfig::FromJson(const nlohmann::json& Json) {
     }
     Config.ClientName = StringOr(Json, "client_name", Config.ClientName);
     Config.ClientVersion = StringOr(Json, "client_version");
-    Config.ClientNameId = Json.value("client_name_id", 67);
+    Config.ClientNameId = static_cast<int>(IntOr(Json, "client_name_id", 67, 1, IntMax));
     Config.ApiKey = StringOr(Json, "api_key");
     Config.VisitorData = StringOr(Json, "visitor_data");
     Config.Hl = StringOr(Json, "hl", Config.Hl);
@@ -91,26 +121,30 @@ InnerTubeConfig InnerTubeConfig::FromJson(const nlohmann::json& Json) {
     Config.bIsSubscriber = BoolOr(Json, "is_subscriber", false);
     Config.SessionIndex = StringOr(Json, "session_index", "0");
     Config.DataSyncId = StringOr(Json, "datasync_id");
-    Config.FetchedAtUnix = Json.value("fetched_at", std::int64_t{0});
-    if (const auto It = Json.find("authuser"); It != Json.end() && It->is_number_integer()) {
-        Config.FetchedForAuthUser = It->get<int>();
-    }
+    // A wrong-typed or out-of-range field reads as missing: fetched_at 0 is stale, so the cache refetches.
+    Config.FetchedAtUnix = IntOr(Json, "fetched_at", 0, 0, std::numeric_limits<std::int64_t>::max());
+    Config.FetchedForAuthUser = static_cast<int>(IntOr(Json, "authuser", Config.FetchedForAuthUser, 0, IntMax));
     return Config;
 }
 
 Result<InnerTubeConfig> ContextBootstrap::ExtractYtcfg(const std::string_view Html) {
     nlohmann::json Merged = nlohmann::json::object();
     static constexpr std::string_view Marker = "ytcfg.set(";
-    for (std::size_t Found = Html.find(Marker); Found != std::string_view::npos; Found = Html.find(Marker, Found + Marker.size())) {
+    // Each scan is capped and so is the number of scans: a page of unclosed "ytcfg.set({" made
+    // every marker scan to the end of the page, quadratic in its size (ADR-0238).
+    int Blocks = 0;
+    for (std::size_t Found = Html.find(Marker); Found != std::string_view::npos && Blocks < MaxYtcfgBlocks;
+         Found = Html.find(Marker, Found + Marker.size())) {
         const std::size_t Open = Found + Marker.size();
         if (Open >= Html.size() || Html[Open] != '{') {
             continue; // ytcfg.set("KEY", value) form: not needed
         }
-        const std::size_t Close = FindObjectEnd(Html, Open);
+        ++Blocks;
+        const std::size_t Close = FindObjectEnd(Html, Open, MaxYtcfgBytes);
         if (Close == std::string_view::npos) {
             continue;
         }
-        Result<nlohmann::json> Object = ParseJson(Html.substr(Open, Close - Open + 1), JsonLimits{.MaxDepth = 64, .MaxBytes = 8ull * 1024 * 1024});
+        Result<nlohmann::json> Object = ParseJson(Html.substr(Open, Close - Open + 1), JsonLimits{.MaxDepth = 64, .MaxBytes = MaxYtcfgBytes});
         if (Object && Object->is_object()) {
             Merged.update(*Object);
         }
@@ -130,9 +164,7 @@ Result<InnerTubeConfig> ContextBootstrap::ExtractYtcfg(const std::string_view Ht
     Config.bIsSubscriber = BoolOr(Merged, "IS_SUBSCRIBER", false);
     Config.SessionIndex = StringOr(Merged, "SESSION_INDEX", "0");
     Config.DataSyncId = StringOr(Merged, "DATASYNC_ID");
-    if (const auto Ctx = Merged.find("INNERTUBE_CONTEXT_CLIENT_NAME"); Ctx != Merged.end() && Ctx->is_number_integer()) {
-        Config.ClientNameId = Ctx->get<int>();
-    }
+    Config.ClientNameId = static_cast<int>(IntOr(Merged, "INNERTUBE_CONTEXT_CLIENT_NAME", Config.ClientNameId, 1, IntMax));
     if (const auto Players = Merged.find("WEB_PLAYER_CONTEXT_CONFIGS"); Players != Merged.end() && Players->is_object()) {
         for (const auto& [Name, Player] : Players->items()) {
             if (Player.is_object() && Player.contains("jsUrl") && Player["jsUrl"].is_string()) {
@@ -147,6 +179,14 @@ Result<InnerTubeConfig> ContextBootstrap::ExtractYtcfg(const std::string_view Ht
         Config.PlayerId = Config.PlayerJsUrl.substr(Start, Config.PlayerJsUrl.find('/', Start) - Start);
     }
     return Config;
+}
+
+bool ContextBootstrap::IsWithinTtl(const std::int64_t FetchedAtUnix, const std::int64_t Now, const std::chrono::seconds MaxAge) {
+    constexpr std::int64_t AllowedSkew = 300; // a clock corrected by a few minutes isn't a reason to refetch
+    if (FetchedAtUnix < 0 || FetchedAtUnix > Now + AllowedSkew) {
+        return false; // from the future: a clock that was ahead, or a damaged file
+    }
+    return Now - FetchedAtUnix < MaxAge.count();
 }
 
 ContextBootstrap::ContextBootstrap(HttpClient& InHttp, std::filesystem::path InCacheFile, const std::chrono::seconds InTtl)
@@ -173,7 +213,7 @@ Result<InnerTubeConfig> ContextBootstrap::Get(const CookieJar* Cookies, const bo
             }
         }
     }
-    if (Cached && !bForceRefresh && !Cached->ClientVersion.empty() && Now - Cached->FetchedAtUnix < Ttl.count() &&
+    if (Cached && !bForceRefresh && !Cached->ClientVersion.empty() && IsWithinTtl(Cached->FetchedAtUnix, Now, Ttl) &&
         Cached->bLoggedIn == bWantLoggedIn && (!bWantLoggedIn || Cached->FetchedForAuthUser == AuthUser)) {
         return *Cached;
     }

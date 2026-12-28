@@ -11,10 +11,12 @@
 
 namespace unsignedhx {
     /**
-     * @brief Runs third-party JavaScript (YouTube's cipher/n-param snippets) out of process (ADR-0010).
+     * @brief Runs third-party JavaScript (YouTube's cipher/n-param snippets) out of process
+     *        (ADR-0010) in a capability-less AppContainer (ADR-0010b).
      *
      * The child (`ytm-jsbox.exe`) is launched with:
-     * - a **low-integrity token**: it can't write to the user's files or registry
+     * - an **AppContainer token with zero capabilities** (implicitly low integrity): no network,
+     *   no access to the user's files (cookies.bin) or registry, process mitigations on (ADR-0010b)
      * - a **job object**: 512 MB memory cap, one process (no children), killed with the job
      *   handle, UI restrictions (no clipboard/desktop/global atoms), die on unhandled exception
      * - **only its two pipe handles inherited** (explicit handle list)
@@ -59,8 +61,16 @@ namespace unsignedhx {
             bool bChildProcessesBlocked = false;
             /** Only Microsoft-signed DLLs can load. */
             bool bMicrosoftSignedOnly = false;
+            /** The job's JOB_OBJECT_LIMIT_* flags as Windows reports them (0 if it couldn't be read). */
+            std::uint32_t JobLimitFlags = 0;
+            /** The job's per-process memory cap in bytes. */
+            std::uint64_t JobProcessMemoryLimit = 0;
+            /** The job's active-process cap. */
+            std::uint32_t JobActiveProcessLimit = 0;
+            /** The job's JOB_OBJECT_UILIMIT_* flags. */
+            std::uint32_t JobUiRestrictions = 0;
         };
-        /** @brief Reads the child's real isolation state, starting it if needed. */
+        /** @brief Reads the child's real isolation state (token, mitigations, job limits), starting it if needed. */
         Result<Isolation> Inspect();
 
         /** @brief Default location: ytm-jsbox.exe next to the running executable. */

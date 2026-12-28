@@ -37,7 +37,7 @@ flowchart LR
 |---|---|
 | `Pkce.h` | RFC 7636 helpers: CNG `BCryptGenRandom` verifier (64 chars) and `state` (43 chars), S256 challenge via `Hash::Sha256`, constant-time compare, form encoding |
 | `OAuthLoopback.h` (+ `Private/Platform/Win/OAuthLoopback.cpp`) | One-shot listener on `127.0.0.1:<port>/callback`: `SO_EXCLUSIVEADDRUSE`, single use, 3-minute timeout, 5 s (wall clock) / 8 KB per request, state checked in constant time, forged callbacks refused without ending the wait, fixed answer pages with `default-src 'none'` |
-| `SpotifyClient.h` | Token exchange and refresh (no client secret), pagination that follows `next` only on the API host, refresh-once on 401, 429/502/503 with `Retry-After` (waited out up to 120 s, honouring the stop token, 3 retries; `QUOTA_EXCEEDED` or longer becomes `RateLimited`), own limiter (burst 4, 2/s) |
+| `SpotifyClient.h` | Token exchange and refresh (no client secret), pagination that follows `next` only on the API host, refresh-once on 401, 429 (and 502/503, except for a POST such as adding playlist items, which could land twice; ADR-0236) with `Retry-After` (waited out up to 120 s, honouring the stop token, 3 retries; `QUOTA_EXCEEDED` or longer becomes `RateLimited`), own limiter (burst 4, 2/s) |
 | `SpotifyExport.h` | Reads `YourLibrary.json` and `Playlist*.json` from a folder (not recursive) or picked files: 64 files, 64 MB each, `ParseJson` depth and size limits, every field type-checked and truncated |
 | `TrackMatcher.h` | Normalisation and scoring (table below), verdicts |
 | `MatchCache.h` | `migration/matches.json`: Spotify key → verdict, video id → Spotify id; user decisions are never overwritten |

@@ -17,7 +17,8 @@ namespace unsignedhx {
      * 5 ms at 60 Hz), which would stretch the shell's creation over several seconds; a synchronous
      * creation would freeze the animation. This controller runs SliceMs of incubation from a
      * zero-length timer, returns to the event loop (frames, input) and goes on, so the shell is
-     * built at roughly two thirds of the GUI thread while the animation keeps its frames.
+     * built at roughly two thirds of the GUI thread while the animation keeps most of its frames
+     * (docs/PERFORMANCE.md measured 45-53 fps at 60 Hz during incubation).
      *
      * HandOver() installs the window's controller as the engine's (the behaviour every page
      * build had before, ADR-0039) as soon as nothing is incubating.

@@ -37,7 +37,7 @@ if (Test-Path "$pinnedVcpkg\vcpkg.exe") {
         Write-Warning "vcpkg at $pinnedVcpkg is on $head, expected the audited baseline $($manifest.'builtin-baseline'). Run: git -C $pinnedVcpkg checkout $($manifest.'builtin-baseline')"
     }
     $sig = Get-AuthenticodeSignature "$pinnedVcpkg\vcpkg.exe"
-    if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') {
+    if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -cne 'CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US') {
         Write-Warning "vcpkg.exe signature is not a valid Microsoft signature ($($sig.Status)). Do not build until resolved."
     }
 }

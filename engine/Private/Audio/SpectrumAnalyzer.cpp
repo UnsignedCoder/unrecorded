@@ -139,7 +139,7 @@ const AudioSpectrum& SpectrumAnalyzer::Analyze(const std::span<const float> Wind
     }
     Transform.Forward(Re, Im);
 
-    // A Hann-windowed sine of amplitude A peaks at AÂ·N/4, so 4/N turns a bin into an amplitude.
+    // A Hann-windowed sine of amplitude A peaks at A*N/4, so 4/N turns a bin into an amplitude.
     constexpr float AmplitudeScale = 4.0f / static_cast<float>(FftSize);
     const auto PowerAt = [R, I](const std::uint32_t Bin) { return R[Bin] * R[Bin] + I[Bin] * I[Bin]; };
     for (std::size_t B = 0; B < AudioSpectrum::BandCount; ++B) {

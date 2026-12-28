@@ -40,6 +40,19 @@ export const STATS_PLAYS_MAX = 1000;
 export const STATS_REACTION_BUCKETS_MAX = 2000;
 /** Admitted keys kept per room (M10-46, ADR-0175): ten times the default participant cap. */
 export const ADMITTED_MAX = 500;
+/** Client command ids remembered per room, newest last (ADR-0239). */
+export const APPLIED_COMMANDS_MAX = 256;
+
+/**
+ * A command a participant had applied under its client-chosen `cmd_id` (ADR-0239). Kept in the room
+ * record, so it is saved in the same write as the change it guards: a re-sent command is applied
+ * once whether or not the first write landed.
+ */
+export interface AppliedCommand {
+  /** Participant id (the key, as the room knows it): ids from different keys never collide. */
+  by: string;
+  id: string;
+}
 
 /**
  * A key the room has admitted and the join token it presented (M10-46, ADR-0175). After the link
@@ -80,6 +93,8 @@ export interface RoomRecord {
   denylist: string[];
   /** Keys admitted so far with their join token, least recently admitted first (ADMITTED_MAX). */
   admitted: AdmittedKey[];
+  /** Recent `cmd_id`s already applied (APPLIED_COMMANDS_MAX, oldest first). */
+  appliedCommands: AppliedCommand[];
   nextItem: number;
   nextMessage: number;
   /** The room's broadcast counter (ADR-0066), owned by the orchestrator since ADR-0090. */

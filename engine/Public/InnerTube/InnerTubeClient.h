@@ -75,6 +75,12 @@ namespace unsignedhx {
 
         /**
          * @brief Calls an InnerTube endpoint.
+         *
+         * Only read endpoints (IsReadOnlyEndpoint) are retried after a timeout, a dropped
+         * connection, 429 or 5xx. A call that changes data (like, subscribe, playlist create or
+         * edit, feedback) is retried only when it never left (DNS or connect failure), so it
+         * can't happen twice (ADR-0236). A 401 is answered by a context refresh and one resend
+         * for every endpoint: the server refused it, so nothing changed.
          * @param Endpoint e.g. "browse", "next", "search", "account/account_menu".
          * @param Body Request-specific fields; `context` is added automatically.
          * @param Token Cancellation.
@@ -116,6 +122,14 @@ namespace unsignedhx {
          *        port or other host. Public for tests.
          */
         static bool IsAllowedStatsUrl(std::string_view Url);
+
+        /**
+         * @brief True for the endpoints that only read (browse, next, search, player, queue,
+         *        search suggestions, account menu and list): safe to send twice. Everything
+         *        else, including endpoints added later, counts as changing data (ADR-0236).
+         * @note Public and pure for tests.
+         */
+        static bool IsReadOnlyEndpoint(std::string_view Endpoint);
 
         /** @brief Current config (fetching if needed). Exposed for AccountManager and the stream resolver. */
         Result<InnerTubeConfig> GetConfig(bool bForceRefresh = false);

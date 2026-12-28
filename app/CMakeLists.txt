@@ -248,8 +248,8 @@ qt_add_qml_module(ytm_ui
             resources/themes/catppuccin_mocha.json
             resources/themes/nord.json
 )
-# Lyrics background and the "mesh still" share card (8.4.1, 8.5.2): one fragment shader, compiled
-# to .qsb at build time by Qt's own qsb (Qt ShaderTools, build-time only; ADR-0044).
+# Fragment shaders: the lyrics background and "mesh still" share card (meshgradient, 8.4.1,
+# 8.5.2), the brand mark and the four visualizer styles, compiled to .qsb at build time by Qt's own qsb (Qt ShaderTools, build-time only; ADR-0044).
 qt_add_shaders(ytm_ui "ytm_ui_shaders"
         PREFIX "/qt/qml/YtmDesktop"
         FILES shaders/meshgradient.frag shaders/brandmark.frag

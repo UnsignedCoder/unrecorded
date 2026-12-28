@@ -122,9 +122,17 @@ std::vector<std::string> ClearLoaderEnvironment() {
 
 void HardenProcess() {
 #ifdef _WIN32
-    SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
-    SetDllDirectoryW(L"");
-    HeapSetInformation(nullptr, HeapEnableTerminationOnCorruption, nullptr, 0);
+    // Each is logged when it fails (ADR-0238): the process still runs, but the log must say the
+    // default search order (or heap behaviour) applies.
+    if (!SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)) {
+        YTM_LOG(LogCore, Warning, "Safe DLL search order not applied (error {})", GetLastError());
+    }
+    if (!SetDllDirectoryW(L"")) {
+        YTM_LOG(LogCore, Warning, "DLL directory not cleared (error {})", GetLastError());
+    }
+    if (!HeapSetInformation(nullptr, HeapEnableTerminationOnCorruption, nullptr, 0)) {
+        YTM_LOG(LogCore, Warning, "Heap termination on corruption not enabled (error {})", GetLastError());
+    }
     // M9-20: Qt loads its platform plugin and TLS backend after main(), and their import
     // tables name system DLLs that aren't KnownDLLs. Loading those from System32 now means
     // the later imports bind to the already-loaded module (the loader matches by base name),
@@ -153,8 +161,10 @@ void HardenProcess() {
 namespace {
     /**
      * Delay-load hook (M9-08): every delay-loaded import is a system DLL, so it comes from
-     * System32 only. Returning null for a name with a path (never ours) falls back to the
-     * default loader, which then fails the same way it would have.
+     * System32 only. When System32 has no loadable copy (or the name carries a path), the hook
+     * fails the load itself with delayimp's own "module not found" exception. Returning null
+     * would hand the name to delayimp's fallback, `LoadLibraryEx(Name, nullptr, 0)`, whose
+     * default search includes the application folder, where a planted DLL would load (ADR-0238).
      */
     FARPROC WINAPI OnDelayLoad(const unsigned Notification, PDelayLoadInfo Info) {
         if (Notification != dliNotePreLoadLibrary || !Info || !Info->szDll) {
@@ -162,7 +172,14 @@ namespace {
         }
         const std::string_view Narrow(Info->szDll);
         const std::wstring Wide(Narrow.begin(), Narrow.end()); // DLL names are ASCII
-        return reinterpret_cast<FARPROC>(unsignedhx::LoadSystemLibrary(Wide));
+        if (void* Module = unsignedhx::LoadSystemLibrary(Wide)) {
+            return reinterpret_cast<FARPROC>(Module);
+        }
+        // What delayimp raises when its own LoadLibrary fails, so a caller's handler sees the usual code.
+        Info->dwLastError = GetLastError() != ERROR_SUCCESS ? GetLastError() : ERROR_MOD_NOT_FOUND;
+        ULONG_PTR Argument = reinterpret_cast<ULONG_PTR>(Info);
+        RaiseException(VcppException(ERROR_SEVERITY_ERROR, ERROR_MOD_NOT_FOUND), 0, 1, &Argument);
+        return nullptr;
     }
 } // namespace
 

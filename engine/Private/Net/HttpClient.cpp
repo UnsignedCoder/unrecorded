@@ -20,7 +20,10 @@
 namespace unsignedhx {
 
 namespace {
-    /** curl_global_init must run once, before any other curl call, and isn't thread-safe. */
+    /**
+     * curl_global_init must run before any other curl call. It is thread-safe on most platforms
+     * since curl 7.84.0, but call_once keeps it to one call whatever the build.
+     */
     void EnsureCurlGlobalInit() {
         static std::once_flag Once;
         std::call_once(Once, [] { curl_global_init(CURL_GLOBAL_DEFAULT); });
@@ -40,10 +43,13 @@ namespace {
         std::size_t Streamed = 0;
         /** The sink asked to stop. */
         bool bSinkStopped = false;
+        /** The sink (or a body append) threw: the transfer was aborted, never unwound through curl. */
+        bool bCallbackThrew = false;
+        /** What it threw, for the error. */
+        std::string CallbackError;
     };
 
-    size_t OnBody(char* Data, size_t Size, size_t Count, void* User) {
-        auto* Context = static_cast<TransferContext*>(User);
+    size_t OnBodyUnguarded(char* Data, size_t Size, size_t Count, TransferContext* Context) {
         const size_t Bytes = Size * Count;
         if (Context->Sink && *Context->Sink) {
             long Status = 0;
@@ -71,6 +77,24 @@ namespace {
         }
         Context->Response->Body.append(Data, Bytes);
         return Bytes;
+    }
+
+    /**
+     * curl's write callback. Nothing may unwind through libcurl's C frames (undefined
+     * behaviour), so an exception from the caller's sink or an allocation becomes an aborted
+     * transfer and an error from Perform.
+     */
+    size_t OnBody(char* Data, size_t Size, size_t Count, void* User) noexcept {
+        auto* Context = static_cast<TransferContext*>(User);
+        try {
+            return OnBodyUnguarded(Data, Size, Count, Context);
+        } catch (const std::exception& Error) {
+            Context->CallbackError = Error.what();
+        } catch (...) {
+            Context->CallbackError = "unknown exception";
+        }
+        Context->bCallbackThrew = true;
+        return 0; // aborts the transfer with CURLE_WRITE_ERROR
     }
 
     /** Dotted-quad component: 0..255, decimal, no leading zero (so "0177" isn't read as octal by anyone). */
@@ -119,11 +143,31 @@ namespace {
         return (Context->Token && Context->Token->stop_requested()) ? 1 : 0; // non-zero aborts
     }
 
-    /** Reads the user's WinINet/IE proxy setting (what Windows Settings > Proxy writes). */
-    std::string ReadSystemProxy() {
+    /** Keeps the ASCII characters of a wide string (proxy settings are host names and ports). */
+    std::string AsciiOnly(const wchar_t* Text) {
+        std::string Out;
+        for (; Text && *Text; ++Text) {
+            if (*Text < 0x80) {
+                Out += static_cast<char>(*Text);
+            }
+        }
+        return Out;
+    }
+
+    /** The system proxy and the hosts that skip it. */
+    struct SystemProxy {
+        std::string Proxy;
+        std::string Bypass;
+    };
+
+    /**
+     * Reads the user's WinINet/IE proxy setting (what Windows Settings > Proxy writes) and its
+     * bypass list. A PAC script (lpszAutoConfigUrl) is not evaluated: see ADR-0238.
+     */
+    SystemProxy ReadSystemProxy() {
 #ifdef _WIN32
         WINHTTP_CURRENT_USER_IE_PROXY_CONFIG Config{};
-        std::string Result;
+        SystemProxy Result;
         if (WinHttpGetIEProxyConfigForCurrentUser(&Config)) {
             if (Config.lpszProxy) {
                 // Format is "host:port" or "http=host:port;https=host:port".
@@ -134,12 +178,9 @@ namespace {
                 } else if (Proxy.find(L'=') != std::wstring::npos) {
                     Proxy.clear(); // only per-scheme entries for schemes we don't use
                 }
-                for (const wchar_t Character : Proxy) {
-                    if (Character < 0x80) {
-                        Result += static_cast<char>(Character);
-                    }
-                }
+                Result.Proxy = AsciiOnly(Proxy.c_str());
             }
+            Result.Bypass = AsciiOnly(Config.lpszProxyBypass);
             if (Config.lpszAutoConfigUrl) { GlobalFree(Config.lpszAutoConfigUrl); }
             if (Config.lpszProxy) { GlobalFree(Config.lpszProxy); }
             if (Config.lpszProxyBypass) { GlobalFree(Config.lpszProxyBypass); }
@@ -164,13 +205,98 @@ namespace {
     bool IsRetryableStatus(const long Status) {
         return Status == 429 || Status == 500 || Status == 502 || Status == 503 || Status == 504;
     }
+
+    /** curl failed before a connection was open: no byte of the request can have reached the server. */
+    bool FailedBeforeConnect(const CURLcode Code) {
+        return Code == CURLE_COULDNT_RESOLVE_HOST || Code == CURLE_COULDNT_RESOLVE_PROXY || Code == CURLE_COULDNT_CONNECT;
+    }
 } // namespace
+
+std::string HttpClient::ProxyBypassToNoProxy(const std::string_view Bypass) {
+    const auto IsOctet = [](const std::string_view Label) {
+        int Value = -1;
+        const auto [End, Error] = std::from_chars(Label.data(), Label.data() + Label.size(), Value);
+        return !Label.empty() && Label.size() <= 3 && Error == std::errc{} && End == Label.data() + Label.size() && Value <= 255;
+    };
+    const auto IsHostChar = [](const char C) {
+        return std::isalnum(static_cast<unsigned char>(C)) || C == '.' || C == '-' || C == '_' || C == ':';
+    };
+    std::vector<std::string> Hosts;
+    const auto Add = [&Hosts](std::string Host) {
+        if (std::ranges::find(Hosts, Host) == Hosts.end()) {
+            Hosts.push_back(std::move(Host));
+        }
+    };
+    size_t Position = 0;
+    while (Position < Bypass.size()) {
+        // WinINet separates entries with ';' (and tolerates spaces and commas).
+        const size_t End = Bypass.find_first_of("; \t\r\n,", Position);
+        std::string_view Entry = Bypass.substr(Position, End == std::string_view::npos ? std::string_view::npos : End - Position);
+        Position = End == std::string_view::npos ? Bypass.size() : End + 1;
+        if (Entry.empty()) {
+            continue;
+        }
+        if (const size_t Scheme = Entry.find("://"); Scheme != std::string_view::npos) {
+            Entry.remove_prefix(Scheme + 3);
+        }
+        if (Entry == "*") {
+            return "*";
+        }
+        if (Entry == "<local>") {
+            // WinINet: any name without a dot. curl can't express that; loopback is the safe subset.
+            Add("localhost");
+            Add("127.0.0.1");
+            Add("::1");
+            continue;
+        }
+        if (Entry.size() > 2 && Entry.starts_with("*.") && Entry.substr(2).find('*') == std::string_view::npos) {
+            Entry.remove_prefix(1); // "*.corp.example" -> ".corp.example": curl's domain match
+        } else if (Entry.ends_with(".*") && Entry.find('*') == Entry.size() - 1) {
+            // "10.*" / "192.168.*" / "10.1.2.*" -> CIDR, which curl matches since 7.86.0.
+            std::string_view Prefix = Entry.substr(0, Entry.size() - 2);
+            std::string Network;
+            int Octets = 0;
+            bool bValid = true;
+            while (bValid && !Prefix.empty()) {
+                const size_t Dot = Prefix.find('.');
+                const std::string_view Label = Prefix.substr(0, Dot);
+                bValid = IsOctet(Label) && ++Octets <= 3;
+                Network += std::string(Label) + ".";
+                Prefix = Dot == std::string_view::npos ? std::string_view{} : Prefix.substr(Dot + 1);
+            }
+            if (bValid && Octets > 0) {
+                for (int Pad = Octets; Pad < 4; ++Pad) {
+                    Network += "0.";
+                }
+                Network.pop_back();
+                Add(std::format("{}/{}", Network, Octets * 8));
+            }
+            continue;
+        }
+        // Any other wildcard has no curl equivalent: leaving it out keeps that host on the proxy.
+        if (Entry.find('*') != std::string_view::npos || !std::ranges::all_of(Entry, IsHostChar)) {
+            continue;
+        }
+        // "host:port" has no curl form either; an IPv6 literal (two or more colons) is kept.
+        if (std::ranges::count(Entry, ':') == 1) {
+            continue;
+        }
+        Add(std::string(Entry));
+    }
+    std::string Out;
+    for (const std::string& Host : Hosts) {
+        Out += Out.empty() ? Host : "," + Host;
+    }
+    return Out;
+}
 
 HttpClient::HttpClient(std::string InUserAgent) : UserAgent(std::move(InUserAgent)) {
     EnsureCurlGlobalInit();
-    Proxy = ReadSystemProxy();
+    SystemProxy System = ReadSystemProxy();
+    Proxy = std::move(System.Proxy);
     if (!Proxy.empty()) {
-        YTM_LOG(LogNet, Info, "Using system proxy {}", Proxy);
+        NoProxy = ProxyBypassToNoProxy(System.Bypass);
+        YTM_LOG(LogNet, Info, "Using system proxy {} (bypass: {})", Proxy, NoProxy.empty() ? "none" : NoProxy);
     }
 }
 
@@ -236,31 +362,40 @@ bool HttpClient::IsLoopbackHttpUrl(const std::string_view Url) {
                 return false;
             }
             Port = After.substr(1);
+            if (Port.empty()) {
+                return false;
+            }
         }
         if (Host != "[::1]") {
             return false;
         }
     } else {
+        bool bHasPort = false;
         if (const std::size_t Colon = Authority.find(':'); Colon != std::string_view::npos) {
             Host = Authority.substr(0, Colon);
             Port = Authority.substr(Colon + 1);
+            bHasPort = true;
         }
+        if (bHasPort && Port.empty()) {
+            return false; // "127.0.0.1:" is not a literal anyone writes on purpose
+        }
+        // Exactly four dot-separated octets: "127.0.0.1." (trailing dot) is a DNS name to curl,
+        // which resolves it and would skip the proxy for whatever it resolves to (ADR-0236).
         int Octets[4] = {};
         int Index = 0;
-        std::size_t Begin = 0;
-        while (Index < 4) {
-            const std::size_t Dot = Host.find('.', Begin);
-            const std::string_view Part = Host.substr(Begin, Dot == std::string_view::npos ? std::string_view::npos : Dot - Begin);
-            if (!ParseOctet(Part, Octets[Index])) {
+        std::string_view Remaining = Host;
+        while (true) {
+            const std::size_t Dot = Remaining.find('.');
+            if (Index == 4 || !ParseOctet(Remaining.substr(0, Dot), Octets[Index])) {
                 return false;
             }
             ++Index;
             if (Dot == std::string_view::npos) {
                 break;
             }
-            Begin = Dot + 1;
+            Remaining.remove_prefix(Dot + 1); // an empty part after a trailing dot fails ParseOctet next round
         }
-        if (Index != 4 || Host.find('.', Begin) != std::string_view::npos || Octets[0] != 127) {
+        if (Index != 4 || Octets[0] != 127) {
             return false;
         }
     }
@@ -275,6 +410,24 @@ bool HttpClient::IsLoopbackHttpUrl(const std::string_view Url) {
         }
     }
     return true;
+}
+
+bool HttpClient::IsIdempotent(const HttpRequest& Request) {
+    switch (Request.Replay) {
+        case HttpReplay::Idempotent:    return true;
+        case HttpReplay::NotIdempotent: return false;
+        case HttpReplay::ByMethod:      break;
+    }
+    return Request.Method != HttpMethod::Post;
+}
+
+bool HttpClient::IsRetryable(const bool bIdempotent, const Result<HttpResponse>& Outcome, const bool bNeverSent) {
+    if (!bIdempotent) {
+        // The server may have acted on it: a retry would repeat the change (ADR-0236).
+        return !Outcome && bNeverSent && Outcome.error().Code == ErrorCode::NetworkUnavailable;
+    }
+    return Outcome ? IsRetryableStatus(Outcome->Status)
+                   : (Outcome.error().Code == ErrorCode::NetworkUnavailable || Outcome.error().Code == ErrorCode::Timeout);
 }
 
 std::string HttpClient::DescribeForLog(const HttpMethod Method, const std::string_view Url) {
@@ -298,10 +451,11 @@ Result<HttpResponse> HttpClient::Send(const HttpRequest& Request, const std::sto
     std::mutex SleepMutex;
     std::condition_variable_any SleepCv;
 
+    const bool bIdempotent = IsIdempotent(Request);
     for (int Attempt = 0;; ++Attempt) {
-        Result<HttpResponse> Outcome = PerformOnce(Request, Token);
-        const bool bRetryable = Outcome ? IsRetryableStatus(Outcome->Status)
-                                        : (Outcome.error().Code == ErrorCode::NetworkUnavailable || Outcome.error().Code == ErrorCode::Timeout);
+        bool bNeverSent = false;
+        Result<HttpResponse> Outcome = PerformOnce(Request, Token, bNeverSent);
+        const bool bRetryable = IsRetryable(bIdempotent, Outcome, bNeverSent);
         // A streamed body may already have reached its consumer: never replay it (the assistant
         // handles 429/529 itself, honouring retry-after).
         const int MaxRetries = Request.OnBodyChunk ? 0 : Request.MaxRetries;
@@ -338,7 +492,8 @@ Result<HttpResponse> HttpClient::Send(const HttpRequest& Request, const std::sto
     }
 }
 
-Result<HttpResponse> HttpClient::PerformOnce(const HttpRequest& Request, const std::stop_token& Token) {
+Result<HttpResponse> HttpClient::PerformOnce(const HttpRequest& Request, const std::stop_token& Token, bool& bOutNeverSent) {
+    bOutNeverSent = false;
     CURL* Curl = static_cast<CURL*>(AcquireHandle());
     if (!Curl) {
         return MakeError(ErrorCode::Unknown, "curl_easy_init failed");
@@ -351,7 +506,16 @@ Result<HttpResponse> HttpClient::PerformOnce(const HttpRequest& Request, const s
     const bool bLoopbackHttp = Request.bAllowLoopbackHttp && IsLoopbackHttpUrl(Request.Url);
     curl_slist* HeaderList = nullptr;
     for (const auto& [Name, Value] : Request.Headers) {
-        HeaderList = curl_slist_append(HeaderList, std::format("{}: {}", Name, Value).c_str());
+        // Through a temporary: on failure curl returns null and the list so far must not be
+        // lost (leaked, and the request sent without its earlier headers, e.g. Cookie).
+        curl_slist* const Appended = curl_slist_append(HeaderList, std::format("{}: {}", Name, Value).c_str());
+        if (!Appended) {
+            curl_slist_free_all(HeaderList);
+            ReleaseHandle(Curl);
+            bOutNeverSent = true;
+            return MakeError(ErrorCode::Unknown, "out of memory building the request headers");
+        }
+        HeaderList = Appended;
     }
 
     curl_easy_setopt(Curl, CURLOPT_URL, Request.Url.c_str());
@@ -385,6 +549,8 @@ Result<HttpResponse> HttpClient::PerformOnce(const HttpRequest& Request, const s
         curl_easy_setopt(Curl, CURLOPT_NOPROXY, "*"); // a local model server never goes through a proxy
     } else if (!Proxy.empty()) {
         curl_easy_setopt(Curl, CURLOPT_PROXY, Proxy.c_str());
+        // Set even when empty: a pooled handle must not keep an old list, and "" means none.
+        curl_easy_setopt(Curl, CURLOPT_NOPROXY, NoProxy.c_str());
     }
     // Handles are reused: clear a custom verb a previous PUT/DELETE left behind.
     curl_easy_setopt(Curl, CURLOPT_CUSTOMREQUEST, nullptr);
@@ -418,11 +584,15 @@ Result<HttpResponse> HttpClient::PerformOnce(const HttpRequest& Request, const s
     if (Code == CURLE_OK) {
         return Response;
     }
+    bOutNeverSent = FailedBeforeConnect(Code);
     if (Context.bTooLarge) {
         return MakeError(ErrorCode::IoError, std::format("response exceeded {} bytes", Request.MaxResponseBytes));
     }
     if (Context.bSinkStopped) {
         return MakeError(ErrorCode::Cancelled, "stream stopped by its consumer");
+    }
+    if (Context.bCallbackThrew) {
+        return MakeError(ErrorCode::IoError, "response handler failed: " + Context.CallbackError);
     }
     switch (Code) {
         case CURLE_ABORTED_BY_CALLBACK:

@@ -151,7 +151,7 @@ namespace unsignedhx {
                 HRESULT Hr = ActivateAudioInterfaceAsync(VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, __uuidof(IAudioClient), &Activation, Handler.Get(), &Operation);
                 if (FAILED(Hr)) {
                     return MakeError(ErrorCode::DeviceError,
-                                     std::format("ActivateAudioInterfaceAsync failed {} (process loopback needs Windows 10 2004 or later)", DescribeHresult(Hr)));
+                                     std::format("ActivateAudioInterfaceAsync failed {} (process loopback is documented from Windows build 20348; older builds may lack it)", DescribeHresult(Hr)));
                 }
                 if (WaitForSingleObject(Handler->CompletedEvent, ActivationTimeoutMs) != WAIT_OBJECT_0) {
                     return MakeError(ErrorCode::DeviceError, "process loopback activation timed out");

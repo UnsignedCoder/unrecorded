@@ -139,6 +139,11 @@ std::optional<Mp4EditList> Mp4EditList::Find(IByteSource& Source) {
         const std::uint64_t MediaTimeRaw = Version == 1 ? Be64(First + 8) : Be32(First + 4);
         const bool bEmptyEdit = Version == 1 ? MediaTimeRaw == ~0ull : MediaTimeRaw == 0xFFFF'FFFFull;
         // mdhd: version/flags 4, then (v0) creation 4, modification 4, timescale 4; (v1) 8, 8, 4.
+        // Bounds first: an empty mdhd at the end of the moov has Body == End == Buffer.size()
+        // (ADR-0238; the decoder's MP4 gate rejects it earlier, this function doesn't rely on that).
+        if (Mdhd->Body + 4 > Mdhd->End) {
+            return false;
+        }
         const std::uint8_t MdhdVersion = Buffer[Mdhd->Body];
         const std::size_t TimescaleAt = Mdhd->Body + (MdhdVersion == 1 ? 20 : 12);
         if (TimescaleAt + 4 > Mdhd->End || bEmptyEdit || MediaTimeRaw == 0) {
@@ -152,6 +157,21 @@ std::optional<Mp4EditList> Mp4EditList::Find(IByteSource& Source) {
         return false;
     });
     return Out;
+}
+
+std::int64_t Mp4EditList::Priming100ns() const {
+    if (Timescale == 0) {
+        return 0;
+    }
+    // Find caps MediaTime at 10 s of the timescale, so this cannot overflow.
+    return static_cast<std::int64_t>((MediaTime * 10'000'000ull + Timescale / 2) / Timescale);
+}
+
+std::uint64_t Mp4EditList::FramesIn100ns(const std::int64_t Span100ns, const std::uint32_t SampleRate) {
+    if (Span100ns <= 0 || SampleRate == 0) {
+        return 0;
+    }
+    return (static_cast<std::uint64_t>(Span100ns) * SampleRate + 5'000'000ull) / 10'000'000ull;
 }
 
 EditListMaskSource::EditListMaskSource(std::shared_ptr<IByteSource> InInner, const std::uint64_t InEdtsTypeOffset)

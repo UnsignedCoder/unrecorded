@@ -37,7 +37,7 @@ void main() {
     float w3 = weight(p, c3);
     vec3 rgb = (color0.rgb * w0 + color1.rgb * w1 + color2.rgb * w2 + color3.rgb * w3) / (w0 + w1 + w2 + w3);
     rgb *= 1.0 - shade;
-    // A little ordered noise against banding in dark gradients (constant per pixel, not animated).
+    // A little hash noise (not an ordered dither) against banding in dark gradients (constant per pixel, not animated).
     float n = fract(sin(dot(qt_TexCoord0 * 1000.0, vec2(12.9898, 78.233))) * 43758.5453);
     rgb += (n - 0.5) / 255.0;
     fragColor = vec4(rgb, 1.0) * qt_Opacity;

@@ -1,5 +1,10 @@
 #include <gtest/gtest.h>
 
+#include <windows.h>
+
+#include <fstream>
+#include <nlohmann/json.hpp>
+
 #include "engine/Public/Stream/JsSandbox.h"
 
 using namespace unsignedhx;
@@ -67,9 +72,92 @@ TEST(JsSandbox, ChildIsACapabilitylessAppContainerWithMitigations) {
     EXPECT_EQ(State->CapabilityCount, 0u) << "no internetClient, no library/profile capability";
     EXPECT_TRUE(State->bChildProcessesBlocked);
     EXPECT_TRUE(State->bMicrosoftSignedOnly);
+    // ADR-0238: the job limits are read back from the kernel, not assumed (the calls that set
+    // them were unchecked, so a failed one started the box without that limit).
+    constexpr std::uint32_t Wanted = JOB_OBJECT_LIMIT_PROCESS_MEMORY | JOB_OBJECT_LIMIT_ACTIVE_PROCESS | JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE |
+                                     JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION | JOB_OBJECT_LIMIT_PROCESS_TIME;
+    EXPECT_EQ(State->JobLimitFlags & Wanted, Wanted);
+    EXPECT_EQ(State->JobProcessMemoryLimit, 512ull * 1024 * 1024);
+    EXPECT_EQ(State->JobActiveProcessLimit, 1u);
+    EXPECT_EQ(State->JobUiRestrictions & (JOB_OBJECT_UILIMIT_DESKTOP | JOB_OBJECT_UILIMIT_READCLIPBOARD | JOB_OBJECT_UILIMIT_WRITECLIPBOARD |
+                                          JOB_OBJECT_UILIMIT_GLOBALATOMS | JOB_OBJECT_UILIMIT_HANDLES),
+              static_cast<std::uint32_t>(JOB_OBJECT_UILIMIT_DESKTOP | JOB_OBJECT_UILIMIT_READCLIPBOARD | JOB_OBJECT_UILIMIT_WRITECLIPBOARD |
+                                         JOB_OBJECT_UILIMIT_GLOBALATOMS | JOB_OBJECT_UILIMIT_HANDLES));
     // And it still works.
     ASSERT_TRUE(Box.Load("function twice(s){return s+s}"));
     EXPECT_EQ(*Box.Call("twice", {"ab"}), "abab");
+}
+
+namespace {
+    /** Runs the box directly (no sandbox: a protocol test) with Input on stdin; its stdout lines. */
+    std::vector<std::string> RunBoxRaw(const std::string& Input) {
+        const auto Dir = std::filesystem::temp_directory_path() / ("ytm-jsbox-raw-" + std::to_string(GetCurrentProcessId()));
+        std::filesystem::create_directories(Dir);
+        std::ofstream(Dir / "in.txt", std::ios::binary) << Input;
+        SECURITY_ATTRIBUTES Inherit{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
+        const HANDLE In = CreateFileW((Dir / "in.txt").c_str(), GENERIC_READ, FILE_SHARE_READ, &Inherit, OPEN_EXISTING, 0, nullptr);
+        const HANDLE Out = CreateFileW((Dir / "out.txt").c_str(), GENERIC_WRITE, FILE_SHARE_READ, &Inherit, CREATE_ALWAYS, 0, nullptr);
+        STARTUPINFOW Startup{};
+        Startup.cb = sizeof(Startup);
+        Startup.dwFlags = STARTF_USESTDHANDLES;
+        Startup.hStdInput = In;
+        Startup.hStdOutput = Out;
+        Startup.hStdError = Out;
+        PROCESS_INFORMATION Info{};
+        std::wstring Command = L"\"" + BoxPath().wstring() + L"\"";
+        const BOOL bStarted = CreateProcessW(BoxPath().c_str(), Command.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &Startup, &Info);
+        if (bStarted) {
+            WaitForSingleObject(Info.hProcess, 30'000);
+            CloseHandle(Info.hThread);
+            CloseHandle(Info.hProcess);
+        }
+        CloseHandle(In);
+        CloseHandle(Out);
+        std::vector<std::string> Lines;
+        std::ifstream Reader(Dir / "out.txt", std::ios::binary);
+        for (std::string Line; std::getline(Reader, Line);) {
+            Lines.push_back(Line);
+        }
+        Reader.close();
+        std::error_code Ec;
+        std::filesystem::remove_all(Dir, Ec);
+        return Lines;
+    }
+} // namespace
+
+// ADR-0238: json::value() threw type_error on a wrong-typed field and main() had no catch, so one
+// such request ended the box. Every request gets a reply and the box keeps going.
+TEST(JsSandbox, WrongTypedRequestFieldsGetRepliesNotACrash) {
+    const std::vector<std::string> Lines = RunBoxRaw(
+        "{\"id\":\"seven\",\"op\":\"load\",\"source\":\"function f(){return 'ok'}\"}\n"
+        "{\"id\":2,\"op\":5}\n"
+        "{\"id\":3,\"op\":\"load\",\"source\":[1],\"timeout_ms\":\"soon\"}\n"
+        "{\"id\":4,\"op\":\"call\",\"fn\":{\"x\":1},\"timeout_ms\":-5}\n"
+        "{\"id\":5,\"op\":\"call\",\"fn\":\"f\",\"args\":[],\"timeout_ms\":1e9}\n");
+    ASSERT_EQ(Lines.size(), 5u) << "one reply per request; the box survived all of them";
+    const nlohmann::json First = nlohmann::json::parse(Lines[0]);
+    EXPECT_EQ(First["id"], 0) << "a non-integer id echoes as 0";
+    EXPECT_EQ(First["ok"], true);
+    EXPECT_EQ(nlohmann::json::parse(Lines[1])["error"], "unknown op");
+    EXPECT_EQ(nlohmann::json::parse(Lines[2])["ok"], true) << "an empty source evaluates";
+    EXPECT_EQ(nlohmann::json::parse(Lines[3])["ok"], false);
+    const nlohmann::json Last = nlohmann::json::parse(Lines[4]);
+    EXPECT_EQ(Last["id"], 5);
+    EXPECT_EQ(Last["result"], "ok") << "a float timeout falls back to the default";
+}
+
+// ADR-0238: JS_ToCString writes a lone surrogate as invalid UTF-8 and dump() threw on it, ending
+// the box (the host saw "jsbox exited"). It is replaced with U+FFFD instead.
+TEST(JsSandbox, ALoneSurrogateInAResultIsReplacedNotFatal) {
+    JsSandbox Box(BoxPath());
+    ASSERT_TRUE(Box.Load("function lone(){return 'a\\uD800b'} function boom(){throw 'x\\uDFFF'}"));
+    const auto R = Box.Call("lone", {});
+    ASSERT_TRUE(R) << R.error().ToString();
+    EXPECT_TRUE(R->starts_with("a\xEF\xBF\xBD")) << *R; // U+FFFD for the bytes of the lone surrogate
+    EXPECT_TRUE(R->ends_with("b")) << *R;
+    const auto Thrown = Box.Call("boom", {});
+    ASSERT_FALSE(Thrown);
+    EXPECT_EQ(Thrown.error().Code, ErrorCode::ParseError) << "a JS error reply, not a dead box";
 }
 
 TEST(JsSandbox, ResetDropsLoadedCodeAndMissingBoxIsAnError) {

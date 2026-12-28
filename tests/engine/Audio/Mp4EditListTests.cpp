@@ -99,6 +99,21 @@ TEST(Mp4EditList, FindsTheAudioTracksPrimingAndTheEdtsOffset) {
     EXPECT_EQ(Edit1->MediaTime, 2112u);
 }
 
+TEST(Mp4EditList, ThePrimingRoundTripsThroughMediaFoundationTimeToTheExactFrameCount) {
+    // The decoder turns the priming into 100 ns units and back into frames. Truncating both
+    // ways kept one priming sample (1600 of 44100 came back as 1599).
+    for (const std::uint32_t Rate : {44100u, 48000u, 22050u}) {
+        for (std::uint64_t Priming = 1; Priming <= 4096; ++Priming) {
+            const Mp4EditList Edit{.MediaTime = Priming, .Timescale = Rate};
+            ASSERT_EQ(Mp4EditList::FramesIn100ns(Edit.Priming100ns(), Rate), Priming) << Priming << " at " << Rate;
+        }
+    }
+    EXPECT_EQ(Mp4EditList::FramesIn100ns(0, 44100), 0u);
+    EXPECT_EQ(Mp4EditList::FramesIn100ns(-5, 44100), 0u);
+    EXPECT_EQ(Mp4EditList::FramesIn100ns(10'000'000, 0), 0u);
+    EXPECT_EQ((Mp4EditList{.MediaTime = 1600, .Timescale = 0}).Priming100ns(), 0);
+}
+
 TEST(Mp4EditList, LeavesFilesWithoutAUsableEditListAlone) {
     BytesSource NoEdts(MakeFile("soun", 1600, false, /*bWithEdts*/ false));
     EXPECT_FALSE(Mp4EditList::Find(NoEdts));
@@ -132,6 +147,24 @@ TEST(Mp4EditList, SurvivesHostileHeaders) {
     std::vector<std::uint8_t> Tiny = {0, 0, 0, 3, 'm', 'o', 'o', 'v'};
     BytesSource TinySource(Tiny);
     EXPECT_FALSE(Mp4EditList::Find(TinySource));
+}
+
+// ADR-0238: the mdhd version byte was read before the bounds check, so an empty mdhd that ends
+// the moov read one byte past the buffer (caught by the debug STL's bounds check; silent in Release).
+TEST(Mp4EditList, AnEmptyMdhdAtTheEndOfTheMoovIsNotReadPastTheBuffer) {
+    std::vector<std::uint8_t> Elst = {0, 0, 0, 0};
+    Put32(Elst, 1);
+    Put32(Elst, 7285091);
+    Put32(Elst, 1600);
+    Put32(Elst, 0x00010000);
+    std::vector<std::uint8_t> Hdlr = {0, 0, 0, 0, 0, 0, 0, 0, 's', 'o', 'u', 'n'};
+    Hdlr.resize(Hdlr.size() + 12, 0);
+    const auto Mdia = MakeBox("mdia", Join({MakeBox("hdlr", Hdlr), MakeBox("mdhd", {})}));
+    const auto Moov = MakeBox("moov", MakeBox("trak", Join({MakeBox("edts", MakeBox("elst", Elst)), Mdia})));
+    BytesSource Source(Join({MakeBox("ftyp", {'d', 'a', 's', 'h', 0, 0, 0, 0}), Moov}));
+    std::optional<Mp4EditList> Edit;
+    ASSERT_NO_THROW(Edit = Mp4EditList::Find(Source));
+    EXPECT_FALSE(Edit);
 }
 
 TEST(Mp4EditList, MaskShowsEdtsAsFreeAcrossShortReads) {

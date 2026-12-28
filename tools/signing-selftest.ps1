@@ -105,7 +105,7 @@ try {
     Check ($ours.SignerCertificate.Thumbprint -eq $thumb) 'signed with the throwaway certificate'
     Check ($null -ne $ours.TimeStamperCertificate) 'RFC 3161 timestamp present'
     $ms = Get-AuthenticodeSignature (Join-Path $dist 'microsoft-signed.exe')
-    Check ($ms.Status -eq 'Valid' -and $ms.SignerCertificate.Subject -match 'O=Microsoft Corporation') 'Microsoft file still carries only Microsoft''s signature'
+    Check ($ms.Status -eq 'Valid' -and $ms.SignerCertificate.Subject -match '(^|, )O=Microsoft Corporation(,|$)') 'Microsoft file still carries only Microsoft''s signature'
     $ErrorActionPreference = 'Continue' # signtool rightly rejects the untrusted root; only its digest line matters here
     $digest = & $tool verify /pa /v (Join-Path $dist 'Unrecorded.exe') 2>&1 | Out-String
     $ErrorActionPreference = 'Stop'

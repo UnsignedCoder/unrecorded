@@ -12,6 +12,9 @@ export type B64Secret = string;
 /** Stable per room and per public key: base64url of the first 16 bytes of SHA-256(session_id, public_key). */
 export type ParticipantId = string;
 
+/** Optional client-chosen id of a command, unique per participant (ADR-0239): 8 to 64 base64url characters, e.g. 16 random bytes. A command re-sent with the same id (after a lost ack or an internal error) is acked again and not applied twice. The server remembers the room's last 256 ids. Servers built before this field (0.4.0 and earlier) reject it with bad_request. */
+export type CommandId = string;
+
 /** Server-assigned queue item id, unique within a room. */
 export type ItemId = string;
 
@@ -309,9 +312,10 @@ export interface PingCommand {
 /** Ask for a fresh state_snapshot (after a seq gap). */
 export type ResyncCommand = Record<string, never>;
 
-/** Anyone (FR-04). Appended at the end; error queue_full at 200 (FR-13). */
+/** Anyone (FR-04). Appended at the end; error queue_full at 200 (FR-13). With cmd_id, a re-sent queue_add is acked again without adding the track twice (ADR-0239). */
 export interface QueueAddCommand {
   track: Track;
+  cmd_id?: CommandId;
 }
 
 /** Host only (FR-05). */
@@ -345,9 +349,10 @@ export interface ReactionCommand {
   emoji: ReactionEmoji;
 }
 
-/** Anyone. Token bucket 5 burst, 1 per second. The server strips control and bidi-override characters and trims. */
+/** Anyone. Token bucket 5 burst, 1 per second. The server strips control and bidi-override characters and trims. With cmd_id, a re-sent chat is acked again without posting it twice (ADR-0239). */
 export interface ChatCommand {
   text: string;
+  cmd_id?: CommandId;
 }
 
 /** Host only. The target must be connected. */

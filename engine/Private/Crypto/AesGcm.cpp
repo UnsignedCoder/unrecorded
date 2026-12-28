@@ -7,6 +7,14 @@
 
 namespace unsignedhx {
 
+namespace {
+    /**
+     * CNG takes ULONG (32-bit) lengths: a larger span would be truncated by the cast and only a
+     * prefix sealed or authenticated, silently (ADR-0238). Refused instead.
+     */
+    bool FitsUlong(const std::size_t Bytes) { return Bytes <= 0xFFFF'FFFFull; }
+} // namespace
+
 struct AesGcm::Impl {
     BCRYPT_KEY_HANDLE Key = nullptr;
     ~Impl() {
@@ -40,6 +48,9 @@ Result<std::vector<std::uint8_t>> AesGcm::Seal(const std::span<const std::uint8_
     if (Nonce.size() != NonceBytes) {
         return MakeError(ErrorCode::InvalidArgument, "GCM nonce must be 12 bytes");
     }
+    if (!FitsUlong(Aad.size()) || !FitsUlong(Plaintext.size())) {
+        return MakeError(ErrorCode::InvalidArgument, "AES-GCM input over 4 GiB");
+    }
     std::vector<std::uint8_t> Out(Plaintext.size() + TagBytes);
     BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO Info;
     BCRYPT_INIT_AUTH_MODE_INFO(Info);
@@ -63,6 +74,9 @@ Result<std::vector<std::uint8_t>> AesGcm::Open(const std::span<const std::uint8_
     if (Nonce.size() != NonceBytes || SealedData.size() < TagBytes) {
         return MakeError(ErrorCode::CryptoError, "sealed data malformed");
     }
+    if (!FitsUlong(Aad.size()) || !FitsUlong(SealedData.size() - TagBytes)) {
+        return MakeError(ErrorCode::InvalidArgument, "AES-GCM input over 4 GiB");
+    }
     const std::size_t CipherBytes = SealedData.size() - TagBytes;
     std::vector<std::uint8_t> Out(CipherBytes);
     BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO Info;
@@ -84,7 +98,7 @@ Result<std::vector<std::uint8_t>> AesGcm::Open(const std::span<const std::uint8_
 }
 
 Result<std::vector<std::uint8_t>> AesGcm::RandomBytes(const std::size_t Count) {
-    if (Count > 0xFFFF'FFFFull) {
+    if (!FitsUlong(Count)) {
         return MakeError(ErrorCode::InvalidArgument, "random request too large");
     }
     std::vector<std::uint8_t> Out(Count);

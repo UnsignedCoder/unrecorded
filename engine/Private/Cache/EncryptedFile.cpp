@@ -43,6 +43,17 @@ namespace {
     }
 } // namespace
 
+Result<std::uint64_t> EncryptedFile::ChunkCount(const std::uint64_t PlainBytes, const std::uint32_t ChunkBytes) {
+    if (ChunkBytes == 0) {
+        return MakeError(ErrorCode::InvalidArgument, "chunk size is zero");
+    }
+    const std::uint64_t Chunks = PlainBytes == 0 ? 1 : PlainBytes / ChunkBytes + (PlainBytes % ChunkBytes != 0 ? 1 : 0);
+    if (Chunks > MaxChunks) {
+        return MakeError(ErrorCode::InvalidArgument, "too many chunks: the u32 chunk index would wrap and repeat a nonce");
+    }
+    return Chunks;
+}
+
 Result<void> EncryptedFile::Write(const std::filesystem::path& Path, const AesGcm& Cipher, const std::string_view BoundId,
                                   const std::span<const std::uint8_t> Plaintext, const std::uint32_t ChunkBytes) {
     if (ChunkBytes < 4096) {
@@ -50,6 +61,10 @@ Result<void> EncryptedFile::Write(const std::filesystem::path& Path, const AesGc
     }
     if (BoundId.empty() || BoundId.size() > MaxBoundIdBytes) {
         return MakeError(ErrorCode::InvalidArgument, "bound id missing or too long");
+    }
+    const Result<std::uint64_t> CountedChunks = ChunkCount(Plaintext.size(), ChunkBytes);
+    if (!CountedChunks) {
+        return std::unexpected(CountedChunks.error());
     }
     const Result<std::vector<std::uint8_t>> Prefix = AesGcm::RandomBytes(8);
     if (!Prefix) {
@@ -70,7 +85,7 @@ Result<void> EncryptedFile::Write(const std::filesystem::path& Path, const AesGc
     if (Result<void> Written = Out->Append(Header); !Written) {
         return Written;
     }
-    const std::uint64_t Chunks = Plaintext.empty() ? 1 : (Plaintext.size() + ChunkBytes - 1) / ChunkBytes;
+    const std::uint64_t Chunks = *CountedChunks;
     for (std::uint64_t I = 0; I < Chunks; ++I) {
         const std::size_t Begin = static_cast<std::size_t>(I * ChunkBytes);
         const std::size_t Length = std::min<std::size_t>(ChunkBytes, Plaintext.size() - std::min(Begin, Plaintext.size()));
@@ -113,7 +128,11 @@ Result<std::shared_ptr<EncryptedByteSource>> EncryptedByteSource::Open(const std
     if (Source->ChunkBytes < 4096 || Source->ChunkBytes > 16 * 1024 * 1024) {
         return MakeError(ErrorCode::CryptoError, "invalid chunk size");
     }
-    Source->ChunkCount = Source->PlainSize == 0 ? 1 : (Source->PlainSize + Source->ChunkBytes - 1) / Source->ChunkBytes;
+    const Result<std::uint64_t> Chunks = EncryptedFile::ChunkCount(Source->PlainSize, Source->ChunkBytes);
+    if (!Chunks) {
+        return MakeError(ErrorCode::CryptoError, "implausible plaintext size");
+    }
+    Source->ChunkCount = *Chunks;
     // Size check catches truncation/extension before any decrypt (the AAD catches the rest).
     const std::uint64_t Expected = EncryptedFile::HeaderBytes + Source->PlainSize + Source->ChunkCount * AesGcm::TagBytes;
     std::error_code Ec;
@@ -132,6 +151,12 @@ Result<std::shared_ptr<EncryptedByteSource>> EncryptedByteSource::Open(const std
 
 Result<const std::vector<std::uint8_t>*> EncryptedByteSource::Chunk(const std::uint64_t Index) {
     if (const auto It = Decrypted.find(Index); It != Decrypted.end()) {
+        // Least recently used: a hit moves to the back, so a chunk read again and again (the
+        // header chunk) is not evicted first (it was first-in-first-out before).
+        if (const auto At = std::find(Lru.begin(), Lru.end(), Index); At != Lru.end()) {
+            Lru.erase(At);
+            Lru.push_back(Index);
+        }
         return &It->second;
     }
     const std::uint64_t PlainBegin = Index * ChunkBytes;

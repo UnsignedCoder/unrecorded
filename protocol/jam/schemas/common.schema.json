@@ -19,6 +19,11 @@
       "type": "string",
       "pattern": "^[A-Za-z0-9_-]{22}$"
     },
+    "CommandId": {
+      "description": "Optional client-chosen id of a command, unique per participant (ADR-0239): 8 to 64 base64url characters, e.g. 16 random bytes. A command re-sent with the same id (after a lost ack or an internal error) is acked again and not applied twice. The server remembers the room's last 256 ids. Servers built before this field (0.4.0 and earlier) reject it with bad_request.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{8,64}$"
+    },
     "ItemId": {
       "description": "Server-assigned queue item id, unique within a room.",
       "type": "string",

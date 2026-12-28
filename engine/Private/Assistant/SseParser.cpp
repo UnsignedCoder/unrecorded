@@ -22,8 +22,14 @@ Result<void> SseParser::Feed(std::string_view Chunk) {
         return Fail(ErrorCode::IoError, "SSE stream exceeded its size cap");
     }
     BytesSeen += Chunk.size();
+    if (Chunk.empty()) {
+        // Nothing to see, and the CR state must survive: "a\r" + "" + "\n" is one CRLF, not a
+        // CR then an LF (WHATWG SSE: CRLF is a single line ending). Resetting it here dispatched
+        // the event early and split it in two (ADR-0236).
+        return {};
+    }
 
-    if (bLastWasCr && !Chunk.empty() && Chunk.front() == '\n') {
+    if (bLastWasCr && Chunk.front() == '\n') {
         Chunk.remove_prefix(1); // the LF of a CRLF split across two chunks
     }
     bLastWasCr = false;

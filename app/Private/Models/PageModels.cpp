@@ -415,7 +415,7 @@ void ShelfPageModel::Open() {
             ++Generation; // a request still in flight for another page (a chip clicked before) must not land on this one
             bLoading = false;
             emit loadingChanged();
-            return; // fresh enough: no request (CLAUDE.md rule 6)
+            return; // fresh enough: no request (CONTRIBUTING.md rule 6)
         }
         bRefresh = true;
         bReplacing = false;

@@ -504,7 +504,11 @@ void SettingsBridge::refreshCache() {
         Info.insert(QStringLiteral("available"), Cache.bAvailable);
         Info.insert(QStringLiteral("directory"), Q(Cache.Directory));
         Info.insert(QStringLiteral("totalBytes"), static_cast<qulonglong>(Cache.TotalBytes));
+        // The limit applies to the cache only; downloads are shown on their own (ADR-0240).
+        Info.insert(QStringLiteral("cacheBytes"), static_cast<qulonglong>(Cache.TotalBytes - Cache.PinnedBytes));
+        Info.insert(QStringLiteral("pinnedBytes"), static_cast<qulonglong>(Cache.PinnedBytes));
         Info.insert(QStringLiteral("trackCount"), static_cast<int>(Cache.TrackCount));
+        Info.insert(QStringLiteral("cacheCount"), static_cast<int>(Cache.TrackCount - Cache.Downloads.size()));
         Info.insert(QStringLiteral("downloadCount"), static_cast<int>(Cache.Downloads.size()));
     }
     CacheInfo = Info;

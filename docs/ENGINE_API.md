@@ -2,7 +2,7 @@
 
 > **When to read this:** adding or changing a command or event that a UI uses, or syncing the `ui/web` branch after an API change.
 
-**Status:** **v1 frozen 2026-11-26, now v18** (`EngineApiVersion = 18`; v16 and v17 were taken by parallel branches, tag `engine-api-v1`). Headers: `engine/Public/Api/EngineApi.h` and `engine/Public/Api/Events.h`, plus the model, queue and playback types they use. Implementation: `engine/Private/Api/Engine.cpp`.
+**Status:** **v1 frozen 2026-11-26, now v19** (`EngineApiVersion = 19`; v16 to v18 were taken by parallel branches, tag `engine-api-v1`). Headers: `engine/Public/Api/EngineApi.h` and `engine/Public/Api/Events.h`, plus the model, queue and playback types they use. Implementation: `engine/Private/Api/Engine.cpp`.
 
 ## Contract shape
 
@@ -84,7 +84,7 @@ sequenceDiagram
 | Images | `GetThumbnail(url, sizePx)` (allowlisted image hosts, disk + memory cache) |
 | History (v3) | `GetListeningHistory`, `DeleteHistoryPlay`, `ClearListeningHistory` (local, work signed out) |
 | Settings | The app owns `settings.json` (SettingsBridge). v3 adds `EngineOptions::OutputDeviceId / bNormalizeLoudness / CrossfadeSeconds` (read at startup) and live `SetLoudnessNormalization`, `SetCrossfadeSeconds`, `SetAudioCacheLimit` |
-| Offline (v3) | `GetAudioCacheInfo()` (size, folder, downloads; no file names), `ClearAudioCache(done)` (downloads kept), `SetDownloaded(videoId, bool, done)` (fetches first if needed; NotSignedIn signed out), `IsDownloaded(videoId)` |
+| Offline (v3) | `GetAudioCacheInfo()` (size, folder, downloads; no file names; `PinnedBytes` since ADR-0240: downloads sit outside the size limit), `ClearAudioCache(done)` (downloads kept), `SetDownloaded(videoId, bool, done)` (fetches first if needed; NotSignedIn signed out), `IsDownloaded(videoId)` |
 | Jam | Not in v1 (Phase 10 adds it as v2) |
 | Migration (v17) | `Migration()` returns `MigrationService`: `ConnectSpotify`, `LoadFromSpotify`, `ImportExport`, `StartMigration`, `Pause`/`Resume`/`Cancel`, review (`GetReviewItems`, `ResolveReview`, `SearchForReview`, `ApplyReview`), sync (`PreviewSyncSetup`, `ConfirmSyncSetup`, `SetSyncEnabled`, `SyncNow`, `PreviewSyncNow`, `ResolvePending`, `UndoLastSync`). See `docs/engine/MIGRATION.md` |
 | Connect (v18) | `Connect()` → `ConnectClient`: `Start(plan)`, `SetDeviceInfo`, `SetLocalVolume`, `AddDevice`, `CancelPairing`, `ApprovePairing`, `DeclinePairing`, `JoinWithCode`, `DismissPairing`, `RemoveDevice`, `LeaveGroup`, `TransferTo`, `SendCommand`, `RequestQueue`, `GetSnapshot` |
@@ -97,7 +97,7 @@ sequenceDiagram
 | `BackendChanged` | BackendDecision (choice, reason, bShowBanner) | startup decision, and after sign-in or sign-out |
 | `PlaybackChanged` | PlaybackSnapshot (item, state, position, duration, source, ad, online, last error) | every state change, plus about 1 Hz while loaded |
 | `PlaybackInstance` | PlaybackInstanceEvent (Started/Progress/Paused/Resumed/Seeked/Ended) | see the rows below |
-| `QueueChanged` | revision | the queue revision changed (checked on every playback publish) |
+| `QueueChanged` | revision | the queue revision changed: every queue mutation (checked on every playback publish). `revision` backs AI optimistic concurrency |
 | `NetworkChanged` | bOnline | NetworkMonitor flips |
 | `LibraryUpdated` | snapshot | warm start, then each sync that changed something (`library-updated`) |
 | `LibrarySyncProgress` | stage, done, total, finished, error | during SyncLibrary |
@@ -106,7 +106,6 @@ sequenceDiagram
 | `PlaybackInstancePaused` / `Resumed` | instance_id, reason (user, device_lost, suspend) | Counting stops or resumes |
 | `PlaybackInstanceSeeked` | instance_id, from_ms, to_ms, by_user | Jam hard seeks have by_user = false |
 | `PlaybackInstanceEnded` | instance_id, reason (completed, skipped, replaced, stopped, error) | The instance closes |
-| `QueueChanged` | revision, change summary | Every queue mutation. `revision` backs AI optimistic concurrency |
 | `JamChanged` (v8) | `JamClientSnapshot`: connection, room (participants, now playing, queue, playback, recent chat), self id, is-host, share link, sync status, resyncing, limits, end reason | Any Jam state change, at most about 1 Hz for sync-only changes. Never carries host or participant tokens |
 | `JamChat` (v8) | `JamChatMessage` | A live chat line (the backfill comes inside the snapshot). Plain text from another person |
 | `JamReactions` (v8) | `[JamReaction{emoji, count, from}]` | A `reaction_burst` (floating emoji) |

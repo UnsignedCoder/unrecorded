@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <fstream>
-#include <regex>
 #include <span>
 #include <vector>
 
@@ -59,14 +58,38 @@ std::string ThumbnailCache::SizedUrl(const std::string& Url, const int SizePx) {
         return Url;
     }
     // googleusercontent / ggpht: trailing "=w120-h120-l90-rj" (or "=s120"). Replace the w/h/s parts.
-    static const std::regex SizeSuffix(R"(=(?:w\d+-h\d+|s\d+)([-a-z0-9]*)$)");
-    if (Url.find("googleusercontent.com") != std::string::npos || Url.find("ggpht.com") != std::string::npos) {
-        if (std::regex_search(Url, SizeSuffix)) {
-            return std::regex_replace(Url, SizeSuffix, "=w" + std::to_string(SizePx) + "-h" + std::to_string(SizePx) + "$1");
-        }
-        return Url + "=w" + std::to_string(SizePx) + "-h" + std::to_string(SizePx);
+    // A linear scan of the text after the last '=', what `=(?:w\d+-h\d+|s\d+)([-a-z0-9]*)$` matched.
+    // The URL comes from a remote response: std::regex backtracks recursively, so a long one
+    // could exhaust the stack or throw error_complexity (ADR-0238).
+    if (Url.find("googleusercontent.com") == std::string::npos && Url.find("ggpht.com") == std::string::npos) {
+        return Url; // ytimg variants are chosen by the parser (best thumbnail); leave as-is
     }
-    return Url; // ytimg variants are chosen by the parser (best thumbnail); leave as-is
+    const std::string Size = "=w" + std::to_string(SizePx) + "-h" + std::to_string(SizePx);
+    const std::size_t Equals = Url.rfind('=');
+    if (Equals == std::string::npos) {
+        return Url + Size;
+    }
+    const std::string_view Suffix = std::string_view(Url).substr(Equals + 1);
+    const auto SkipDigits = [Suffix](std::size_t At) {
+        const std::size_t Start = At;
+        while (At < Suffix.size() && Suffix[At] >= '0' && Suffix[At] <= '9') {
+            ++At;
+        }
+        return At > Start ? At : std::string_view::npos;
+    };
+    std::size_t Tail = std::string_view::npos;
+    if (Suffix.starts_with('s')) {
+        Tail = SkipDigits(1);
+    } else if (Suffix.starts_with('w')) {
+        if (const std::size_t AfterW = SkipDigits(1); AfterW != std::string_view::npos && Suffix.substr(AfterW).starts_with("-h")) {
+            Tail = SkipDigits(AfterW + 2);
+        }
+    }
+    const bool bSizeSuffix = Tail != std::string_view::npos && Suffix.substr(Tail).find_first_not_of("-abcdefghijklmnopqrstuvwxyz0123456789") == std::string_view::npos;
+    if (!bSizeSuffix) {
+        return Url + Size;
+    }
+    return Url.substr(0, Equals) + Size + std::string(Suffix.substr(Tail));
 }
 
 Result<std::string> ThumbnailCache::Get(const std::string& Url, const int SizePx, const std::stop_token& Token) {

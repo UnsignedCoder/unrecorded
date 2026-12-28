@@ -37,9 +37,10 @@ namespace {
             Position = 0ms;
             return {};
         }
-        Result<void> LoadSource(std::shared_ptr<IByteSource>) override {
+        Result<void> LoadSource(std::shared_ptr<IByteSource>, std::optional<double> LoudnessDb) override {
             std::scoped_lock Lock(Mutex);
             Loads.push_back("cache");
+            SourceLoudness.push_back(LoudnessDb);
             State = PlayerState::Paused;
             return {};
         }
@@ -77,6 +78,8 @@ namespace {
         /** Waits until Count loads have started (they may be blocked by Hold()). */
         void WaitForLoads(int Count) { std::unique_lock Lock(Mutex); GateCv.wait(Lock, [&] { return LoadsStarted >= Count; }); }
         std::vector<std::string> GetLoads() const { std::scoped_lock Lock(Mutex); return Loads; }
+        /** The loudness each LoadSource was given. */
+        std::vector<std::optional<double>> GetSourceLoudness() const { std::scoped_lock Lock(Mutex); return SourceLoudness; }
 
         std::map<std::string, ErrorCode> Failures;
         PlaybackTracking Tracking{"https://s.youtube.com/api/stats/playback?docid=x", "https://s.youtube.com/api/stats/watchtime?docid=x"};
@@ -89,6 +92,7 @@ namespace {
         bool bHeld = false;
         int LoadsStarted = 0;
         std::vector<std::string> Loads;
+        std::vector<std::optional<double>> SourceLoudness;
         PlayerState State = PlayerState::Idle;
         std::chrono::milliseconds Position{0};
         StateCallback Callback;
@@ -373,6 +377,7 @@ TEST(PlaybackController, OfflinePlaysCachedTracksAndSkipsTheRest) {
     EXPECT_EQ(C.GetSnapshot().Source, "cache");
     EXPECT_FALSE(C.GetSnapshot().bOnline);
     EXPECT_EQ(Native.GetLoads(), (std::vector<std::string>{"cache"})); // never tried the network
+    EXPECT_EQ(Native.GetSourceLoudness(), (std::vector<std::optional<double>>{std::nullopt})) << "stored without a loudness: none is made up";
     bOnline = true;
     EXPECT_TRUE(C.IsPlayable("notcached00"));
 }
@@ -393,7 +398,7 @@ TEST(PlaybackController, PrefetchesUpcomingTracksIntoTheCache) {
         if (Id == "brokenstrm0") {
             return MakeError(ErrorCode::HttpError, "403", 403);
         }
-        return DownloadedTrack{FakeFile, 140};
+        return DownloadedTrack{FakeFile, 140, -6.5};
     };
     PlaybackController C(Queue, {.Native = &Native, .Cache = Cache.get(), .Download = Download, .PrefetchCount = 2});
 
@@ -406,6 +411,9 @@ TEST(PlaybackController, PrefetchesUpcomingTracksIntoTheCache) {
     Native.FinishTrack(); // now playing next1111111 from the cache; plan: brokenstrm0 (failed before), next3333333
     C.WaitIdle();
     EXPECT_EQ(C.GetSnapshot().Source, "cache");
+    // The prefetched copy kept the stream's loudness, so the cached play is normalised too.
+    ASSERT_EQ(Native.GetSourceLoudness().size(), 1u);
+    EXPECT_EQ(Native.GetSourceLoudness()[0], std::optional<double>(-6.5));
     EXPECT_TRUE(Cache->IsCached("next3333333"));
     std::scoped_lock Lock(Mutex);
     EXPECT_EQ(std::count(Downloads.begin(), Downloads.end(), "brokenstrm0"), 1); // failures aren't retried

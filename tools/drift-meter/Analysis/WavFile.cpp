@@ -230,8 +230,11 @@ namespace unsignedhx {
             const float Value = Audio.Interleaved[I];
             switch (Format) {
                 case WavSampleFormat::Pcm16: {
-                    const float Clipped = std::clamp(Value, -1.0F, 1.0F);
-                    const long Scaled = std::lround(Clipped * 32767.0F);
+                    // The same 1/32768 step Parse divides by, so a decoded file writes back
+                    // bit-identical (scaling by 32767 shrank every sample on each round trip).
+                    // +1.0 has no 16-bit code and clips to 32767; a NaN is written as silence.
+                    const float Finite = std::isfinite(Value) ? Value : 0.0F;
+                    const long Scaled = std::clamp(std::lround(static_cast<double>(std::clamp(Finite, -1.0F, 1.0F)) * 32768.0), -32768L, 32767L);
                     PutU16(Out, static_cast<std::uint16_t>(static_cast<std::int16_t>(Scaled)));
                     break;
                 }

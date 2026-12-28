@@ -7,6 +7,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -147,7 +148,11 @@ namespace unsignedhx {
         std::chrono::milliseconds ConnectTimeout{10'000};
         /** The socket counts as dead after this long without any frame. */
         std::chrono::milliseconds DeadAfter{12'000};
-        /** Reconnect attempts before giving up (the M10 exit asks for long resilience: default about 5 minutes of tries). */
+        /**
+         * Reconnect attempts before giving up (the M10 exit asks for long resilience). With the
+         * 0.5 s doubling to 15 s backoff, 30 waits average about 6.5 minutes (4.5 to 8.5 with the
+         * jitter), plus up to the connect timeout per attempt.
+         */
         int MaxReconnectAttempts = 30;
     };
 
@@ -255,6 +260,22 @@ namespace unsignedhx {
         /** @brief Test hook: vanishes like a killed process (no leave, no reconnect). */
         void CrashForTest();
 
+        /** @brief Re-sends of one command after the server answered `internal` (ADR-0239). */
+        static constexpr int MaxCommandRetries = 2;
+        /** @brief Refused resyncs in a row before the client reconnects for a fresh snapshot. */
+        static constexpr int MaxResyncFailures = 3;
+        /**
+         * @brief True for a command that is safe to send again after an `internal` error, which
+         *        can come after the change was saved (ADR-0239): applying it twice ends in the same
+         *        state. queue_remove, queue_move, transfer_host, kick, playback play, pause, seek,
+         *        or skip with from_item_id, and queue_add or chat that carry a cmd_id (the server
+         *        applies one cmd_id once). Not queue_add or chat without one, nor
+         *        rotate_join_token, which would happen twice, nor anything unacknowledged
+         *        (playhead, reaction).
+         * @note Public for tests.
+         */
+        static bool IsRetrySafe(std::string_view Type, const nlohmann::json& Payload);
+
     private:
         struct Inbound;
         struct State;
@@ -262,8 +283,14 @@ namespace unsignedhx {
         void Post(std::function<void()> Work);
         /** Queues a host-only command: refused with a notice unless live and host. */
         void PostHost(std::function<void()> Body);
-        /** Jam thread: validates and sends one command. */
-        void SendNow(std::string_view Type, const nlohmann::json& Payload);
+        /**
+         * Jam thread: validates and sends one command. A retry-safe one is remembered until its
+         * answer, so an `internal` error can re-send it (Attempt counts re-sends, ADR-0239).
+         * @return False only when the command doesn't pass the protocol schema (nothing sent).
+         */
+        bool SendNow(std::string_view Type, const nlohmann::json& Payload, int Attempt = 0);
+        /** Jam thread: a fresh cmd_id (16 base64url characters) for queue_add or chat. */
+        std::string NewCommandId();
         void Run(std::stop_token Token);
         /** Jam thread: Plan's servers in the order to try them (measures and caches the round trips for "Auto"). */
         std::vector<JamServerTarget> OrderServers(const JamServerPlan& Plan);

@@ -398,7 +398,7 @@ QString CollectionStore::Open(const QString& Kind, const QString& Id) {
         E.bFetchedWhole = bDisk;
         emit reset(Key);
         if (bDisk && Library->FetchedAtMs > 0 && NowMs() - Library->FetchedAtMs < DiskFreshForMs) {
-            E.LastRefreshMs = Library->FetchedAtMs; // fresh: no request (CLAUDE.md rule 6); the next open past the interval refreshes
+            E.LastRefreshMs = Library->FetchedAtMs; // fresh: no request (CONTRIBUTING.md rule 6); the next open past the interval refreshes
             emit stateChanged(Key);
             return Key;
         }

@@ -39,6 +39,21 @@ TEST(ContextBootstrap, ExtractsAndMergesEveryYtcfgBlock) {
     EXPECT_EQ(Config->PlayerId, "b485e332");
 }
 
+// ADR-0238: unclosed markers once made every one scan to the end of the page (quadratic).
+TEST(ContextBootstrap, ManyUnclosedYtcfgMarkersCostLinearTime) {
+    std::string Page = R"(<script>ytcfg.set({"INNERTUBE_CLIENT_VERSION":"1.2"});</script>)";
+    for (int Index = 0; Index < 200'000; ++Index) {
+        Page += "ytcfg.set({";
+    }
+    const auto Started = std::chrono::steady_clock::now();
+    const auto Config = ContextBootstrap::ExtractYtcfg(Page);
+    const auto Elapsed = std::chrono::steady_clock::now() - Started;
+    ASSERT_TRUE(Config) << Config.error().ToString();
+    EXPECT_EQ(Config->ClientVersion, "1.2");
+    // 64 capped scans of a 2 MiB page take well under a second; uncapped it ran for minutes.
+    EXPECT_LT(Elapsed, std::chrono::seconds(10));
+}
+
 TEST(ContextBootstrap, MissingClientVersionIsParseError) {
     const auto Config = ContextBootstrap::ExtractYtcfg("<html>no config here</html>");
     ASSERT_FALSE(Config);
@@ -54,6 +69,51 @@ TEST(ContextBootstrap, ConfigJsonRoundTrip) {
     EXPECT_EQ(Back.PlayerId, "b485e332");
     EXPECT_EQ(Back.FetchedAtUnix, 123);
     EXPECT_TRUE(Back.bIsSubscriber);
+}
+
+// ADR-0236: json::value() threw on a wrong type and nothing caught it.
+TEST(ContextBootstrap, WrongTypedCachedFieldsReadAsMissing) {
+    const json Damaged = {{"client_version", "1.2"}, {"client_name_id", "sixty-seven"}, {"fetched_at", "yesterday"},
+                          {"authuser", json::array()},  {"logged_in", "yes"},          {"hl", json::object()}};
+    InnerTubeConfig Config;
+    ASSERT_NO_THROW(Config = InnerTubeConfig::FromJson(Damaged));
+    EXPECT_EQ(Config.ClientVersion, "1.2");
+    EXPECT_EQ(Config.ClientNameId, 67) << "default";
+    EXPECT_EQ(Config.FetchedAtUnix, 0) << "stale, so it is refetched";
+    EXPECT_EQ(Config.FetchedForAuthUser, 0);
+    EXPECT_FALSE(Config.bLoggedIn);
+    EXPECT_EQ(Config.Hl, InnerTubeConfig{}.Hl);
+
+    const json Overflow = {{"client_name_id", 99999999999LL}, {"fetched_at", -5}, {"authuser", 1ULL << 40}};
+    ASSERT_NO_THROW(Config = InnerTubeConfig::FromJson(Overflow));
+    EXPECT_EQ(Config.ClientNameId, 67) << "out of int range reads as missing, not truncated";
+    EXPECT_EQ(Config.FetchedAtUnix, 0);
+    EXPECT_EQ(Config.FetchedForAuthUser, 0);
+    EXPECT_EQ(InnerTubeConfig::FromJson(json{{"fetched_at", 4'102'444'800LL}}).FetchedAtUnix, 4'102'444'800LL) << "past 2038 is fine";
+
+    // A fetch time from the future (clock ahead, damaged file) is stale, not fresh forever.
+    constexpr std::int64_t Now = 1'800'000'000;
+    EXPECT_TRUE(ContextBootstrap::IsWithinTtl(Now - 3600, Now, std::chrono::hours(24)));
+    EXPECT_FALSE(ContextBootstrap::IsWithinTtl(Now - 90'000, Now, std::chrono::hours(24)));
+    EXPECT_TRUE(ContextBootstrap::IsWithinTtl(Now + 60, Now, std::chrono::hours(24))) << "a little clock skew is fine";
+    EXPECT_FALSE(ContextBootstrap::IsWithinTtl(Now + 86'400, Now, std::chrono::hours(24)));
+    EXPECT_FALSE(ContextBootstrap::IsWithinTtl(9'000'000'000'000'000LL, Now, std::chrono::hours(24)));
+
+    // The page's ytcfg is untrusted too.
+    const auto Odd = ContextBootstrap::ExtractYtcfg(R"(<script>ytcfg.set({"INNERTUBE_CLIENT_VERSION":"1.2","INNERTUBE_CONTEXT_CLIENT_NAME":"67"});</script>)");
+    ASSERT_TRUE(Odd);
+    EXPECT_EQ(Odd->ClientNameId, 67);
+}
+
+// ADR-0236: only the endpoints that read are retried after they may have reached the server.
+TEST(InnerTubeClient, OnlyReadEndpointsCountAsSafeToRepeat) {
+    for (const char* Read : {"browse", "next", "search", "player", "music/get_queue", "music/get_search_suggestions", "account/account_menu", "account/accounts_list"}) {
+        EXPECT_TRUE(InnerTubeClient::IsReadOnlyEndpoint(Read)) << Read;
+    }
+    for (const char* Write : {"playlist/create", "playlist/delete", "browse/edit_playlist", "like/like", "like/dislike", "like/removelike",
+                              "subscription/subscribe", "subscription/unsubscribe", "feedback", "browse/", "Browse", "", "something/new"}) {
+        EXPECT_FALSE(InnerTubeClient::IsReadOnlyEndpoint(Write)) << Write << " changes data (or is unknown): never repeated";
+    }
 }
 
 TEST(InnerTubeClient, ContextHasClientIdentityAndNoSecrets) {

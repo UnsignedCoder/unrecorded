@@ -24,7 +24,15 @@ void RateLimiter::Refill() {
     }
 }
 
+bool RateLimiter::IsSatisfiable(const double Tokens) const {
+    // NaN fails every comparison, so it lands here too; a negative count would add tokens.
+    return Tokens >= 0.0 && Tokens <= Capacity + 1e-9;
+}
+
 bool RateLimiter::TryAcquire(const double Tokens) {
+    if (!IsSatisfiable(Tokens)) {
+        return false;
+    }
     std::scoped_lock Lock(Mutex);
     Refill();
     if (Available + 1e-9 < Tokens) {
@@ -35,6 +43,9 @@ bool RateLimiter::TryAcquire(const double Tokens) {
 }
 
 std::chrono::milliseconds RateLimiter::GetWaitTime(const double Tokens) {
+    if (!IsSatisfiable(Tokens)) {
+        return std::chrono::milliseconds::max(); // never: the bucket can't hold that many
+    }
     std::scoped_lock Lock(Mutex);
     Refill();
     if (Available >= Tokens) {
@@ -45,6 +56,9 @@ std::chrono::milliseconds RateLimiter::GetWaitTime(const double Tokens) {
 }
 
 bool RateLimiter::Acquire(const std::stop_token& Token, const double Tokens) {
+    if (!IsSatisfiable(Tokens)) {
+        return false; // more than the bucket ever holds: waiting would never end (ADR-0236)
+    }
     std::chrono::milliseconds Jitter{0};
     if (MaxJitter.count() > 0) {
         std::scoped_lock Lock(Mutex);

@@ -25,4 +25,12 @@ namespace unsignedhx {
      */
     SystemAccessibilitySettings QuerySystemAccessibility();
 
+    /**
+     * @brief Theme colour token -> system colour for a contrast theme (from GetSysColor), one
+     *        entry for every Theme::ColourTokens() token. QuerySystemAccessibility uses it when
+     *        a contrast theme is on.
+     * @note Off Windows it returns an empty map.
+     */
+    QMap<QString, QColor> HighContrastPalette();
+
 } // namespace unsignedhx

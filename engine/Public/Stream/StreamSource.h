@@ -4,6 +4,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 
 #include "engine/Public/Audio/RangeFetcher.h"
@@ -95,6 +96,8 @@ namespace unsignedhx {
         std::vector<std::uint8_t> Bytes;
         /** Format it came from (141/140). */
         int Itag = 0;
+        /** YouTube's loudness of the track in dB, kept with the cached copy for normalisation. */
+        std::optional<double> LoudnessDb;
     };
 
     /**

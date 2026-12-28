@@ -118,7 +118,7 @@ The profile is **not** split into an ephemeral fallback profile: the fallback ex
 
 ## Tests
 
-- `FallbackProtocol.*`: the message shape (11 malformed variants rejected), allowlists (path, suffix, label, userinfo and backslash tricks; http, wss and file schemes), script scope.
+- `FallbackProtocol.*`: the message shape (13 malformed variants rejected), allowlists (path, suffix, label, userinfo and backslash tricks; http, wss and file schemes), script scope.
 - `FallbackPageSync.*`: the volume is re-sent after a Load, on every state change (pause, resume, stall) and ad start or end, never on plain position ticks; play/pause is reconciled once per Load; an error event keeps that pending; other-track and stopped events.
 - `FallbackProtocol.ControllerScriptHoldsTheWantedVolumeAgainstThePage`: the real controller script in the QuickJS sandbox with a scripted page (a fake `<video>` whose setters fire `volumechange`): a mute sent before the element exists is applied when it appears, YouTube restoring its volume is undone, a reset we never heard about is undone on the next pause, a fighting page is bounded, malformed values are ignored and big ones clamped.
 - `PlaybackController.MuteHoldsOnTheFallbackAcrossTracksPausesAndFades`: with a fake backend, every volume handed to the fallback while muted is 0 (each load, pause and resume, a Connect fade).

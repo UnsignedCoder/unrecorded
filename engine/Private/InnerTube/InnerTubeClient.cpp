@@ -188,6 +188,17 @@ bool InnerTubeClient::IsAllowedStatsUrl(const std::string_view Url) {
     return false;
 }
 
+bool InnerTubeClient::IsReadOnlyEndpoint(const std::string_view Endpoint) {
+    // Exact names: "browse/edit_playlist" starts with "browse" but edits.
+    for (const std::string_view Read : {"browse", "next", "search", "player", "music/get_queue", "music/get_search_suggestions", "account/account_menu",
+                                        "account/accounts_list"}) {
+        if (Endpoint == Read) {
+            return true;
+        }
+    }
+    return false;
+}
+
 Result<nlohmann::json> InnerTubeClient::GetAccountSwitcher(const std::stop_token& Token) {
     HttpRequest Request;
     Request.Url = "https://music.youtube.com/getAccountSwitcherEndpoint";
@@ -283,6 +294,7 @@ Result<nlohmann::json> InnerTubeClient::PostAs(const ClientProfile& Profile, con
     Request.Method = HttpMethod::Post;
     Request.Url = std::format("https://{}/youtubei/v1/{}?prettyPrint=false", Profile.Host, Endpoint);
     Request.Body = Payload.dump();
+    Request.Replay = IsReadOnlyEndpoint(Endpoint) ? HttpReplay::Idempotent : HttpReplay::NotIdempotent; // ADR-0236
     Request.Headers["Content-Type"] = "application/json";
     Request.Headers["User-Agent"] = Profile.UserAgent;
     Request.Headers["X-Youtube-Client-Name"] = std::to_string(Profile.ClientNameId);
@@ -318,6 +330,8 @@ Result<nlohmann::json> InnerTubeClient::PostOnce(const std::string_view Endpoint
     Request.Method = HttpMethod::Post;
     Request.Url = std::format("https://music.youtube.com/youtubei/v1/{}?prettyPrint=false", Endpoint);
     Request.Body = Payload.dump();
+    // A retried like, subscribe or playlist create/edit could happen twice (ADR-0236).
+    Request.Replay = IsReadOnlyEndpoint(Endpoint) ? HttpReplay::Idempotent : HttpReplay::NotIdempotent;
     Request.Headers["Content-Type"] = "application/json";
     Request.Headers["Origin"] = std::string(Origin);
     Request.Headers["X-Origin"] = std::string(Origin);

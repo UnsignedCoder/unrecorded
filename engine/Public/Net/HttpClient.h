@@ -25,6 +25,26 @@ namespace unsignedhx {
     };
 
     /**
+     * @brief Whether HttpClient may send a request a second time (ADR-0236).
+     *
+     * A retry after the server saw the request repeats its effect: a second playlist, a second
+     * "add to playlist". Only a request that can't have reached the server is safe to resend
+     * when it changes something.
+     */
+    enum class HttpReplay : std::uint8_t {
+        /** By method: GET, HEAD, PUT and DELETE are idempotent (RFC 9110 9.2.2), POST is not. */
+        ByMethod,
+        /** Safe to send again: retried on network errors, timeouts, 429 and 5xx. */
+        Idempotent,
+        /**
+         * Changes something on the server: retried only when the connection never opened (DNS
+         * or connect failure), so the server can't have seen it. Never on a timeout, a reset
+         * after sending, 429 or 5xx.
+         */
+        NotIdempotent,
+    };
+
+    /**
      * @brief One HTTP request.
      *
      * Header names are case-insensitive on the wire; keep them in canonical case here.
@@ -42,8 +62,13 @@ namespace unsignedhx {
         std::chrono::milliseconds Timeout{30'000};
         /** Responses larger than this are aborted with an IoError (protects memory). */
         std::size_t MaxResponseBytes = 64ull * 1024 * 1024;
-        /** Retries for network errors, 429 and 5xx (exponential backoff + jitter). 0 disables. */
+        /**
+         * Retries for network errors, 429 and 5xx (exponential backoff + jitter). 0 disables.
+         * A request that isn't idempotent (see Replay) is retried only when it never left.
+         */
         int MaxRetries = 2;
+        /** May the request be sent twice? ByMethod makes a POST non-idempotent (ADR-0236). */
+        HttpReplay Replay = HttpReplay::ByMethod;
         /**
          * Follow https redirects (up to 5). Off for host-pinned third parties (LRCLIB, plan
          * 8.1.2): a redirect answers as its 3xx status instead of taking the request elsewhere.
@@ -119,7 +144,9 @@ namespace unsignedhx {
          *
          * Non-2xx statuses are NOT errors here: the response comes back with its status so
          * callers can map 401/403/404. Only transport failures (DNS, TLS, timeout, size
-         * cap, cancellation) return an Error.
+         * cap, cancellation) return an Error. Up to Request.MaxRetries retries, and for a
+         * request that isn't idempotent (IsIdempotent) only after a failure before the
+         * connection opened: such a request is never sent twice (ADR-0236).
          * @param Request What to send.
          * @param Token Cancels retries and waits; an in-flight transfer is aborted at the next progress tick.
          */
@@ -137,15 +164,46 @@ namespace unsignedhx {
         /**
          * @brief True for `http://127.x.y.z[:port][/...]` and `http://[::1][:port][/...]`: a literal
          *        loopback address, no user info, decimal dotted quad with no leading zeros.
+         *
+         * Exactly four octets and nothing else: a trailing dot (`127.0.0.1.`) or a fifth label
+         * (`127.0.0.1.evil`) makes it a DNS name to curl, not a literal, so it is refused
+         * (ADR-0236), as is an empty port (`127.0.0.1:`).
          */
         static bool IsLoopbackHttpUrl(std::string_view Url);
+
+        /** @brief True if Request may be sent twice: its Replay, or its method when Replay is ByMethod. */
+        static bool IsIdempotent(const HttpRequest& Request);
+
+        /**
+         * @brief Whether one failed attempt may be retried (the attempt count is checked separately).
+         * @param bIdempotent IsIdempotent(Request).
+         * @param Outcome The attempt's response or transport error.
+         * @param bNeverSent True when the connection never opened (DNS or connect failure).
+         * @note Public for tests.
+         */
+        static bool IsRetryable(bool bIdempotent, const Result<HttpResponse>& Outcome, bool bNeverSent);
+
+        /**
+         * @brief Turns a WinINet proxy bypass list ("*.corp;10.*;<local>") into a CURLOPT_NOPROXY
+         *        list ("" = nothing bypasses the proxy).
+         *
+         * "*.x" becomes ".x", "a.b.*" becomes a CIDR range, "<local>" becomes the loopback names
+         * (WinINet means "no dot in the name", which curl can't express), "*" stays "*". Entries
+         * curl can't express (other wildcards, host:port) are dropped, so those hosts keep the
+         * proxy (ADR-0238).
+         * @note Public for tests.
+         */
+        static std::string ProxyBypassToNoProxy(std::string_view Bypass);
 
         /** @brief "GET music.youtube.com/youtubei/v1/browse": the log-safe form of a request. */
         static std::string DescribeForLog(HttpMethod Method, std::string_view Url);
 
     private:
-        /** One attempt with a pooled handle. */
-        Result<HttpResponse> PerformOnce(const HttpRequest& Request, const std::stop_token& Token);
+        /**
+         * One attempt with a pooled handle.
+         * @param bOutNeverSent Set when the attempt failed before a connection opened (nothing was sent).
+         */
+        Result<HttpResponse> PerformOnce(const HttpRequest& Request, const std::stop_token& Token, bool& bOutNeverSent);
 
         /** Takes a pooled curl easy handle, or creates one. */
         void* AcquireHandle();
@@ -156,6 +214,8 @@ namespace unsignedhx {
         std::string UserAgent;
         /** System proxy from the Windows settings ("" = direct). Read once at construction. */
         std::string Proxy;
+        /** Hosts that skip Proxy (CURLOPT_NOPROXY form), from the Windows bypass list. */
+        std::string NoProxy;
         /** Guards HandlePool. */
         std::mutex PoolMutex;
         /** Idle curl easy handles (CURL*), kept for keep-alive and HTTP/2 reuse. */

@@ -68,7 +68,10 @@ QString ThemeManager::Slug(const QString& Name) {
     QString Out = Name.toLower();
     Out.replace(QRegularExpression(QStringLiteral("[^a-z0-9]+")), QStringLiteral("-"));
     Out.remove(QRegularExpression(QStringLiteral("^-+|-+$")));
+    // Trim again after the cut: it can end on a '-', and that stem fails the Slug(Stem) == Stem
+    // check, so a saved theme was written but never listed or applied.
     Out = Out.left(40);
+    Out.remove(QRegularExpression(QStringLiteral("-+$")));
     return Out.isEmpty() ? QStringLiteral("theme") : Out;
 }
 

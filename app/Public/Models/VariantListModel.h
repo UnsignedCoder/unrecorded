@@ -43,8 +43,10 @@ namespace unsignedhx {
          *        queue row moves, a removed one leaves, the rest slide) instead of rebuilding
          *        every delegate. Rows whose content changed get dataChanged.
          *
-         * Falls back to one reset when ids are missing or repeated, or when the change would take
-         * more than MaxSteps moves and inserts (a shuffle: a reset is cheaper than 500 moves).
+         * Forwards to ApplyKeyedRows (ADR-0180): falls back to one reset when ids are missing or
+         * repeated, or when the change would take more than MaxSteps steps, counting each run of
+         * removals and each run of insertions once, plus every move (a shuffle: a reset is
+         * cheaper than 500 moves).
          * @param NewRows The new rows, in order.
          * @param IdKey The key that identifies a row across updates (e.g. "itemId").
          * @param MaxSteps Most moves plus inserts before a reset is used instead.

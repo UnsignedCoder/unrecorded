@@ -2,6 +2,8 @@
 
 #include <cstring>
 #include <fstream>
+#include <limits>
+#include <optional>
 
 #include <windows.h>
 #include <dpapi.h>
@@ -185,7 +187,7 @@ TEST(AudioCacheManager, StoreOpenDecodeAndEncryptedInventory) {
 
 TEST(AudioCacheManager, LruEvictionSkipsPinnedTracks) {
     const auto Dir = Fresh("evict");
-    auto Cache = AudioCacheManager::Create(Dir / "audio", Dir / "key.bin", 250'000);
+    auto Cache = AudioCacheManager::Create(Dir / "audio", Dir / "key.bin", 150'000);
     ASSERT_TRUE(Cache);
     const auto Data = Pattern(100'000);
     ASSERT_TRUE((*Cache)->Store("pinnedAAAAA", Data, 140));
@@ -193,14 +195,70 @@ TEST(AudioCacheManager, LruEvictionSkipsPinnedTracks) {
     std::this_thread::sleep_for(std::chrono::milliseconds(1100));
     ASSERT_TRUE((*Cache)->Store("oldBBBBBBBB", Data, 140));
     std::this_thread::sleep_for(std::chrono::milliseconds(1100));
-    ASSERT_TRUE((*Cache)->Store("newCCCCCCCC", Data, 140)); // 300k > 250k: evict the oldest unpinned
+    ASSERT_TRUE((*Cache)->Store("newCCCCCCCC", Data, 140)); // 200k unpinned > 150k: evict the oldest unpinned
     EXPECT_TRUE((*Cache)->IsCached("pinnedAAAAA")) << "pinned is never evicted, even though oldest";
     EXPECT_FALSE((*Cache)->IsCached("oldBBBBBBBB"));
     EXPECT_TRUE((*Cache)->IsCached("newCCCCCCCC"));
-    EXPECT_LE((*Cache)->GetTotalBytes(), 250'000u);
+    EXPECT_LE((*Cache)->GetTotalBytes() - (*Cache)->GetPinnedBytes(), 150'000u);
     ASSERT_TRUE((*Cache)->Clear(false));
     EXPECT_TRUE((*Cache)->IsCached("pinnedAAAAA"));
     EXPECT_EQ((*Cache)->GetInventory().size(), 1u);
+}
+
+TEST(AudioCacheManager, PinnedDownloadsDoNotCountTowardTheSizeLimit) {
+    // ADR-0240: three pinned tracks (300k) over a 250k limit used to evict every cached track.
+    const auto Dir = Fresh("pinned-outside-limit");
+    auto Cache = AudioCacheManager::Create(Dir / "audio", Dir / "key.bin", 250'000);
+    ASSERT_TRUE(Cache);
+    const auto Data = Pattern(100'000);
+    for (const char* Id : {"pinned00001", "pinned00002", "pinned00003"}) {
+        ASSERT_TRUE((*Cache)->Store(Id, Data, 140));
+        ASSERT_TRUE((*Cache)->SetPinned(Id, true));
+    }
+    ASSERT_TRUE((*Cache)->Store("cachedAAAAA", Data, 140));
+    ASSERT_TRUE((*Cache)->Store("cachedBBBBB", Data, 140));
+    EXPECT_TRUE((*Cache)->IsCached("cachedAAAAA")) << "200k of cache fits the 250k limit; the downloads are extra";
+    EXPECT_TRUE((*Cache)->IsCached("cachedBBBBB"));
+    EXPECT_EQ((*Cache)->GetPinnedBytes(), 300'000u);
+    EXPECT_EQ((*Cache)->GetTotalBytes(), 500'000u);
+
+    // The limit still holds for the cache itself, and lowering it never touches a download.
+    (*Cache)->SetMaxBytes(150'000);
+    EXPECT_EQ((*Cache)->GetTotalBytes() - (*Cache)->GetPinnedBytes(), 100'000u);
+    EXPECT_EQ((*Cache)->GetPinnedBytes(), 300'000u);
+
+    // A released download joins the cache and the limit applies to it.
+    ASSERT_TRUE((*Cache)->SetPinned("pinned00001", false));
+    EXPECT_LE((*Cache)->GetTotalBytes() - (*Cache)->GetPinnedBytes(), 150'000u);
+    EXPECT_EQ((*Cache)->GetPinnedBytes(), 200'000u);
+
+    // Startup trims with the same rule.
+    Cache->reset();
+    auto Reopened = AudioCacheManager::Create(Dir / "audio", Dir / "key.bin", 100'000);
+    ASSERT_TRUE(Reopened);
+    EXPECT_TRUE((*Reopened)->IsPinned("pinned00002"));
+    EXPECT_TRUE((*Reopened)->IsPinned("pinned00003"));
+    EXPECT_EQ((*Reopened)->GetPinnedBytes(), 200'000u);
+    EXPECT_LE((*Reopened)->GetTotalBytes() - (*Reopened)->GetPinnedBytes(), 100'000u);
+}
+
+TEST(AudioCacheManager, KeepsTheTracksLoudnessAcrossRestarts) {
+    const auto Dir = Fresh("loudness");
+    {
+        auto Cache = AudioCacheManager::Create(Dir / "audio", Dir / "key.bin", 10'000'000);
+        ASSERT_TRUE(Cache);
+        ASSERT_TRUE((*Cache)->Store("loudAAAAAAA", Pattern(1000), 141, -7.25));
+        ASSERT_TRUE((*Cache)->Store("unknownBBBB", Pattern(1000), 141));
+        ASSERT_TRUE((*Cache)->Store("absurdCCCCC", Pattern(1000), 141, 1e9));
+        ASSERT_TRUE((*Cache)->Store("nanDDDDDDDD", Pattern(1000), 141, std::numeric_limits<double>::quiet_NaN()));
+    }
+    auto Cache = AudioCacheManager::Create(Dir / "audio", Dir / "key.bin", 10'000'000);
+    ASSERT_TRUE(Cache);
+    EXPECT_EQ((*Cache)->GetLoudnessDb("loudAAAAAAA"), std::optional<double>(-7.25));
+    EXPECT_FALSE((*Cache)->GetLoudnessDb("unknownBBBB")) << "no value is made up for a copy stored without one";
+    EXPECT_FALSE((*Cache)->GetLoudnessDb("absurdCCCCC"));
+    EXPECT_FALSE((*Cache)->GetLoudnessDb("nanDDDDDDDD"));
+    EXPECT_FALSE((*Cache)->GetLoudnessDb("notCachedEE"));
 }
 
 TEST(AudioCacheManager, LostKeyWipesUnreadableCache) {
@@ -216,6 +274,63 @@ TEST(AudioCacheManager, LostKeyWipesUnreadableCache) {
     std::size_t Files = 0;
     for (const auto& Item : std::filesystem::directory_iterator(Dir / "audio")) { Files += Item.path().extension() == ".ytmc" ? 1 : 0; }
     EXPECT_EQ(Files, 0u) << "undecryptable files removed";
+}
+
+// ADR-0238: a key file that exists but can't be read right now (locked by a scanner or a backup
+// tool) read as empty, which looked like an unusable key: a new key was made and the cache wiped.
+TEST(AudioCacheManager, ALockedKeyFileIsAnErrorNotANewKey) {
+    const auto Dir = Fresh("lockedkey");
+    {
+        auto Cache = AudioCacheManager::Create(Dir / "audio", Dir / "key.bin", 1'000'000);
+        ASSERT_TRUE(Cache);
+        ASSERT_TRUE((*Cache)->Store("someVideo01", Pattern(10'000), 140));
+    }
+    const std::string KeyBefore = ReadText(Dir / "key.bin");
+    ASSERT_FALSE(KeyBefore.empty());
+    const HANDLE Lock = CreateFileW((Dir / "key.bin").c_str(), GENERIC_READ, 0 /* no sharing */, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    ASSERT_NE(Lock, INVALID_HANDLE_VALUE);
+    auto Locked = AudioCacheManager::Create(Dir / "audio", Dir / "key.bin", 1'000'000);
+    CloseHandle(Lock);
+    ASSERT_FALSE(Locked) << "an unreadable key file is not a lost key";
+    EXPECT_EQ(Locked.error().Code, ErrorCode::IoError);
+    EXPECT_EQ(ReadText(Dir / "key.bin"), KeyBefore) << "the key was kept";
+
+    auto Cache = AudioCacheManager::Create(Dir / "audio", Dir / "key.bin", 1'000'000);
+    ASSERT_TRUE(Cache);
+    EXPECT_TRUE((*Cache)->IsCached("someVideo01")) << "and the cache with it";
+}
+
+// ADR-0238: the nonce and the AAD carry the chunk index as a u32; more chunks would repeat a nonce.
+TEST(EncryptedFile, ChunkCountStopsBeforeTheIndexWraps) {
+    EXPECT_EQ(*EncryptedFile::ChunkCount(0, 4096), 1u);
+    EXPECT_EQ(*EncryptedFile::ChunkCount(4096, 4096), 1u);
+    EXPECT_EQ(*EncryptedFile::ChunkCount(4097, 4096), 2u);
+    EXPECT_EQ(*EncryptedFile::ChunkCount(EncryptedFile::MaxChunks * 4096, 4096), EncryptedFile::MaxChunks);
+    EXPECT_FALSE(EncryptedFile::ChunkCount(EncryptedFile::MaxChunks * 4096 + 1, 4096)) << "chunk 2^32 would reuse nonce 0";
+    EXPECT_FALSE(EncryptedFile::ChunkCount(~0ull, 4096)) << "no overflow in the rounding either";
+    EXPECT_FALSE(EncryptedFile::ChunkCount(1, 0));
+}
+
+// ADR-0238: CNG takes 32-bit lengths; a larger span was cast down and only a prefix sealed or MACed.
+// The memory is only reserved: the size check runs before anything is read.
+TEST(AesGcm, InputsOver4GiBAreRefusedNotTruncated) {
+    constexpr std::size_t Huge = (1ull << 32) + 16;
+    void* Reserved = VirtualAlloc(nullptr, Huge, MEM_RESERVE, PAGE_NOACCESS);
+    ASSERT_NE(Reserved, nullptr);
+    const std::span<const std::uint8_t> Big(static_cast<const std::uint8_t*>(Reserved), Huge);
+    const AesGcm Cipher = TestCipher();
+    const std::vector<std::uint8_t> Nonce(12, 1), Small(16, 0);
+    const auto Sealed = Cipher.Seal(Nonce, Small, Big);
+    const auto SealedAad = Cipher.Seal(Nonce, Big, Small);
+    const auto Opened = Cipher.Open(Nonce, Small, Big);
+    const auto Mac = Hash::HmacSha256(Small, Big);
+    VirtualFree(Reserved, 0, MEM_RELEASE);
+    ASSERT_FALSE(Sealed);
+    EXPECT_EQ(Sealed.error().Code, ErrorCode::InvalidArgument);
+    EXPECT_FALSE(SealedAad);
+    EXPECT_FALSE(Opened);
+    EXPECT_FALSE(Mac);
+    EXPECT_TRUE(Cipher.Seal(Nonce, Small, Small)) << "ordinary sizes still work";
 }
 
 namespace {

@@ -38,8 +38,10 @@ namespace unsignedhx {
         /**
          * @brief Request allowlist (3.8.1): https only, and the host is (a subdomain of) one of
          *        youtube.com, googlevideo.com, ytimg.com, ggpht.com, googleusercontent.com, gstatic.com, google.com,
-         *        googleapis.com, doubleclick.net, googleadservices.com. The ad hosts stay allowed
-         *        so free accounts get YouTube's ads exactly as on the website (doc §8.1).
+         *        googleapis.com, doubleclick.net, googleadservices.com, googlesyndication.com, or
+         *        a Google country domain (`[www.]google.` + `de`, `co.uk`, `com.ng`...). The ad
+         *        hosts stay allowed so free accounts get YouTube's ads exactly as on the website
+         *        (doc §8.1); docs/engine/FALLBACK_PLAYER.md has the same list.
          */
         bool IsAllowedRequest(std::wstring_view Url);
 

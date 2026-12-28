@@ -81,6 +81,7 @@ add_executable(ytm_engine_tests
         engine/Jam/Ed25519Tests.cpp
         engine/Jam/JamProtocolTests.cpp
         engine/Jam/JamServersTests.cpp
+        engine/Jam/JamClientRetryTests.cpp
         engine/Jam/JamServerAuthTests.cpp
         engine/Jam/JamSyncTests.cpp
         engine/Jam/JamFollowerTests.cpp

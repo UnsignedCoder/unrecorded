@@ -343,7 +343,7 @@ namespace {
                 if (PendingSeek100ns >= 0) {
                     const LONGLONG Behind = PendingSeek100ns - Timestamp;
                     if (Behind > 0) {
-                        const auto SkipFrames = static_cast<std::size_t>((Behind * static_cast<LONGLONG>(Format.SampleRate)) / 10'000'000);
+                        const auto SkipFrames = static_cast<std::size_t>(Mp4EditList::FramesIn100ns(Behind, Format.SampleRate));
                         Skip = std::min(Count, SkipFrames * Format.Channels);
                     }
                     if (Skip < Count) {
@@ -453,8 +453,9 @@ Result<std::unique_ptr<IAudioDecoder>> CreateMediaFoundationDecoder(std::shared_
         return std::unexpected(AacDecoder.error());
     }
 
-    // Attack-surface reductions: no DXVA or hardware transforms, and no converter MFTs (the AAC
-    // decoder produces float PCM itself). The source reader owns and shuts down the source.
+    // No converter MFTs (the AAC decoder produces float PCM itself). DISABLE_DXVA is belt and
+    // braces only: it applies to video decoding with a D3D manager, which this audio-only reader
+    // never has. The source reader owns and shuts down the source.
     ComPtr<IMFAttributes> ReaderAttributes;
     MFCreateAttributes(&ReaderAttributes, 2);
     ReaderAttributes->SetUINT32(MF_SOURCE_READER_DISABLE_DXVA, TRUE);
@@ -515,7 +516,7 @@ Result<std::unique_ptr<IAudioDecoder>> CreateMediaFoundationDecoder(std::shared_
     }
     PropVariantClear(&Var);
 
-    const LONGLONG Priming100ns = Edit ? static_cast<LONGLONG>(Edit->MediaTime * 10'000'000ull / Edit->Timescale) : 0;
+    const LONGLONG Priming100ns = Edit ? static_cast<LONGLONG>(Edit->Priming100ns()) : 0;
     return std::unique_ptr<IAudioDecoder>(std::make_unique<MfDecoder>(std::move(Reader), std::move(ParserSource), Format, Duration, Priming100ns));
 }
 

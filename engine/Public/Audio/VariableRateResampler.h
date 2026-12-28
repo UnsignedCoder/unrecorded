@@ -21,7 +21,7 @@ namespace unsignedhx {
     public:
         /**
          * @param InChannels Interleaved channel count.
-         * @param MaxFramesPerCall Largest Out request (the device period).
+         * @param MaxFramesPerCall Largest Out request per call (the Player passes ResamplerBlockFrames and splits device requests into blocks).
          */
         VariableRateResampler(std::size_t InChannels, std::size_t MaxFramesPerCall)
             : Channels(InChannels),
@@ -40,7 +40,7 @@ namespace unsignedhx {
 
         /**
          * @brief Produces up to Frames output frames at Rate.
-         * @return Frames produced (less than requested only when the source runs dry).
+         * @return Frames produced (less than requested when the source runs dry, or when the request exceeds MaxFramesPerCall).
          */
         template <typename PullFn>
         std::size_t Process(PullFn&& Pull, float* Out, const std::size_t Frames, double Rate) {

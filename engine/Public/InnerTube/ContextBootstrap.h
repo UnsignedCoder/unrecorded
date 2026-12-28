@@ -92,9 +92,21 @@ namespace unsignedhx {
 
         /**
          * @brief Pure extraction: merges every `ytcfg.set({...})` object in a page into a config.
+         *
+         * Looks at the first 64 `ytcfg.set({` calls, each object at most 8 MiB, so a hostile
+         * page costs linear time (ADR-0238).
          * @return ParseError if no ytcfg block with a client version is found.
          */
         static Result<InnerTubeConfig> ExtractYtcfg(std::string_view Html);
+
+        /**
+         * @brief True if a cached config fetched at FetchedAtUnix is younger than MaxAge at Now.
+         *        A fetch time more than five minutes in the future (a clock that was ahead, a
+         *        damaged cache file) is stale: `Now - FetchedAt < Ttl` alone kept such a config
+         *        forever (ADR-0236).
+         * @note Public and pure for tests.
+         */
+        static bool IsWithinTtl(std::int64_t FetchedAtUnix, std::int64_t Now, std::chrono::seconds MaxAge);
 
     private:
         /** Shared HTTP client. */
