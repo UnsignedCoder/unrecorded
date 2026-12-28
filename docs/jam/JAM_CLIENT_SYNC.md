@@ -213,7 +213,8 @@ sequenceDiagram
 
 ## Resilience
 
-- **Reconnect:** WebSocket reconnect with exponential backoff: 0.5 s doubling to 15 s, ±30% jitter, 30 tries. The reconnect hello brings a fresh `state_snapshot`, which is the resync. A seq gap sends `resync`, and state broadcasts are dropped until its snapshot arrives.
+- **Reconnect:** WebSocket reconnect with exponential backoff: 0.5 s doubling to 15 s, ±30% jitter, 30 tries. The reconnect hello brings a fresh `state_snapshot`, which is the resync. A seq gap sends `resync`, and state broadcasts are dropped until its snapshot arrives. A `resync` answered with an error goes again after `retry_after_ms`; after three refusals in a row the client reconnects (ADR-0239).
+- **Server errors (ADR-0239):** after `error internal` a command that ends the same when applied twice is sent again, at most twice (JAM_PROTOCOL.md, "Retries"); `queue_add` and `chat` qualify through their `cmd_id`. Anything else becomes a "may not have gone through" notice.
 - **10 s open loop:** while disconnected, the follower keeps playing on the local clock against the last room state (`open-loop`). After 10 s it holds: the rate goes back to 1.0 and there are no corrections (`resyncing`, the UI's "Resyncing" pill) until the snapshot.
 - **2 s jitter buffer:** the Player's ring buffer is already 2 s (`PlayerOptions::BufferLength`, 4.8), which is the Jam pre-roll. Jam mode needs nothing extra.
 - **Terminal closes:**

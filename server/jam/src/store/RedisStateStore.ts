@@ -1,7 +1,8 @@
 /**
  * The Phase 11 StateStore: the doc §12.1 key layout in Redis (11.2), with the resilience rules of
  * 11.4 built in. Key layout (every room key carries the room id as a Redis Cluster hash tag, so a
- * room's keys always live on one shard and a MULTI over them stays legal on a cluster):
+ * room's keys always live on one shard; the write's MULTI also touches the untagged jam:join:* and
+ * jam:rooms, so it is legal on Sentinel, which the deployment uses, but not on Cluster):
  *
  * | key                         | type       | holds                                          |
  * |-----------------------------|------------|------------------------------------------------|
@@ -62,16 +63,17 @@ const GROUPS = {
   stats: ['stats'],
   firstJoined: ['firstJoined'],
   admitted: ['admitted'],
+  appliedCommands: ['appliedCommands'],
 } as const;
 const META_FIELDS = Object.values(GROUPS).flat();
 /** Meta fields added after Phase 11 shipped, with the value a record without them means. */
-const LATER_FIELDS = { admitted: [] as unknown[] } as const;
+const LATER_FIELDS = { admitted: [] as unknown[], appliedCommands: [] as unknown[] } as const;
 
 /** A write that only moves lastActivityMs by less than this is skipped. */
 const ACTIVITY_SLACK_MS = 10000;
 
 /** Cheap change detectors per write group (never the whole JSON of the big parts). */
-type Sigs = Record<'scalars' | 'activity' | 'chat' | 'denylist' | 'stats' | 'firstJoined' | 'admitted' | 'queue' | 'participants', string>;
+type Sigs = Record<'scalars' | 'activity' | 'chat' | 'denylist' | 'stats' | 'firstJoined' | 'admitted' | 'appliedCommands' | 'queue' | 'participants', string>;
 
 function sigsOf(r: RoomRecord): Sigs {
   const s = r.stats;
@@ -83,6 +85,7 @@ function sigsOf(r: RoomRecord): Sigs {
     stats: `${s.peakParticipants}|${s.queueAdds}|${s.chatMessages}|${s.hostChanges}|${s.failovers}|${s.plays.length}|${s.plays.at(-1)?.atMs ?? 0}|${s.reactions.length}`,
     firstJoined: `${r.firstJoined.length}|${r.firstJoined.at(-1)?.id ?? ''}|${r.firstJoined[0]?.id ?? ''}`,
     admitted: r.admitted.map((a) => `${a.id}:${a.joinTokenHash.slice(0, 8)}`).join(','),
+    appliedCommands: `${r.appliedCommands.length}|${r.appliedCommands.at(-1)?.by ?? ''}|${r.appliedCommands.at(-1)?.id ?? ''}`,
     queue: r.queue.map((q) => q.item_id).join(','),
     participants: r.participants.map((p) => `${p.id}:${p.connId}:${p.tokenHash.slice(0, 12)}`).join(','),
   };

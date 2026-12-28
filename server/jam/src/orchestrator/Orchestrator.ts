@@ -15,7 +15,7 @@
 import type { Bus, OutEvent, RollCallMember, ToGateway, ToOrchestrator, VerifiedHello } from '../bus/Bus.ts';
 import { TOPIC_GATEWAY, TOPIC_ORCHESTRATOR, VOLATILE_EVENTS } from '../bus/Bus.ts';
 import type { ParticipantRecord, RoomRecord, StateStore } from '../store/StateStore.ts';
-import { emptyStats, STATS_PLAYS_MAX, STATS_REACTION_BUCKETS_MAX } from '../store/StateStore.ts';
+import { APPLIED_COMMANDS_MAX, emptyStats, STATS_PLAYS_MAX, STATS_REACTION_BUCKETS_MAX } from '../store/StateStore.ts';
 import type { JamConfig } from '../config.ts';
 import type {
   ClientMessage, ErrorCode, Limits, Playback, QueueItem, RoomState, Track, ReactionEmoji,
@@ -55,7 +55,8 @@ export const RESYNC_SEQ_JUMP = 1000;
 
 const DJ_MESSAGE = "You're the DJ now";
 const GRACE = 'grace';
-
+/** How far past the grace an overdue failover is caught up on the room's next access (ADR-0239). */
+const GRACE_CATCH_UP_SLACK_MS = 2000;
 /** A failed operation, mapped to an error event (WS) or an HTTP status (REST). */
 export interface Failure {
   ok: false;
@@ -252,6 +253,7 @@ export class Orchestrator {
       chat: [],
       denylist: [],
       admitted: [],
+      appliedCommands: [],
       nextItem: 1,
       nextMessage: 1,
       seq: 0,
@@ -414,6 +416,7 @@ export class Orchestrator {
       this.Outboxes.set(room, box);
       let out: Outcome<T> | void;
       try {
+        this.CatchUpGrace(room);
         out = await fn(room);
         await this.Store.PutRoom(room);
       } catch (e) {
@@ -645,13 +648,36 @@ export class Orchestrator {
     this.Timers.Cancel(GRACE, room.sessionId);
   }
 
-  private OnTimer(t: DueTimer): void {
+  /**
+   * The grace timer. Rejects when the room couldn't be loaded or saved, so the TimerService
+   * delivers it again (ADR-0239); running it twice is harmless, it checks the state first.
+   */
+  private async OnTimer(t: DueTimer): Promise<void> {
     if (t.kind !== GRACE) return;
-    void this.InRoom(t.sessionId, (room) => {
-      // The host may have come back, left (handing over) or been replaced meanwhile.
-      if (room.hostId === null || room.participants.some((p) => p.id === room.hostId)) return;
-      this.Failover(room, 'failover');
-    }).catch((e: unknown) => log('warn', 'room.failover_failed', { session: t.sessionId, err: String(e).slice(0, 120) }));
+    try {
+      await this.InRoom(t.sessionId, (room) => {
+        // The host may have come back, left (handing over) or been replaced meanwhile.
+        if (room.hostId === null || room.participants.some((p) => p.id === room.hostId)) return;
+        this.Failover(room, 'failover');
+      });
+    } catch (e) {
+      log('warn', 'room.failover_failed', { session: t.sessionId, err: String(e).slice(0, 120) });
+      throw e;
+    }
+  }
+
+  /**
+   * Catches up a failover whose grace timer never fired (its write was lost with the process that
+   * made it): a room whose host has been gone for longer than the grace, plus slack for the timer's
+   * own poll, fails over on its next locked access (ADR-0239).
+   */
+  private CatchUpGrace(room: RoomRecord): void {
+    if (room.hostLostAtMs === null || room.hostId === null) return;
+    if (room.participants.some((p) => p.id === room.hostId)) return;
+    if (serverNow() - room.hostLostAtMs < this.Config.failoverGraceMs + GRACE_CATCH_UP_SLACK_MS) return;
+    log('warn', 'room.failover_caught_up', { session: room.sessionId });
+    this.Timers.Cancel(GRACE, room.sessionId);
+    this.Failover(room, 'failover');
   }
 
   /** FR-09: the earliest joiner still connected becomes host; nobody left means no host. */
@@ -691,6 +717,14 @@ export class Orchestrator {
     if (!p || p.connId !== connId) return; // stale connection
     const actor: Actor = { participantId: pid, connId };
     const reSeq = message.seq;
+    // ADR-0239: a command re-sent under the same cmd_id (lost ack, internal error) is acked again,
+    // never applied twice. The id is recorded in the room record, in the same write as the change.
+    const cmdId = message.type === 'queue_add' || message.type === 'chat' ? message.payload.cmd_id : undefined;
+    if (cmdId !== undefined && room.appliedCommands.some((a) => a.by === pid && a.id === cmdId)) {
+      this.Observe(message.type, 'duplicate', receivedAtMs);
+      this.Private(room, connId, { type: 'ack', payload: { re_seq: reSeq } });
+      return;
+    }
     let r: Outcome<unknown>;
     let bAck = true;
     switch (message.type) {
@@ -722,6 +756,10 @@ export class Orchestrator {
       return;
     }
     room.lastActivityMs = serverNow();
+    if (cmdId !== undefined) {
+      room.appliedCommands.push({ by: pid, id: cmdId });
+      while (room.appliedCommands.length > APPLIED_COMMANDS_MAX) room.appliedCommands.shift();
+    }
     if (bAck) this.Private(room, connId, { type: 'ack', payload: { re_seq: reSeq } });
   }
 
@@ -1056,6 +1094,7 @@ export class Orchestrator {
       denylist: [],
       // The link rotates below; the members keep the link they joined with (M10-46).
       admitted: admittedFromRollCall,
+      appliedCommands: [],
       nextItem: 1,
       nextMessage: 1,
       seq: rc.maxSeq + RESYNC_SEQ_JUMP,

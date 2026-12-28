@@ -169,7 +169,7 @@ Phase 11 adds:
 
 ## Redis layout (Phase 11, doc §12.1)
 
-Room keys carry the room id as a Cluster hash tag (`{id}`), so one room's keys share a slot and its MULTI stays legal on a cluster.
+Room keys carry the room id as a Cluster hash tag (`{id}`), so one room's keys share a slot. The room write's MULTI also touches `jam:join:{token}` and `jam:rooms`, which carry no tag, so it is not legal on Redis Cluster as it stands; the deployment uses Sentinel, where it is.
 
 | Key | Type | Notes |
 |---|---|---|
@@ -186,6 +186,8 @@ Room keys carry the room id as a Cluster hash tag (`{id}`), so one room's keys s
 | `jam:room:{id}`, `jam:orch:{instance}` | Pub/Sub channels | per-room fan-out (11.2.5); commands to the owner orchestrator |
 
 Queue changes, host transfer and every other mutation are **write-then-broadcast** through the orchestrator's outbox (11.2.6, ADR-0090).
+
+Grace timers in `jam:timers` are delivered at least once (ADR-0239): a due timer is claimed under a lease and removed only after its handler finished, and a Schedule or Cancel Redis didn't confirm is re-sent on every poll. **Clocks:** timer due times and gateway/orchestrator heartbeat expiry compare `Date.now()` from different processes. On one host (every deployment today) that is one clock; processes on separate machines need synchronised clocks (NTP), or a skew of a few seconds shifts the grace period and can reap live gateways (heartbeat TTL 10 s).
 
 ## Postgres (11.3)
 

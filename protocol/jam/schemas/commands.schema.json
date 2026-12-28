@@ -54,12 +54,13 @@
       "properties": {}
     },
     "queue_add": {
-      "description": "Anyone (FR-04). Appended at the end; error queue_full at 200 (FR-13).",
+      "description": "Anyone (FR-04). Appended at the end; error queue_full at 200 (FR-13). With cmd_id, a re-sent queue_add is acked again without adding the track twice (ADR-0239).",
       "type": "object",
       "additionalProperties": false,
       "required": ["track"],
       "properties": {
-        "track": { "$ref": "common.schema.json#/definitions/Track" }
+        "track": { "$ref": "common.schema.json#/definitions/Track" },
+        "cmd_id": { "$ref": "common.schema.json#/definitions/CommandId" }
       }
     },
     "queue_remove": {
@@ -114,12 +115,13 @@
       }
     },
     "chat": {
-      "description": "Anyone. Token bucket 5 burst, 1 per second. The server strips control and bidi-override characters and trims.",
+      "description": "Anyone. Token bucket 5 burst, 1 per second. The server strips control and bidi-override characters and trims. With cmd_id, a re-sent chat is acked again without posting it twice (ADR-0239).",
       "type": "object",
       "additionalProperties": false,
       "required": ["text"],
       "properties": {
-        "text": { "type": "string", "minLength": 1, "maxLength": 500 }
+        "text": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "cmd_id": { "$ref": "common.schema.json#/definitions/CommandId" }
       }
     },
     "transfer_host": {

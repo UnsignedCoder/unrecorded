@@ -4,7 +4,10 @@
 #include <cmath>
 #include <format>
 #include <map>
+#include <optional>
 #include <random>
+#include <utility>
+#include <vector>
 
 #include "engine/Public/Core/Json.h"
 #include "engine/Public/Core/LogCategories.h"
@@ -145,6 +148,28 @@ struct JamClient::State {
     double NextRefreshMs = 0.0;
     double NextPulseMs = 0.0;
     bool bResyncRequested = false;
+    /** A retry-safe command waiting for its answer, or for its re-send (ADR-0239). */
+    struct SentCommand {
+        std::string Type;
+        nlohmann::json Payload;
+        /** Re-sends so far. */
+        int Attempt = 0;
+    };
+    /** Retry-safe commands sent on this socket and not yet answered, by client seq (at most 32). */
+    std::map<std::uint64_t, SentCommand> Unanswered;
+    /** Commands to re-send after an `internal` error, with the local time they are due. */
+    std::vector<std::pair<double, SentCommand>> Resends;
+    /**
+     * Whether queue_add and chat carry a cmd_id on this socket. A server from before ADR-0239
+     * refuses the unknown field with bad_request; the client then sends them without it.
+     */
+    bool bServerTakesCmdId = true;
+    /** Client seq of the resync in flight (0 = none), so an error answering it can ask again. */
+    std::uint64_t ResyncSeq = 0;
+    /** Local time to ask for the snapshot again after a failed resync (0 = not scheduled). */
+    double ResyncAtMs = 0.0;
+    /** Failed resyncs in a row; past MaxResyncFailures the client reconnects instead. */
+    int ResyncFailures = 0;
 
     // --- Room ---
     JamRoomState Room;
@@ -272,6 +297,15 @@ void JamClient::Run(std::stop_token Token) {
         return true;
     };
 
+    // Asks for a fresh snapshot. The seq is kept so an error answering it (a server that couldn't
+    // read the room) asks again instead of leaving the copy stale until the next reconnect.
+    const auto RequestResync = [&] {
+        St.bResyncRequested = true;
+        St.ResyncAtMs = 0.0;
+        St.ResyncSeq = Send("resync", nlohmann::json::object()) ? St.ClientSeq : 0;
+        bDirty = true;
+    };
+
     const auto SendPing = [&] {
         const double T0 = SteadyMs();
         const std::uint32_t Id = St.NextPingId++;
@@ -329,6 +363,14 @@ void JamClient::Run(std::stop_token Token) {
         St.Seq.Reset();
         St.ClientSeq = 0;
         St.PendingPings.clear();
+        // Answers to commands on the old socket never come; the snapshot after the reconnect
+        // shows what landed, and the user decides what to repeat.
+        St.Unanswered.clear();
+        St.Resends.clear();
+        St.bServerTakesCmdId = true; // a reconnect can land on another (newer) server
+        St.ResyncSeq = 0;
+        St.ResyncAtMs = 0.0;
+        St.ResyncFailures = 0;
         St.Stage = Phase::Handshake;
         St.HandshakeDeadlineMs = SteadyMs() + 10'000.0;
         St.LastReceiveMs = SteadyMs();
@@ -444,6 +486,9 @@ void JamClient::Run(std::stop_token Token) {
             St.Room = JamProtocol::DecodeRoom(P["room"]);
             St.bHasRoom = true;
             St.bResyncRequested = false;
+            St.ResyncSeq = 0;
+            St.ResyncAtMs = 0.0;
+            St.ResyncFailures = 0;
             St.bIsHost = !St.SelfId.empty() && St.Room.HostId == St.SelfId;
             bDirty = true;
             return;
@@ -451,9 +496,7 @@ void JamClient::Run(std::stop_token Token) {
         const SeqTracker::Verdict V = St.Seq.OnFrame(JamProtocol::SeqKindOf(F.Type), F.Seq);
         if (V == SeqTracker::Verdict::Gap && !St.bResyncRequested) {
             YTM_LOG(LogJam, Info, "seq gap ({} after {}): resync", F.Seq, St.Seq.GetLast());
-            St.bResyncRequested = true;
-            Send("resync", nlohmann::json::object());
-            bDirty = true;
+            RequestResync();
         }
         if (V == SeqTracker::Verdict::Drop || (V == SeqTracker::Verdict::Gap && JamProtocol::SeqKindOf(F.Type) == JamSeqKind::State)) {
             return;
@@ -540,8 +583,7 @@ void JamClient::Run(std::stop_token Token) {
         if (F.Type == "state_delta") {
             if (Result<void> Applied = JamRoom::ApplyDelta(St.Room, P); !Applied) {
                 YTM_LOG(LogJam, Info, "Local room copy diverged ({}): resync", Applied.error().Message);
-                St.bResyncRequested = true;
-                Send("resync", nlohmann::json::object());
+                RequestResync();
             }
             bDirty = true;
             return;
@@ -599,8 +641,64 @@ void JamClient::Run(std::stop_token Token) {
             bDirty = true;
             return;
         }
+        // The retry-safe command this ack or error answers, if we are tracking it.
+        std::optional<State::SentCommand> Answered;
+        if (F.Type == "ack" || F.Type == "error") {
+            if (const auto ReSeq = P.find("re_seq"); ReSeq != P.end() && ReSeq->is_number_integer() && ReSeq->get<std::int64_t>() >= 0) {
+                if (const auto It = St.Unanswered.find(ReSeq->get<std::uint64_t>()); It != St.Unanswered.end()) {
+                    Answered = std::move(It->second);
+                    St.Unanswered.erase(It);
+                }
+            }
+        }
         if (F.Type == "error") {
             const std::string Code = P["code"].get<std::string>();
+            if (St.ResyncSeq != 0 && P.contains("re_seq") && P["re_seq"].is_number_integer() && P["re_seq"].get<std::int64_t>() == static_cast<std::int64_t>(St.ResyncSeq)) {
+                // The snapshot we asked for didn't come: ask again shortly, then reconnect (the
+                // welcome brings a snapshot too) rather than follow a stale copy of the room.
+                St.ResyncSeq = 0;
+                if (++St.ResyncFailures > MaxResyncFailures) {
+                    YTM_LOG(LogJam, Info, "resync refused {} times ({}): reconnecting", St.ResyncFailures - 1, Code);
+                    ScheduleReconnect();
+                    return;
+                }
+                const std::int64_t Wait = std::clamp<std::int64_t>(P.value("retry_after_ms", std::int64_t{1000}), 250, 5000);
+                YTM_LOG(LogJam, Info, "resync refused ({}): asking again in {} ms", Code, Wait);
+                St.ResyncAtMs = SteadyMs() + static_cast<double>(Wait);
+                return;
+            }
+            if (Code == "bad_request" && Answered && St.bServerTakesCmdId && Answered->Payload.contains("cmd_id") &&
+                P.value("message", std::string()).find("unknown property") != std::string::npos) {
+                // A server from before ADR-0239 doesn't know cmd_id and applied nothing: send it
+                // as that server expects, and stop adding the field on this socket.
+                YTM_LOG(LogJam, Info, "The Jam server doesn't take cmd_id: sending {} without it", Answered->Type);
+                St.bServerTakesCmdId = false;
+                Answered->Payload.erase("cmd_id");
+                SendNow(Answered->Type, Answered->Payload, Answered->Attempt);
+                return;
+            }
+            if (Code == "internal") {
+                // The server couldn't complete it, and may or may not have saved it (ADR-0239). A
+                // command that ends in the same state when applied twice goes again; anything
+                // else is the user's call, after a look at the room.
+                if (Answered && Answered->Attempt < MaxCommandRetries) {
+                    const std::int64_t Wait = std::clamp<std::int64_t>(P.value("retry_after_ms", std::int64_t{1000}), 250, 5000);
+                    ++Answered->Attempt;
+                    YTM_LOG(LogJam, Info, "{} hit a Jam server error: sending it again in {} ms ({}/{})", Answered->Type, Wait, Answered->Attempt, MaxCommandRetries);
+                    St.Resends.emplace_back(SteadyMs() + static_cast<double>(Wait), std::move(*Answered));
+                    return;
+                }
+                Notify({.Type = JamNotice::Kind::Error,
+                        .Text = Answered ? "The Jam server had a problem, so that didn't go through. Try again in a moment."
+                                         : "The Jam server had a problem, so that may not have gone through. Check before trying it again."});
+                return;
+            }
+            if (Answered && Answered->Attempt > 0 && (Code == "not_found" || Code == "forbidden" || Code == "conflict")) {
+                // A re-send refused because an earlier attempt landed after all (the item is
+                // already gone, the seat already handed over): the user's intent happened.
+                YTM_LOG(LogJam, Info, "{} re-send refused ({}): the first attempt had landed", Answered->Type, Code);
+                return;
+            }
             if (Code == "rate_limited") {
                 Notify({.Type = JamNotice::Kind::RateLimited, .Text = ErrorText(Code), .RetryAfterMs = P.value("retry_after_ms", std::int64_t{1000})});
             } else if (Code == "denied") {
@@ -717,6 +815,23 @@ void JamClient::Run(std::stop_token Token) {
                 if (St.PingBurstLeft == 0 && Now - St.LastReceiveMs > 4000.0 && Now - St.LastKeepAliveMs > 2000.0) {
                     St.LastKeepAliveMs = Now;
                     SendPing();
+                }
+                if (St.ResyncAtMs > 0.0 && Now >= St.ResyncAtMs) {
+                    RequestResync();
+                }
+                // ADR-0239: re-sends after an `internal` error, each as a new frame (a new seq).
+                if (!St.Resends.empty()) {
+                    std::vector<std::pair<double, State::SentCommand>> Due;
+                    std::erase_if(St.Resends, [&](std::pair<double, State::SentCommand>& One) {
+                        if (One.first > Now) {
+                            return false;
+                        }
+                        Due.push_back(std::move(One));
+                        return true;
+                    });
+                    for (auto& [At, Command] : Due) {
+                        SendNow(Command.Type, Command.Payload, Command.Attempt);
+                    }
                 }
             }
         }
@@ -1136,15 +1251,14 @@ void JamClient::AddToQueue(const JamTrack& Track) {
         if (Clean.ThumbnailUrl.size() > 512 || Clean.ThumbnailUrl.size() < 9) {
             Clean.ThumbnailUrl.clear();
         }
-        Result<std::string> Frame = JamProtocol::BuildClientFrame("queue_add", {{"track", JamProtocol::EncodeTrack(Clean)}}, ++St.ClientSeq, WallMs());
-        if (!Frame) {
+        nlohmann::json Payload = {{"track", JamProtocol::EncodeTrack(Clean)}};
+        if (St.bServerTakesCmdId) {
+            Payload["cmd_id"] = NewCommandId(); // the server applies it once however often it arrives (ADR-0239)
+        }
+        if (!SendNow("queue_add", Payload)) {
             if (Options.Events.OnNotice) {
                 Options.Events.OnNotice({.Type = JamNotice::Kind::Error, .Text = "That track can't be added to the Jam."});
             }
-            return;
-        }
-        if (St.Socket) {
-            (void)St.Socket->SendText(*Frame);
         }
     });
 }
@@ -1168,14 +1282,15 @@ void JamClient::SendChat(const std::string& Text) {
             }
             return;
         }
-        Result<std::string> Frame = JamProtocol::BuildClientFrame("chat", {{"text", Trimmed}}, ++St.ClientSeq, WallMs());
-        if (!Frame) {
+        nlohmann::json Payload = {{"text", Trimmed}};
+        if (St.bServerTakesCmdId) {
+            Payload["cmd_id"] = NewCommandId();
+        }
+        if (!SendNow("chat", Payload)) {
             if (Options.Events.OnNotice) {
                 Options.Events.OnNotice({.Type = JamNotice::Kind::Error, .Text = "Messages can be at most 500 characters."});
             }
-            return;
         }
-        (void)St.Socket->SendText(*Frame);
     });
 }
 
@@ -1220,11 +1335,56 @@ void JamClient::PostHost(std::function<void()> Body) {
     });
 }
 
-void JamClient::SendNow(const std::string_view Type, const nlohmann::json& Payload) {
-    State& St = *S;
-    if (Result<std::string> Frame = JamProtocol::BuildClientFrame(Type, Payload, ++St.ClientSeq, WallMs()); Frame && St.Socket) {
-        (void)St.Socket->SendText(*Frame);
+bool JamClient::IsRetrySafe(const std::string_view Type, const nlohmann::json& Payload) {
+    if (Type == "queue_remove" || Type == "queue_move" || Type == "transfer_host" || Type == "kick") {
+        return true; // by id or to an absolute place: a second application changes nothing
     }
+    if (Type == "queue_add" || Type == "chat") {
+        return Payload.contains("cmd_id"); // the server dedupes by cmd_id; without one it would happen twice
+    }
+    if (Type != "playback") {
+        return false; // rotate_join_token would happen twice; the rest isn't acked
+    }
+    const auto Action = Payload.find("action");
+    if (Action == Payload.end() || !Action->is_string()) {
+        return false;
+    }
+    const std::string& Name = Action->get_ref<const std::string&>();
+    // A bare skip would skip twice; with from_item_id the server ignores it once that item is gone.
+    return Name == "play" || Name == "pause" || Name == "seek" || (Name == "skip" && Payload.contains("from_item_id"));
+}
+
+std::string JamClient::NewCommandId() {
+    // 16 base64url characters (96 bits): unique per participant, which is all the server keys on.
+    static constexpr std::string_view Alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    std::uniform_int_distribution<std::size_t> Pick(0, Alphabet.size() - 1);
+    std::string Id(16, 'A');
+    for (char& C : Id) {
+        C = Alphabet[Pick(S->Random)];
+    }
+    return Id;
+}
+
+bool JamClient::SendNow(const std::string_view Type, const nlohmann::json& Payload, const int Attempt) {
+    State& St = *S;
+    Result<std::string> Frame = JamProtocol::BuildClientFrame(Type, Payload, ++St.ClientSeq, WallMs());
+    if (!Frame) {
+        YTM_LOG(LogJam, Warning, "Not sending {}: {}", Type, Frame.error().Message);
+        return false;
+    }
+    if (!St.Socket) {
+        return true;
+    }
+    if (Result<void> Sent = St.Socket->SendText(*Frame); !Sent) {
+        return true; // the socket is going; the reconnect's snapshot shows the state
+    }
+    if (IsRetrySafe(Type, Payload)) {
+        St.Unanswered[St.ClientSeq] = State::SentCommand{.Type = std::string(Type), .Payload = Payload, .Attempt = Attempt};
+        while (St.Unanswered.size() > 32) {
+            St.Unanswered.erase(St.Unanswered.begin()); // never answered: forget the oldest
+        }
+    }
+    return true;
 }
 
 void JamClient::Play() {

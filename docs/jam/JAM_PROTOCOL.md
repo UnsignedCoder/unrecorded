@@ -203,19 +203,21 @@ The client's first `state_snapshot` sets its baseline. After that, a message wit
 | `hello` | first frame (after `server_auth` if any) | `protocol`, `join_token`, `public_key`, `signature`, `display_name`, `avatar_url?`, `channel_id?`, `host_token?` | `welcome` + `state_snapshot`, or `error` + close |
 | `ping` | anyone | `ping_id`, `client_ts` (local monotonic ms) | `pong` (answered by the gateway) |
 | `resync` | anyone | `{}` | `state_snapshot` |
-| `queue_add` | anyone (FR-04) | `track: {video_id, title, artist, album?, duration_ms, thumbnail_url?}` | `ack`; `queue_full` at 200 (FR-13) |
+| `queue_add` | anyone (FR-04) | `track: {video_id, title, artist, album?, duration_ms, thumbnail_url?}`, `cmd_id?` | `ack`; `queue_full` at 200 (FR-13) |
 | `queue_remove` | host (FR-05) | `item_id` | `ack` |
 | `queue_move` | host (FR-05) | `item_id`, `to_index` (clamped) | `ack` |
 | `playback` | host (FR-05/06) | `action`: play, pause, seek, skip; `pos_ms?`; `from_item_id?` (skip only if that item is current) | `ack` |
 | `playhead` | host | `item_id`, `pos_ms`, `sampled_at_server_ms`, `playing` | none (ignored if `item_id` isn't current) |
 | `reaction` | anyone (FR-07) | `emoji` from the fixed set of 12 | none; `rate_limited` past 10 burst / 3 per s |
-| `chat` | anyone (FR-08) | `text` (1 to 500 characters) | `ack`; `rate_limited` past 5 burst / 1 per s |
+| `chat` | anyone (FR-08) | `text` (1 to 500 characters), `cmd_id?` | `ack`; `rate_limited` past 5 burst / 1 per s |
 | `transfer_host` | host | `to_participant_id` | `ack` |
 | `kick` | host (FR-14) | `participant_id` | `ack`; the target gets `error denied` and close 4003 |
 | `rotate_join_token` | host | `{}` | `ack` + `join_token_rotated` |
 | `leave` | anyone (FR-12) | `{}` | close 1000 |
 
 Host-only commands from anyone else get `error forbidden`. A frame that fails validation after the handshake gets `error bad_request` and the socket stays open; before the handshake it closes the socket.
+
+**Retries (ADR-0239).** `error internal` means the server couldn't finish the command and may or may not have saved it. The client sends a command again (a new frame, after `retry_after_ms`, at most twice) only when a second application ends in the same state: `queue_remove`, `queue_move`, `transfer_host`, `kick`, `playback` play/pause/seek, skip with `from_item_id`, and `queue_add` or `chat` that carry a `cmd_id` (8 to 64 base64url characters, unique per participant). The server records each `cmd_id` (the room's last 256) in the same write as the change, and a command re-sent under a known one is acked again without being applied. Servers up to 0.4.0 don't know `cmd_id` and answer `bad_request` (`unknown property`) without applying anything; the client then sends the command without it and stops adding it on that socket, and such a command is never re-sent. A `resync` answered with an error is asked for again after `retry_after_ms`; after three refusals in a row the client reconnects.
 
 ## Close codes
 
