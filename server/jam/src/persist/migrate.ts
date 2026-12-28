@@ -1,6 +1,7 @@
 /**
  * Our migration runner (11.3, ADR-0094): plain SQL files in db/migrations named NNNN_name.sql,
- * applied in order, each in its own transaction, recorded with its SHA-256 in
+ * applied in order inside one transaction (a savepoint each, so a failure rolls back every
+ * migration of the same run), recorded with its SHA-256 in
  * jam.schema_migrations. Runs under a Postgres advisory lock, so two deploys can't migrate at
  * once, and refuses to continue if an applied file was edited afterwards. node-pg-migrate was
  * the roadmap's choice; it failed the dependency gate on size (pg plus glob, jiti and yargs trees).

@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { connectPg, PgSummaryWriter, type Sql } from '../../src/persist/Postgres.ts';
 import { loadMigrations, migrate, MIGRATIONS_DIR } from '../../src/persist/migrate.ts';
-import { PersistWorker, parseSummary, SUMMARY_GROUP } from '../../src/persist/Worker.ts';
+import { MAX_PARTICIPANTS, PersistWorker, parseSummary, SUMMARY_GROUP } from '../../src/persist/Worker.ts';
 import { RedisSummarySink, SUMMARY_STREAM } from '../../src/cluster/Coordination.ts';
 import { RedisConnection } from '../../src/redis/RedisClient.ts';
 import type { RoomSummary } from '../../src/persist/Summary.ts';
@@ -133,6 +133,9 @@ test('11.3 summary validation rejects anything off-shape', () => {
     { ...good, sessionId: 'short' },
     { ...good, closedAtMs: good.createdAtMs - 1 },
     { ...good, peakParticipants: -1 },
+    // Over the table's CHECK (100,000): it failed in Postgres and stayed pending forever.
+    { ...good, peakParticipants: MAX_PARTICIPANTS + 1 },
+    { ...good, distinctParticipants: MAX_PARTICIPANTS + 1 },
     { ...good, plays: [{ videoId: 'not a video id!', atMs: 1 }] },
     { ...good, reactions: [{ minuteMs: 61000, emoji: '🔥', count: 1 }] },
     { ...good, reactions: [{ minuteMs: 60000, emoji: 'x', count: 1 }] },
@@ -142,4 +145,5 @@ test('11.3 summary validation rejects anything off-shape', () => {
   for (const b of bad) assert.equal(parseSummary(JSON.stringify(b)), null, JSON.stringify(b).slice(0, 80));
   assert.equal(parseSummary('{"__proto__":{}}'), null);
   assert.equal(parseSummary('not json'), null);
+  assert.ok(parseSummary(JSON.stringify({ ...good, peakParticipants: MAX_PARTICIPANTS, distinctParticipants: MAX_PARTICIPANTS })), 'the CHECK bound itself is fine');
 });

@@ -53,19 +53,29 @@ console.log(`created ${rooms.length} rooms`);
 const rates = { reactionEveryMs: 20000, chatEveryMs: 120000, queueAddEveryMs: 600000, skipEveryMs: 90000, driftReportEveryMs: 30000, driftReporterShare: 0.1 };
 const startAt = Date.now() + 2000;
 const per = Math.ceil(roomsN / workersN);
+// Only as many workers as there are non-empty slices (9 rooms over 6 workers is 2, 2, 2, 2, 1 and
+// an empty sixth): the filter used to run after the map, so a worker was still started for an
+// empty slice and its result and errors were never awaited.
+const usedWorkers = Math.ceil(roomsN / per);
 const results: WorkerStats[] = await Promise.all(
-  Array.from({ length: workersN }, (_, w) => {
+  Array.from({ length: usedWorkers }, (_, w) => {
     const slice = rooms.slice(w * per, (w + 1) * per);
     const data: WorkerInput = { url, rooms: slice, clientsPerRoom: perRoom, roomOffset: w * per, roomsTotal: roomsN, rampMs, steadyMs, startAt, rates };
     return new Promise<WorkerStats>((resolve, reject) => {
       const worker = new Worker(new URL('./worker.ts', import.meta.url), { workerData: data, resourceLimits: { maxOldGenerationSizeMb: 2048 } });
+      let bAnswered = false;
       worker.once('message', (m: WorkerStats) => {
+        bAnswered = true;
         resolve(m);
         void worker.terminate();
       });
       worker.once('error', reject);
+      // A worker that exits without reporting (crash, out of memory) would leave the run hanging.
+      worker.once('exit', (code) => {
+        if (!bAnswered) reject(new Error(`load-test worker ${w} exited with code ${code} before reporting`));
+      });
     });
-  }).filter((_, w) => w * per < roomsN),
+  }),
 );
 
 // Merge.
@@ -100,7 +110,7 @@ stat['internal_error_ratio'] = sum('internalErrors') / Math.max(1, sum('commands
 const durationS = (rampMs + steadyMs) / 1000;
 const report = {
   at: new Date().toISOString(),
-  config: { url, rooms: roomsN, clients_per_room: perRoom, sockets: clients, ramp_s: rampMs / 1000, steady_s: steadyMs / 1000, workers: workersN, rates },
+  config: { url, rooms: roomsN, clients_per_room: perRoom, sockets: clients, ramp_s: rampMs / 1000, steady_s: steadyMs / 1000, workers: usedWorkers, rates },
   totals: {
     joined: sum('joined'), join_failures: sum('joinFailures'), unexpected_closes: sum('unexpectedCloses'), dropped_clients: sum('droppedClients'), recovered_clients: sum('recoveredClients'), connected_at_end: sum('connectedAtEnd'), reconnects: sum('reconnects'),
     clients_with_gap: sum('clientsWithGap'), gaps: sum('gaps'), transitions: sum('transitions'), transitions_on_time: sum('transitionsOnTime'),
