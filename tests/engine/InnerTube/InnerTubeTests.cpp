@@ -8,6 +8,7 @@
 #include "engine/Public/InnerTube/ContextBootstrap.h"
 #include "engine/Public/InnerTube/InnerTubeClient.h"
 #include "engine/Public/Net/HttpClient.h"
+#include "tests/common/TestTempDir.h"
 
 using namespace unsignedhx;
 using nlohmann::json;
@@ -171,6 +172,26 @@ TEST(FixtureScrubber, RemovesIdentityEverywhereAndKeepsCatalogueData) {
     EXPECT_NE(Out.find("Song by Real Artist"), std::string::npos) << "public catalogue data is kept";
 }
 
+// Review batch 4: longest identity first, case ignored, the user's own channel id redacted while
+// artist channel ids stay, and identity strings supplied by the caller are honoured.
+TEST(FixtureScrubber, LongestFirstCaseInsensitiveAndOwnChannelId) {
+    json Doc = json::parse(R"({
+        "header":{"activeAccountHeaderRenderer":{"accountName":{"runs":[{"text":"Jane"}]},
+                  "manageAccountTitle":{"runs":[{"text":"Your channel","navigationEndpoint":{"browseEndpoint":{"browseId":"UCownChannel123"}}}]}}},
+        "contents":[{"title":"JANE Q LISTENER's Mix"},{"subtitle":"jane q listener"},{"note":"see UCownChannel123"},
+                    {"artist":{"browseId":"UCpublicArtist9"},"title":"Song by Real Artist"}]})");
+    FixtureScrubber Scrubber;
+    Scrubber.AddIdentityString("Jane Q Listener");
+    Scrubber.Scrub(Doc);
+    const std::string Out = Doc.dump();
+    EXPECT_EQ(Out.find("Q Listener"), std::string::npos) << "the full name goes before its prefix: " << Out;
+    EXPECT_EQ(Out.find("q listener"), std::string::npos) << "case is ignored: " << Out;
+    EXPECT_EQ(Out.find("LISTENER"), std::string::npos) << Out;
+    EXPECT_EQ(Out.find("UCownChannel123"), std::string::npos) << "the account's own channel id: " << Out;
+    EXPECT_NE(Out.find("UCpublicArtist9"), std::string::npos) << "artist channel ids are catalogue data";
+    EXPECT_NE(Out.find("Song by Real Artist"), std::string::npos);
+}
+
 TEST(LoginWindow, NavigationAllowlist) {
     EXPECT_TRUE(IsAllowedLoginNavigation(L"https://accounts.google.com/ServiceLogin?x=1"));
     EXPECT_TRUE(IsAllowedLoginNavigation(L"https://music.youtube.com/"));
@@ -193,7 +214,7 @@ TEST(LoginWindow, NavigationAllowlist) {
 
 TEST(ContextBootstrap, LIVE_SignedOutPageYieldsConfig) {
     HttpClient Http(DefaultUserAgent);
-    ContextBootstrap Bootstrap(Http, std::filesystem::temp_directory_path() / "ytm-live-context.json", std::chrono::seconds(0));
+    ContextBootstrap Bootstrap(Http, Testing::TestTempDir("ytm-live-context.json"), std::chrono::seconds(0));
     const auto Config = Bootstrap.Get(nullptr, true);
     ASSERT_TRUE(Config) << Config.error().ToString();
     EXPECT_EQ(Config->ClientName, "WEB_REMIX");

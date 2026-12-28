@@ -11,10 +11,15 @@ namespace unsignedhx {
      * Three passes:
      * 1. **Identity keys:** values of keys that always carry personal or session data
      *    (accountName, channelHandle, email, visitorData, datasyncId, ...) become
-     *    stable placeholders.
+     *    stable placeholders, and so does a `channelId` or `browseId` inside an object
+     *    that describes the account itself (`activeAccountHeaderRenderer`, `accountItem`):
+     *    there it is the user's own channel. Elsewhere channel ids are public catalogue
+     *    data (artists) and are kept. The account photo becomes a placeholder URL.
      * 2. **Discovered identity strings:** every string equal to, or containing, a value
-     *    found in pass 1 (the user's name, handle or channel id) is replaced everywhere it
-     *    appears in the document (titles of the user's own playlists, "by <name>", ...).
+     *    found in pass 1 or given to AddIdentityString (the user's name, handle or channel
+     *    id) is replaced everywhere it appears in the document (titles of the user's own
+     *    playlists, "by <name>", ...). Matching ignores ASCII case, and longer values are
+     *    replaced before shorter ones so a full name is never left half-replaced.
      * 3. **Secrets:** every string goes through Logger::Redact (cookies, tokens).
      *
      * @warning Scrubbing is best-effort. A human still reviews the diff before committing
@@ -33,8 +38,12 @@ namespace unsignedhx {
         static const std::set<std::string>& IdentityKeys();
 
     private:
-        /** Pass 1: walks the tree, replacing identity-key values and collecting them. */
-        void CollectAndReplaceKeys(nlohmann::json& Node);
+        /**
+         * Pass 1: walks the tree, replacing identity-key values and collecting them.
+         * @param Node Subtree to walk.
+         * @param bInAccount True inside an object describing the signed-in account.
+         */
+        void CollectAndReplaceKeys(nlohmann::json& Node, bool bInAccount);
         /** Passes 2 and 3: walks the tree, rewriting strings. */
         void RewriteStrings(nlohmann::json& Node) const;
 
