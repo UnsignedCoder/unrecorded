@@ -22,7 +22,8 @@
 #    loader), refuses broken signatures, then checks every PE is signed. ISCC signs the
 #    uninstaller and setup.exe through tools\sign-file.ps1, and setup.exe is checked again.
 # 4. Writes out\Unrecorded-<v>-symbols.zip (PDBs, never in dist), out\Unrecorded-<v>-portable.zip,
-#    the Inno Setup installer out\Unrecorded-<v>-setup.exe, and out\SHA256SUMS.
+#    the Inno Setup installer out\Unrecorded-<v>-setup.exe, and out\SHA256SUMS. Earlier release
+#    files in out\ are removed first, so SHA256SUMS lists every release file there.
 #
 # WebView2: the default is the system's Evergreen runtime (preinstalled on Windows 11, kept up
 # to date by Microsoft). -WebView2RuntimeDir bundles a Fixed Version runtime instead (~200 MB,
@@ -176,7 +177,11 @@ if ($bSigning) {
 # --- 4. Archives, installer, checksums ---
 $symbols = Join-Path $Out "Unrecorded-$Version-symbols.zip"
 $portable = Join-Path $Out "Unrecorded-$Version-portable.zip"
-Remove-Item -Force $symbols, $portable -ErrorAction SilentlyContinue
+# out\ holds one release: SHA256SUMS lists every release file in it. Files from an earlier run (an
+# older version, or a setup.exe left behind by -NoInstaller) and the old SHA256SUMS go first, so a
+# failed run leaves no checksum file that doesn't match.
+Get-ChildItem -LiteralPath $Out -File | Where-Object { $_.Name -match '^Unrecorded-.+-(setup\.exe|portable\.zip|symbols\.zip)$|^SHA256SUMS$' } |
+    ForEach-Object { Write-Host "removing the earlier $($_.Name)"; Remove-Item -LiteralPath $_.FullName -Force }
 $pdbFiles = @('Unrecorded.pdb', 'ytm-jsbox.pdb', 'unrecorded-mcp.pdb') | ForEach-Object { Join-Path $AppBin $_ } | Where-Object { Test-Path $_ }
 if ($pdbFiles) { Compress-Archive -Path $pdbFiles -DestinationPath $symbols }
 Compress-Archive -Path $Dist -DestinationPath $portable

@@ -42,6 +42,8 @@ jobs:
         with:
           persist-credentials: false
 
+      # Release tags are plain v<x.y.z> (ADR-0083): project(VERSION) can't carry a pre-release
+      # suffix, and the app's update check never offers pre-releases, so v1.2.0-rc.1 is refused here.
       - name: Tag must match project(VERSION)
         id: version
         shell: pwsh
@@ -49,6 +51,7 @@ jobs:
           $text = Get-Content CMakeLists.txt -Raw
           if ($text -notmatch 'project\(ytm_desktop\s+VERSION\s+(\d+\.\d+\.\d+)') { throw 'project(VERSION) not found' }
           $version = $Matches[1]
+          if ("$env:GITHUB_REF_NAME" -match '^v\d+\.\d+\.\d+[-+]') { throw "tag ${env:GITHUB_REF_NAME}: pre-release and build-metadata tags are not released (release tags are v<x.y.z>, docs/BUILD.md)" }
           if ("$env:GITHUB_REF_NAME" -ne "v$version") { throw "tag $env:GITHUB_REF_NAME does not match project(VERSION) $version" }
           "version=$version" >> $env:GITHUB_OUTPUT
 
@@ -149,12 +152,15 @@ jobs:
         working-directory: out
         run: sha256sum --check --strict SHA256SUMS
 
+      # Every file the draft publishes is a subject. Literal paths: each must resolve to a file.
       - name: Attest build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
-            out/Unrecorded-*-setup.exe
-            out/Unrecorded-*-portable.zip
+            out/Unrecorded-${{ needs.package.outputs.version }}-setup.exe
+            out/Unrecorded-${{ needs.package.outputs.version }}-portable.zip
+            out/Unrecorded-${{ needs.package.outputs.version }}-symbols.zip
+            out/SHA256SUMS
 
       - name: Create the draft (never published here)
         env:

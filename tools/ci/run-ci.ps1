@@ -10,7 +10,8 @@
 #   3. build     cmake --build --preset win-debug (engine, CLI, app, tests)
 #   4. test      ctest --preset win-debug (unit tests; live tests are never run by CI)
 #   5. package   (-Package, the CD stage) tools\package.ps1: Release build, dist checks, installer;
-#                the installer, portable zip and SHA256SUMS are kept as the run's artifacts
+#   5b. artifacts SHA256SUMS and exactly the files it lists (installer, portable zip, symbols),
+#                each re-hashed, are kept as the run's artifacts
 # Results: local\ci\runs\<time>-<sha>\ (one log per step + result.json), local\ci\latest.json.
 # The dev board shows the latest run. Exit code 0 = green.
 #
@@ -114,7 +115,11 @@ try {
     }
 
     # --- configure / build / test: the workflow's job, app included ---
-    $Shell = ". '$Root\tools\dev-shell.ps1' | Out-Null; Set-Location '$Work'; `$env:YTM_DESKTOP_HOME = '$CiDir\home';"
+    # $Shell is expanded here, so the paths become single-quoted literals (a ' in a path is doubled).
+    # Anything the child must evaluate itself is escaped (`$env:..., `$LASTEXITCODE): unescaped, it
+    # would expand to this script's value when the step starts (always 0, Invoke-Step resets it).
+    function ConvertTo-PsLiteral([string]$Text) { "'" + $Text.Replace("'", "''") + "'" }
+    $Shell = ". $(ConvertTo-PsLiteral "$Root\tools\dev-shell.ps1") | Out-Null; Set-Location $(ConvertTo-PsLiteral $Work); `$env:YTM_DESKTOP_HOME = $(ConvertTo-PsLiteral "$CiDir\home");"
     if ($ok) { $ok = Invoke-Step 'configure' { powershell -NoProfile -ExecutionPolicy Bypass -Command "$Shell cmake --preset win-debug; exit `$LASTEXITCODE" } }
     if ($ok) { $ok = Invoke-Step 'build' { powershell -NoProfile -ExecutionPolicy Bypass -Command "$Shell cmake --build --preset win-debug; exit `$LASTEXITCODE" } }
     if ($ok) {
@@ -126,11 +131,30 @@ try {
         }
     }
     if ($ok -and $Package) {
-        $ok = Invoke-Step 'package' { powershell -NoProfile -ExecutionPolicy Bypass -Command "$Shell .\tools\package.ps1; exit $LASTEXITCODE" }
+        $ok = Invoke-Step 'package' { powershell -NoProfile -ExecutionPolicy Bypass -Command "$Shell .\tools\package.ps1; exit `$LASTEXITCODE" }
         if ($ok) {
-            $Artifacts = New-Item -ItemType Directory -Force (Join-Path $RunDir 'artifacts')
-            Get-ChildItem (Join-Path $Work 'out') -File | Where-Object { $_.Name -match 'setup\.exe$|portable\.zip$|^SHA256SUMS$' } | Copy-Item -Destination $Artifacts
-            $Result.artifacts = @(Get-ChildItem $Artifacts -File | ForEach-Object Name)
+            # The artifacts are exactly what SHA256SUMS lists, plus SHA256SUMS: out\ is kept between runs
+            # (gitignored, so git clean leaves it), and anything else in it is not part of this build.
+            $ok = Invoke-Step 'artifacts' {
+                $OutDir = Join-Path $Work 'out'
+                $Artifacts = New-Item -ItemType Directory -Force (Join-Path $RunDir 'artifacts')
+                $Sums = Join-Path $OutDir 'SHA256SUMS'
+                $Listed = @(Get-Content -LiteralPath $Sums -ErrorAction Stop | Where-Object { $_ } | ForEach-Object {
+                    if ($_ -notmatch '^([0-9a-f]{64})  ([^\\/:]+)$') { throw "SHA256SUMS: unexpected line '$_'" }
+                    [pscustomobject]@{ Hash = $Matches[1]; Name = $Matches[2] }
+                })
+                if (-not $Listed) { throw 'SHA256SUMS lists no files' }
+                foreach ($Entry in $Listed) {
+                    $File = Join-Path $OutDir $Entry.Name
+                    $Hash = (Get-FileHash -LiteralPath $File -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
+                    if ($Hash -ne $Entry.Hash) { throw "$($Entry.Name) does not match SHA256SUMS" }
+                    Copy-Item -LiteralPath $File -Destination $Artifacts -ErrorAction Stop
+                }
+                Copy-Item -LiteralPath $Sums -Destination $Artifacts -ErrorAction Stop
+                $Result.artifacts = @(Get-ChildItem $Artifacts -File | ForEach-Object Name)
+                Write-Output "artifacts: $($Result.artifacts -join ', ')"
+                $global:LASTEXITCODE = 0
+            }
         }
     }
     $Result.status = if ($ok -and $CveOk) { 'passed' } else { 'failed' }
