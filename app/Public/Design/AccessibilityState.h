@@ -13,12 +13,12 @@ namespace unsignedhx {
      * @brief Keyboard and system accessibility state for every QML component (plan 9.8,
      *        ADR-0057), as the QML singleton `A11y`.
      *
-     * - `keyboardNavigation`: true after a navigation key (Tab, arrows, Home/End, Page Up/Down),
+     * - `keyboardNavigation`: true after a navigation key (Tab, arrows, Home/End, Page Up/Down, F6),
      *   false after a mouse or touch press. FocusRing draws only while it's true, so a click
      *   never leaves a ring behind but Tab always shows where focus is (the CSS
      *   `:focus-visible` rule).
      * - `reducedMotion` / `highContrast`: the Windows settings, read at start and again on
-     *   WM_SETTINGCHANGE / WM_SYSCOLORCHANGE. They are pushed into Theme, so every
+     *   WM_SETTINGCHANGE / WM_SYSCOLORCHANGE / WM_THEMECHANGED. They are pushed into Theme, so every
      *   `Theme.motion.*` becomes 0 and every colour token becomes a system colour without any
      *   component having to know.
      * - `handlesSpace(item)` and `ensureVisible(item)`: helpers for the shell (the global

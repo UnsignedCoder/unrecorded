@@ -150,7 +150,7 @@ namespace unsignedhx {
         /** Wall clock in ms since the epoch (tests move it). */
         using ClockFn = std::function<qint64()>;
 
-        /** A cached copy younger than this is shown without asking the network again (CLAUDE.md rule 6). */
+        /** A cached copy younger than this is shown without asking the network again (CONTRIBUTING.md rule 6). */
         static constexpr qint64 DefaultFreshForMs = 3 * 60 * 1000;
         /** Pages this session keeps in memory (least recently opened go first). */
         static constexpr int MaxMemoryPages = 16;

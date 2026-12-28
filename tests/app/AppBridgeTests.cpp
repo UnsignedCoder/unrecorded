@@ -34,6 +34,7 @@
 #include "app/Public/Design/Theme.h"
 #include "app/Public/Design/SkinManager.h"
 #include "app/Public/Design/ThemeManager.h"
+#include "app/Public/Platform/SystemAccessibility.h"
 #include "app/Public/Models/PageModels.h"
 #include "app/Public/Models/SearchModels.h"
 #include "engine/Public/Library/SearchEngine.h"
@@ -1128,6 +1129,22 @@ private slots:
         QVERIFY(M.importTheme(QUrl(QStringLiteral("https://example.com/x.ytmtheme"))).isEmpty()); // no remote imports
         QCOMPARE(ThemeManager::Slug(QStringLiteral("  My Theme!!  ")), QStringLiteral("my-theme"));
         QCOMPARE(ThemeManager::Slug(QStringLiteral("...")), QStringLiteral("theme"));
+        // The 40th character was a separator: the stem ended in '-', failed Slug(Stem) == Stem,
+        // and the saved theme was never listed or applied.
+        const QString Long = ThemeManager::Slug(QStringLiteral("Midnight ambient for long coding nights 2"));
+        QCOMPARE(Long, QStringLiteral("midnight-ambient-for-long-coding-nights"));
+        QCOMPARE(ThemeManager::Slug(Long), Long);
+    }
+
+    void HighContrastReplacesEveryColourToken() {
+        // ADR-0057: a contrast theme replaces the palette entirely. visualizerAcrylic had no
+        // entry, so the theme's translucent tint stayed under system-coloured text.
+        const QMap<QString, QColor> Palette = HighContrastPalette();
+        for (const QString& Token : Theme::ColourTokens()) {
+            QVERIFY2(Palette.contains(Token), qPrintable(Token));
+        }
+        QCOMPARE(Palette.size(), Theme::ColourTokens().size());
+        QCOMPARE(Palette.value(QStringLiteral("visualizerAcrylic")).alpha(), 255);
     }
 
     void ThemeLiveEditValidates() {

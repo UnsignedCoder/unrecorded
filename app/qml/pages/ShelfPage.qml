@@ -82,8 +82,8 @@ ListView {
     Component.onCompleted: if (page.count > 0) restoreScroll.restart()
     Component.onDestruction: page.source.saveScroll(page.contentY)
 
-    // Continuations (7.4): ListView never calls fetchMore itself, so ask for the next page
-    // when the end is within a screen. A page that added nothing stops the automatic fetch
+    // Continuations (7.4): ListView only calls fetchMore when the last delegate is created,
+    // which is too late for a smooth scroll, so ask for the next page when the end is within a screen. A page that added nothing stops the automatic fetch
     // (no request loops); scrolling again retries.
     property int countAtLastFetch: -1
     function loadMoreIfNearEnd() {

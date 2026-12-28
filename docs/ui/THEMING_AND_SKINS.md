@@ -2,7 +2,7 @@
 
 > **When to read this:** touching theme tokens, `.ytmtheme` import, the theme editor, skin folders, the skin API or hot reload.
 
-**Status:** Planned (Phase 6)
+**Status:** Built (Phase 6, 2026-11-26). The sections down to "Open questions" are the original plan; "Themes as built", "Skins as built" and "M6 hardening" describe the code.
 
 > **Brand colours are not theme tokens.** The Unrecorded mark (`app/resources/brand/`, ADR-0084) keeps its teal-to-violet gradient in every theme, like share cards do, because it identifies the app; the startup overlay's background does follow `Theme.background`.
 
@@ -150,7 +150,7 @@ sequenceDiagram
     U->>SM: Use "compact-sidebar"
     SM->>SM: validate skin.json (≤16 KB, allowlisted overrides, files present)
     SM-->>U: consentNeeded (first time): "skins are code"
-    U->>SM: trust() (remembered: ui.skins.trusted)
+    U->>SM: trust() (remembered: ui.skins.consent digest)
     SM->>Q: revision++ → Loader source = file:///…/Sidebar.qml?rev=N
     Note over Q: QML network = OfflineQmlNetworkFactory (all refused)
     U->>SM: edits Sidebar.qml

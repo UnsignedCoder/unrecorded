@@ -99,7 +99,8 @@ namespace unsignedhx {
         static Theme& Instance();
 
         /**
-         * @brief Applies a theme document over the defaults.
+         * @brief Applies a theme document over the current values (it never resets first:
+         *        ThemeManager::apply resets, and setColor relies on Load not resetting).
          * @return Human-readable problems with rejected tokens (empty = all accepted).
          */
         QStringList Load(const QJsonObject& Document);
