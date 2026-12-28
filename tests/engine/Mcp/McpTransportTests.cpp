@@ -396,6 +396,30 @@ TEST(McpService, PairingBindsTheCredentialToTheVerifiedProgram) {
     CloseHandle(H);
 }
 
+TEST(McpService, AHelloWithTheWrongTypesIsDeniedNotACrash) {
+    // value("unrecorded_mcp_hello", 0) threw type_error on a string, on a pipe thread with
+    // nothing to catch it: one bad line from any local process ended the app.
+    ServiceRig Rig("badhello", L"");
+    ASSERT_TRUE(Rig.Service->Start());
+    const ProcessIdentity Me = ProcessInfo::Self();
+    const std::wstring Pipe = ShimProtocol::PipeName(Me.UserSid, Me.SessionId, Rig.Home);
+    for (const char* Hello : {R"({"unrecorded_mcp_hello":"1","credential":""})", R"({"unrecorded_mcp_hello":null})",
+                              R"({"unrecorded_mcp_hello":1.5})", R"({"unrecorded_mcp_hello":[1]})", R"({"credential":""})"}) {
+        HANDLE H = Connect(Pipe);
+        ASSERT_NE(H, INVALID_HANDLE_VALUE) << Hello;
+        WriteLine(H, Hello);
+        EXPECT_EQ(Json::parse(ReadLineFrom(H))["status"], "denied") << Hello;
+        CloseHandle(H);
+    }
+    EXPECT_EQ(Rig.Ui.PairingPrompts.load(), 0);
+    // Still serving: a correct hello pairs.
+    HANDLE H = Connect(Pipe);
+    ASSERT_NE(H, INVALID_HANDLE_VALUE);
+    WriteLine(H, R"({"unrecorded_mcp_hello":1,"credential":""})");
+    EXPECT_EQ(Json::parse(ReadLineFrom(H))["status"], "paired");
+    CloseHandle(H);
+}
+
 TEST(McpShim, SignerRuleNeverAcceptsAWrongOrMissingSigner) {
     using ShimProtocol::CheckSigners;
     using ShimProtocol::SignerVerdict;

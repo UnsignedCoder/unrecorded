@@ -170,8 +170,11 @@ endif ()
 
 # Embed the metadata schema (single source of truth: Private/Library/metadata_schema.json).
 file(READ ${CMAKE_CURRENT_SOURCE_DIR}/Private/Library/metadata_schema.json YTM_METADATA_SCHEMA)
-file(WRITE ${PROJECT_BINARY_DIR}/generated/generated/MetadataSchema.h
+# Written to a .tmp and copied only when it differs (like JamSchemas.h below): file(WRITE)
+# straight to the header gave it a new timestamp on every configure and rebuilt its users.
+file(WRITE ${PROJECT_BINARY_DIR}/generated/generated/MetadataSchema.h.tmp
      "#pragma once\n// Generated from engine/Private/Library/metadata_schema.json\ninline constexpr const char* EmbeddedMetadataSchema = R\"schema(${YTM_METADATA_SCHEMA})schema\";\n")
+configure_file(${PROJECT_BINARY_DIR}/generated/generated/MetadataSchema.h.tmp ${PROJECT_BINARY_DIR}/generated/generated/MetadataSchema.h COPYONLY)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/Private/Library/metadata_schema.json)
 
 # Embed the Jam protocol schemas (single source of truth: protocol/jam/schemas, ADR-0065) as

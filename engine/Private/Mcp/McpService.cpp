@@ -227,7 +227,16 @@ void McpService::Handshake(const std::shared_ptr<McpPipeConnection>& Conn, const
         return Deny("bad hello");
     }
     Result<Json> Hello = ParseJson(Line, JsonLimits{4, ShimProtocol::MaxHandshakeBytes});
-    if (!Hello || !Hello->is_object() || Hello->value("unrecorded_mcp_hello", 0) != ShimProtocol::Version) {
+    // Type-checked by hand: value() throws type_error on a string here, and this runs on a pipe
+    // thread with nothing to catch it (any local process can write a hello).
+    const auto HelloVersion = [&]() -> std::optional<std::int64_t> {
+        const auto Field = Hello->find("unrecorded_mcp_hello");
+        if (Field == Hello->end() || !Field->is_number_integer()) {
+            return std::nullopt;
+        }
+        return Field->get<std::int64_t>();
+    };
+    if (!Hello || !Hello->is_object() || HelloVersion() != static_cast<std::int64_t>(ShimProtocol::Version)) {
         return Deny("This version of unrecorded-mcp doesn't match the app. Reinstall Unrecorded.");
     }
     const std::string Credential = (*Hello).contains("credential") && (*Hello)["credential"].is_string() ? (*Hello)["credential"].get<std::string>() : std::string{};
