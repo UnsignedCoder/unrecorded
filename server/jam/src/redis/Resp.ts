@@ -80,8 +80,10 @@ export class RespParser {
       case '-':
         return new RespError(rest);
       case ':': {
+        // A signed decimal: the RESP spec allows an explicit '+' (`:[<+|->]<value>\r\n`), though
+        // Redis itself never sends one. Lengths ('$', '*') stay unsigned apart from -1.
         const n = Number(rest);
-        if (!/^-?\d+$/.test(rest) || !Number.isSafeInteger(n)) throw new RespProtocolError('bad integer');
+        if (!/^[+-]?\d+$/.test(rest) || !Number.isSafeInteger(n)) throw new RespProtocolError('bad integer');
         return n;
       }
       case '$': {

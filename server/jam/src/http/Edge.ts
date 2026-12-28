@@ -316,10 +316,19 @@ export async function startEdge(o: EdgeOptions): Promise<Edge> {
     server,
     port,
     close: async () => {
-      server.closeAllConnections();
-      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await closeServer(server);
     },
   };
+}
+
+/**
+ * Stops listening first, then drops the open connections (the order the Node docs give): the other
+ * way round, a connection accepted between the two calls would keep close() waiting until it ends.
+ */
+function closeServer(server: Server): Promise<void> {
+  const closed = new Promise<void>((resolve) => server.close(() => resolve()));
+  server.closeAllConnections();
+  return closed;
 }
 
 /**
@@ -353,8 +362,7 @@ export async function startMetricsServer(metrics: JamMetrics, host: string, port
   return {
     port: (server.address() as AddressInfo).port,
     close: async () => {
-      server.closeAllConnections();
-      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await closeServer(server);
     },
   };
 }

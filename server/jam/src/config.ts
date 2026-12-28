@@ -1,4 +1,5 @@
 import { ServerIdentity } from './identity/ServerIdentity.ts';
+import { parseFlag } from './flags/Flags.ts';
 
 /**
  * Server configuration. Every limit the FRs and doc §13 name lives here, so tests can shrink the
@@ -180,6 +181,13 @@ export function defaultConfig(): JamConfig {
   };
 }
 
+/** A 0/1 switch from the environment: unset or empty is the default, anything but 0 or 1 fails. */
+function flag(name: string, fallback: boolean): boolean {
+  const v = parseFlag(process.env[name]);
+  if (v === 'invalid') throw new Error(`${name} must be 0 or 1`);
+  return v === 'unset' ? fallback : v === 'on';
+}
+
 function int(name: string, fallback: number, min: number, max: number): number {
   const raw = process.env[name];
   if (raw === undefined || raw === '') return fallback;
@@ -210,7 +218,7 @@ export function configFromEnv(): JamConfig {
       if (u.origin !== o || u.protocol !== 'https:') throw new Error(`JAM_ALLOWED_ORIGINS: ${o} is not an https origin`);
     }
   }
-  c.trustProxy = process.env['JAM_TRUST_PROXY'] === '1';
+  c.trustProxy = flag('JAM_TRUST_PROXY', c.trustProxy);
   c.failoverGraceMs = int('JAM_FAILOVER_GRACE_MS', c.failoverGraceMs, 0, 600000);
   c.idleTtlMs = int('JAM_IDLE_TTL_MS', c.idleTtlMs, 1000, 7 * 24 * 3600 * 1000);
   c.sweepIntervalMs = int('JAM_SWEEP_INTERVAL_MS', c.sweepIntervalMs, 100, 3600 * 1000);
@@ -220,8 +228,8 @@ export function configFromEnv(): JamConfig {
     if (!/^[a-z0-9-]{1,32}$/.test(region)) throw new Error('JAM_REGION must be 1 to 32 of a-z, 0-9, -');
     c.region = region;
   }
-  c.jamEnabled = process.env['JAM_ENABLED'] !== '0';
-  c.jamRegionEnabled = process.env['JAM_REGION_ENABLED'] !== '0';
+  c.jamEnabled = flag('JAM_ENABLED', c.jamEnabled);
+  c.jamRegionEnabled = flag('JAM_REGION_ENABLED', c.jamRegionEnabled);
   c.metricsHost = process.env['JAM_METRICS_HOST'] || c.metricsHost;
   c.metricsPort = int('JAM_METRICS_PORT', c.metricsPort, -1, 65535);
   c.bDefaultMetrics = c.metricsPort >= 0;
@@ -233,7 +241,7 @@ export function configFromEnv(): JamConfig {
   c.restBucket = pair('JAM_REST_BUCKET', c.restBucket);
   c.createRoomBucket = pair('JAM_CREATE_ROOM_BUCKET', c.createRoomBucket);
   // Unrecorded Connect (ADR-0200).
-  c.connectEnabled = process.env['JAM_CONNECT_ENABLED'] !== '0';
+  c.connectEnabled = flag('JAM_CONNECT_ENABLED', c.connectEnabled);
   c.connectMaxGroups = int('JAM_CONNECT_MAX_GROUPS', c.connectMaxGroups, 1, 1000000);
   c.connectPairHelloBucket = pair('JAM_CONNECT_PAIR_BUCKET', c.connectPairHelloBucket);
   const webOrigin = process.env['JAM_CONNECT_ORIGIN'];

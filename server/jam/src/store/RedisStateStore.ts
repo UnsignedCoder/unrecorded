@@ -22,8 +22,9 @@
  * sweeper, which closes rooms properly). A write is one MULTI/EXEC touching only the parts whose
  * signature changed since the confirmed state; a write that would only move lastActivityMs by
  * less than 10 s is skipped (host pulses and reactions don't rewrite the room every second).
- * The local copy returned by GetRoom is the cached object itself (no clone): it is only mutated
- * by the holder of the room lock, and Invalidate() drops it if that holder fails half way.
+ * The local copy returned by GetRoom and Peek is the cached object itself (no clone, measured in
+ * PERFORMANCE.md): it is only mutated by the holder of the room lock, and Invalidate() drops it if
+ * that holder fails half way (or puts back our newest unreplayed write, if one is buffered).
  *
  * Resilience (ADR-0093): writes fail fast and fall into a coalescing write-ahead buffer replayed
  * in order on reconnect; reads fall back to the local copy when it is at most 3 s old (or holds
@@ -198,9 +199,19 @@ export class RedisStateStore implements StateStore {
     return this.Buffer.Replay();
   }
 
-  /** Forgets the local copy (its holder failed half way through a change). */
+  /**
+   * Forgets the local copy (its holder failed half way through a change). With a write of ours
+   * still buffered, the cache must keep answering reads (read-your-writes), but the cached object
+   * is the one the failed holder changed: put back a copy of the buffered write instead.
+   */
   Invalidate(sessionId: string): void {
-    if (!this.Buffer.Has(sessionId)) this.Cache.delete(sessionId);
+    const pending = this.Buffer.Newest(sessionId);
+    if (!pending || pending.op === 'delete' || !pending.room) {
+      this.Cache.delete(sessionId);
+      return;
+    }
+    const c = this.Cache.get(sessionId);
+    if (c) c.room = structuredClone(pending.room);
   }
 
   private Remember(room: RoomRecord, ver: string | null, sigs: Sigs | null): void {

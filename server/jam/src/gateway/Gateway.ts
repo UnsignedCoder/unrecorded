@@ -470,6 +470,13 @@ export class Gateway {
         });
         return;
       }
+      default: {
+        // Compile time: a new ToGateway kind fails here until it is handled. Run time: a newer
+        // orchestrator in a rolling upgrade can still send one, so it is logged and dropped.
+        const unknown: never = m;
+        log('warn', 'gateway.unknown_bus_message', { kind: String((unknown as { kind?: unknown }).kind).slice(0, 32) });
+        return;
+      }
     }
   }
 

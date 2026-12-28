@@ -338,8 +338,8 @@ export class Orchestrator {
     for (const s of body.samples) {
       // Only samples about the current track count: anything else is stale or made up.
       if (room.nowPlaying?.item_id !== s.item_id) continue;
-      this.Metrics?.DriftMs.observe(Math.abs(s.drift_ms));
-      if (s.applied_skew_ms !== undefined) this.Metrics?.TransitionSkewMs.observe(Math.abs(s.applied_skew_ms));
+      this.Metrics?.DriftSeconds.observe(Math.abs(s.drift_ms) / 1000);
+      if (s.applied_skew_ms !== undefined) this.Metrics?.TransitionSkewSeconds.observe(Math.abs(s.applied_skew_ms) / 1000);
       accepted++;
     }
     this.Metrics?.DriftReports.inc({ result: 'ok' });
@@ -387,6 +387,13 @@ export class Orchestrator {
           const prev = rc.members.get(member.participantId);
           if (!prev || prev.attachedAtMs < member.attachedAtMs) rc.members.set(member.participantId, member);
         }
+        return;
+      }
+      default: {
+        // Compile time: a new ToOrchestrator kind fails here until it is handled. Run time: a newer
+        // gateway in a rolling upgrade can still send one, so it is logged and dropped.
+        const unknown: never = m;
+        log('warn', 'orchestrator.unknown_bus_message', { kind: String((unknown as { kind?: unknown }).kind).slice(0, 32) });
         return;
       }
     }

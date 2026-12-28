@@ -22,7 +22,10 @@ await worker.Start();
 const metricsServer = config.metricsPort >= 0 ? await startMetricsServer(metrics, config.metricsHost, config.metricsPort) : null;
 log('info', 'role.started', { role: 'persist' });
 
+let bStopping = false;
 const shutdown = (signal: string): void => {
+  if (bStopping) return; // a second signal must not run the shutdown twice (as gateway-main.ts)
+  bStopping = true;
   log('info', 'server.shutdown', { signal, role: 'persist' });
   void (async () => {
     await worker.Stop();

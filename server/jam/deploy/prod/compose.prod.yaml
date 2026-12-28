@@ -65,6 +65,9 @@ services:
     mem_limit: 512m
     init: true
     restart: unless-stopped
+    # Same as gateway-1/2 (x-node in compose.yaml): the grace period must exceed JAM_DRAIN_WINDOW_MS,
+    # or Docker SIGKILLs the canary mid-drain (its default is 10 s).
+    stop_grace_period: 30s
     secrets: [redis_app_password, redis_sentinel_password, redis_tls_ca, redis_tls_client_cert, redis_tls_client_key]
     environment:
       JAM_REDIS_SENTINELS: sentinel-1:26379,sentinel-2:26379,sentinel-3:26379
@@ -77,10 +80,13 @@ services:
       JAM_REDIS_PASSWORD_FILE: /run/secrets/redis_app_password
       JAM_REDIS_SENTINEL_USERNAME: jam-client
       JAM_REDIS_SENTINEL_PASSWORD_FILE: /run/secrets/redis_sentinel_password
+      JAM_REDIS_COMMAND_TIMEOUT_MS: "1500"
       JAM_TRUST_PROXY: "1"
       JAM_METRICS_HOST: 0.0.0.0
       JAM_METRICS_PORT: "9100"
       JAM_REGION: ${JAM_REGION:?set JAM_REGION}
+      JAM_DRAIN_WINDOW_MS: "20000"
+      JAM_LOG_LEVEL: warn
     networks: [backend, edge, observability]
   persist:
     <<: *prod-node

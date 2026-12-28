@@ -45,9 +45,9 @@ const rows: Array<{ title: string; panels: Panel[] }> = [
     { title: 'Degraded operation', unit: 'short', desc: 'Stale reads, local-only locks, rebuilds, reaped gateways (15 m).', targets: [q('sum(increase(jam_stale_reads_total[15m]))', 'stale reads'), q('sum(increase(jam_lock_degraded_total[15m]))', 'local locks'), q('sum by (source) (increase(jam_reconstructions_total[15m]))', 'rebuilt {{source}}'), q('sum(increase(jam_gateways_reaped_total[15m]))', 'gateways reaped')] },
   ] },
   { title: 'Playhead drift', panels: [
-    { title: 'Client-reported drift', unit: 'ms', desc: 'From POST /drift. SLO p95 under 300 ms, aim under 50 ms.', thresholds: [50, 300], targets: [q(p(0.5, 'jam_playhead_drift_ms'), 'p50'), q(p(0.95, 'jam_playhead_drift_ms'), 'p95')] },
-    { title: 'Transition skew', unit: 'ms', desc: 'Scheduled start vs when the client applied it.', thresholds: [50, 300], targets: [q(p(0.5, 'jam_transition_skew_ms'), 'p50'), q(p(0.95, 'jam_transition_skew_ms'), 'p95')] },
-    { title: 'Drift distribution', unit: 'short', type: 'heatmap', desc: 'Reports per bucket.', targets: [q('sum by (le) (increase(jam_playhead_drift_ms_bucket[1m]))', '{{le}}')] },
+    { title: 'Client-reported drift', unit: 's', desc: 'From POST /drift. SLO p95 under 300 ms, aim under 50 ms.', thresholds: [0.05, 0.3], targets: [q(p(0.5, 'jam_playhead_drift_seconds'), 'p50'), q(p(0.95, 'jam_playhead_drift_seconds'), 'p95')] },
+    { title: 'Transition skew', unit: 's', desc: 'Scheduled start vs when the client applied it.', thresholds: [0.05, 0.3], targets: [q(p(0.5, 'jam_transition_skew_seconds'), 'p50'), q(p(0.95, 'jam_transition_skew_seconds'), 'p95')] },
+    { title: 'Drift distribution', unit: 'short', type: 'heatmap', desc: 'Reports per bucket.', targets: [q('sum by (le) (increase(jam_playhead_drift_seconds_bucket[1m]))', '{{le}}')] },
     { title: 'Drift reports', unit: 'ops', desc: 'By result.', targets: [q('sum by (result) (rate(jam_drift_reports_total[2m]))', '{{result}}')] },
   ] },
 ];

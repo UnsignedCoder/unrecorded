@@ -16,7 +16,12 @@ if (config.serverIdentity) {
 }
 const server = await startJamServer(config);
 
+// A second SIGTERM/SIGINT (docker stop then Ctrl-C, a supervisor repeating itself) must not run
+// close() twice or arm a second exit timer: the first shutdown owns the exit (as gateway-main.ts).
+let bStopping = false;
 const shutdown = (signal: string): void => {
+  if (bStopping) return;
+  bStopping = true;
   log('info', 'server.shutdown', { signal });
   void server.close().then(() => process.exit(0));
   setTimeout(() => process.exit(1), 5000).unref();

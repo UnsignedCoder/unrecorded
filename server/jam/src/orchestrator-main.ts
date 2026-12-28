@@ -10,7 +10,10 @@ import { log } from './util/log.ts';
 
 const role = await startOrchestratorRole(configFromEnv(), await redisOptionsFromEnv('orchestrator'));
 
+let bStopping = false;
 const shutdown = (signal: string): void => {
+  if (bStopping) return; // a second signal must not run the shutdown twice (as gateway-main.ts)
+  bStopping = true;
   log('info', 'server.shutdown', { signal, role: 'orchestrator' });
   void role.close().then(() => process.exit(0));
   setTimeout(() => process.exit(1), 10000).unref();

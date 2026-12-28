@@ -24,6 +24,7 @@ import { EventEmitter } from 'node:events';
 import { readFile } from 'node:fs/promises';
 import { encodeCommand, RespError, RespParser, type RespArg, type RespValue } from './Resp.ts';
 import { log } from '../util/log.ts';
+import { parseFlag } from '../flags/Flags.ts';
 
 /** TLS for one connection (M11-26, ADR-0176). PEM text, never file paths. */
 export interface RedisTlsOptions {
@@ -395,11 +396,9 @@ export function parseHostList(text: string): Array<{ host: string; port: number 
 
 /** A 0/1 switch; anything else is a startup error. */
 function flag(env: NodeJS.ProcessEnv, name: string, fallback: boolean): boolean {
-  const v = env[name];
-  if (v === undefined || v === '') return fallback;
-  if (v === '1') return true;
-  if (v === '0') return false;
-  throw new Error(`${name} must be 0 or 1`);
+  const v = parseFlag(env[name]);
+  if (v === 'invalid') throw new Error(`${name} must be 0 or 1`);
+  return v === 'unset' ? fallback : v === 'on';
 }
 
 /** A DNS name (the certificate name to check), not a URL or an address with a port. */

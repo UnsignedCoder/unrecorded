@@ -1,6 +1,9 @@
 # Unrecorded Jam server, single node (Phase 10.9). Build from the repository root:
 #
-#   docker build -f server/jam/Dockerfile -t unrecorded-jam:0.1.0 .
+#   docker build -f server/jam/Dockerfile -t unrecorded-jam:0.4.0 .
+#
+# The version is server/jam/package.json's; JAM_VERSION below, the tag in deploy/compose.yaml and
+# serverVersion in src/config.ts must match it (test/unit/deploy-config.test.ts checks all of them).
 #   docker build -f server/jam/Dockerfile --target test .     # typecheck + full test suite on this Node
 #
 # Base: the official Node 26 Active LTS image on Alpine, pinned by digest (ADR-0067: Node 25 is end of
@@ -8,6 +11,7 @@
 # digest with the tag, never the tag alone. No secrets are baked in: the server has none to begin
 # with (room tokens live in memory), and configuration is JAM_* environment variables.
 ARG NODE_IMAGE=node:26.13.1-alpine3.23@sha256:39d8c143e60e99ae98f014bebea1e72fc96d3c9bdf9504bc3a27af5c05bfa39f
+ARG JAM_VERSION=0.4.0
 
 # ---- production dependencies (ws, prom-client, postgres), from the lockfile, no install scripts ----
 FROM ${NODE_IMAGE} AS deps
@@ -32,6 +36,8 @@ RUN npm run typecheck && npm test
 
 # ---- runtime ----
 FROM ${NODE_IMAGE} AS runtime
+ARG JAM_VERSION
+LABEL org.opencontainers.image.title="unrecorded-jam" org.opencontainers.image.version="${JAM_VERSION}"
 # npm, npx, yarn and corepack are not needed to run the server: remove them from the attack surface.
 RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
       /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-*
