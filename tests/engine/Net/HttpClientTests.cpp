@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include <stdexcept>
+
 #include <curl/curl.h>
 
 #include "engine/Public/Net/HttpClient.h"
@@ -95,6 +97,26 @@ TEST(HttpClient, ANonIdempotentPostReachesALocalServerOnceEvenOnA5xx) {
     EXPECT_EQ(Server.Requests().size(), 4u) << "a read-only POST (browse) is still retried";
 }
 
+TEST(HttpClient, ASinkThatThrowsAbortsTheTransferInsteadOfUnwindingThroughCurl) {
+    // The sink runs inside libcurl's C write callback; an exception there unwound through C
+    // frames (undefined behaviour). It now becomes an error from Send.
+    TestSupport::FakeLlmServer Server;
+    Server.Push(TestSupport::FakeLlmServer::Reply{.Chunks = {"first chunk", "second chunk"}});
+    HttpClient Client("ytm-tests");
+    HttpRequest Request{.Method = HttpMethod::Post, .Url = Server.Url("/stream"), .Body = "{}"};
+    Request.bAllowLoopbackHttp = true;
+    int Calls = 0;
+    Request.OnBodyChunk = [&](std::string_view) -> bool {
+        ++Calls;
+        throw std::runtime_error("sink failed");
+    };
+    const auto Response = Client.Send(Request);
+    ASSERT_FALSE(Response);
+    EXPECT_EQ(Response.error().Code, ErrorCode::IoError);
+    EXPECT_NE(Response.error().Message.find("sink failed"), std::string::npos) << Response.error().Message;
+    EXPECT_EQ(Calls, 1) << "the transfer stopped at the first throw";
+}
+
 TEST(HttpClient, LogDescriptionDropsSchemeQueryAndFragment) {
     EXPECT_EQ(HttpClient::DescribeForLog(HttpMethod::Post, "https://music.youtube.com/youtubei/v1/browse?prettyPrint=false&key=SECRET"),
               "POST music.youtube.com/youtubei/v1/browse");
@@ -133,4 +155,18 @@ TEST(HttpClient, LIVE_FetchesMusicYoutubeHomeOverHttp2) {
     ASSERT_TRUE(Response) << Response.error().ToString();
     EXPECT_EQ(Response->Status, 200);
     EXPECT_NE(Response->Body.find("ytcfg"), std::string::npos);
+}
+
+// ADR-0238: the Windows proxy bypass list is honoured, translated to curl's NOPROXY form.
+TEST(HttpClient, ProxyBypassListBecomesCurlNoProxy) {
+    EXPECT_EQ(HttpClient::ProxyBypassToNoProxy(""), "");
+    EXPECT_EQ(HttpClient::ProxyBypassToNoProxy("*.corp.example;intranet;10.*;192.168.1.*"),
+              ".corp.example,intranet,10.0.0.0/8,192.168.1.0/24");
+    EXPECT_EQ(HttpClient::ProxyBypassToNoProxy("<local>"), "localhost,127.0.0.1,::1");
+    EXPECT_EQ(HttpClient::ProxyBypassToNoProxy("a.example; b.example ;;a.example"), "a.example,b.example") << "spaces, empties, duplicates";
+    EXPECT_EQ(HttpClient::ProxyBypassToNoProxy("http://web.example"), "web.example");
+    EXPECT_EQ(HttpClient::ProxyBypassToNoProxy("foo*bar.example;*.*.example;host:8080;300.*;1.2.3.4.*;bad/host"), "")
+        << "inexpressible entries are dropped, not widened";
+    EXPECT_EQ(HttpClient::ProxyBypassToNoProxy("a.example;*"), "*");
+    EXPECT_EQ(HttpClient::ProxyBypassToNoProxy("fe80::1"), "fe80::1");
 }

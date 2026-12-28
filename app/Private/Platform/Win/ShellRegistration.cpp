@@ -27,15 +27,19 @@ namespace {
         return {};
     }
 
-    /** Reads a REG_SZ value (no expansion; anything else counts as absent). */
+    /**
+     * Reads a REG_SZ value; anything else, REG_EXPAND_SZ included, counts as absent. Without
+     * RRF_NOEXPAND, RRF_RT_REG_SZ also accepts a REG_EXPAND_SZ value and returns it expanded, so
+     * a command with %VARIABLES% would have read as ours (ADR-0238).
+     */
     std::optional<std::wstring> GetString(const std::wstring& SubKey, const wchar_t* ValueName) {
         DWORD Type = 0;
         DWORD Bytes = 0;
-        if (RegGetValueW(HKEY_CURRENT_USER, SubKey.c_str(), ValueName, RRF_RT_REG_SZ, &Type, nullptr, &Bytes) != ERROR_SUCCESS || Bytes == 0) {
+        if (RegGetValueW(HKEY_CURRENT_USER, SubKey.c_str(), ValueName, RRF_RT_REG_SZ | RRF_NOEXPAND, &Type, nullptr, &Bytes) != ERROR_SUCCESS || Bytes == 0) {
             return std::nullopt;
         }
         std::wstring Out(Bytes / sizeof(wchar_t), L'\0');
-        if (RegGetValueW(HKEY_CURRENT_USER, SubKey.c_str(), ValueName, RRF_RT_REG_SZ, &Type, Out.data(), &Bytes) != ERROR_SUCCESS) {
+        if (RegGetValueW(HKEY_CURRENT_USER, SubKey.c_str(), ValueName, RRF_RT_REG_SZ | RRF_NOEXPAND, &Type, Out.data(), &Bytes) != ERROR_SUCCESS) {
             return std::nullopt;
         }
         Out.resize(wcsnlen(Out.c_str(), Out.size()));

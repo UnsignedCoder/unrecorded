@@ -128,6 +128,21 @@ TEST(CookieJar, HeaderAndJsonRoundTrip) {
     EXPECT_EQ(Back.ToHeader(), "A=1; B=2");
 }
 
+// ADR-0238: a stored value can't add cookies or header lines to the request.
+TEST(CookieJar, HeaderLeavesOutCookiesThatWouldSplitTheHeader) {
+    CookieJar Jar;
+    Jar.Set("A", "1;B=2");
+    Jar.Set("C", "x\r\nEvil: 1");
+    Jar.Set("D=E", "1");
+    Jar.Set("F G", "1");
+    Jar.Set(std::string("N\0L", 3), "1");
+    Jar.Set("V", std::string("a\0b", 3));
+    Jar.Set("", "empty-name");
+    Jar.Set("OK", "v=with=equals");
+    Jar.Set("Z", "");
+    EXPECT_EQ(Jar.ToHeader(), "OK=v=with=equals; Z=");
+}
+
 // --- CredentialStore (DPAPI) ---
 
 TEST(CredentialStore, RoundTripsAndNeverStoresPlaintext) {

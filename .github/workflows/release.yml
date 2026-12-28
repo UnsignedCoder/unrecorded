@@ -59,7 +59,7 @@ jobs:
           git -C "$env:YTM_VCPKG_ROOT" checkout $env:VCPKG_COMMIT
           & "$env:YTM_VCPKG_ROOT\bootstrap-vcpkg.bat" -disableMetrics
           $sig = Get-AuthenticodeSignature "$env:YTM_VCPKG_ROOT\vcpkg.exe"
-          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') {
+          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -cne 'CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US') {
             throw "vcpkg.exe signature check failed: $($sig.Status) $($sig.SignerCertificate.Subject)"
           }
           New-Item -ItemType Directory -Force "$env:VCPKG_DEFAULT_BINARY_CACHE" | Out-Null
@@ -106,7 +106,7 @@ jobs:
           $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($hash -ne $env:INNO_SHA256) { throw "Inno Setup hash mismatch: $hash" }
           $sig = Get-AuthenticodeSignature $exe
-          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'O=Pyrsys B\.V\.') { throw "Inno Setup signature check failed: $($sig.Status)" }
+          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -cne 'CN=Pyrsys B.V., O=Pyrsys B.V., S=Noord-Holland, C=NL') { throw "Inno Setup signature check failed: $($sig.Status)" }
           # Run from another folder: never from the download folder as the working directory.
           Set-Location $env:RUNNER_TEMP
           $p = Start-Process $exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/CURRENTUSER',"/DIR=$env:LOCALAPPDATA\Programs\Inno Setup 7",'/NOICONS' -Wait -PassThru

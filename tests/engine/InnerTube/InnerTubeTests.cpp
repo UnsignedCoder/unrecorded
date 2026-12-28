@@ -39,6 +39,21 @@ TEST(ContextBootstrap, ExtractsAndMergesEveryYtcfgBlock) {
     EXPECT_EQ(Config->PlayerId, "b485e332");
 }
 
+// ADR-0238: unclosed markers once made every one scan to the end of the page (quadratic).
+TEST(ContextBootstrap, ManyUnclosedYtcfgMarkersCostLinearTime) {
+    std::string Page = R"(<script>ytcfg.set({"INNERTUBE_CLIENT_VERSION":"1.2"});</script>)";
+    for (int Index = 0; Index < 200'000; ++Index) {
+        Page += "ytcfg.set({";
+    }
+    const auto Started = std::chrono::steady_clock::now();
+    const auto Config = ContextBootstrap::ExtractYtcfg(Page);
+    const auto Elapsed = std::chrono::steady_clock::now() - Started;
+    ASSERT_TRUE(Config) << Config.error().ToString();
+    EXPECT_EQ(Config->ClientVersion, "1.2");
+    // 64 capped scans of a 2 MiB page take well under a second; uncapped it ran for minutes.
+    EXPECT_LT(Elapsed, std::chrono::seconds(10));
+}
+
 TEST(ContextBootstrap, MissingClientVersionIsParseError) {
     const auto Config = ContextBootstrap::ExtractYtcfg("<html>no config here</html>");
     ASSERT_FALSE(Config);

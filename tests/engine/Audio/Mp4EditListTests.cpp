@@ -134,6 +134,24 @@ TEST(Mp4EditList, SurvivesHostileHeaders) {
     EXPECT_FALSE(Mp4EditList::Find(TinySource));
 }
 
+// ADR-0238: the mdhd version byte was read before the bounds check, so an empty mdhd that ends
+// the moov read one byte past the buffer (caught by the debug STL's bounds check; silent in Release).
+TEST(Mp4EditList, AnEmptyMdhdAtTheEndOfTheMoovIsNotReadPastTheBuffer) {
+    std::vector<std::uint8_t> Elst = {0, 0, 0, 0};
+    Put32(Elst, 1);
+    Put32(Elst, 7285091);
+    Put32(Elst, 1600);
+    Put32(Elst, 0x00010000);
+    std::vector<std::uint8_t> Hdlr = {0, 0, 0, 0, 0, 0, 0, 0, 's', 'o', 'u', 'n'};
+    Hdlr.resize(Hdlr.size() + 12, 0);
+    const auto Mdia = MakeBox("mdia", Join({MakeBox("hdlr", Hdlr), MakeBox("mdhd", {})}));
+    const auto Moov = MakeBox("moov", MakeBox("trak", Join({MakeBox("edts", MakeBox("elst", Elst)), Mdia})));
+    BytesSource Source(Join({MakeBox("ftyp", {'d', 'a', 's', 'h', 0, 0, 0, 0}), Moov}));
+    std::optional<Mp4EditList> Edit;
+    ASSERT_NO_THROW(Edit = Mp4EditList::Find(Source));
+    EXPECT_FALSE(Edit);
+}
+
 TEST(Mp4EditList, MaskShowsEdtsAsFreeAcrossShortReads) {
     const std::vector<std::uint8_t> File = MakeFile("soun", 1600);
     auto Inner = std::make_shared<BytesSource>(File, /*MaxRead*/ 3);

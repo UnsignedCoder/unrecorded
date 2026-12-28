@@ -183,6 +183,18 @@ namespace unsignedhx {
          */
         static bool IsRetryable(bool bIdempotent, const Result<HttpResponse>& Outcome, bool bNeverSent);
 
+        /**
+         * @brief Turns a WinINet proxy bypass list ("*.corp;10.*;<local>") into a CURLOPT_NOPROXY
+         *        list ("" = nothing bypasses the proxy).
+         *
+         * "*.x" becomes ".x", "a.b.*" becomes a CIDR range, "<local>" becomes the loopback names
+         * (WinINet means "no dot in the name", which curl can't express), "*" stays "*". Entries
+         * curl can't express (other wildcards, host:port) are dropped, so those hosts keep the
+         * proxy (ADR-0238).
+         * @note Public for tests.
+         */
+        static std::string ProxyBypassToNoProxy(std::string_view Bypass);
+
         /** @brief "GET music.youtube.com/youtubei/v1/browse": the log-safe form of a request. */
         static std::string DescribeForLog(HttpMethod Method, std::string_view Url);
 
@@ -202,6 +214,8 @@ namespace unsignedhx {
         std::string UserAgent;
         /** System proxy from the Windows settings ("" = direct). Read once at construction. */
         std::string Proxy;
+        /** Hosts that skip Proxy (CURLOPT_NOPROXY form), from the Windows bypass list. */
+        std::string NoProxy;
         /** Guards HandlePool. */
         std::mutex PoolMutex;
         /** Idle curl easy handles (CURL*), kept for keep-alive and HTTP/2 reuse. */

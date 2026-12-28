@@ -21,8 +21,10 @@ namespace unsignedhx {
      *   `URL Protocol` value) at startup, which is the set ShellExecute could launch.
      *
      * Allowed through to the system: `https` to music.youtube.com, www.youtube.com, youtube.com,
-     * and the app's own GitHub repository pages; plus exact local folders registered with
-     * AllowLocalFolder() (the skins folder, for "Open skins folder"). Everything else is logged
+     * the app's own GitHub repository pages, and three exact Spotify pages for the migration
+     * (ADR-0192): `accounts.spotify.com/authorize` (the sign-in, query allowed),
+     * `developer.spotify.com/dashboard` and `www.spotify.com/account/privacy/` (no query); plus
+     * exact local folders registered with AllowLocalFolder() (the skins folder, for "Open skins folder"). Everything else is logged
      * at Warning and dropped.
      *
      * @note A URL protocol registered by another program after startup isn't guarded until the

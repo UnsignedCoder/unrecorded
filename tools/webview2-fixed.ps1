@@ -19,7 +19,7 @@ $Store = Join-Path $Root 'local\webview2-fixed'
 function Test-Signer([string]$Path, [string[]]$Allowed) {
     $sig = Get-AuthenticodeSignature $Path
     if ($sig.Status -ne 'Valid') { return $false }
-    foreach ($org in $Allowed) { if ($sig.SignerCertificate.Subject -match "O=$([regex]::Escape($org))(,|$)") { return $true } }
+    foreach ($org in $Allowed) { if ($sig.SignerCertificate.Subject -match "(^|, )O=$([regex]::Escape($org))(,|$)") { return $true } }
     return $false
 }
 

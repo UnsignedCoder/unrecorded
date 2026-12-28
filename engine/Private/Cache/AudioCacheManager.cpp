@@ -37,9 +37,21 @@ namespace {
         return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
     }
 
-    std::vector<std::uint8_t> ReadAll(const std::filesystem::path& Path) {
+    /**
+     * The whole file, or IoError when it can't be opened or read. Returning an empty buffer for
+     * that made LoadOrCreateKey see "unusable key" and replace it, discarding the whole cache,
+     * when the file was only locked for a moment (an antivirus scan, a backup tool: ADR-0238).
+     */
+    Result<std::vector<std::uint8_t>> ReadAll(const std::filesystem::path& Path) {
         std::ifstream File(Path, std::ios::binary);
-        return {std::istreambuf_iterator<char>(File), std::istreambuf_iterator<char>()};
+        if (!File) {
+            return MakeError(ErrorCode::IoError, "cannot open the file");
+        }
+        std::vector<std::uint8_t> Bytes{std::istreambuf_iterator<char>(File), std::istreambuf_iterator<char>()};
+        if (File.bad()) {
+            return MakeError(ErrorCode::IoError, "cannot read the file");
+        }
+        return Bytes;
     }
 
     /**
@@ -53,8 +65,12 @@ namespace {
         OutCreated = false;
         std::error_code Ec;
         if (std::filesystem::exists(KeyFile, Ec)) {
-            std::vector<std::uint8_t> Blob = ReadAll(KeyFile);
-            Result<SecretProtector::Unprotected> Opened = Protector.Unprotect(Blob);
+            Result<std::vector<std::uint8_t>> Blob = ReadAll(KeyFile);
+            if (!Blob) {
+                // Never a reason to make a new key: the old one is still there, just not readable now.
+                return MakeError(ErrorCode::IoError, "the cache key file couldn't be read; the audio cache is unavailable this run: " + Blob.error().Message);
+            }
+            Result<SecretProtector::Unprotected> Opened = Protector.Unprotect(*Blob);
             if (!Opened && Opened.error().Code == ErrorCode::DeviceError) {
                 return MakeError(ErrorCode::DeviceError, "the TPM didn't answer; the audio cache is unavailable this run: " + Opened.error().Message);
             }
@@ -196,9 +212,10 @@ Result<std::filesystem::path> AudioCacheManager::GetFilePath(const std::string& 
 }
 
 void AudioCacheManager::LoadInventory() {
-    const std::vector<std::uint8_t> Blob = ReadAll(Directory / InventoryName);
+    const Result<std::vector<std::uint8_t>> Read = ReadAll(Directory / InventoryName);
+    const std::vector<std::uint8_t> Blob = Read ? *Read : std::vector<std::uint8_t>();
     if (Blob.size() <= AesGcm::NonceBytes) {
-        return;
+        return; // missing (first run) or unreadable: start empty, as before
     }
     const std::span<const std::uint8_t> Nonce(Blob.data(), AesGcm::NonceBytes);
     const std::span<const std::uint8_t> Sealed = std::span(Blob).subspan(AesGcm::NonceBytes);

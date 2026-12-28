@@ -61,8 +61,16 @@ namespace unsignedhx {
             bool bChildProcessesBlocked = false;
             /** Only Microsoft-signed DLLs can load. */
             bool bMicrosoftSignedOnly = false;
+            /** The job's JOB_OBJECT_LIMIT_* flags as Windows reports them (0 if it couldn't be read). */
+            std::uint32_t JobLimitFlags = 0;
+            /** The job's per-process memory cap in bytes. */
+            std::uint64_t JobProcessMemoryLimit = 0;
+            /** The job's active-process cap. */
+            std::uint32_t JobActiveProcessLimit = 0;
+            /** The job's JOB_OBJECT_UILIMIT_* flags. */
+            std::uint32_t JobUiRestrictions = 0;
         };
-        /** @brief Reads the child's real isolation state, starting it if needed. */
+        /** @brief Reads the child's real isolation state (token, mitigations, job limits), starting it if needed. */
         Result<Isolation> Inspect();
 
         /** @brief Default location: ytm-jsbox.exe next to the running executable. */

@@ -37,7 +37,7 @@ jobs:
           git -C "$env:YTM_VCPKG_ROOT" checkout $env:VCPKG_COMMIT
           & "$env:YTM_VCPKG_ROOT\bootstrap-vcpkg.bat" -disableMetrics
           $sig = Get-AuthenticodeSignature "$env:YTM_VCPKG_ROOT\vcpkg.exe"
-          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') {
+          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -cne 'CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US') {
             throw "vcpkg.exe signature check failed: $($sig.Status) $($sig.SignerCertificate.Subject)"
           }
           New-Item -ItemType Directory -Force "$env:VCPKG_DEFAULT_BINARY_CACHE" | Out-Null

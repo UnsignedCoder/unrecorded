@@ -26,6 +26,28 @@ TEST(ThumbnailCache, SizeRewrite) {
     EXPECT_EQ(ThumbnailCache::SizedUrl("https://i.ytimg.com/vi/x/hqdefault.jpg", 544), "https://i.ytimg.com/vi/x/hqdefault.jpg");
 }
 
+// ADR-0238: the rewrite was a std::regex over a URL from a remote response (recursive
+// backtracking: a long suffix exhausted the stack or threw error_complexity). Same results, linear.
+TEST(ThumbnailCache, SizeRewriteMatchesTheOldPatternAndIsLinear) {
+    const std::string Base = "https://yt3.ggpht.com/a";
+    EXPECT_EQ(ThumbnailCache::SizedUrl(Base + "=s176-c-k-c0x00ffffff-no-rj", 60), Base + "=w60-h60-c-k-c0x00ffffff-no-rj");
+    EXPECT_EQ(ThumbnailCache::SizedUrl(Base + "=w1-h2", 60), Base + "=w60-h60");
+    EXPECT_EQ(ThumbnailCache::SizedUrl(Base + "=w12h3", 60), Base + "=w12h3=w60-h60") << "not a size suffix: appended";
+    EXPECT_EQ(ThumbnailCache::SizedUrl(Base + "=s-1", 60), Base + "=s-1=w60-h60");
+    EXPECT_EQ(ThumbnailCache::SizedUrl(Base + "=s1A", 60), Base + "=s1A=w60-h60") << "upper case is outside the suffix set";
+    EXPECT_EQ(ThumbnailCache::SizedUrl(Base + "=x=s5", 60), Base + "=x=w60-h60") << "the last '=' decides";
+    EXPECT_EQ(ThumbnailCache::SizedUrl(Base, 60), Base + "=w60-h60");
+    EXPECT_EQ(ThumbnailCache::SizedUrl(Base + "=s5", 0), Base + "=s5") << "no size: unchanged";
+
+    // The input that crashed the regex engine (libstdc++ at 10,000; MSVC throws error_complexity), and far longer.
+    const std::string Hostile = Base + "=s1" + std::string(1'000'000, 'a') + "!";
+    std::string Sized;
+    ASSERT_NO_THROW(Sized = ThumbnailCache::SizedUrl(Hostile, 60));
+    EXPECT_EQ(Sized, Hostile + "=w60-h60");
+    const std::string LongSuffix = Base + "=s1" + std::string(1'000'000, 'a');
+    EXPECT_EQ(ThumbnailCache::SizedUrl(LongSuffix, 60), Base + "=w60-h60" + std::string(1'000'000, 'a'));
+}
+
 TEST(ThumbnailCache, MemoryThenDiskThenNetwork) {
     const auto Dir = std::filesystem::temp_directory_path() / "ytm-thumb-tests";
     std::filesystem::remove_all(Dir);

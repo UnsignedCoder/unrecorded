@@ -420,6 +420,18 @@ private slots:
         QVERIFY(!Registry.GetAutostartCommand());
         QVERIFY(Registry.UnregisterProtocol()); // idempotent
         QVERIFY(Registry.DisableAutostart());
+        // ADR-0238: a REG_EXPAND_SZ value counts as absent, never as an expanded REG_SZ.
+        {
+            HKEY Key = nullptr;
+            QCOMPARE(RegCreateKeyExW(HKEY_CURRENT_USER, (Root + L"\\Run").c_str(), 0, nullptr, 0, KEY_SET_VALUE, nullptr, &Key, nullptr), ERROR_SUCCESS);
+            const std::wstring Expandable = L"%SystemRoot%\\x.exe --autostart";
+            QCOMPARE(RegSetValueExW(Key, ShellRegistration::RunValueName, 0, REG_EXPAND_SZ, reinterpret_cast<const BYTE*>(Expandable.c_str()),
+                                    static_cast<DWORD>((Expandable.size() + 1) * sizeof(wchar_t))),
+                     ERROR_SUCCESS);
+            RegCloseKey(Key);
+            QVERIFY(!Registry.GetAutostartCommand());
+            QVERIFY(Registry.DisableAutostart());
+        }
         RegDeleteTreeW(HKEY_CURRENT_USER, Root.c_str());
         RegDeleteKeyW(HKEY_CURRENT_USER, Root.c_str());
     }

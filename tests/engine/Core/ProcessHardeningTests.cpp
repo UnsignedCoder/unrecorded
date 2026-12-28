@@ -16,6 +16,7 @@
 #endif
 #include <windows.h>
 #include <dbghelp.h>
+#include <delayimp.h>
 
 #include <cwctype>
 #pragma comment(lib, "dbghelp.lib")
@@ -114,6 +115,47 @@ TEST(ProcessHardening, DelayLoadedImportsComeFromSystem32) {
     const std::wstring Path = LoadedModulePath(L"dbghelp.dll");
     ASSERT_FALSE(Path.empty());
     EXPECT_TRUE(Path.starts_with(SystemFolder())) << "dbghelp came from outside System32";
+}
+
+namespace {
+    /** Calls the delay-load hook as delayimp would; the SEH code it raised, or 0. No C++ objects here (__try). */
+    DWORD CallDelayLoadHook(PDelayLoadInfo Info, FARPROC& OutResult) {
+        __try {
+            OutResult = __pfnDliNotifyHook2(dliNotePreLoadLibrary, Info);
+            return 0;
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            return GetExceptionCode();
+        }
+    }
+} // namespace
+
+// ADR-0238: returning null from the hook handed the name to delayimp's fallback
+// LoadLibraryEx(Name, nullptr, 0), which searches the exe's folder. The hook now fails the load
+// itself with delayimp's "module not found" exception, so a DLL that is only next to the exe never maps.
+TEST(ProcessHardening, ADelayLoadMissingFromSystem32FailsInsteadOfSearchingTheExeFolder) {
+    wchar_t ExePath[MAX_PATH];
+    const DWORD Length = GetModuleFileNameW(nullptr, ExePath, MAX_PATH);
+    std::wstring Planted(ExePath, Length);
+    Planted = Planted.substr(0, Planted.find_last_of(L'\\') + 1) + L"ytm-planted-delayload.dll";
+    ASSERT_TRUE(CopyFileW((SystemFolder() + L"version.dll").c_str(), Planted.c_str(), FALSE));
+
+    DelayLoadInfo Info{};
+    Info.cb = sizeof(Info);
+    Info.szDll = "ytm-planted-delayload.dll";
+    FARPROC Result = nullptr;
+    const DWORD Code = CallDelayLoadHook(&Info, Result);
+    const bool bLoaded = GetModuleHandleW(L"ytm-planted-delayload.dll") != nullptr;
+    DeleteFileW(Planted.c_str());
+    EXPECT_EQ(Code, static_cast<DWORD>(VcppException(ERROR_SEVERITY_ERROR, ERROR_MOD_NOT_FOUND))) << "null would fall back to the exe folder";
+    EXPECT_EQ(Result, nullptr);
+    EXPECT_FALSE(bLoaded);
+
+    // A system DLL still loads, from System32.
+    DelayLoadInfo System{};
+    System.cb = sizeof(System);
+    System.szDll = "wintrust.dll";
+    ASSERT_EQ(CallDelayLoadHook(&System, Result), 0u);
+    EXPECT_NE(Result, nullptr);
 }
 
 // M9-20: after HardenProcess a system DLL name loaded later (as a Qt plugin's imports are)

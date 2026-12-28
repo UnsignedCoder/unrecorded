@@ -230,6 +230,7 @@ Host-only commands from anyone else get `error forbidden`. A frame that fails va
 | 4004 | room closed or not found (also a wrong join token: the two are indistinguishable on purpose) |
 | 4005 | replaced by a newer connection with the same key |
 | 4008 | frame flood (per-socket budget, 60 burst / 30 per s) |
+| 1006 (no close frame) | the server terminated the socket: a missed heartbeat, or a slow reader whose unsent buffer passed the cap (a close frame would queue behind that backlog, so none is sent; ADR-0238) |
 
 ## REST contracts
 

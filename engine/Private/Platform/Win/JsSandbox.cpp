@@ -23,11 +23,6 @@ namespace {
     constexpr const wchar_t* ContainerName = L"unsignedhx.unrecorded.jsbox";
 
     /**
-     * Lets AppContainer processes ("ALL APPLICATION PACKAGES", S-1-15-2-1) read and execute the
-     * box exe. Program Files already grants this; a dev build folder doesn't. Best effort: when
-     * we can't change the ACL (installed, admin-owned), it's already inherited.
-     */
-    /**
      * The C++ runtime DLLs ytm-jsbox.exe imports (dumpbin /dependents). The installer ships them
      * next to it (app-local, Microsoft-signed, so BLOCK_NON_MICROSOFT_BINARIES lets them load).
      */
@@ -58,6 +53,10 @@ namespace {
     /**
      * Lets the AppContainer load the box: the exe itself (any package, as before) and, for our
      * container only, the app-local C++ runtime DLLs it imports.
+     *
+     * Neither the per-user install (%LOCALAPPDATA%\Programs, ADR-0086) nor a dev build folder
+     * grants "ALL APPLICATION PACKAGES" (S-1-15-2-1) anything; only a Program Files install would.
+     * Best effort: a failure here shows up as the box failing to start (fail closed).
      *
      * Found in Windows Sandbox (2026-11-28): the container could not read the runtime DLLs in
      * the per-user install folder, so the loader fell back to System32's copies. A PC with the
@@ -151,7 +150,11 @@ Result<void> JsSandbox::EnsureStarted() {
     auto State = std::make_unique<Impl>();
 
     // --- Job object: memory cap, single process, UI restrictions, kill on close ---
+    // Fail closed (ADR-0238): a box without its job, or with a limit that didn't apply, never starts.
     State->Job = CreateJobObjectW(nullptr, nullptr);
+    if (!State->Job) {
+        return MakeError(ErrorCode::Unknown, std::format("could not create the sandbox job ({})", GetLastError()));
+    }
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION Limits{};
     Limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_PROCESS_MEMORY | JOB_OBJECT_LIMIT_ACTIVE_PROCESS |
                                              JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION |
@@ -160,22 +163,34 @@ Result<void> JsSandbox::EnsureStarted() {
     Limits.BasicLimitInformation.PerProcessUserTimeLimit.QuadPart = 300ll * 10'000'000;
     Limits.BasicLimitInformation.ActiveProcessLimit = 1;
     Limits.ProcessMemoryLimit = 512ull * 1024 * 1024; // above the box's own 384 MB JS heap cap
-    SetInformationJobObject(State->Job, JobObjectExtendedLimitInformation, &Limits, sizeof(Limits));
+    if (!SetInformationJobObject(State->Job, JobObjectExtendedLimitInformation, &Limits, sizeof(Limits))) {
+        return MakeError(ErrorCode::Unknown, std::format("could not set the sandbox job limits ({})", GetLastError()));
+    }
     JOBOBJECT_BASIC_UI_RESTRICTIONS Ui{};
     Ui.UIRestrictionsClass = JOB_OBJECT_UILIMIT_DESKTOP | JOB_OBJECT_UILIMIT_DISPLAYSETTINGS | JOB_OBJECT_UILIMIT_EXITWINDOWS |
                              JOB_OBJECT_UILIMIT_GLOBALATOMS | JOB_OBJECT_UILIMIT_HANDLES | JOB_OBJECT_UILIMIT_READCLIPBOARD |
                              JOB_OBJECT_UILIMIT_SYSTEMPARAMETERS | JOB_OBJECT_UILIMIT_WRITECLIPBOARD;
-    SetInformationJobObject(State->Job, JobObjectBasicUIRestrictions, &Ui, sizeof(Ui));
+    if (!SetInformationJobObject(State->Job, JobObjectBasicUIRestrictions, &Ui, sizeof(Ui))) {
+        return MakeError(ErrorCode::Unknown, std::format("could not set the sandbox UI restrictions ({})", GetLastError()));
+    }
 
     // --- Pipes (only these two handles will be inherited) ---
     SECURITY_ATTRIBUTES Inherit{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
     HANDLE ChildStdinRead = nullptr;
     HANDLE ChildStdoutWrite = nullptr;
-    if (!CreatePipe(&ChildStdinRead, &State->StdinWrite, &Inherit, 0) || !CreatePipe(&State->StdoutRead, &ChildStdoutWrite, &Inherit, 0)) {
+    if (!CreatePipe(&ChildStdinRead, &State->StdinWrite, &Inherit, 0)) {
         return MakeError(ErrorCode::IoError, "pipe creation failed");
     }
-    SetHandleInformation(State->StdinWrite, HANDLE_FLAG_INHERIT, 0);
-    SetHandleInformation(State->StdoutRead, HANDLE_FLAG_INHERIT, 0);
+    if (!CreatePipe(&State->StdoutRead, &ChildStdoutWrite, &Inherit, 0)) {
+        CloseHandle(ChildStdinRead); // the child's end of the first pipe: State only owns our ends
+        return MakeError(ErrorCode::IoError, "pipe creation failed");
+    }
+    // Our ends stay in this process only (the explicit handle list below is the second guard).
+    if (!SetHandleInformation(State->StdinWrite, HANDLE_FLAG_INHERIT, 0) || !SetHandleInformation(State->StdoutRead, HANDLE_FLAG_INHERIT, 0)) {
+        CloseHandle(ChildStdinRead);
+        CloseHandle(ChildStdoutWrite);
+        return MakeError(ErrorCode::IoError, "could not make the pipe ends private");
+    }
 
     // --- AppContainer with zero capabilities (ADR-0010b, M6 security pass) ---
     // Low integrity alone still lets an escaped script *read* the user's files (cookies.bin),
@@ -212,10 +227,15 @@ Result<void> JsSandbox::EnsureStarted() {
 
     // --- Launch suspended with an explicit inherited-handle list, assign to job, resume ---
     SIZE_T AttrSize = 0;
-    InitializeProcThreadAttributeList(nullptr, 4, 0, &AttrSize);
+    InitializeProcThreadAttributeList(nullptr, 4, 0, &AttrSize); // fails by design, with the size
     std::vector<std::byte> AttrBuffer(AttrSize);
     auto* Attributes = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(AttrBuffer.data());
-    InitializeProcThreadAttributeList(Attributes, 4, 0, &AttrSize);
+    if (AttrSize == 0 || !InitializeProcThreadAttributeList(Attributes, 4, 0, &AttrSize)) {
+        FreeSid(ContainerSid);
+        CloseHandle(ChildStdinRead);
+        CloseHandle(ChildStdoutWrite);
+        return MakeError(ErrorCode::Unknown, "could not prepare the sandbox launch attributes");
+    }
     HANDLE InheritList[] = {ChildStdinRead, ChildStdoutWrite};
     const bool bAttributes =
         UpdateProcThreadAttribute(Attributes, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, InheritList, sizeof(InheritList), nullptr, nullptr) &&
@@ -234,8 +254,9 @@ Result<void> JsSandbox::EnsureStarted() {
     std::wstring CommandLine = L"\"" + ExePath.wstring() + L"\"";
     // A working directory the container can read (our own folder may not grant it).
     wchar_t SystemDir[MAX_PATH] = {};
-    GetSystemDirectoryW(SystemDir, MAX_PATH);
-    const BOOL bCreated = bAttributes && CreateProcessW(ExePath.c_str(), CommandLine.data(), nullptr, nullptr, TRUE,
+    const UINT SystemDirLength = GetSystemDirectoryW(SystemDir, MAX_PATH);
+    const bool bSystemDir = SystemDirLength > 0 && SystemDirLength < MAX_PATH; // 0 = failed, >= MAX_PATH = didn't fit
+    const BOOL bCreated = bAttributes && bSystemDir && CreateProcessW(ExePath.c_str(), CommandLine.data(), nullptr, nullptr, TRUE,
                                                         CREATE_SUSPENDED | DETACHED_PROCESS | EXTENDED_STARTUPINFO_PRESENT, nullptr, SystemDir,
                                                         &Startup.StartupInfo, &Info);
     const DWORD LaunchError = GetLastError();
@@ -252,7 +273,14 @@ Result<void> JsSandbox::EnsureStarted() {
         CloseHandle(Info.hProcess);
         return MakeError(ErrorCode::Unknown, "could not confine jsbox in its job");
     }
-    ResumeThread(Info.hThread);
+    if (ResumeThread(Info.hThread) == static_cast<DWORD>(-1)) {
+        // Left suspended, every call would time out instead of failing (ADR-0238).
+        const DWORD ResumeError = GetLastError();
+        TerminateProcess(Info.hProcess, 1);
+        CloseHandle(Info.hThread);
+        CloseHandle(Info.hProcess);
+        return MakeError(ErrorCode::Unknown, std::format("could not start jsbox ({})", ResumeError));
+    }
     CloseHandle(Info.hThread);
     State->Process = Info.hProcess;
     Pimpl = std::move(State);
@@ -369,13 +397,15 @@ Result<std::uint32_t> JsSandbox::GetChildIntegrityRid() {
         return MakeError(ErrorCode::Unknown, "cannot open child token");
     }
     DWORD Size = 0;
-    GetTokenInformation(Token, TokenIntegrityLevel, nullptr, 0, &Size);
+    GetTokenInformation(Token, TokenIntegrityLevel, nullptr, 0, &Size); // fails by design, with the size
     std::vector<std::byte> Buffer(Size);
-    std::uint32_t Rid = 0;
-    if (GetTokenInformation(Token, TokenIntegrityLevel, Buffer.data(), Size, &Size)) {
-        const auto* Label = reinterpret_cast<TOKEN_MANDATORY_LABEL*>(Buffer.data());
-        Rid = *GetSidSubAuthority(Label->Label.Sid, *GetSidSubAuthorityCount(Label->Label.Sid) - 1);
+    // A failed read is an error, not RID 0: 0 is "untrusted", which a test would read as isolated (ADR-0238).
+    if (Size < sizeof(TOKEN_MANDATORY_LABEL) || !GetTokenInformation(Token, TokenIntegrityLevel, Buffer.data(), Size, &Size)) {
+        CloseHandle(Token);
+        return MakeError(ErrorCode::Unknown, "cannot read the child's integrity level");
     }
+    const auto* Label = reinterpret_cast<TOKEN_MANDATORY_LABEL*>(Buffer.data());
+    const std::uint32_t Rid = *GetSidSubAuthority(Label->Label.Sid, *GetSidSubAuthorityCount(Label->Label.Sid) - 1);
     CloseHandle(Token);
     return Rid;
 }
@@ -386,7 +416,9 @@ Result<bool> JsSandbox::IsChildInJob() {
         return std::unexpected(Started.error());
     }
     BOOL bInJob = FALSE;
-    IsProcessInJob(Pimpl->Process, Pimpl->Job, &bInJob);
+    if (!IsProcessInJob(Pimpl->Process, Pimpl->Job, &bInJob)) {
+        return MakeError(ErrorCode::Unknown, std::format("cannot ask whether jsbox is in its job ({})", GetLastError()));
+    }
     return bInJob != FALSE;
 }
 
@@ -402,7 +434,10 @@ Result<JsSandbox::Isolation> JsSandbox::Inspect() {
     }
     DWORD IsContainer = 0;
     DWORD Size = sizeof(IsContainer);
-    GetTokenInformation(Token, TokenIsAppContainer, &IsContainer, Size, &Size);
+    if (!GetTokenInformation(Token, TokenIsAppContainer, &IsContainer, Size, &Size)) {
+        CloseHandle(Token);
+        return MakeError(ErrorCode::Unknown, "cannot read the child's token");
+    }
     Out.bAppContainer = IsContainer != 0;
     Size = 0;
     GetTokenInformation(Token, TokenCapabilities, nullptr, 0, &Size);
@@ -420,6 +455,17 @@ Result<JsSandbox::Isolation> JsSandbox::Inspect() {
     PROCESS_MITIGATION_BINARY_SIGNATURE_POLICY Signature{};
     if (GetProcessMitigationPolicy(Pimpl->Process, ProcessSignaturePolicy, &Signature, sizeof(Signature))) {
         Out.bMicrosoftSignedOnly = Signature.MicrosoftSignedOnly != 0;
+    }
+    // The job limits as the kernel holds them, not as we asked for them (ADR-0238).
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION Limits{};
+    if (QueryInformationJobObject(Pimpl->Job, JobObjectExtendedLimitInformation, &Limits, sizeof(Limits), nullptr)) {
+        Out.JobLimitFlags = Limits.BasicLimitInformation.LimitFlags;
+        Out.JobProcessMemoryLimit = Limits.ProcessMemoryLimit;
+        Out.JobActiveProcessLimit = Limits.BasicLimitInformation.ActiveProcessLimit;
+    }
+    JOBOBJECT_BASIC_UI_RESTRICTIONS Ui{};
+    if (QueryInformationJobObject(Pimpl->Job, JobObjectBasicUIRestrictions, &Ui, sizeof(Ui), nullptr)) {
+        Out.JobUiRestrictions = Ui.UIRestrictionsClass;
     }
     return Out;
 }

@@ -2,6 +2,8 @@
 
 #include <cstring>
 #include <fstream>
+#include <limits>
+#include <optional>
 
 #include <windows.h>
 #include <dpapi.h>
@@ -216,6 +218,63 @@ TEST(AudioCacheManager, LostKeyWipesUnreadableCache) {
     std::size_t Files = 0;
     for (const auto& Item : std::filesystem::directory_iterator(Dir / "audio")) { Files += Item.path().extension() == ".ytmc" ? 1 : 0; }
     EXPECT_EQ(Files, 0u) << "undecryptable files removed";
+}
+
+// ADR-0238: a key file that exists but can't be read right now (locked by a scanner or a backup
+// tool) read as empty, which looked like an unusable key: a new key was made and the cache wiped.
+TEST(AudioCacheManager, ALockedKeyFileIsAnErrorNotANewKey) {
+    const auto Dir = Fresh("lockedkey");
+    {
+        auto Cache = AudioCacheManager::Create(Dir / "audio", Dir / "key.bin", 1'000'000);
+        ASSERT_TRUE(Cache);
+        ASSERT_TRUE((*Cache)->Store("someVideo01", Pattern(10'000), 140));
+    }
+    const std::string KeyBefore = ReadText(Dir / "key.bin");
+    ASSERT_FALSE(KeyBefore.empty());
+    const HANDLE Lock = CreateFileW((Dir / "key.bin").c_str(), GENERIC_READ, 0 /* no sharing */, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    ASSERT_NE(Lock, INVALID_HANDLE_VALUE);
+    auto Locked = AudioCacheManager::Create(Dir / "audio", Dir / "key.bin", 1'000'000);
+    CloseHandle(Lock);
+    ASSERT_FALSE(Locked) << "an unreadable key file is not a lost key";
+    EXPECT_EQ(Locked.error().Code, ErrorCode::IoError);
+    EXPECT_EQ(ReadText(Dir / "key.bin"), KeyBefore) << "the key was kept";
+
+    auto Cache = AudioCacheManager::Create(Dir / "audio", Dir / "key.bin", 1'000'000);
+    ASSERT_TRUE(Cache);
+    EXPECT_TRUE((*Cache)->IsCached("someVideo01")) << "and the cache with it";
+}
+
+// ADR-0238: the nonce and the AAD carry the chunk index as a u32; more chunks would repeat a nonce.
+TEST(EncryptedFile, ChunkCountStopsBeforeTheIndexWraps) {
+    EXPECT_EQ(*EncryptedFile::ChunkCount(0, 4096), 1u);
+    EXPECT_EQ(*EncryptedFile::ChunkCount(4096, 4096), 1u);
+    EXPECT_EQ(*EncryptedFile::ChunkCount(4097, 4096), 2u);
+    EXPECT_EQ(*EncryptedFile::ChunkCount(EncryptedFile::MaxChunks * 4096, 4096), EncryptedFile::MaxChunks);
+    EXPECT_FALSE(EncryptedFile::ChunkCount(EncryptedFile::MaxChunks * 4096 + 1, 4096)) << "chunk 2^32 would reuse nonce 0";
+    EXPECT_FALSE(EncryptedFile::ChunkCount(~0ull, 4096)) << "no overflow in the rounding either";
+    EXPECT_FALSE(EncryptedFile::ChunkCount(1, 0));
+}
+
+// ADR-0238: CNG takes 32-bit lengths; a larger span was cast down and only a prefix sealed or MACed.
+// The memory is only reserved: the size check runs before anything is read.
+TEST(AesGcm, InputsOver4GiBAreRefusedNotTruncated) {
+    constexpr std::size_t Huge = (1ull << 32) + 16;
+    void* Reserved = VirtualAlloc(nullptr, Huge, MEM_RESERVE, PAGE_NOACCESS);
+    ASSERT_NE(Reserved, nullptr);
+    const std::span<const std::uint8_t> Big(static_cast<const std::uint8_t*>(Reserved), Huge);
+    const AesGcm Cipher = TestCipher();
+    const std::vector<std::uint8_t> Nonce(12, 1), Small(16, 0);
+    const auto Sealed = Cipher.Seal(Nonce, Small, Big);
+    const auto SealedAad = Cipher.Seal(Nonce, Big, Small);
+    const auto Opened = Cipher.Open(Nonce, Small, Big);
+    const auto Mac = Hash::HmacSha256(Small, Big);
+    VirtualFree(Reserved, 0, MEM_RELEASE);
+    ASSERT_FALSE(Sealed);
+    EXPECT_EQ(Sealed.error().Code, ErrorCode::InvalidArgument);
+    EXPECT_FALSE(SealedAad);
+    EXPECT_FALSE(Opened);
+    EXPECT_FALSE(Mac);
+    EXPECT_TRUE(Cipher.Seal(Nonce, Small, Small)) << "ordinary sizes still work";
 }
 
 namespace {

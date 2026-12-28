@@ -92,6 +92,9 @@ namespace unsignedhx {
 
         /**
          * @brief Pure extraction: merges every `ytcfg.set({...})` object in a page into a config.
+         *
+         * Looks at the first 64 `ytcfg.set({` calls, each object at most 8 MiB, so a hostile
+         * page costs linear time (ADR-0238).
          * @return ParseError if no ytcfg block with a client version is found.
          */
         static Result<InnerTubeConfig> ExtractYtcfg(std::string_view Html);

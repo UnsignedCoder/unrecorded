@@ -40,7 +40,12 @@ namespace unsignedhx {
          */
         bool HasSignedInSession() const;
 
-        /** @brief "a=1; b=2" form for the Cookie request header. */
+        /**
+         * @brief "a=1; b=2" form for the Cookie request header.
+         *
+         * A cookie whose name or value holds ';' or a control character (CR, LF, NUL), or whose
+         * name holds '=' or a space, is left out: it could add cookies or header lines (ADR-0238).
+         */
         std::string ToHeader() const;
 
         /** @brief {"name": "value", ...}, the CredentialStore's plaintext form (encrypted before it reaches disk). */

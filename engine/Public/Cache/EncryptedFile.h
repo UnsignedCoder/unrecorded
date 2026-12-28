@@ -44,6 +44,15 @@ namespace unsignedhx {
         inline constexpr std::uint8_t CurrentVersion = 2;
         /** Longest id that can be bound (u16 length prefix; video ids are 11 chars). */
         inline constexpr std::size_t MaxBoundIdBytes = 1024;
+        /** Most chunks a file can have: the nonce and the AAD carry the index as a u32. */
+        inline constexpr std::uint64_t MaxChunks = 1ull << 32;
+
+        /**
+         * @brief Number of chunks for PlainBytes at ChunkBytes per chunk (an empty file is one chunk).
+         * @return InvalidArgument for a zero chunk size or more than MaxChunks chunks: past 2^32 the
+         *         u32 index would wrap and repeat a nonce under the same key (ADR-0238).
+         */
+        Result<std::uint64_t> ChunkCount(std::uint64_t PlainBytes, std::uint32_t ChunkBytes);
 
         /**
          * @brief Seals Plaintext into Path (temp file, flush, atomic replace).

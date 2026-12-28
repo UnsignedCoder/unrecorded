@@ -20,11 +20,20 @@ namespace {
         return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
     }
 
-    /** Finds the end of the JSON object starting at Text[Start] == '{' (string-aware). npos if unbalanced. */
-    std::size_t FindObjectEnd(const std::string_view Text, const std::size_t Start) {
+    /** Largest ytcfg object read; the same cap ParseJson applies to it. */
+    constexpr std::size_t MaxYtcfgBytes = 8ull * 1024 * 1024;
+    /** ytcfg.set({ calls looked at per page. The real page has a handful (recon 2026-11-25). */
+    constexpr int MaxYtcfgBlocks = 64;
+
+    /**
+     * Finds the end of the JSON object starting at Text[Start] == '{' (string-aware), looking at
+     * most MaxBytes ahead. npos if unbalanced within that span.
+     */
+    std::size_t FindObjectEnd(const std::string_view Text, const std::size_t Start, const std::size_t MaxBytes) {
         std::size_t Depth = 0;
         bool bInString = false;
-        for (std::size_t Index = Start; Index < Text.size(); ++Index) {
+        const std::size_t Limit = Text.size() - Start > MaxBytes ? Start + MaxBytes : Text.size();
+        for (std::size_t Index = Start; Index < Limit; ++Index) {
             const char Character = Text[Index];
             if (bInString) {
                 if (Character == '\\') {
@@ -121,16 +130,21 @@ InnerTubeConfig InnerTubeConfig::FromJson(const nlohmann::json& Json) {
 Result<InnerTubeConfig> ContextBootstrap::ExtractYtcfg(const std::string_view Html) {
     nlohmann::json Merged = nlohmann::json::object();
     static constexpr std::string_view Marker = "ytcfg.set(";
-    for (std::size_t Found = Html.find(Marker); Found != std::string_view::npos; Found = Html.find(Marker, Found + Marker.size())) {
+    // Each scan is capped and so is the number of scans: a page of unclosed "ytcfg.set({" made
+    // every marker scan to the end of the page, quadratic in its size (ADR-0238).
+    int Blocks = 0;
+    for (std::size_t Found = Html.find(Marker); Found != std::string_view::npos && Blocks < MaxYtcfgBlocks;
+         Found = Html.find(Marker, Found + Marker.size())) {
         const std::size_t Open = Found + Marker.size();
         if (Open >= Html.size() || Html[Open] != '{') {
             continue; // ytcfg.set("KEY", value) form: not needed
         }
-        const std::size_t Close = FindObjectEnd(Html, Open);
+        ++Blocks;
+        const std::size_t Close = FindObjectEnd(Html, Open, MaxYtcfgBytes);
         if (Close == std::string_view::npos) {
             continue;
         }
-        Result<nlohmann::json> Object = ParseJson(Html.substr(Open, Close - Open + 1), JsonLimits{.MaxDepth = 64, .MaxBytes = 8ull * 1024 * 1024});
+        Result<nlohmann::json> Object = ParseJson(Html.substr(Open, Close - Open + 1), JsonLimits{.MaxDepth = 64, .MaxBytes = MaxYtcfgBytes});
         if (Object && Object->is_object()) {
             Merged.update(*Object);
         }

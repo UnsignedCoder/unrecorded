@@ -41,8 +41,10 @@ namespace unsignedhx {
         Result<PrivateKey> GeneratePrivateKey();
 
         /**
-         * @brief The shared secret with a peer, refusing an all-zero result (a low-order peer key,
-         *        RFC 7748 §6.1: "check whether the shared secret is the all-zero value and abort").
+         * @brief The shared secret with a peer, refusing an all-zero result (a low-order peer key).
+         *        RFC 7748 §6.1 makes this optional ("Both MAY check, without leaking extra
+         *        information about the value of K, whether K is the all-zero value and abort if
+         *        so"); we always check.
          * @return CryptoError for a low-order key.
          */
         Result<PublicKey> SharedSecret(const PrivateKey& Mine, const PublicKey& Theirs);

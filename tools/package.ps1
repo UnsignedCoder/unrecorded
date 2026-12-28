@@ -134,7 +134,7 @@ if ($LASTEXITCODE -ne 0) { throw "windeployqt failed ($LASTEXITCODE)" }
 if ($WebView2RuntimeDir) {
     $edge = Join-Path $WebView2RuntimeDir 'msedgewebview2.exe'
     $sig = Get-AuthenticodeSignature $edge
-    if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') { throw "WebView2 runtime is not Microsoft-signed: $($sig.Status)" }
+    if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch '(^|, )O=Microsoft Corporation(,|$)') { throw "WebView2 runtime is not Microsoft-signed: $($sig.Status)" }
     Copy-Item -Recurse $WebView2RuntimeDir (Join-Path $Dist 'WebView2Runtime')
     Write-Host "Bundled the Fixed Version WebView2 runtime from $WebView2RuntimeDir"
 }
@@ -191,7 +191,7 @@ if (-not $NoInstaller) {
     if (-not $Iscc) { throw 'ISCC.exe (Inno Setup 7) not found: install it (docs/DEPENDENCIES.md) or pass -NoInstaller' }
     # The compiler runs our script with the user's rights: make sure it is the signed original.
     $sig = Get-AuthenticodeSignature $Iscc
-    if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'O=Pyrsys B\.V\.') { throw "ISCC.exe signature check failed: $($sig.Status) $($sig.SignerCertificate.Subject)" }
+    if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -cne 'CN=Pyrsys B.V., O=Pyrsys B.V., S=Noord-Holland, C=NL') { throw "ISCC.exe signature check failed: $($sig.Status) $($sig.SignerCertificate.Subject)" }
     $isccArgs = @('/Q', "/DAppVersion=$Version", "/DSourceDir=$Dist", "/DOutputDir=$Out", "/DRepoRoot=$Root", "/DLicenseText=$LicenseText")
     if ($bSigning) { $isccArgs += Get-IsccSignArguments }
     & $Iscc @isccArgs (Join-Path $Root 'tools\installer\Unrecorded.iss')

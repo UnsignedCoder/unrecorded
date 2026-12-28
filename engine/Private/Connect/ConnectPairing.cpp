@@ -107,7 +107,14 @@ Result<nlohmann::json> ConnectInviterPairing::Grant(const std::span<const std::u
     if (Name.empty()) {
         Name = "Unrecorded";
     }
-    std::string Plain = nlohmann::json{{"group_secret", Base64UrlEncode(GroupSecret)}, {"name", Name}}.dump();
+    // Every copy of the secret's text is wiped, not only the dump: the encoded string and the
+    // JSON object's own copy would otherwise go back to the heap intact (ADR-0238).
+    std::string SecretText = Base64UrlEncode(GroupSecret);
+    nlohmann::json Doc = {{"group_secret", SecretText}, {"name", Name}};
+    SecureZeroMemory(SecretText.data(), SecretText.size());
+    std::string Plain = Doc.dump();
+    std::string& Held = Doc["group_secret"].get_ref<std::string&>();
+    SecureZeroMemory(Held.data(), Held.size());
     Result<nlohmann::json> Box = ConnectCrypto::Seal(Secrets.Key, ConnectCrypto::PairGrantAad, Plain);
     SecureZeroMemory(Plain.data(), Plain.size());
     if (!Box) {
@@ -130,6 +137,9 @@ Result<std::string> ConnectJoinerPairing::Begin() {
     Result<X25519::PrivateKey> Key = X25519::GeneratePrivateKey();
     Result<std::vector<std::uint8_t>> Random = AesGcm::RandomBytes(Nonce.size());
     if (!Key || !Random) {
+        if (Key) {
+            SecureZeroMemory(Key->data(), Key->size()); // generated but never used: still a private key (ADR-0238)
+        }
         Current = Stage::Failed;
         return MakeError(ErrorCode::CryptoError, "no randomness for pairing");
     }
@@ -189,11 +199,15 @@ Result<ConnectJoinerPairing::Grant> ConnectJoinerPairing::OnGranted(const nlohma
     if (!Doc || !JamProtocol::Validate("connect_e2e", "PairGrant", *Doc)) {
         return MakeError(ErrorCode::SchemaViolation, "the grant is malformed");
     }
-    std::string SecretText = (*Doc)["group_secret"].get<std::string>();
+    // Decoded from the document's own string, which is then wiped in place: assigning "" would
+    // free that buffer with the secret's text still in it (ADR-0238).
+    std::string& SecretText = (*Doc)["group_secret"].get_ref<std::string&>();
     Result<std::vector<std::uint8_t>> Secret = Base64UrlDecode(SecretText);
     SecureZeroMemory(SecretText.data(), SecretText.size());
-    (*Doc)["group_secret"] = "";
     if (!Secret || Secret->size() != ConnectCrypto::SecretBytes) {
+        if (Secret) {
+            SecureZeroMemory(Secret->data(), Secret->size());
+        }
         return MakeError(ErrorCode::CryptoError, "the grant holds no group secret");
     }
     Grant Out;

@@ -1,5 +1,6 @@
 #include "engine/Public/Auth/CookieJar.h"
 
+#include <algorithm>
 #include <charconv>
 #include <vector>
 
@@ -24,9 +25,30 @@ bool CookieJar::HasSignedInSession() const {
     return bHasApisid && bHasSession;
 }
 
+namespace {
+    /** A control character (CR, LF and NUL included) never belongs in a header line. */
+    bool IsControl(const char C) {
+        const auto Byte = static_cast<unsigned char>(C);
+        return Byte < 0x20 || Byte == 0x7F;
+    }
+
+    /**
+     * True if the pair can sit in a Cookie header as one cookie: ';' would start another
+     * cookie and CR/LF another header line (ADR-0238). Names also can't hold '=' or spaces.
+     */
+    bool IsHeaderSafe(const std::string_view Name, const std::string_view Value) {
+        const auto BadInName = [](const char C) { return IsControl(C) || C == ';' || C == '=' || C == ' '; };
+        const auto BadInValue = [](const char C) { return IsControl(C) || C == ';'; };
+        return !Name.empty() && std::ranges::none_of(Name, BadInName) && std::ranges::none_of(Value, BadInValue);
+    }
+} // namespace
+
 std::string CookieJar::ToHeader() const {
     std::string Header;
     for (const auto& [Name, Value] : Cookies) {
+        if (!IsHeaderSafe(Name, Value)) {
+            continue; // an imported or stored cookie must not smuggle extra cookies or headers
+        }
         if (!Header.empty()) {
             Header += "; ";
         }
