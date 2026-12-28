@@ -8,7 +8,7 @@ import QtQuick
 // host (QML tests, a skin preview) the calls do nothing and return false. TrackRow and Card call
 // these on right-click, the Menu key and their "more" button unless `autoMenu` is false.
 QtObject {
-    /** The MenuHost that shows the menus (set by Main.qml). */
+    /** The MenuHost that shows the menus (MenuHost registers itself when it completes). */
     property var host: null
 
     /** Keys a track map may carry; QML model rows are copied into a plain map with these. */

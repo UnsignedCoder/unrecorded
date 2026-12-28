@@ -6,7 +6,7 @@ import QtQuick
 // skin's PlayerBar can open the same surfaces through it. The shell sets `router`.
 QtObject {
     id: ui
-    /** The shell's Router (Main.qml sets it). */
+    /** The shell's Router (AppShell sets it when it completes). */
     property var router: null
     /** Now Playing covers the content area. */
     property bool nowPlayingOpen: false

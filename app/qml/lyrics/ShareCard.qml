@@ -405,7 +405,7 @@ Item {
                     smooth: true
                     mipmap: true
                     opacity: 0.7
-                    // Relative to this file: the `Qt` global (Qt.resolvedUrl) fails in this static module (QT_UI.md 6.4).
+                    // Relative to this file (resolved against the module's qrc path).
                     source: card.lightBackground ? "../../resources/brand/unrecorded-mono.svg" : "../../resources/brand/unrecorded-mono-white.svg"
                     Accessible.ignored: true
                 }

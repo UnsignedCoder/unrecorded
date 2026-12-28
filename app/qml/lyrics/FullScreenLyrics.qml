@@ -75,8 +75,8 @@ FocusScope {
     readonly property real targetHeight: Math.max(0, height - margin * 2 - player.implicitHeight - playerGap)
     readonly property real targetX: (width - targetWidth) / 2
     readonly property real targetY: margin
-    // The side panel's rectangle in this item's coordinates (per axis: the `Qt` global, so
-    // Qt.rect, fails in this static module, QT_UI.md 6.4). Until mapped it is the target.
+    // The side panel's rectangle in this item's coordinates, one property per axis so each
+    // animates on its own. Until mapped it is the target.
     property real originX: targetX
     property real originY: targetY
     property real originWidth: targetWidth

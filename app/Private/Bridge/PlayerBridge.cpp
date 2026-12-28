@@ -129,16 +129,18 @@ void PlayerBridge::Apply(const PlaybackSnapshot& NewSnapshot) {
     }
     const bool bPositionChanged = Next.Position != Snapshot.Position;
     Snapshot = std::move(Next);
+    // Every property is updated before any signal goes out, so a trackChanged handler reads the
+    // new track's like state and buffered ranges, not the previous track's (review batch 4).
+    bool bLikeChanged = false;
     if (bTrackChanged) {
         CurrentItemId = NewItem;
         TrackMap = Snapshot.Current ? Convert::ToVariant(Snapshot.Current->Song) : QVariantMap{};
         const QString Id = TrackMap.value("videoId").toString();
         CurrentVideoId = Id;
         const QString NewLike = LikeOverrides.value(Id, TrackMap.value("like", QStringLiteral("none")).toString());
-        emit trackChanged();
         if (NewLike != Like) {
             Like = NewLike;
-            emit likeChanged();
+            bLikeChanged = true;
         }
     }
     QVariantList NewBuffered;
@@ -146,8 +148,17 @@ void PlayerBridge::Apply(const PlaybackSnapshot& NewSnapshot) {
     for (const auto& [From, To] : Snapshot.BufferedRanges) {
         NewBuffered.push_back(QVariantList{std::round(From * DurationMs), std::round(To * DurationMs)});
     }
-    if (NewBuffered != Buffered) {
+    const bool bBufferedChanged = NewBuffered != Buffered;
+    if (bBufferedChanged) {
         Buffered = std::move(NewBuffered);
+    }
+    if (bTrackChanged) {
+        emit trackChanged();
+    }
+    if (bLikeChanged) {
+        emit likeChanged();
+    }
+    if (bBufferedChanged) {
         emit bufferedChanged();
     }
     emit changed();

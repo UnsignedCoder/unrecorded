@@ -124,7 +124,7 @@ Item {
     onWidthChanged: if (!manualScroll) settle.restart()
 
     // Re-place the active line once layout has settled (after a resize, a new document, ...).
-    // A zero-interval Timer, not Qt.callLater: the `Qt` global fails in this static module (QT_UI.md 6.4).
+    // A zero-interval Timer: restarting it coalesces a burst of changes into one re-place.
     Timer {
         id: settle
         interval: 0

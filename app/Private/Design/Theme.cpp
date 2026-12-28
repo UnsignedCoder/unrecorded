@@ -80,12 +80,14 @@ const QStringList& Theme::ColourTokens() {
 }
 
 void Theme::Reset() {
-    // Default Dark: our own palette (no YouTube branding colours).
+    // Default Dark: our own palette (no YouTube branding colours). Labels on the accent are the
+    // background colour: white on #e8445a is 3.9:1, under WCAG AA's 4.5:1 for 14 px button text;
+    // near-black is 5.0:1, like the bundled themes' dark accentText (review batch 4).
     Name = QStringLiteral("Default Dark");
     Colours = {
         {"background", QColor("#0e0e10")},   {"surface", QColor("#17171a")},      {"surfaceRaised", QColor("#212126")},
         {"overlay", QColor("#cc000000")},    {"textPrimary", QColor("#f4f4f5")},  {"textSecondary", QColor("#a1a1aa")},
-        {"textDisabled", QColor("#5c5c66")}, {"accent", QColor("#e8445a")},       {"accentText", QColor("#ffffff")},
+        {"textDisabled", QColor("#5c5c66")}, {"accent", QColor("#e8445a")},       {"accentText", QColor("#0e0e10")},
         {"divider", QColor("#26ffffff")},    {"hover", QColor("#14ffffff")},      {"pressed", QColor("#24ffffff")},
         {"focus", QColor("#7aa2ff")},        {"danger", QColor("#f2545b")},       {"success", QColor("#3fb950")},
         // Layered surfaces (ADR-0151): the background at 78 % over moving backdrops, the raised

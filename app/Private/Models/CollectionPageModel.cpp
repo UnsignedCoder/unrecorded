@@ -69,8 +69,13 @@ CollectionPageModel::CollectionPageModel(QObject* Parent) : VariantListModel(Col
     Downloads.Download = [](const std::vector<std::string>& Ids) {
         if (Engine* Now = AppContext::GetEngine()) { Now->DownloadTracks(Ids); }
     };
-    Downloads.Remove = [](const std::vector<std::string>& Ids) {
-        if (Engine* Now = AppContext::GetEngine()) { Now->RemoveDownloads(Ids, {}); }
+    Downloads.Remove = [](const std::vector<std::string>& Ids, std::function<void(Result<void>)> Done) {
+        Engine* Now = AppContext::GetEngine();
+        if (!Now) {
+            Done(MakeError(ErrorCode::InvalidState, "no engine"));
+            return;
+        }
+        Now->RemoveDownloads(Ids, std::move(Done));
     };
     Downloads.IsDownloaded = [](const std::string& Id) {
         Engine* Now = AppContext::GetEngine();
@@ -703,9 +708,16 @@ void CollectionPageModel::removeDownload() {
     for (const Track& T : AllTracks()) {
         Ids.push_back(T.VideoId);
     }
-    Downloads.Remove(Ids);
-    // The unpin runs on an engine worker; refresh once it has had time to land.
-    QMetaObject::invokeMethod(this, [this] { RefreshDownloads(); }, Qt::QueuedConnection);
+    // The unpin runs on an engine worker and publishes no event: refresh when it reports back, not
+    // on the next event-loop turn, which can come before the inventory changed (review batch 4).
+    Downloads.Remove(Ids, [this, Self = QPointer<QObject>(this)](Result<void> R) {
+        PostToGui(Self, [this, M = R ? std::string() : R.error().Message] {
+            RefreshDownloads();
+            if (!M.empty()) {
+                emit toast(tr("Couldn't remove the downloads: %1").arg(Q(M)));
+            }
+        });
+    });
 }
 
 // --- Owner edits ---

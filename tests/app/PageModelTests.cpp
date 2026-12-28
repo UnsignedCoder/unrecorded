@@ -323,7 +323,10 @@ private slots:
         std::vector<std::string> Queued;
         Model.SetSignedInCheck([] { return true; });
         Model.SetDownloader({.Download = [&](const std::vector<std::string>& Ids) { Queued = Ids; },
-                             .Remove = [&](const std::vector<std::string>& Ids) { for (const auto& Id : Ids) { Pinned.erase(Id); } },
+                             .Remove = [&](const std::vector<std::string>& Ids, std::function<void(Result<void>)> Done) {
+                                 for (const auto& Id : Ids) { Pinned.erase(Id); }
+                                 Done({});
+                             },
                              .IsDownloaded = [&](const std::string& Id) { return Pinned.contains(Id); },
                              .IsPending = [&](const std::string& Id) { return std::ranges::find(Queued, Id) != Queued.end() && !Pinned.contains(Id); }});
         std::vector<Track> Tracks = Playlist4();
@@ -338,6 +341,38 @@ private slots:
 
         Model.removeDownload();
         QTRY_COMPARE(Model.GetDownloadedCount(), 0);
+    }
+
+    // Review batch 4: the page refreshed on the next event-loop turn after asking for the removal,
+    // which could come before the engine worker had unpinned anything; now it waits for Done.
+    void RemoveDownloadRefreshesWhenTheRemovalHasLanded() {
+        CollectionPageModel Model;
+        std::set<std::string> Pinned{"aaaaaaaaaaa", "bbbbbbbbbbb"};
+        std::function<void(Result<void>)> PendingDone;
+        Model.SetSignedInCheck([] { return true; });
+        Model.SetDownloader({.Download = [](const std::vector<std::string>&) {},
+                             .Remove = [&](const std::vector<std::string>&, std::function<void(Result<void>)> Done) { PendingDone = std::move(Done); },
+                             .IsDownloaded = [&](const std::string& Id) { return Pinned.contains(Id); },
+                             .IsPending = [](const std::string&) { return false; }});
+        Model.Show(OwnedHeader(), Playlist4());
+        QCOMPARE(Model.GetDownloadedCount(), 2);
+        QSignalSpy Toasts(&Model, &CollectionPageModel::toast);
+
+        Model.removeDownload();
+        QVERIFY(PendingDone);
+        QCoreApplication::processEvents();
+        QCOMPARE(Model.GetDownloadedCount(), 2); // nothing removed yet
+        std::thread Worker([&] {
+            Pinned.clear();
+            PendingDone({});
+        });
+        Worker.join();
+        QTRY_COMPARE(Model.GetDownloadedCount(), 0);
+        QCOMPARE(Toasts.count(), 0);
+
+        Model.removeDownload();
+        PendingDone(MakeError(ErrorCode::IoError, "disk full"));
+        QTRY_COMPARE(Toasts.count(), 1);
     }
 
     void DownloadSignedOutOnlyExplains() {
