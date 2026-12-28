@@ -43,7 +43,7 @@ namespace unsignedhx {
         void SetPlaybackRate(double Rate) override { Output.SetPlaybackRate(Rate); }
         void SetStateCallback(StateCallback Callback) override { Output.SetStateCallback(std::move(Callback)); }
 
-        Result<void> LoadSource(std::shared_ptr<IByteSource> Source) override;
+        Result<void> LoadSource(std::shared_ptr<IByteSource> Source, std::optional<double> LoudnessDb) override;
         std::vector<std::pair<double, double>> GetBufferedRanges() const override;
         void SetOutputDevice(const std::string& DeviceId) override { Output.SetOutputDevice(DeviceId); }
         const PlaybackTracking* GetTracking() const override { return bTrackingValid ? &CurrentStream.Tracking : nullptr; }
@@ -55,6 +55,9 @@ namespace unsignedhx {
         void SetNormalization(bool bEnabled) { bNormalize.store(bEnabled); }
         /** @brief True if loudness normalisation is on. */
         bool IsNormalizing() const { return bNormalize.load(); }
+
+        /** @brief The loudness Player::SetTrackLoudnessDb gets: the track's when normalising and known, else 0 (no gain). */
+        static float TrackGainInputDb(bool bNormalizeOn, std::optional<double> LoudnessDb);
 
         /** @brief The stream of the last successful Load (tracking URLs for PlaybackReporter). */
         const ResolvedStream& GetCurrentStream() const { return CurrentStream; }

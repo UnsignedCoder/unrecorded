@@ -122,6 +122,8 @@ namespace unsignedhx {
         std::string Directory;
         /** Plaintext bytes of every cached track, downloads included. */
         std::uint64_t TotalBytes = 0;
+        /** Plaintext bytes of the downloads (pinned), which the size limit leaves out (ADR-0240). */
+        std::uint64_t PinnedBytes = 0;
         /** Tracks in the cache. */
         std::size_t TrackCount = 0;
         /** Offline downloads (pinned rows), most recent first. */

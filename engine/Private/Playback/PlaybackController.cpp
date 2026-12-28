@@ -473,7 +473,7 @@ void PlaybackController::LoadAndPlay(std::optional<QueueItem> Item, int SkipsLef
     // 1. The encrypted cache first: instant, and the only way to play offline.
     if (Deps.Cache && Deps.Cache->IsCached(VideoId)) {
         if (Result<std::shared_ptr<IByteSource>> Source = Deps.Cache->Open(VideoId); Source) {
-            Loaded = Deps.Native->LoadSource(std::move(*Source));
+            Loaded = Deps.Native->LoadSource(std::move(*Source), Deps.Cache->GetLoudnessDb(VideoId));
             if (Loaded) {
                 Active = Deps.Native;
                 bFromCache = true;
@@ -770,7 +770,7 @@ void PlaybackController::PrefetchLoop(std::stop_token Token) {
         Result<DownloadedTrack> Track = Deps.Download(VideoId, JobToken);
         bool bFailed = false;
         if (Track) {
-            if (Result<void> Stored = Deps.Cache->Store(VideoId, Track->Bytes, Track->Itag); Stored) {
+            if (Result<void> Stored = Deps.Cache->Store(VideoId, Track->Bytes, Track->Itag, Track->LoudnessDb); Stored) {
                 YTM_LOG(LogCache, Info, "Prefetched {} ({} KB, itag {}) in {} ms", VideoId, Track->Bytes.size() / 1024, Track->Itag,
                         std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - Started).count());
             } else {

@@ -1,6 +1,7 @@
 #pragma once
 #include <chrono>
 #include <functional>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -62,10 +63,12 @@ namespace unsignedhx {
 
         /**
          * @brief Plays a track from a local byte source (the encrypted audio cache, 5.6.6).
+         * @param LoudnessDb The loudness stored with the cached copy, for normalisation (none: unknown).
          * @return InvalidState for backends that can't (the fallback plays only YouTube's own stream).
          */
-        virtual Result<void> LoadSource(std::shared_ptr<IByteSource> Source) {
+        virtual Result<void> LoadSource(std::shared_ptr<IByteSource> Source, std::optional<double> LoudnessDb) {
             (void)Source;
+            (void)LoudnessDb;
             return MakeError(ErrorCode::InvalidState, "this backend cannot play local sources");
         }
         /** @brief Stats URLs of the current track if this backend must report plays itself (4.9), else nullptr. */

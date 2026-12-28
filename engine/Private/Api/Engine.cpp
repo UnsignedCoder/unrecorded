@@ -1655,11 +1655,13 @@ AudioCacheInfo Engine::GetAudioCacheInfo() const {
     Info.bAvailable = true;
     const std::u8string Dir = (Paths::GetCacheDir() / "audio").u8string();
     Info.Directory.assign(Dir.begin(), Dir.end());
-    Info.TotalBytes = Cache->GetTotalBytes();
+    // One inventory copy, so the totals and the list agree.
     std::vector<CacheEntry> Rows = Cache->GetInventory();
     Info.TrackCount = Rows.size();
     for (CacheEntry& Row : Rows) {
+        Info.TotalBytes += Row.Bytes;
         if (Row.bPinned) {
+            Info.PinnedBytes += Row.Bytes;
             Info.Downloads.push_back(std::move(Row));
         }
     }
@@ -1705,7 +1707,7 @@ void Engine::SetDownloaded(const std::string& VideoId, const bool bDownloaded, C
             if (!Fetched) {
                 return std::unexpected(Fetched.error());
             }
-            if (Result<void> Stored = I.AudioCache->Store(VideoId, Fetched->Bytes, Fetched->Itag); !Stored) {
+            if (Result<void> Stored = I.AudioCache->Store(VideoId, Fetched->Bytes, Fetched->Itag, Fetched->LoudnessDb); !Stored) {
                 return Stored;
             }
         }

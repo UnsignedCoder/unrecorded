@@ -620,8 +620,9 @@ Flickable {
                 title: qsTr("Cache size limit")
                 info: qsTr("Songs you play are kept encrypted on this PC so replays start instantly and work offline. When the cache is full, the songs played longest ago are removed first. Downloads never count against it.")
                 note: AppSettings.cacheInfo.available
-                      ? qsTr("%1 used by %2 songs (%3 downloads, never evicted).").arg(page.formatBytes(AppSettings.cacheInfo.totalBytes))
-                            .arg(AppSettings.cacheInfo.trackCount).arg(AppSettings.cacheInfo.downloadCount)
+                      ? qsTr("Cache: %1 in %2 songs. Downloads: %3 in %4 songs, on top of the limit and never removed.")
+                            .arg(page.formatBytes(AppSettings.cacheInfo.cacheBytes)).arg(AppSettings.cacheInfo.cacheCount)
+                            .arg(page.formatBytes(AppSettings.cacheInfo.pinnedBytes)).arg(AppSettings.cacheInfo.downloadCount)
                       : qsTr("The audio cache isn't available.")
                 Select {
                     model: [256, 512, 1024, 2048, 5120, 10240, 20480, 51200].map(mb => ({ value: mb, label: mb >= 1024 ? qsTr("%1 GB").arg(mb / 1024) : qsTr("%1 MB").arg(mb) }))

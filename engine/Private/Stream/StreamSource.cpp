@@ -98,6 +98,7 @@ Result<DownloadedTrack> DownloadStream(StreamResolver& Resolver, HttpClient& Htt
     }
     DownloadedTrack Out;
     Out.Itag = Opened->Stream.Itag;
+    Out.LoudnessDb = Opened->Stream.LoudnessDb;
     Out.Bytes.resize(static_cast<std::size_t>(Total));
     std::uint64_t Offset = 0;
     while (Offset < Total) {

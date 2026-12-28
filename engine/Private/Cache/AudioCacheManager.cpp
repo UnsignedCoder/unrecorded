@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <fstream>
 #include <optional>
 #include <set>
@@ -110,6 +111,14 @@ namespace {
         return Key;
     }
 
+    /** A loudness worth keeping: finite and within +-100 dB, as ParsePlayerResponse accepts it (ADR-0235). */
+    std::optional<double> CleanLoudness(const std::optional<double> Db) {
+        if (!Db || !std::isfinite(*Db) || std::abs(*Db) > 100.0) {
+            return std::nullopt;
+        }
+        return Db;
+    }
+
     /** Type-checked inventory row (an authenticated file, but never trust shapes). nullopt = skip. */
     std::optional<CacheEntry> EntryFromJson(const nlohmann::json& Row) {
         if (!Row.is_object()) {
@@ -133,6 +142,9 @@ namespace {
         }
         if (const auto I = Row.find("i"); I != Row.end() && I->is_number_integer()) {
             Entry.Itag = static_cast<int>(std::clamp<std::int64_t>(I->get<std::int64_t>(), 0, 100'000));
+        }
+        if (const auto L = Row.find("l"); L != Row.end() && L->is_number()) {
+            Entry.LoudnessDb = CleanLoudness(L->get<double>());
         }
         return Entry;
     }
@@ -341,7 +353,11 @@ void AudioCacheManager::SweepOrphans() {
 Result<void> AudioCacheManager::SaveInventory() const {
     nlohmann::json Rows = nlohmann::json::array();
     for (const auto& [Id, E] : Entries) {
-        Rows.push_back({{"v", E.VideoId}, {"b", E.Bytes}, {"t", E.LastPlayedUnix}, {"p", E.bPinned}, {"i", E.Itag}});
+        nlohmann::json Row = {{"v", E.VideoId}, {"b", E.Bytes}, {"t", E.LastPlayedUnix}, {"p", E.bPinned}, {"i", E.Itag}};
+        if (E.LoudnessDb) {
+            Row["l"] = *E.LoudnessDb;
+        }
+        Rows.push_back(std::move(Row));
     }
     const std::string Text = nlohmann::json({{"format", InventoryFormat}, {"entries", std::move(Rows)}}).dump();
     const Result<std::vector<std::uint8_t>> Nonce = AesGcm::RandomBytes(AesGcm::NonceBytes);
@@ -393,7 +409,8 @@ Result<std::shared_ptr<IByteSource>> AudioCacheManager::Open(const std::string& 
     return std::shared_ptr<IByteSource>(std::move(*Source));
 }
 
-Result<void> AudioCacheManager::Store(const std::string& VideoId, const std::span<const std::uint8_t> Plaintext, const int Itag) {
+Result<void> AudioCacheManager::Store(const std::string& VideoId, const std::span<const std::uint8_t> Plaintext, const int Itag,
+                                      const std::optional<double> LoudnessDb) {
     if (!IsValidVideoId(VideoId)) {
         return MakeError(ErrorCode::InvalidArgument, "invalid video id");
     }
@@ -407,7 +424,7 @@ Result<void> AudioCacheManager::Store(const std::string& VideoId, const std::spa
     }
     CacheEntry& Entry = Entries[VideoId];
     const bool bWasPinned = Entry.bPinned;
-    Entry = {VideoId, Plaintext.size(), NowUnix(), bWasPinned, Itag};
+    Entry = {VideoId, Plaintext.size(), NowUnix(), bWasPinned, Itag, CleanLoudness(LoudnessDb)};
     EvictLocked();
     return SaveInventory();
 }
@@ -419,6 +436,9 @@ Result<void> AudioCacheManager::SetPinned(const std::string& VideoId, const bool
         return MakeError(ErrorCode::NotFound, "not cached");
     }
     It->second.bPinned = bPinned;
+    if (!bPinned) {
+        EvictLocked(); // a released download now counts toward the limit
+    }
     return SaveInventory();
 }
 
@@ -456,9 +476,13 @@ void AudioCacheManager::SetMaxBytes(const std::uint64_t InMaxBytes) {
 }
 
 void AudioCacheManager::EvictLocked() {
+    // Only what eviction may remove counts: pinned downloads are the user's, kept whatever the
+    // limit (ADR-0240). Counting them let a large offline library evict the whole cache.
     std::uint64_t Total = 0;
     for (const auto& [Id, E] : Entries) {
-        Total += E.Bytes;
+        if (!E.bPinned) {
+            Total += E.Bytes;
+        }
     }
     if (Total <= MaxBytes) {
         return;
@@ -506,6 +530,23 @@ std::uint64_t AudioCacheManager::GetTotalBytes() const {
         Total += E.Bytes;
     }
     return Total;
+}
+
+std::uint64_t AudioCacheManager::GetPinnedBytes() const {
+    std::scoped_lock Lock(Mutex);
+    std::uint64_t Total = 0;
+    for (const auto& [Id, E] : Entries) {
+        if (E.bPinned) {
+            Total += E.Bytes;
+        }
+    }
+    return Total;
+}
+
+std::optional<double> AudioCacheManager::GetLoudnessDb(const std::string& VideoId) const {
+    std::scoped_lock Lock(Mutex);
+    const auto It = Entries.find(VideoId);
+    return It == Entries.end() ? std::nullopt : It->second.LoudnessDb;
 }
 
 } // namespace unsignedhx
