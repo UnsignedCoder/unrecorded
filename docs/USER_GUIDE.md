@@ -113,6 +113,8 @@ Ctrl+Shift+M (or the mini player button) opens a small window that stays on top 
 
 The speaker button next to the volume picks where sound goes ("System default" or any of your devices), and switching happens straight away without losing your place. **Settings > Playback** has the rest: audio quality, crossfade (up to 12 seconds), loudness levelling so songs play at a similar volume, and exclusive mode.
 
+**Gapless and crossfade.** With **Gapless playback** on, the next song in your queue starts the instant the current one ends, so live albums and DJ mixes run straight through. **Crossfade** (0 to 12 seconds) instead fades the end of one song into the start of the next. A fade is never longer than half of the shorter song. The next song is whatever comes next in the queue: the same song again with Repeat One, the first one again at the end with Repeat All, and nothing at the end with repeat off. Shuffle plays the queue in the shuffled order you see in it. A short while before the end, the app loads the next song ahead of time. If you change the queue before the fade starts, it uses the new next song; if loading fails, the next song just starts a moment after this one ends. Both settings need Unrecorded's own player: with YouTube's player songs change with a short gap and no fade. During a Jam both are off, so everyone in the room changes song at the same moment.
+
 ### Windows: media keys, tray and taskbar
 
 - **Media keys** and the Windows media overlay work, with the song's title and art.

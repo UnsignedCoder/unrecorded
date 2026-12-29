@@ -3,8 +3,10 @@
 #include <chrono>
 #include <condition_variable>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -77,8 +79,9 @@ namespace unsignedhx {
      * playback rate other than 1 this differs from the frames handed to the device). The lyrics
      * sync (P8) and the Jam drift controller (P10) read this clock.
      *
-     * @note Gapless (QueueNext) and crossfade are implemented and tested here, but the app
-     *       does not queue a next track yet, so neither is heard in the app.
+     * Gapless and crossfade (ADR-0247): the playback controller pre-loads the queue's next track
+     * with QueueNext; the decode thread mixes it in (equal-power) or appends it, and the clock,
+     * duration, loudness gain and TrackChanged switch at the sample where it becomes audible.
      */
     class Player {
     public:
@@ -97,14 +100,37 @@ namespace unsignedhx {
          * @brief Queues the track that follows the current one (gapless / crossfade).
          *
          * The decode thread starts writing it into the buffer as soon as the current track's
-         * data ends (or, with crossfade, CrossfadeLength before the end). The position clock
-         * and the TrackChanged callback switch at the exact sample where it becomes audible.
+         * data ends (or, with crossfade, the fade length before the end). The position clock,
+         * duration, loudness gain and the TrackChanged callback switch at the exact sample where
+         * it becomes audible. A track queued earlier and not yet started is replaced.
          * Must have the same sample rate and channel count as the current track.
+         * @param LoudnessDb The next track's loudness for normalisation (as SetTrackLoudnessDb);
+         *        none keeps the current gain.
+         * @return InvalidState once the transition has started (fade begun, or the hand-over
+         *         written and not yet audible) or the track has ended; InvalidArgument for a
+         *         different PCM format. Either way the current track plays on and ends normally.
          */
-        Result<void> QueueNext(std::unique_ptr<IAudioDecoder> Next);
+        Result<void> QueueNext(std::unique_ptr<IAudioDecoder> Next, std::optional<float> LoudnessDb = std::nullopt);
 
-        /** @brief 0 = gapless (default). Up to 12 s (plan 4.5). Equal-power curves. */
+        /**
+         * @brief Drops the queued next track if its transition hasn't started.
+         * @return True if nothing is queued any more; false if the transition already started
+         *         (it completes, and TrackChanged follows).
+         */
+        bool CancelNext();
+
+        /** @brief True if a next track is queued (started or not). */
+        bool HasQueuedNext() const;
+
+        /** @brief 0 = gapless (default). Up to 12 s (plan 4.5). Equal-power curves, at most half of either track. */
         void SetCrossfade(std::chrono::milliseconds Length);
+        std::chrono::milliseconds GetCrossfade() const { return std::chrono::milliseconds{CrossfadeMs.load()}; }
+
+        /**
+         * @brief Where the previous track's clock stood when the queued one became audible (the
+         *        start of a fade, or the gapless boundary): the media time the previous track played.
+         */
+        std::chrono::milliseconds GetHandOverPosition() const { return std::chrono::milliseconds{HandOverPositionMs.load()}; }
 
         /** @brief Called (on the decode thread) when the queued track becomes audible. Keep it fast. */
         void SetTrackChangedCallback(std::function<void()> Callback);
@@ -223,16 +249,27 @@ namespace unsignedhx {
         /** Callback-only: source frames consumed since the last flush. */
         std::uint64_t ConsumedSinceFlush = 0;
         std::atomic<long long> CrossfadeMs{0};
+        /** Loudness gain of the queued track, applied by the callback at the boundary; NaN = keep the current one. */
+        std::atomic<float> PendingNormalisationGain{std::numeric_limits<float>::quiet_NaN()};
+        /** The previous track's clock at the last boundary (written by the callback). */
+        std::atomic<long long> HandOverPositionMs{0};
         std::function<void()> OnTrackChanged;
 
         // --- Decode thread control ---
-        std::mutex ControlMutex;
+        mutable std::mutex ControlMutex;
         std::condition_variable_any ControlCv;
         std::unique_ptr<IAudioDecoder> Decoder;
         /** Queued next track (not yet started). */
         std::unique_ptr<IAudioDecoder> NextDecoder;
         /** Track whose audio is still audible after the decode thread moved on (kept for seeks before the boundary). */
         std::unique_ptr<IAudioDecoder> PreviousDecoder;
+        /**
+         * The decode thread has started mixing NextDecoder in (a fade is under way): it uses the
+         * decoder outside the lock, so QueueNext/CancelNext must leave it alone. Guarded by ControlMutex.
+         */
+        bool bNextCommitted = false;
+        /** The decode thread declared Ended: a late QueueNext is refused (the controller loads the next track itself). Guarded by ControlMutex. */
+        bool bEndCommitted = false;
         long long PendingSeekMs = -1;
         /** Whether the current device actually opened exclusive (it can fall back to shared). */
         std::atomic<bool> bExclusiveActive{false};

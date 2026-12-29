@@ -83,7 +83,7 @@ const std::vector<SettingsBridge::Spec>& SettingsBridge::Specs() {
         {"playback.codec", K::String, QStringLiteral("auto"), 0, 0, {QStringLiteral("auto"), QStringLiteral("aac"), QStringLiteral("opus")}, true},
         {"playback.normalize", K::Bool, true},
         {"playback.crossfade_seconds", K::Int, 0, 0, 12},
-        // TODO: stored only; PlaybackController doesn't pre-queue the next track into Player::QueueNext yet.
+        // Live (ADR-0247): Engine::SetGapless. Native player only, off during a Jam.
         {"playback.gapless", K::Bool, true},
         {"playback.output_device", K::String, QString(), 0, 0, {}, false}, // live since 7.1.4 (Engine::SetOutputDevice)
         {"playback.exclusive", K::Bool, false, 0, 0, {}, true},
@@ -207,6 +207,7 @@ void SettingsBridge::ApplyToEngineOptions(const Settings& Store, EngineOptions& 
     Options.bExclusiveAudio = Store.Get<bool>("playback.exclusive", false);
     Options.bNormalizeLoudness = Store.Get<bool>("playback.normalize", true);
     Options.CrossfadeSeconds = std::clamp(Store.Get<int>("playback.crossfade_seconds", 0), 0, 12);
+    Options.bGapless = Store.Get<bool>("playback.gapless", true);
     Options.bLyricsLrclib = Store.Get<bool>("lyrics.lrclib", true);
     // v8: the engine runs the periodic sync; the same allowlist as the Settings page (0 or 15..1440).
     Options.LibrarySyncIntervalMinutes = Sanitised(*Find(QStringLiteral("library.sync_interval_minutes")),
@@ -428,6 +429,8 @@ void SettingsBridge::ApplyLive(const QString& Key, const QVariant& Value) {
         EngineRef->SetLrclibEnabled(Value.toBool());
     } else if (Key == QLatin1String("playback.crossfade_seconds")) {
         EngineRef->SetCrossfadeSeconds(Value.toInt());
+    } else if (Key == QLatin1String("playback.gapless")) {
+        EngineRef->SetGapless(Value.toBool());
     } else if (Key == QLatin1String("cache.max_mb")) {
         EngineRef->SetAudioCacheLimit(static_cast<std::uint64_t>(Value.toInt()) * 1024 * 1024);
         QTimer::singleShot(500, this, &SettingsBridge::refreshCache); // eviction runs on a worker

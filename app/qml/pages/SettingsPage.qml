@@ -515,7 +515,7 @@ Flickable {
             Toggle {
                 width: parent.width
                 text: qsTr("Gapless playback")
-                info: qsTr("Starts the next song the instant the current one ends, with no silence between them. It matters for live albums and DJ mixes where tracks flow into each other.")
+                info: qsTr("Starts the next song the instant the current one ends, with no silence between them. It matters for live albums and DJ mixes where tracks flow into each other. Built-in player only: a song played through the YouTube web player (signed out, or a song only it can play) switches with a short gap, and during a Jam it is off so every listener changes song together.")
                 checked: page.setting("playback.gapless") === true
                 onToggled: page.save("playback.gapless", checked)
             }
@@ -527,7 +527,7 @@ Flickable {
             }
             Row2 {
                 title: qsTr("Crossfade")
-                info: qsTr("Fades the end of one song into the start of the next over this many seconds. Off plays them back to back (gapless when that is on).")
+                info: qsTr("Fades the end of one song into the start of the next over this many seconds, at most half the length of the shorter song. Off plays them back to back (gapless when that is on). Built-in player only: songs played through the YouTube web player switch without a fade, and during a Jam it is off so every listener changes song together.")
                 note: Math.round(crossfadeSlider.liveValue) === 0 ? qsTr("Off") : qsTr("%1 s").arg(Math.round(crossfadeSlider.liveValue))
                 Slider {
                     id: crossfadeSlider

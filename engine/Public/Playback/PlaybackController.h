@@ -3,6 +3,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <deque>
+#include <memory>
 #include <functional>
 #include <mutex>
 #include <optional>
@@ -14,6 +15,7 @@
 
 #include "engine/Public/Playback/BackendPolicy.h"
 #include "engine/Public/Playback/PlaybackBackend.h"
+#include "engine/Public/Playback/TrackTransition.h"
 #include "engine/Public/Queue/QueueModel.h"
 #include "engine/Public/Stream/StreamSource.h"
 
@@ -112,6 +114,12 @@ namespace unsignedhx {
      * 4. Native plays are reported (PlaybackReporter). A once-a-second tick feeds it and
      *    publishes the snapshot.
      * 5. When a track ends, advance the queue (repeat- and shuffle-aware via QueueModel).
+     * 6. Gapless / crossfade (ADR-0247): near the end of a native track (PreloadLead), the queue's
+     *    next item (QueueModel::PeekNext) is resolved on a third thread and queued in the native
+     *    player, which starts it gaplessly or crossfaded. When it becomes audible the finished play
+     *    closes as Completed at the hand-over position, the queue moves to it (AdvanceTo) and a new
+     *    play starts, without a Loading state in between. PlanTransition says when this applies;
+     *    in every other case (fallback, Jam, settings off, resolve failure) step 5 happens instead.
      *
      * Prefetch (5.6.2) runs on a second, low-priority thread: the next PrefetchCount upcoming
      * tracks that aren't cached are downloaded whole and sealed into the cache. A queue edit
@@ -204,6 +212,18 @@ namespace unsignedhx {
          * @note The WebView2 fallback player reports for itself; that path can't be suppressed.
          */
         void SetReportAiPlays(bool bReport) { bReportAiPlays.store(bReport); }
+        /**
+         * @brief Gapless playback (ADR-0247): with crossfade 0, the next track starts at the sample
+         *        after the current one ends. Off (and crossfade 0): tracks switch the ordinary way.
+         */
+        void SetGapless(bool bEnabled);
+        /**
+         * @brief Crossfade length the controller plans with (0..12 s); the native player must be
+         *        given the same length (Player::SetCrossfade), which does the mixing.
+         */
+        void SetCrossfade(std::chrono::milliseconds Length);
+        /** @brief What the controller decided about the next track at its last check (tests, diagnostics). */
+        TransitionPlan GetTransitionPlan() const { return LastPlan.load(); }
 
         // --- Jam (v8, plan 10.6) ---
         /**
@@ -218,8 +238,11 @@ namespace unsignedhx {
         void SetPlaybackRate(double Rate);
         /** @brief The rate last set (1.0 by default). */
         double GetPlaybackRate() const { return PlaybackRate.load(); }
-        /** @brief False: a track that ends doesn't advance the queue (the Jam room decides what plays next). */
-        void SetAutoAdvance(bool bEnabled) { bAutoAdvance.store(bEnabled); }
+        /**
+         * @brief False: a track that ends doesn't advance the queue (the Jam room decides what plays
+         *        next). Also turns gapless and crossfade off: a queued next track is dropped.
+         */
+        void SetAutoAdvance(bool bEnabled);
         /** @brief True if the active backend can change rate (native); false on the fallback (Jam hard-seek-only, 10.6.7). */
         bool SupportsRateControl() const { return bActiveRateControl.load(); }
 
@@ -312,6 +335,52 @@ namespace unsignedhx {
         void TrackInstance();
         /** Worker: closes the open instance, if any, with Reason. */
         void CloseInstance(InstanceEndReason Reason);
+        /** Worker: closes the open instance as Completed at Position (the previous track's clock at a hand-over). */
+        void CloseInstanceAt(std::chrono::milliseconds Position);
+        /** Worker: opens a play instance for Item (Started event). */
+        void OpenInstance(const QueueItem& Item);
+
+        // --- Gapless / crossfade (ADR-0247) ---
+        /** Worker: pre-loads the next track if PlanTransition says so; drops a stale one. */
+        void PlanNextTransition();
+        /** Worker: drops the prepared or queued next track. @return False if its transition already started. */
+        bool CancelTransition();
+        /** Worker: the preload thread finished job Serial. */
+        void OnPreloaded(std::uint64_t Serial, std::shared_ptr<Result<std::unique_ptr<PreparedTrack>>> Prepared);
+        /** Worker: the queued track became audible. */
+        void OnTrackChanged();
+        void PreloadLoop(std::stop_token Token);
+
+        /** The next track being prepared or queued (worker thread only). */
+        struct TransitionState {
+            enum class Phase : std::uint8_t { None, Resolving, Queued, Failed };
+            Phase Step = Phase::None;
+            /** Job id: a stale result is dropped. */
+            std::uint64_t Serial = 0;
+            /** The load generation it follows. */
+            std::uint64_t Generation = 0;
+            /** The queue item it plays. */
+            std::uint64_t ItemId = 0;
+            std::optional<QueueItem> Item;
+            bool bFromCache = false;
+            std::optional<PlaybackTracking> Tracking;
+        };
+        TransitionState Transition;
+        std::uint64_t TransitionSerial = 0;
+        /** A preload for the preload thread (guarded by Mutex). */
+        struct PreloadJob {
+            std::uint64_t Serial = 0;
+            std::string VideoId;
+            bool bCached = false;
+            bool bFetchTracking = false;
+        };
+        std::optional<PreloadJob> PendingPreload;
+        /** The preload thread is resolving a job (guarded by Mutex; WaitIdle waits for it). */
+        bool bPreloadBusy = false;
+        std::condition_variable_any PreloadCv;
+        std::atomic<bool> bGapless{true};
+        std::atomic<long long> CrossfadeMs{0};
+        std::atomic<TransitionPlan> LastPlan{TransitionPlan::Disabled};
 
         QueueModel& Queue;
         Dependencies Deps;
@@ -378,5 +447,6 @@ namespace unsignedhx {
 
         std::jthread Worker;
         std::jthread Prefetcher;
+        std::jthread Preloader;
     };
 } // namespace unsignedhx

@@ -107,8 +107,21 @@ namespace unsignedhx {
         std::optional<QueueItem> Next();
         /** @brief Steps back (wraps with repeat All). */
         std::optional<QueueItem> Previous();
-        /** @brief What Next() would return, without moving (for gapless pre-loading). */
+        /**
+         * @brief What Next() would return, without moving: the track a gapless or crossfaded
+         *        transition pre-loads (ADR-0247). Repeat One: the current item again. Repeat All:
+         *        the item after the current one, wrapping to the first. Off: the item after the
+         *        current one, or nothing at the end. Shuffle needs no special case: shuffling
+         *        reorders the items themselves, so "after the current one" is the shuffled order.
+         */
         std::optional<QueueItem> PeekNext() const;
+        /**
+         * @brief Moves to the item with ItemId after a gapless or crossfaded transition made it
+         *        audible: Next() if that is what Next() returns; otherwise (the queue was edited
+         *        while it played in) wherever that item now is.
+         * @return The item, or nothing if it is no longer in the queue (the queue is unchanged).
+         */
+        std::optional<QueueItem> AdvanceTo(std::uint64_t ItemId);
 
         void SetShuffle(bool bEnabled);
         void SetRepeat(RepeatMode Mode);
@@ -138,6 +151,8 @@ namespace unsignedhx {
 
     private:
         std::uint64_t NextId() { return ++LastItemId; }
+        /** Index Next() moves to, or nothing at the end (caller holds Mutex). */
+        std::optional<std::size_t> NextIndexLocked() const;
         void Touch() { ++Revision; }
 
         mutable std::mutex Mutex;

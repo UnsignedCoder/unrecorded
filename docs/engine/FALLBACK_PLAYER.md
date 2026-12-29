@@ -112,7 +112,7 @@ The profile is **not** split into an ephemeral fallback profile: the fallback ex
 ## Limits
 
 - No rate control: `SupportsRateControl()` is false, so the Jam runs hard-seek-only on this backend (10.6.7).
-- No encrypted cache, loudness normalisation or crossfade from our pipeline.
+- No encrypted cache, loudness normalisation, gapless start or crossfade from our pipeline: `SupportsTransitions()` is false, so a track on this backend (or a next track that would stream on it) switches with a short gap and no fade (ADR-0247). Settings says so.
 - Position resolution is about 500 ms (throttled `timeupdate`).
 - One video per Load (the queue stays ours). YouTube Music's own autoplay is ignored.
 

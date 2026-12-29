@@ -35,7 +35,7 @@ namespace unsignedhx {
     class ThumbnailCache;
 
     /** @brief Engine API level. Bumped on every change to this header or Events.h (ENGINE_API.md changelog). */
-    inline constexpr int EngineApiVersion = 19;
+    inline constexpr int EngineApiVersion = 20;
 
     /** @brief Completion of an async command. Runs on an engine worker thread, never the caller's. */
     template <typename T>
@@ -71,8 +71,10 @@ namespace unsignedhx {
         std::string OutputDeviceId;
         /** v3: apply YouTube's per-track loudness gain (4.6). SetLoudnessNormalization() changes it live. */
         bool bNormalizeLoudness = true;
-        /** v3: crossfade length, 0..12 s (4.5). SetCrossfadeSeconds() changes it live. */
+        /** v3: crossfade length, 0..12 s (4.5). SetCrossfadeSeconds() changes it live. Native player only, off during a Jam (ADR-0247). */
         int CrossfadeSeconds = 0;
+        /** v20: gapless playback (`playback.gapless`, ADR-0247). SetGapless() changes it live. Native player only, off during a Jam. */
+        bool bGapless = true;
         /** v4: ask LRCLIB for lyrics (`lyrics.lrclib`; sends title/artist/album/duration to lrclib.net). SetLrclibEnabled() changes it live. */
         bool bLyricsLrclib = true;
         /**
@@ -441,8 +443,10 @@ namespace unsignedhx {
         bool IsDownloaded(const std::string& VideoId) const;
         /** @brief Loudness normalisation on or off, from the next track on. */
         void SetLoudnessNormalization(bool bEnabled);
-        /** @brief Crossfade length in seconds (clamped to 0..12). */
+        /** @brief Crossfade length in seconds (clamped to 0..12), live. Applies to the next transition (ADR-0247). */
         void SetCrossfadeSeconds(int Seconds);
+        /** @brief v20: gapless playback on or off, live (ADR-0247). Matters only with crossfade 0. */
+        void SetGapless(bool bEnabled);
 
         // --- Assistant and Liner Notes (v10 on the assistant branch, plan 13.7, 13.8) ---
         /**
