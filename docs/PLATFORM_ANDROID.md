@@ -1,0 +1,358 @@
+# Android platform integration
+
+> **When to read this:** touching anything under `engine/Private/Platform/Android`, `engine/Private/Platform/Posix`, `app/android/` (the Kotlin/Java sources, manifest and Gradle files), the media session service, the jsbox isolated service, the login WebView, the Keystore, link handling or Android packaging. The counterpart of [PLATFORM_WINDOWS.md](PLATFORM_WINDOWS.md). What moves and why is in [ANDROID_PORTABILITY.md](ANDROID_PORTABILITY.md); the screens are in [ui/MOBILE_UX.md](ui/MOBILE_UX.md); the decisions are ADR-0250 to ADR-0264.
+
+**Status:** planned (Phase 14, 2026-12-29). Nothing here is built yet. The toolchain (14.0) is on `phase/14-android-toolchain`.
+
+## Integration map
+
+```mermaid
+flowchart LR
+    subgraph MAIN["App process (UID u0_aNNN)"]
+        direction TB
+        APPC["UnrecordedApplication (Kotlin)<br/>loads libytm_engine.so"]
+        EH["EngineHost (C++)<br/>owns Engine; outlives activities"]
+        subgraph UI["QtActivity subclass: MainActivity"]
+            QML["Qt Quick UI<br/>app/qml/mobile"]
+            BR["Bridges and models<br/>(shared with desktop)"]
+            AUI["AndroidUi (JNI)<br/>haptics · dynamic colour ·<br/>insets · share sheet · keep-screen-on"]
+        end
+        PS["PlaybackService<br/>Media3 MediaSessionService"]
+        EP["EnginePlayer<br/>SimpleBasePlayer mirror"]
+        LA["LoginActivity<br/>android.webkit.WebView"]
+        FB["Fallback WebView<br/>(foreground only)"]
+        HOST["AndroidHost (Kotlin + JNI)<br/>implements IAndroidHost"]
+        DLJ["DownloadJob<br/>user-initiated data transfer"]
+        LR["LinkRouter<br/>(shared, strict parse)"]
+    end
+    subgraph ISO[":jsbox (isolated UID, no permissions)"]
+        JB["JsBoxService<br/>libytm_jsbox.so<br/>QuickJS + seccomp-bpf"]
+    end
+    subgraph SYS["System"]
+        SUI["Notification · lock screen ·<br/>quick settings · output switcher"]
+        BT["Bluetooth AVRCP · headset ·<br/>Wear OS · (Android Auto later)"]
+        KS["Android Keystore<br/>(TEE / StrongBox)"]
+        CM["ConnectivityManager"]
+        CS["AndroidCAStore (system roots)"]
+        CODEC["media.swcodec<br/>AAC decoder (AMediaCodec)"]
+        AA["AAudio"]
+    end
+    APPC --> EH
+    QML --> BR --> EH
+    PS --> EP --> EH
+    EP --> SUI & BT
+    BT -->|"media buttons"| PS
+    EH --> HOST
+    HOST --> KS & CM & CS
+    HOST -->|"bindIsolatedService +<br/>socketpair fd"| JB
+    EH -->|"JSON lines over the fd"| JB
+    EH --> CODEC & AA
+    LA -->|"cookies over JNI<br/>(never QML)"| EH
+    FB --> EH
+    DLJ --> EH
+    INT["Intents: unrecorded://, https Jam/Connect<br/>links, ACTION_SEND text/plain"] --> LR --> BR
+```
+
+## Process model and lifetime (ADR-0253)
+
+| Process | What runs | Why |
+|---|---|---|
+| main | `UnrecordedApplication`, `EngineHost` + `Engine`, `MainActivity` (Qt), `PlaybackService`, `LoginActivity`, the fallback WebView host, `DownloadJob` | one engine, one set of caches and locks; the service can call the engine directly (Qt can't call native code from a service in another process) |
+| `:jsbox` | `JsBoxService` with `isolatedProcess="true"` and `useAppZygote="true"` | runs YouTube's player JavaScript with no permissions, no files and a syscall filter (ADR-0255) |
+| WebView renderer | Chromium's own sandboxed renderer | the system's, for the login and fallback WebViews |
+
+**Lifetime:**
+
+1. `UnrecordedApplication.onCreate` loads `libytm_engine.so` and nothing else. The `Engine` is created lazily by `EngineHost::Get()`, called from the first of `MainActivity` (the Qt `main()`), `PlaybackService.onCreate` (a media button with no UI), or `DownloadJob`.
+2. `EngineHost` constructs the `Engine` with an `AndroidHost` (implementing `IAndroidHost`, ADR-0251) and `Paths::InitialiseRoots(filesDir, noBackupFilesDir, cacheDir)`.
+3. Destroying `MainActivity` (swipe away, rotation without `configChanges`, low memory) tears down the QML engine and the bridges' Qt objects. It never tears down `Engine`. The bridges reattach on the next `main()`.
+4. With nothing playing, no download job and no activity, `EngineHost` releases the engine after 30 s: it flushes the settings and history, and the process may be cached or killed by the system. With playback paused, the session keeps the service alive for Media3's 10 minutes, then the service stops being foreground.
+5. `ApplicationExitInfo` (API 30) is read at the next start into the diagnostic bundle (crash, ANR, low-memory kill, user stop).
+
+`MainActivity` declares `configChanges` for orientation, screen size, smallest screen size, screen layout, density, keyboard, keyboard hidden, navigation, UI mode, font weight adjustment and font scale, so Qt handles resizes without recreating the activity. Qt supports one Qt activity ([how it works](https://doc.qt.io/qt-6/android-how-it-works.html)); `LoginActivity` is a plain non-Qt activity.
+
+**14.2.0 spike (gate):** prove on Qt 6.12.1 that the engine in its own `.so` survives `MainActivity` destruction while playing, that `PlaybackService` can start the engine from a media button with the process cold, and that two `main()` runs in one process work. If Qt can't re-enter `main()` in a live process, the fallback is a non-finishing activity (`moveTaskToBack` on back, Qt 6.12's default) and a recorded ADR.
+
+## Manifest
+
+```xml
+<manifest package="com.unsignedhx.unrecorded">  <!-- package name: the user decides (NEEDS_YOU) -->
+  <uses-permission android:name="android.permission.INTERNET"/>
+  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>      <!-- only if UIDT jobs can't cover a case; prefer UIDT -->
+  <uses-permission android:name="android.permission.RUN_USER_INITIATED_JOBS"/>
+  <uses-permission android:name="android.permission.WAKE_LOCK"/>
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>              <!-- download progress only; the media notification is exempt -->
+
+  <application
+      android:name=".UnrecordedApplication"
+      android:allowBackup="false"
+      android:fullBackupContent="false"
+      android:dataExtractionRules="@xml/data_extraction_rules"
+      android:networkSecurityConfig="@xml/network_security_config"
+      android:usesCleartextTraffic="false"
+      android:extractNativeLibs="false"
+      android:enableOnBackInvokedCallback="true"
+      android:localeConfig="@xml/locales_config">
+
+    <activity android:name=".MainActivity"            android:exported="true"
+              android:launchMode="singleTask"         android:taskAffinity=""
+              android:configChanges="…see above…"     android:windowSoftInputMode="adjustResize">
+      <intent-filter> MAIN / LAUNCHER </intent-filter>
+      <intent-filter> VIEW, BROWSABLE, DEFAULT; scheme "unrecorded" </intent-filter>
+      <intent-filter> VIEW, BROWSABLE, DEFAULT; https, host = Jam/Connect host (App Links, autoVerify) </intent-filter>
+      <intent-filter> SEND; mimeType "text/plain" </intent-filter>
+    </activity>
+
+    <activity android:name=".LoginActivity" android:exported="false" android:taskAffinity=""/>
+
+    <service android:name=".PlaybackService" android:exported="true"
+             android:foregroundServiceType="mediaPlayback">
+      <intent-filter> androidx.media3.session.MediaSessionService </intent-filter>
+    </service>
+
+    <service android:name=".JsBoxService" android:exported="false"
+             android:isolatedProcess="true" android:useAppZygote="true"
+             android:process=":jsbox"/>
+
+    <receiver android:name="androidx.media3.session.MediaButtonReceiver" android:exported="true">
+      <intent-filter> android.intent.action.MEDIA_BUTTON </intent-filter>
+    </receiver>
+
+    <provider android:name="androidx.core.content.FileProvider" android:exported="false"
+              android:grantUriPermissions="true" android:authorities="${applicationId}.share"/>
+  </application>
+</manifest>
+```
+
+**Rules:**
+
+- **Exports:**
+  - Every component is `exported="false"` unless it's in this table: `MainActivity` (launcher and links), `PlaybackService` and `MediaButtonReceiver` (required by Media3 and the system).
+  - Every exported entry point treats its input as hostile. `MainActivity` hands link and share text to `LinkRouter` (the desktop's strict parser and allowlist, shared). It never loads a URL from an intent into a WebView, and never starts another component from an intent extra (no intent redirection).
+- **Pending intents:**
+  - Every `PendingIntent` is `FLAG_IMMUTABLE` with an explicit component.
+  - `taskAffinity=""` on every activity plus `singleTask` on the main one blocks task hijacking (StrandHogg; minSdk 31 is past the platform fix).
+- **Media controllers:** `PlaybackService.onConnect` accepts the system UI, `ControllerInfo.isTrusted()` callers (Bluetooth, Assistant, the system media resumption) and our own package. Others get the session's default read-only commands: no custom commands, no "play from search/URI".
+- **No content provider other than the share `FileProvider`.** It shares only `cacheDir/share/`, which the share-card flow writes to, and it's cleaned after 1 hour. Read permission is granted only per-intent to the share target (no "Dirty Stream" surface: we never receive files through our own provider, and imports come from `ACTION_OPEN_DOCUMENT` streams, never from a sender-chosen file name).
+- **`android:extractNativeLibs="false"`:** libraries load straight from the APK, 16 KB-aligned (ADR-0260). That also satisfies target-37's read-only `System.load` rule.
+
+## Media session, notification, focus and buttons (14.3, ADR-0254)
+
+```mermaid
+sequenceDiagram
+    participant UI as Qt UI (foreground)
+    participant PS as PlaybackService
+    participant EP as EnginePlayer (SimpleBasePlayer)
+    participant E as Engine (Player, miniaudio/AAudio)
+    participant AF as AudioManager
+    UI->>PS: startForegroundService (user pressed Play)
+    PS->>EP: create, session = MediaSession(EP)
+    EP->>AF: requestAudioFocus(USAGE_MEDIA, CONTENT_TYPE_MUSIC)
+    AF-->>EP: GRANTED
+    EP->>E: Play (stream opens only now: Android 17 rule)
+    E-->>EP: PlaybackSnapshot (state, position, item, queue window)
+    EP-->>PS: invalidateState() → notification, lock screen, AVRCP
+    AF-->>EP: LOSS_TRANSIENT_CAN_DUCK
+    EP->>E: SetDuckGain(0.2)
+    AF-->>EP: LOSS
+    EP->>E: Pause (no auto-resume)
+```
+
+- **One mapping:** `MediaSessionState` (shared, pure) turns `PlaybackSnapshot` into title, artist, album, artwork, duration, state and available commands, as for SMTC. Artwork bytes come from `ThumbnailCache`, re-encoded to a ≤ 512 px bitmap.
+- **Commands:**
+  - Play, pause, next, previous, seek (when a duration is known), shuffle and repeat.
+  - Custom: Like (a toggled icon) and Close (stops and clears the queue).
+  - The compact notification shows Previous, Play/Pause, Next ([media controls](https://developer.android.com/media/implement/surfaces/mobile)).
+- **Audio focus is ours.** We use no ExoPlayer, so it isn't automatic:
+  - Request on play.
+  - Pause on `LOSS`, and don't resume.
+  - Pause on `LOSS_TRANSIENT`, and resume only if we paused for it.
+  - Duck through the engine's gain on `LOSS_TRANSIENT_CAN_DUCK`.
+  - Abandon on stop.
+  - During a Jam as guest, losing focus pauses local output but keeps the session's sync state.
+- **Becoming noisy:** a context-registered `ACTION_AUDIO_BECOMING_NOISY` receiver (while playing only) pauses.
+- **Resumption:** `onPlaybackResumption` returns the last song cued (ADR-0221), so "play" on Bluetooth or the system's media resumption card works from a cold process.
+- **Foreground rules:**
+  - Started only from a foreground user action, or from a media button, which the system allows.
+  - Android 15+ forbids starting a mediaPlayback service from `BOOT_COMPLETED`, so there's no autostart (ADR-0262).
+  - Media3 stops being foreground 10 minutes after pause.
+- **Locks:** a partial `WakeLock` and a `WifiLock` (`WIFI_MODE_FULL_LOW_LATENCY` only while streaming in the foreground, `WIFI_MODE_FULL_HIGH_PERF` otherwise) are held only while Playing or Buffering, and released on pause.
+- **Android Auto (later):** `PlaybackService` becomes a `MediaLibraryService` with a browse tree (Home shelves, Library playlists, Downloads) and search.
+
+## Login, fallback and cookies (14.4, ADR-0258)
+
+| Concern | Rule |
+|---|---|
+| WebView instances | exactly two kinds, both in the main process and the same data directory: the `LoginActivity` WebView and the fallback player WebView. QtWebView is not used. No other WebView may be added without an ADR |
+| Settings | `javaScriptEnabled` true; `allowFileAccess`, `allowContentAccess`, `allowFileAccessFromFileURLs`, `allowUniversalAccessFromFileURLs` false; `setSafeBrowsingEnabled(true)`; `mixedContentMode = NEVER_ALLOW`; `setSupportMultipleWindows(false)`; third-party cookies off; `setGeolocationEnabled(false)`; no `WebChromeClient` permission grants (camera, mic, MIDI denied) |
+| Navigation | `shouldOverrideUrlLoading` → `IsAllowedLoginNavigation` (shared C++, over JNI): https only, accounts.google.com / music.youtube.com / www.youtube.com / consent hosts. Anything else opens nowhere (not the browser). Fallback: music.youtube.com only |
+| Requests | `shouldInterceptRequest` blocks hosts outside the allowlist (the fallback's list from the desktop) |
+| Bridges | **no `addJavascriptInterface`**. Fallback controller: `WebViewCompat.addDocumentStartJavaScript(script, {"https://music.youtube.com"})`; messages: `addWebMessageListener("unrecorded", {"https://music.youtube.com"}, …)`, each message parsed by the shared strict parser (desktop's `FallbackMessage`) |
+| Cookies | on landing on music.youtube.com with `SAPISID` present: `CookieManager.getCookie("https://music.youtube.com")` → JNI → `CredentialStore` (Keystore-sealed `cookies.bin`). The string is wiped from the Java side right after (best effort: Java strings can't be zeroed; it lives in one local only). Never logged, never passed to QML |
+| User agent | the WebView's own; no stripping of `; wv`. The engine's InnerTube calls use the same UA string with these cookies (14.4.0 spike confirms it doesn't trip anything) |
+| Sign-out | `CookieManager.removeAllCookies` + `flush`, `WebStorage.deleteAllData`, `WebView.clearCache(true)`, `clearFormData`, delete `app_webview/`, wipe `cookies.bin` |
+| Fallback lifetime | attached to `MainActivity` while it's visible; paused when the app goes to the background (free-tier YouTube doesn't play in the background either); never inside the service |
+| cookies.txt import | `ACTION_OPEN_DOCUMENT` (`text/plain`); parsed in memory by the desktop's importer; the URI is not persisted |
+
+## Storage and secrets (ADR-0259)
+
+| Path | Holds | Backed up? |
+|---|---|---|
+| `filesDir/` | `settings.json`, `metadata.json`, `themes/`, `listening.db`, lyrics nudges, Connect device names | no (backups off) |
+| `noBackupFilesDir/` | `cookies.bin`, `cache_key.bin`, `jam-key.bin`, `connect/` keys, assistant key (later), `cache/audio/` (audio cache + downloads, encrypted `.ytmc`) | never |
+| `cacheDir/` | thumbnails, page and detail caches, lyrics cache, player JS cache, `share/` | never; the system may purge it |
+| `app_webview/` | WebView profile (login + fallback) | never; wiped on sign-out |
+
+**Keystore (`SecretProtector`, Android implementation):**
+
+- **Key:** alias `unrecorded.secrets.v1`, AES-256, `PURPOSE_ENCRYPT | PURPOSE_DECRYPT`, `BLOCK_MODE_GCM`, `ENCRYPTION_PADDING_NONE`, `setRandomizedEncryptionRequired(true)`. `setIsStrongBoxBacked(true)` when `FEATURE_STRONGBOX_KEYSTORE` is present, with a fallback on `StrongBoxUnavailableException`.
+- **Envelope `UNRA` v1:** magic, version, key level (TEE/StrongBox), the 12-byte IV, then ciphertext with tag. AAD is the header plus the purpose string.
+- **Lost key:** a key invalidated or missing (factory reset, restore to a new device, OEM bug) makes the blob unreadable. The engine treats that as signed out and an empty cache, deletes the blobs, and logs the reason without data.
+- **Prompts and limits:** no user-auth or unlocked-device requirement. One key per purpose keeps us far under target 37's 50,000-key cap.
+
+**Who can read what:**
+
+| Attacker | Cookies | Cache audio | History |
+|---|---|---|---|
+| Another app (no root) | no (app sandbox) | no | no |
+| Backup / device transfer | no (excluded) | no | no |
+| `adb backup` / USB debugging without root | no (`allowBackup=false`) | no | no |
+| Stolen phone, locked, no root | no (FBE until first unlock; then app sandbox) | no | no |
+| Root or a kernel exploit, or malware with our UID | yes (can use the Keystore key) | yes | yes |
+| Our own jsbox after a QuickJS escape | no (isolated UID, no files) | no | no |
+
+## Network, TLS and proxies (ADR-0257)
+
+- **curl + OpenSSL 3.5 LTS:**
+  - TLS 1.2+ with HTTP/2 and brotli as on desktop.
+  - CA bundle: `AndroidHost.systemRoots()` returns the DER certificates of the `AndroidCAStore` aliases with the `system:` prefix, refreshed at each start (Android 14+ updates them through Mainline). The engine builds a PEM blob for `CURLOPT_CAINFO_BLOB`.
+  - User-added CAs are never trusted.
+- **Network Security Config** (applies to the WebViews and any Java networking): no cleartext, system trust anchors only, no user anchors, even in debug builds (debug may add a `debug-overrides` entry for a local test CA only).
+- **Proxy:** `ConnectivityManager.getDefaultProxy()` (a global or per-network HTTP proxy) is passed to curl. PAC URLs are not evaluated, and we fall back to direct, logged.
+- **Network kind:** `registerDefaultNetworkCallback` gives online/offline, `NOT_METERED`, `VALIDATED`, plus Data Saver from `getRestrictBackgroundStatus()`. These feed `NetworkKind` and the quality and download policy (ADR-0263).
+- **Jam and Connect:** the curl WebSocket API. The served leaf certificate comes from `CURLINFO_CERTINFO` for the identity binding (ADR-0190).
+
+## The JS sandbox (14.1, ADR-0255)
+
+```mermaid
+sequenceDiagram
+    participant E as Engine (JsSandbox, Android)
+    participant H as AndroidHost
+    participant S as JsBoxService (:jsbox, isolated UID)
+    E->>H: BindJsBox(instance = "jsbox-<n>")
+    H->>S: bindIsolatedService(BIND_AUTO_CREATE, instance)
+    S-->>H: IBinder (IJsBox)
+    E->>E: socketpair(AF_UNIX, SOCK_STREAM)
+    E->>H: SendFd(fd_child)
+    H->>S: IJsBox.attach(ParcelFileDescriptor)
+    S->>S: QuickJS runtime: memory limit, stack limit, interrupt deadline
+    S->>S: seccomp-bpf (TSYNC): deny socket/exec/ptrace/bpf/perf/userfaultfd/keyctl/mount…
+    E->>S: {"id":1,"op":"load","source":"…"} (JSON lines)
+    S-->>E: {"id":1,"ok":true}
+    E->>S: {"id":2,"op":"call","fn":"n","args":["…"]}
+    S-->>E: {"id":2,"ok":true,"result":"…"}
+    Note over E,S: deadline overrun → watchdog _exit; E unbinds, next call binds "jsbox-<n+1>"
+    Note over E,S: 60 s idle → unbind; the process goes away
+```
+
+- **The loop is shared.** `RunJsBoxLoop(int Fd)` from `jsbox/` serves both the desktop's stdio and Android's socket.
+- **No new attack surface on the binder.** The AIDL interface has one method, `attach(ParcelFileDescriptor)`. The service accepts exactly one attach per instance.
+- **The isolated process gets nothing else.** It has no intents, no content resolver use, no files, and no network: isolated processes have no `INTERNET` and the seccomp filter blocks socket creation anyway.
+- **`Inspect()` proves the boundary in tests.** It returns the UID (must be isolated, ≥ 90000), seccomp mode (2), and the result of a test `socket()` call (must fail). The engine tests check all three on the emulator.
+
+## Audio output and decoding (ADR-0256)
+
+- **Output:** miniaudio, AAudio backend only (`MA_ENABLE_ONLY_SPECIFIC_BACKENDS`, `MA_ENABLE_AAUDIO`).
+  - Performance mode `POWER_SAVING` when the screen is off, `NONE` otherwise.
+  - Usage `MEDIA`, content type `MUSIC`.
+  - On a device disconnect, the stream reopens on the new default route.
+- **Decoding:** `AndroidAacDecoder` reads fMP4 samples with our parser (behind `Mp4Validator`) and feeds `AMediaCodec` in synchronous mode on the decode thread, emitting PCM float.
+  - A codec error on one track skips that track with the desktop's "corrupt track" message. Three in a row stop playback with a clear error.
+- **Loudness, limiter, gapless and crossfade:** unchanged; they sit above the decoder (ADR-0235, ADR-0247).
+
+## Links and sharing
+
+| Input | Handling |
+|---|---|
+| `unrecorded://…` (VIEW) | `LinkRouter` (shared): the same strict grammar and allowlist as the desktop. Jam and Connect links **prefill** the join or pair sheet and never act on their own (ADR-0076) |
+| `https://<jam host>/j/…` (App Links, verified) | as above |
+| `ACTION_SEND text/plain` (shared from another app, a camera QR scan, the YouTube app) | the text is searched for one music.youtube.com / youtube.com / youtu.be / Jam / Connect URL; first match goes to `LinkRouter`; anything else goes into the search field. Never fetched blindly |
+| Share out (song, playlist, lyrics card) | `Intent.createChooser(ACTION_SEND)`: text links as `text/plain`; share cards as a PNG through the `FileProvider` with a per-intent read grant |
+| Clipboard | "Copy link" writes plain text; we never read the clipboard on our own. Pairing codes and the Jam join token copied to the clipboard are marked `ClipDescription.EXTRA_IS_SENSITIVE` (API 33+), so the system's clipboard preview hides them |
+
+## Tapjacking, overlays and screenshots
+
+- **Overlays:** sensitive surfaces (sign-in, the Connect pairing confirmation, "Sign out", "Delete downloads", Jam host permissions) set `filterTouchesWhenObscured` on their root views. The Qt surface goes through `AndroidUi.setObscuredTouchFilter(true)` while such a sheet is open. Android 12+ already blocks untrusted overlay touches by default.
+- **Screenshots:** `FLAG_SECURE` is **not** set app-wide (people screenshot their music), only on `LoginActivity`, so a password field never ends up in the recents thumbnail.
+
+## Crash handling and diagnostics
+
+- **Native crashes:**
+  - Android's tombstones (`ApplicationExitInfo.getTraceInputStream` for native crashes, API 30+) are read at the next start.
+  - The diagnostic bundle (Settings → About → Create diagnostic bundle) holds the trace (symbolised offline with our unstripped `.so` from the release artefacts), the log ring buffer, versions and exit reasons. It's redacted exactly like the desktop bundle.
+  - It's shared by the user through the share sheet. Nothing is uploaded automatically.
+- **Java crashes:** a default `UncaughtExceptionHandler` writes the stack trace to `filesDir/crash/` before chaining to the system handler.
+- **ANRs:** `ApplicationExitInfo` reasons `ANR` go into the bundle. StrictMode (debug builds) flags disk and network on the main thread.
+- **Logging:** `YTM_LOG` goes to `__android_log_write` with tag `Unrecorded`, at Info and up in release. The redaction rules are the same as on desktop: no cookies, tokens, URLs with signatures, or user names.
+
+## Features
+
+| Feature | Android |
+|---|---|
+| Media controls | the media session (notification, lock screen, Bluetooth, Wear OS); Android Auto later |
+| Single instance | `singleTask` + `onNewIntent` |
+| Autostart | none (Android 15 forbids mediaPlayback from boot) |
+| Keep-awake | wake lock + Wi-Fi lock while playing; `FLAG_KEEP_SCREEN_ON` on the lyrics screen |
+| Track-change notification | none (the media notification updates; ADR-0262) |
+| Haptics, dynamic colour, insets, predictive back | `AndroidUi` JNI singleton (MOBILE_UX.md) |
+| Share | Android share sheet |
+| Downloads | user-initiated data transfer job (API 34+), with a progress notification; on API 31 to 33, a `dataSync` foreground service limited to the active download batch |
+| Update check | notify-only (opens the GitHub release in the browser); `play` flavour has it compiled out (ADR-0261) |
+
+## Packaging (14.10, ADR-0260, ADR-0261)
+
+- **Build:** Qt 6.12.1 for Android (arm64-v8a + x86_64), NDK r30, JDK 21, Gradle 9.5.1, AGP 9.2.1, through `qt-cmake` and `androiddeployqt`.
+  - CMake sets `QT_ANDROID_PACKAGE_SOURCE_DIR` to `app/android/`, `QT_ANDROID_MIN_SDK_VERSION 31`, `QT_ANDROID_TARGET_SDK_VERSION 37`, and `QT_ANDROID_BUILD_ALL_ABIS` for release.
+  - The vcpkg triplets are `arm64-android` and `x64-android` with `VCPKG_CMAKE_SYSTEM_VERSION 31`, from the same pinned baseline.
+  - Toolchain details are 14.0 (`phase/14-android-toolchain`).
+- **Release artefact:** `Unrecorded-<version>-arm64-v8a.apk`. An x86_64 APK is built in CI for the emulator tests only, not published.
+- **Size:**
+  - R8 shrinking for the Kotlin/Java part.
+  - Only the Qt modules we import are deployed (Quick, QuickTemplates, Layouts, Effects, Svg, Network if needed); no Qt Quick Controls styles, QtWebView or Qt Multimedia.
+  - Native libraries are stripped in the APK, with the unstripped ones kept as release artefacts for symbolication.
+  - Budget < 30 MB, gate 35 MB.
+- **Alignment check:** `zipalign -c -P 16 -v 4` and a `llvm-readelf -l` check that every `LOAD` segment is aligned to ≥ 16 KB. Both fail the packaging script.
+- **Signing:**
+  - `apksigner sign` with v2 + v3 schemes (v1 isn't needed at minSdk 31), using a release key outside the repository (NEEDS_YOU: custody).
+  - `apksigner verify --print-certs` runs in the release workflow, and its SHA-256 must match the published fingerprint.
+- **Release assets:** the APK, `SHA256SUMS` (one file with the desktop assets) and a GitHub build provenance attestation, the same as the desktop.
+- **Version:** `versionName` = the release version; `versionCode` = `major*10000 + minor*100 + patch`, monotonic.
+- **Developer verification:** register the package name and signing key with Google's developer verification before the 2027 global rollout ([developer verification](https://developer.android.com/developer-verification)). Until then, sideloading works as today. ADB installs are exempt.
+- **Play (later):**
+  - `./gradlew bundlePlayRelease` builds the AAB with Play App Signing and the upload key.
+  - Data safety form: no data collected by us; sign-in with Google happens in the WebView.
+  - Target API per Play's rule (36 now, ADR-0260 targets 37).
+
+## Tasks (from the plan)
+
+| Plan item | Where it lands here |
+|---|---|
+| 14.1 engine portability | Platform/Posix, Platform/Android, `IAndroidHost`, OpenSSL, jsbox service |
+| 14.2 platform layer | process model, `EngineHost`, `AndroidHost`, manifest, network, Keystore, links, crash handling |
+| 14.3 playback service | media session, focus, buttons, resumption, locks |
+| 14.4 login | login and fallback WebViews, cookies.txt import, sign-out |
+| 14.7 downloads | UIDT jobs, network policy |
+| 14.10 packaging | build, size, alignment, signing, release |
+
+## Open questions / to fill in during implementation
+
+- **Engine survival:** does Qt 6.12 let the engine survive `MainActivity` destruction and re-enter `main()` in a live process (14.2.0 spike)?
+- **Seccomp:** may an app's isolated process install its own seccomp-bpf filter on every supported release (API 31 to 37)? It's inferred from Chromium, not stated in the Android docs (14.1 check).
+- **WebView sign-in:** does the music.youtube.com sign-in work in an Android WebView today? Which UA should the engine send with the cookies (14.4.0 spike, done by the user signing in themselves on a test device)?
+- **Native AAC on devices:** the `AMediaCodec` AAC decoder's behaviour on HE-AAC (itag 139) across OEMs.
+- **CT:** Certificate Transparency for native curl traffic (a known gap; OpenSSL's CT support with a log list, or leave the gap and rely on pinned hosts and the Jam identity proof).
+- **System roots:** the exact path of the updatable Conscrypt CA store on Android 14+ if `AndroidCAStore` ever stops listing it (unverified).
+- **minSdk 31:** confirm the active-device share at release (the dashboard couldn't be read on 2026-12-29).

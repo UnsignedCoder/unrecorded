@@ -1,0 +1,536 @@
+# Mobile UX (Android)
+
+How Unrecorded works on a phone, a tablet and a foldable. The desktop UI is not squeezed onto the phone: the Android client has its own shell and pages in `app/qml/mobile/` (ADR-0252). It reuses the engine, the C++ bridges and models, the theme engine and the brand (ADR-0263). Read with [QT_UI.md](QT_UI.md) (the desktop UI, whose models these screens reuse), [THEMING_AND_SKINS.md](THEMING_AND_SKINS.md) (tokens and themes), [../PLATFORM_ANDROID.md](../PLATFORM_ANDROID.md) (the native glue behind the gestures, session and haptics) and ROADMAP Phase 14.
+
+Values in this file were read from the sources in [Sources](#sources) on 2026-12-29. A value marked *(unverified)* couldn't be confirmed against an official page and must be checked before it's built.
+
+## Principles
+
+1. **One hand, thumb first.** Everything used while listening sits in the lower half of the screen: the nav bar, the mini player, the transport controls, sheets. The top app bar holds things used rarely (account, settings, search field on the Search tab).
+2. **The music never hides.** The mini player is on every screen except full-screen Now Playing and lyrics. Opening anything (a sheet, a page, settings) never stops playback.
+3. **Gestures always have a visible twin.** Every swipe (skip, expand, dismiss) has a button or a TalkBack custom action that does the same thing. Nothing important needs a long-press alone.
+4. **Android's structure, Unrecorded's look.** We follow Material 3 structure (navigation bar and rail, bottom sheets, predictive back, edge-to-edge, 48 dp touch targets, window size classes) because that's what Android users' hands expect. The look is our own (brand, themes, type, motion character). We don't use the Qt Material style (ADR-0252).
+5. **Data and battery are the user's.** Cellular streaming is lower quality by default, downloads are Wi-Fi only by default, and nothing runs in the background except playback and the downloads the user asked for (ADR-0263).
+6. **Same speed rules as the desktop.** Optimistic UI (ADR-0039), cached pages first (ADR-0180), no blocking spinners where a skeleton fits, and every animation is short and can be interrupted.
+
+## Navigation
+
+### Top level: three tabs
+
+```mermaid
+flowchart TB
+    subgraph NAV["Navigation bar (compact) / rail (medium and up)"]
+        H["Home"]
+        S["Search<br/>(Explore and Charts when empty)"]
+        L["Library<br/>(+ Downloads)"]
+    end
+    H --> SHELF["Shelf → playlist / album / artist"]
+    S --> RES["Results → playlist / album / artist / song"]
+    S --> EXP["Moods, genres, charts"]
+    L --> COL["Playlists · Albums · Artists · Songs · Downloads"]
+    COL --> TL["Playlist / album page"]
+    MINI["Mini player (above the bar)"] -->|"tap / swipe up"| NP["Now Playing (full screen)"]
+    NP -->|"Up next"| QS["Queue sheet"]
+    NP -->|"Lyrics"| LY["Lyrics (full screen)"]
+    NP -->|"Jam"| JAM["Jam sheet"]
+    NP -->|"Devices"| CON["Connect sheet"]
+    AV["Avatar (top app bar)"] --> ACC["Account sheet"]
+    ACC --> SET["Settings"]
+    ACC --> HIS["History and stats"]
+    ACC --> THM["Themes"]
+    ACC --> LN["Liner Notes"]
+    ACC --> JAM
+    ACC --> CON
+```
+
+Three tabs, not five: Material allows 3 to 5 destinations in a navigation bar ([M3 navigation bar](https://m3.material.io/components/navigation-bar/guidelines)). Fewer, bigger targets suit one-handed use, and the desktop's Explore and Charts are browse surfaces people reach from search on a phone (Spotify merges them into Search; YouTube Music keeps Explore as a tab). Explore content (moods, genres, new releases, charts) is the **Search tab's empty state**, above recent searches. If testing shows people miss Explore, it becomes a fourth tab with no other change.
+
+The Jam and Connect live where the music is: buttons on Now Playing and a status pill above the mini player while a Jam or remote session is active. The account sheet (avatar, top right) also lists them, with Settings, History, Themes and Liner Notes.
+
+### Back and predictive back
+
+- System back pops the in-tab stack, then switches to Home, then leaves the app. Leaving moves the task to the back (Qt 6.12's default, [what's new 6.12](https://doc.qt.io/qt-6/whatsnew612.html)). Playback continues through the media service (ADR-0254).
+- Predictive back is on by default at target SDK 36+ ([predictive back](https://developer.android.com/design/ui/mobile/guides/patterns/predictive-back)). Every back destination animates its preview. Pages use the in-app cross-activity style: the current page scales from 100 % to 90 % with the gesture and slides toward the swipe edge. Past 35 % progress it crossfades to the previous page, with the interpolator `(0.1, 0.1, 0, 1)` ([predictive back design](https://developer.android.com/design/ui/mobile/guides/patterns/predictive-back)). Sheets follow the finger down and dismiss. Full-screen Now Playing collapses into the mini player along the gesture.
+- Back never stops playback and never discards an unsaved edit without asking (playlist editing confirms).
+- Each tab keeps its own back stack. Re-selecting the active tab scrolls to top, then pops to the tab root.
+
+### Edge-to-edge
+
+The app draws behind the status and navigation bars. Edge-to-edge is enforced at target 35, and the opt-out is ignored at 36 ([edge-to-edge](https://developer.android.com/develop/ui/views/layout/edge-to-edge)). QML lays out with `SafeArea` margins ([SafeArea](https://doc.qt.io/qt-6/qml-qtquick-safearea.html)):
+
+- Artwork headers (album, artist, Now Playing) extend under the status bar with a scrim at the top for icon contrast.
+- Lists scroll under the bars. The last item clears the nav bar, the mini player and the gesture inset.
+- The nav bar's background extends under the gesture navigation area. The gesture handle area never receives our touches.
+- Display cutouts: content stays out of `displayCutout` insets in landscape. Artwork may extend into them in portrait.
+
+## Screens
+
+### The shell (compact width)
+
+```
+┌──────────────────────────────┐  status bar (transparent, under scrim)
+│ Home                    (◐)  │  top app bar 64 dp: title, avatar 40 dp
+│                              │
+│  shelves / lists             │  scrolls under bars
+│                              │
+│                              │
+│ ┌──────────────────────────┐ │
+│ │▣ Title · Artist   ▷  ⏭ │ │  mini player 64 dp, 8 dp inset, 12 dp radius
+│ └──────────────────────────┘ │
+├──────────────────────────────┤
+│   ⌂ Home   ⌕ Search  ▤ Library│  nav bar 80 dp, + gesture inset
+└──────────────────────────────┘
+```
+
+### Mini player
+
+Docked above the navigation bar on every top-level and detail screen (YouTube Music and Spotify both dock it there).
+
+| Spec | Value |
+|---|---|
+| Height | 64 dp. Artwork 48 dp with an 8 dp radius |
+| Placement | 8 dp from the screen sides, 8 dp above the nav bar; corner radius 12 dp; `Surface` raised and solid |
+| Content | artwork, title (Title Small), artist (Body Small, secondary), play/pause, next. Download and Jam badges inline |
+| Progress | 2 dp line along the bottom edge, not interactive (seeking is on Now Playing) |
+| Tap | expands to Now Playing |
+| Swipe up | expands with the finger; release above 30 % or a fling up completes it (spring, damping 0.9, stiffness 700) |
+| Swipe left / right | next / previous track. The art and text follow the finger, then snap; YouTube Music does the same ([9to5Google 2024](https://9to5google.com/2024/06/08/youtube-music-swipe-gesture)) |
+| Swipe down | when paused, dismisses the mini player and clears the queue, with an Undo snackbar for 5 s (YouTube Music's dismiss, [9to5Google 2023](https://9to5google.com/2023/07/13/youtube-music-dismiss-queue/)). While playing, it does nothing |
+| Long press | the track's context sheet |
+| TalkBack | one node: "Now playing: title by artist. Double-tap to open player". Custom actions: Play/Pause, Next, Previous, Open queue, Dismiss |
+
+The Jam or Connect pill (32 dp high, full width minus 16 dp) docks above the mini player while a session is active: "Jam with 3 people", or "Playing on Living-room PC". Tap opens the sheet.
+
+### Now Playing (full screen)
+
+```
+┌──────────────────────────────┐
+│ ⌄            Song · Video  ⋮ │  collapse, segmented Song/Video (fallback only), menu
+│                              │
+│      ┌──────────────────┐    │
+│      │                  │    │  artwork: width − 48 dp, square, 16 dp radius
+│      │     artwork      │    │  horizontal swipe = skip
+│      │                  │    │
+│      └──────────────────┘    │
+│ Title                    ♡ 👎│  Title Large / Body Large; like, dislike
+│ Artist                       │
+│ ━━━━━━━━━━●───────────────── │  seek bar, 48 dp touch height
+│ 1:12                    3:45 │
+│   ⤮     ⏮     ( ▶ )     ⏭    ↻│  play 72 dp; others 48 dp
+│                              │
+│ ⧉ Devices   ☰ Up next   ♪ Lyrics│  bottom row: Connect, queue, lyrics; Jam in ⋮ and as a chip
+└──────────────────────────────┘
+```
+
+- Background: the palette tint from `PaletteExtractor` (as on desktop). The visualizer is off on mobile (ADR-0262).
+- Swipe down anywhere outside the seek bar collapses to the mini player (it follows the finger). Back does the same.
+- Swipe up from the bottom row, or tap **Up next**, opens the queue sheet.
+- The seek bar shows the time under the finger while dragging, with a 10 ms tick haptic every 10 s of travel (see [Haptics](#haptics)).
+- Like toggles with an optimistic fill and a confirm haptic. Repeat and shuffle cycle in place.
+- Landscape (compact height): the artwork sits on the left half and the controls on the right. The queue and lyrics become a side pane on medium and expanded widths ([Large screens](#tablets-foldables-and-landscape)).
+
+### Queue (bottom sheet)
+
+A modal bottom sheet, expandable to full height, matching M3 bottom sheet specs ([M3 bottom sheets](https://m3.material.io/components/bottom-sheets/specs)):
+
+- 28 dp top corners, a drag handle with a 48 dp touch area, and a maximum width of 640 dp (centred on larger screens).
+- Opens at half height. Dragging up expands it to full height; dragging down or back dismisses it.
+- Each row: artwork 40 dp, title and artist, and a 48 dp drag handle on the right. Long-press on the handle, or press and drag it, reorders the row (the desktop's `DragReorder` logic; the haptic `GESTURE_START` fires when the drag begins).
+- Swiping a row left removes it, with an Undo snackbar.
+- The header shows "Up next", the radio or autoplay state, a **Save as playlist** button and a **Clear** button.
+- TalkBack: per-row custom actions Move up, Move down, Remove, Play next. Drag isn't needed.
+
+### Long-press menus are sheets
+
+Every context menu on mobile is a bottom sheet, not a popup menu. Long-press a row, or tap its ⋮ button (48 dp, always visible on rows: long-press alone isn't discoverable). The sheet has a header with the artwork, title and subtitle, then actions as 56 dp list items with icons:
+
+Play next · Add to queue · Add to playlist · Download / Remove download · Go to album · Go to artist · Start radio · Share · Like/Unlike · Remove from playlist (when owned) · Liner Notes.
+
+The action list is the same `ContextMenuModel` the desktop uses (QT_UI.md "Context menus (7.11)"). Only the presentation differs. Destructive actions are last and coloured with `danger`, and the sheet closes on selection.
+
+### Home, Search and Library
+
+| Screen | Layout on compact width |
+|---|---|
+| **Home** | vertical list of shelves; each shelf is a horizontal carousel of 152 dp cards (artwork 152 dp, 2 lines of text), "Quick picks" as a 4-row grid of song rows paged horizontally. Pull to refresh |
+| **Search** | search field in the top app bar (focus raises the keyboard; Enter or a suggestion submits). Empty state: recent searches (swipe to remove), then Explore: moods and genres as 2-column chips, new releases and charts carousels. Results: filter chips (Songs, Albums, Artists, Playlists, Videos) under the field, then the top result card and lists |
+| **Library** | chips at top: Playlists · Albums · Artists · Songs · Downloads; sort and grid/list toggle in a row under them; liked songs and Downloads pinned first. "New playlist" as a small FAB-style button at the bottom right, above the mini player |
+| **Playlist / album** | collapsing header: artwork 240 dp centred, title, owner, counts, then a row of Play (filled, 56 dp), Shuffle, Download, ⋮. Track rows 64 dp. Header collapses into the top app bar title on scroll |
+| **Artist** | full-bleed artwork header (16:9 to 1:1 depending on width) with a scrim, name in Headline Medium, Subscribe and Shuffle/Radio, then sections (top songs 5 rows + "Show all", albums, singles, videos, related) |
+
+Pull to refresh on Home, Library and the playlist/album/artist pages: the cached page shows at once (ADR-0180). Pulling re-fetches it, and the diff animates in as on desktop (`ListDiff`).
+
+### Lyrics (full screen)
+
+- Synced lyrics scroll with the active line at 35 % from the top, in Headline Small (24 sp). Past and future lines are dimmed.
+- **Tap a line to seek** to its timestamp (Apple Music does this, [Apple HT204459](https://support.apple.com/HT204459)). After a manual scroll, auto-scroll pauses and a "Back to current line" chip appears.
+- Plain (unsynced) lyrics scroll freely.
+- Long-press a line, or use ⋮ → Share, to open the share-card flow (ADR-0044 to ADR-0046). It picks 1 to 4 lines, renders the 9:16 story card with `ShareCardRenderer`, and hands the PNG to the Android share sheet (`ACTION_SEND` with a `FileProvider` URI, [PLATFORM_ANDROID.md](../PLATFORM_ANDROID.md)).
+- The screen stays on (`FLAG_KEEP_SCREEN_ON`) while lyrics are open and playing. The ambient backdrop drifts only when animations are on and Battery Saver is off.
+- On medium and expanded widths, lyrics sit in the supporting pane beside Now Playing.
+
+### Sleep timer
+
+Every major player has one: YouTube Music ([9to5Google 2023](https://9to5google.com/2023/04/27/youtube-music-sleep-timer-rolling-out/)), Spotify ([9to5Google 2019](https://9to5google.com/2019/05/27/spotify-sleep-timer-android/)), Apple Music ([9to5Google 2022](https://9to5google.com/2022/05/03/apple-music-sleep-timer/)). Now Playing ⋮ → Sleep timer opens a sheet with 5, 10, 15, 30, 45 and 60 minutes, "End of track" and a custom duration. While a timer is running, a moon glyph with the remaining time shows next to the title. The volume fades out over the last 10 s. This is a new engine feature (Engine API v21, ROADMAP 14.8). The desktop gets it too.
+
+### Offline and downloads
+
+- **Download** from the context sheet or the playlist/album header. A per-item state ring shows: queued, downloading with %, downloaded, or failed (tap to retry).
+- **Library → Downloads** lists downloaded songs, albums and playlists with the space used, plus a **Smart downloads** switch (later; not M14).
+- **Settings → Downloads**: Wi-Fi only (on by default, like Spotify's "Download using cellular" off by default, [Spotify listen offline](https://support.spotify.com/us/article/listen-offline/)), download quality (Normal 128k / High 256k), storage used and a **Remove all downloads** button.
+- Downloads use the engine's encrypted audio cache and the sequential download worker (ADR-0015, ADR-0023, ADR-0029, ADR-0240). Long downloads run as user-initiated data transfer jobs ([PLATFORM_ANDROID.md](../PLATFORM_ANDROID.md)), with a progress notification while running.
+- **Offline mode:** when `NetworkKind` is `Offline`, Home shows a banner ("You're offline. Showing downloads.") and the Downloads shelf first. Undownloaded items are dimmed and say "Not available offline" when tapped.
+- Premium-only. Downloads follow the same entitlement as on desktop. Free accounts don't see the Download action.
+
+## Data, battery and quality
+
+### Network-aware quality (ADR-0263)
+
+YouTube Music separates Wi-Fi and mobile quality ([YouTube Music audio quality](https://support.google.com/youtubemusic/answer/9076559), [streaming quality on mobile](https://support.google.com/youtubemusic/answer/6313535)), and so does Spotify ([Spotify audio quality](https://support.spotify.com/us/article/audio-quality/)). We do the same.
+
+| Setting | Wi-Fi / unmetered default | Mobile / metered default | Options |
+|---|---|---|---|
+| Streaming quality | Auto (up to 256k, itag 141) | Normal (128k, itag 140) | Low (48k, itag 139) · Normal · High · Auto |
+| Prefetch next 2 tracks | on | off | on/off per network |
+| Downloads | allowed | off | "Download using mobile data" switch |
+| Artwork size | full | reduced (≤ 544 px) | follows Data Saver |
+| Lyrics, Liner Notes fetch | on | on (small) | n/a |
+
+Approximate data per hour of audio at constant bitrate, before container overhead:
+
+| Quality | kbit/s | MB per hour |
+|---|---|---|
+| Low (139) | 48 | ≈ 22 |
+| Normal (140) | 128 | ≈ 58 |
+| High (141) | 256 | ≈ 115 |
+
+When Android's **Data Saver** restricts us (`ConnectivityManager.getRestrictBackgroundStatus()`), there is no prefetch or background fetch on metered networks, and quality caps at Normal unless the user overrode it ([Data Saver](https://developer.android.com/develop/connectivity/network-ops/data-saver)). Network kind comes from `NetworkCapabilities` (`NOT_METERED`) through the platform layer, not from guessing by transport type.
+
+### Battery budget
+
+| Budget | Target | How it's measured (14.9) |
+|---|---|---|
+| Screen-off streaming, 1 h, Wi-Fi | within ±10 % of the YouTube Music app on the same device and song list | `dumpsys batterystats` per-UID estimate, 3 runs |
+| Screen-off playing downloaded music, 1 h | ≤ the streaming figure − 20 % | same |
+| Idle, app in background, not playing | no wakeups from us; no jobs except scheduled downloads | `dumpsys batterystats` wakelocks and jobs, Doze check |
+| Lyrics on screen | one 60 fps scroll only while a line changes; idle otherwise | frame stats |
+
+The rules that get there:
+
+- Wake locks only while Playing or Buffering (ADR-0254).
+- Prefetch whole tracks in one burst rather than trickling, so the radio can sleep.
+- No polling: the library is fetched on open or on pull, and no sync timers run in the background.
+- Respect Doze and App Standby ([Doze](https://developer.android.com/training/monitoring-device-state/doze-standby)).
+- The visualizer is off.
+- Under Battery Saver, ambient animations stop and motion drops to the minimum.
+
+### Performance budget
+
+| Budget | Target on the reference mid-range phone |
+|---|---|
+| Cold start to first frame (splash → shell) | < 1 s; gate in ADR-0252 is 1.2 s |
+| Cold start to cached Home | < 2 s |
+| Tap play to sound (cached player JS) | < 1.5 s on Wi-Fi |
+| Scrolling | no dropped frames at 60 Hz in Home and a 500-track playlist, < 5 % janky at 120 Hz |
+| APK (arm64-v8a) | < 30 MB; gate 35 MB |
+| Memory, foreground, playing | < 250 MB PSS for the app process; jsbox not resident when idle (ADR-0255) |
+
+## Gestures and the thumb zone
+
+On a 6 to 7 inch phone held in one hand, the bottom third of the screen is easy to reach, the middle is reachable, and the top corners are a stretch. So:
+
+- Primary actions sit in the bottom third: the nav bar, the mini player, the Now Playing transport, sheet actions, and the Play/Shuffle row on collection pages (it scrolls up but starts low on short headers).
+- The top app bar holds only rare or safe actions: the avatar, the search field (which raises the keyboard, so typing is low anyway), and a page's ⋮ menu.
+- Sheets open from the bottom with their primary action near the bottom edge.
+- Destructive actions are never in the easiest zone without an Undo.
+
+| Gesture | Where | Same as |
+|---|---|---|
+| Swipe left/right | mini player, Now Playing artwork | Next / Previous buttons |
+| Swipe up | mini player | tap mini player |
+| Swipe down | Now Playing, sheets, lyrics | collapse button ⌄, back |
+| Swipe down (paused) | mini player | context sheet → Close player |
+| Swipe left | queue row, recent search | Remove in its context sheet, with Undo |
+| Long press | any row or card | its ⋮ button |
+| Pull down | Home, Library, collection pages | ⋮ → Refresh (and TalkBack action) |
+| Drag handle | queue row, owned-playlist row (edit mode) | Move up / Move down actions |
+
+Gestures avoid the system edges: no horizontal swipe starts within 24 dp of the left or right edge (system back), and no vertical swipe starts in the bottom gesture inset.
+
+## Haptics
+
+Haptics are short, sparing and tied to a user action. We follow [Android haptics principles](https://developer.android.com/develop/ui/views/haptics/haptics-principles): clear and crisp, never buzzy, and never on passive events such as a track change. Qt has no haptics API for phones, so a JNI `AndroidUi.perform(kind)` calls `View.performHapticFeedback` with `HapticFeedbackConstants`. That respects the user's system touch-feedback setting.
+
+| Event | Constant | Fallback |
+|---|---|---|
+| Like / unlike, download started, added to queue | `CONFIRM` (API 30) | `VIRTUAL_KEY` |
+| Long press opening a context sheet | `LONG_PRESS` | n/a |
+| Queue drag start / drop | `GESTURE_START` / `GESTURE_END` (API 30) | `CLOCK_TICK` |
+| Seek drag, every 10 s step; lyrics line snap | `SEGMENT_TICK` *(API 34, unverified)* | `CLOCK_TICK` |
+| Toggle switches (shuffle, repeat, settings) | `TOGGLE_ON` / `TOGGLE_OFF` *(API 34, unverified)* | `CONTEXT_CLICK` |
+| An action failed (offline, not allowed) | `REJECT` (API 30) | none |
+
+There's a switch in Settings → Accessibility → Haptic feedback (on by default). Haptics are off while TalkBack's own feedback is on.
+
+## Motion
+
+Same character as the desktop (QT_UI.md "Design language and motion"): short, interruptible, never decorative for its own sake. On mobile the durations move toward Material 3's ranges ([M3 easing and duration tokens](https://m3.material.io/styles/motion/easing-and-duration/tokens-specs)): short 50–200 ms, medium 250–400 ms, long 450–600 ms. Gesture-driven transitions use springs so a release continues the finger's velocity.
+
+| Token | Desktop default | Mobile default | Easing / spring |
+|---|---|---|---|
+| `fast` | 120 | 100 | standard `(0.2, 0, 0, 1)` |
+| `normal` | 200 | 250 | standard |
+| `slow` | 320 | 400 | emphasized decelerate `(0.05, 0.7, 0.1, 1)` |
+| `page` | 220 | 300 | enter: emphasized decelerate; exit: emphasized accelerate `(0.3, 0, 0.8, 0.15)` |
+| `panel` (sheet, Now Playing expand) | 260 | 350 | spring: damping 0.9, stiffness 700 (M3 "default spatial") when released from a drag |
+| `list` | 180 | 200 | standard |
+| `shimmer`, `spinner`, `ambient`, `splash` | unchanged | unchanged | n/a |
+
+Fast gestures (mini player swipe-skip snap) use damping 0.9 / stiffness 1400 ("fast spatial"). Colour and opacity changes use damping 1.0 / stiffness 1600 ("default effects"). These spring values are from M3 Expressive's motion tokens ([M3 Expressive](https://developer.android.com/develop/ui/compose/designsystems/material3-expressive)).
+
+**Reduced motion.** When Android's "Remove animations" is on (`Settings.Global.ANIMATOR_DURATION_SCALE` = 0), `Theme.motion` returns 0 for every token, the same as the desktop's Windows "Animation effects" switch. Any other system scale multiplies our durations too. The in-app Animations switch and speed stay. The test rule "no duration literal in QML" applies to the mobile QML.
+
+## Typography, spacing and size specs
+
+Our tokens keep their names. Mobile sets the sizes in sp (text) and dp (everything else), following the M3 type scale ([M3 type scale tokens](https://m3.material.io/styles/typography/type-scale-tokens)). The font stays the system UI font (Roboto or the OEM font; ADR-0019's "system font" rule).
+
+| Our role | Used for | Mobile size / line height (sp) | Weight |
+|---|---|---|---|
+| `display` | artist name on header (expanded) | 36 / 44 | Bold |
+| `headline` | page titles, Now Playing title on tablets | 28 / 36 | Bold |
+| `headlineSmall` | lyrics active line, collapsed page title | 24 / 32 | SemiBold |
+| `title` | Now Playing title, section headers | 22 / 28 | SemiBold |
+| `titleSmall` | row titles, mini player title | 16 / 24 | Medium |
+| `body` | descriptions, settings | 14 / 20 | Regular |
+| `caption` | artist/subtitle on rows, times | 12 / 16 | Regular |
+| `label` | chips, nav bar labels, buttons | 12 / 16 (nav), 14 / 20 (buttons) | Medium |
+
+| Element | Size (dp) |
+|---|---|
+| Minimum touch target | 48 × 48, for everything tappable ([Android touch targets](https://support.google.com/accessibility/android/answer/7101858)) |
+| Navigation bar | 80 high (M3 baseline; 64 in M3 Expressive), indicator 64 × 32, icon 24 ([M3 navigation bar](https://m3.material.io/components/navigation-bar/specs)) |
+| Navigation rail (medium+) | 80 wide (96 in Expressive) |
+| Top app bar | 64 (small), up to 152 (large, collapsing) |
+| Mini player | 64 high, 8 inset, 12 radius |
+| List row | 56 (one line), 64 (song row, artwork 48), 72 (two lines + artwork 56) |
+| Card (shelf) | 152 artwork, 8 radius; 2 lines below |
+| Bottom sheet | 28 top radius, handle 32 × 4 in a 48 touch area, max width 640 ([M3 bottom sheets](https://m3.material.io/components/bottom-sheets/specs)) |
+| Screen margins | 16 (compact), 24 (medium), 24 + panes (expanded) |
+| Spacing tokens | 4, 8, 12, 16, 24, 32 (the desktop `spacing` tokens, unit dp) |
+| Corner radius scale | 4, 8, 12, 16, 28 (from M3's 0–48 scale, [M3 shape](https://m3.material.io/styles/shape/corner-radius-scale)) |
+| Play button (Now Playing) | 72; other transport buttons 48 (24 icon) |
+
+## Brand and themes on mobile
+
+Kept:
+
+- The brand, wordmark, icon and colour roles. ADR-0019 holds: no YouTube logos.
+- The four built-in themes and user JSON themes, including their validation and the contrast check (THEMING_AND_SKINS.md).
+- The palette tint from artwork, the same `PaletteExtractor` and `Theme` objects, and the token names.
+
+Changed on mobile:
+
+| Area | Desktop | Mobile |
+|---|---|---|
+| Units | px at Windows scaling | dp/sp; type follows the user's font scale |
+| Materials | acrylic and blur for raised surfaces | **solid** raised surfaces (blur costs GPU and battery on phones); a translucent scrim only over artwork |
+| Hairlines and shadows | hairline + soft shadow | elevation by tonal colour shift (M3 style) plus a hairline in dark themes; no shadow under the nav bar |
+| Motion tokens | desktop defaults | mobile defaults above; themes may still override in range |
+| Hover states | fade on hover | none; pressed state is an 8 % state layer plus the dip |
+| Extra theme | n/a | **System colours** (Material You): Android 12+ dynamic colour from the wallpaper, read through JNI ([dynamic colours](https://developer.android.com/develop/ui/views/theming/dynamic-colors)), mapped onto our roles, contrast-checked like any theme (ADR-0263). Not the default: the default stays our dark theme |
+| Skins (QML) | user QML skins (ADR-0025) | not supported (ADR-0262); themes only |
+| App icon | Windows icon | adaptive icon (foreground + background layers) and a **monochrome** layer for themed icons |
+| Splash | in-app startup animation | Android 12 system splash with the icon, handed over to the in-app splash with `QAndroidApplication::hideSplashScreen` (Qt 6.10+) |
+
+## Media notification, lock screen and other surfaces
+
+All of these come from the one media session (ADR-0254). The system renders them; we supply metadata, artwork and commands ([media controls](https://developer.android.com/media/implement/surfaces/mobile)).
+
+| Surface | What shows |
+|---|---|
+| Notification and quick settings | artwork, title, artist, the session's colour from the artwork, seek bar, and up to 5 command slots. The compact view shows 3: **Previous, Play/Pause, Next**. The other slots hold **Like** (custom command, toggled glyph) and **Shuffle** or **Close** |
+| Lock screen | the same player, from the session |
+| Bluetooth / car head units (AVRCP) | title, artist, album, duration, play state; Next/Previous/Play/Pause |
+| Wired headset | single press play/pause, double next, triple previous (the system maps them) |
+| Wear OS | the system's media controls, from the session |
+| Output switcher | the system's media output picker (we don't build a device picker; ADR-0256) |
+
+- The seek bar appears only when the session reports a duration and `COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM`.
+- Live radio without a duration shows no seek bar.
+- Tapping the notification opens Now Playing, using an immutable `PendingIntent` to our activity.
+- The notification belongs to the media channel ("Playback", low importance, no sound) and doesn't need `POST_NOTIFICATIONS` ([notification permission exemptions](https://developer.android.com/develop/ui/compose/notifications/notification-permission)).
+
+## The Jam and Connect from the phone
+
+On desktop, the phone could only join a Jam through the web join page, or act as a Connect remote through a browser. With the Android client, the phone plays the music itself.
+
+**The Jam:**
+
+- **Host from the phone.** Now Playing → Jam → Start. The sheet shows the join link and its QR code (the same `JamQrCode` rendering), a **Share link** button (Android share sheet), the guest list, and the permissions toggles from ADR-0076.
+- **Join from the phone.** Open a Jam link (`https://<jam-host>/j/...` or `unrecorded://jam/...`) to open the app on the join sheet. Without the app, the web join page still works.
+- Guests in the app play in sync on their phone's audio, with the desktop's drift correction. Guests on the web page stay remote controls.
+- The Jam pill above the mini player shows the session.
+- With the screen off, sync keeps working: the media service keeps the process alive (ADR-0254).
+
+**Connect:**
+
+- **The phone as a device.** The phone shows up in the desktop's Connect device list and can be the player: "Play on Pixel 8".
+- **The phone as a remote.** Now Playing → Devices opens a sheet listing paired devices. Picking one hands playback over. Local playback stops, and the mini player switches to remote mode with a cast-style glyph and the device name; its controls drive the remote device.
+- **Pairing a new device** is a typed 8-character code first. The desktop pairing QR encodes a link, so scanning it with the phone's camera app opens our app on the pairing sheet with the code filled in (the link router). Scanning from inside the app needs the camera permission and is deferred.
+- Group and device keys are stored as on desktop, Keystore-wrapped in `no_backup` (ADR-0259).
+
+## Accessibility
+
+Same bar as the desktop (ADR-0057), with Android's tools. Qt 6.12 improved Android accessibility, but known TalkBack issues remain (ADR-0252 gate, risk register). We test every page with TalkBack in 14.6, not at the end.
+
+- **TalkBack:**
+  - Every control has an accessible name and role.
+  - Rows are single focusable nodes ("Song, title, by artist, 3:45").
+  - Gestures have custom actions (`AccessibilityAction`, [accessibility principles](https://developer.android.com/guide/topics/ui/accessibility/principles)): mini player Next, Previous, Open queue, Dismiss; queue rows Move up, Move down, Remove; cards Play, Open, More options.
+  - Live regions announce track changes on Now Playing only, never in the background.
+  - Focus moves into a sheet when it opens and returns to its origin when it closes.
+- **Large fonts.**
+  - Android 14's non-linear font scaling goes up to 200 % ([Android 14 features](https://developer.android.com/about/versions/14)). All text in sp.
+  - Rows grow in height instead of truncating to one line. Two-line titles wrap.
+  - The nav bar hides labels above 150 % only if they'd overflow, and TalkBack still reads them.
+  - Test at 100, 130 and 200 %.
+- **Contrast.**
+  - Every theme passes WCAG AA 4.5:1 for text (the existing theme validator).
+  - Text over artwork always has a scrim. The "System colours" theme is checked like any other.
+- **Touch targets.** 48 × 48 dp minimum, with spacing so adjacent targets don't overlap.
+- **Reduced motion.** See [Motion](#motion).
+- **Switch Access and keyboards.**
+  - Focus order is logical, and every action is reachable without gestures.
+  - External keyboards work: Tab, Enter, Space for play/pause, and media keys through the session.
+- **Captions and audio.** Not applicable to audio; music videos in the fallback show YouTube's captions.
+
+## Tablets, foldables and landscape
+
+Layout is driven by window size classes, not device type ([window size classes](https://developer.android.com/develop/ui/compose/layouts/adaptive/use-window-size-classes)). The window can be resized in multi-window and on foldables at any time. At target 36, orientation locks are ignored on displays ≥ 600 dp ([Android 16 behaviour changes](https://developer.android.com/about/versions/16/behavior-changes-16#ignore-orientation)), so every screen supports every orientation.
+
+| Width class | dp | Navigation | Layout |
+|---|---|---|---|
+| Compact | < 600 | bottom nav bar, mini player above it | single pane; Now Playing full screen; queue/lyrics as sheets / full screen |
+| Medium | 600–839 | navigation rail on the left (80 dp) | single pane with wider grids; Now Playing full screen with **queue or lyrics in a 360 dp supporting pane** in landscape |
+| Expanded | 840–1199 | navigation rail | **list-detail** for Library (list 360 dp + detail); Now Playing as a full screen with a supporting pane (queue / lyrics tabs) |
+| Large / extra-large | 1200–1599 / ≥ 1600 | rail with labels (or expanded rail) | as expanded, wider content max 1040 dp centred; mini player becomes a **player bar** across the bottom (desktop-like) |
+
+- **Compact height** (landscape phone, < 480 dp high): the nav bar stays at the bottom. Now Playing switches to the side-by-side layout (artwork left, controls right), and sheets open at full height.
+- **Foldables:**
+  - Unfolding moves from compact to medium or expanded without losing state (scroll position, sheet state, playback).
+  - Tabletop posture (half-folded, hinge horizontal) puts the artwork above the fold and the controls below. This needs `WindowLayoutInfo` through JNI and is **later** (not M14), because of Qt's open foldable issues (QTBUG-126122, -132169).
+- **Multi-window and desktop windowing** (Android 16+): the layout follows the window's size class, and playback continues while the window is unfocused.
+
+## Every desktop page, mapped
+
+| Desktop page / surface | Mobile screen | Notes |
+|---|---|---|
+| Sidebar | navigation bar (compact) / rail (medium+) | 3 destinations; playlists move into Library |
+| Title bar, window buttons | system status bar; top app bar | n/a on Android |
+| Home (`ShelfPage`) | **Home** tab | shelves as carousels; Quick picks as paged grid |
+| Explore (`ExplorePage`) | **Search** tab empty state | moods/genres chips, new releases |
+| Charts (`ChartsPage`) | Search empty state → Charts | full page on tap |
+| Search (`SearchPage`, `SearchSuggestions`) | **Search** tab | suggestions under the field; filter chips |
+| Library (`LibraryPage`) | **Library** tab | chips per kind; Downloads added |
+| Playlist / album (`TrackListPage`) | collection page | collapsing header; edit mode for owned playlists with drag handles |
+| Artist (`ArtistPage`) | artist page | full-bleed header |
+| Player bar (`PlayerBar`) | **mini player** (compact/medium), player bar (large) | swipe gestures |
+| Now Playing | full-screen Now Playing | swipe down to collapse |
+| Queue drawer | **queue bottom sheet** / supporting pane | |
+| Lyrics view | full-screen lyrics / supporting pane | tap to seek |
+| Share-card dialog | share flow → Android share sheet | `ShareCardRenderer` reused |
+| Context menus | **bottom sheets** | same `ContextMenuModel` |
+| Account menu (`AccountMenu`) | **account sheet** from the avatar | account switching (1.7.3) inside |
+| Settings (`SettingsPage`) | Settings (full-screen pages, grouped list) | desktop-only sections hidden (ADR-0262); new: Data and downloads, Haptics |
+| Themes (`ThemesPage`) | Themes (from account sheet) | import from file via the system picker; no skins |
+| History (`HistoryPage`) | History and stats (account sheet) | charts reflow to one column |
+| Liner Notes (`LinerNotesPage`, card) | Liner Notes (from a track's sheet or account sheet) | without the AI narrative (ADR-0262) |
+| Jam panel | **Jam sheet** + pill | host and join on the phone |
+| Connect devices panel | **Devices sheet** + pill | phone can play |
+| Assistant / AI pages (`AssistantPage`, `AiPage`) | not in M14 | deferred (ADR-0262) |
+| Migrate & sync (`MigratePage`) | not in M14 | deferred; do it on the desktop |
+| Mini player window, tray, taskbar, hotkeys, Discord | none | dropped (ADR-0262); the notification and lock screen replace the tray and mini player |
+| Visualizer background | none | deferred (ADR-0262) |
+| Startup splash | system splash → in-app splash | |
+| Sign-in (WebView2 window) | `LoginActivity` (full-screen WebView) | ADR-0258 |
+| Banners, toasts, error UX (7.14) | snackbars above the mini player; banners under the top app bar | same messages |
+| Onboarding guide (`GuideStep`) | 3-step first-run on phone (sign in, data settings, notification/battery tips) | |
+
+```mermaid
+flowchart LR
+    START(["Launch"]) --> SPL["System splash"] --> SIGNED{"Signed in?"}
+    SIGNED -->|no| ONB["First run: sign in · data choices"] --> LOGIN["LoginActivity (WebView)"] --> HOME
+    SIGNED -->|yes| HOME["Home"]
+    HOME <--> SEARCH["Search / Explore"]
+    HOME <--> LIB["Library"]
+    SEARCH <--> LIB
+    HOME --> COLL["Playlist / album"]
+    HOME --> ART["Artist"]
+    SEARCH --> COLL
+    SEARCH --> ART
+    SEARCH --> CHARTS["Charts / mood page"]
+    CHARTS --> COLL
+    LIB --> COLL
+    LIB --> ART
+    LIB --> DL["Downloads"]
+    ART --> COLL
+    COLL --> CTX["Context sheet"]
+    ART --> CTX
+    CTX --> ADDPL["Add to playlist sheet"]
+    CTX --> SHARE["Android share sheet"]
+    CTX --> LN["Liner Notes"]
+    MINI["Mini player"] --> NP["Now Playing"]
+    NP --> Q["Queue sheet"]
+    NP --> LY["Lyrics"]
+    LY --> CARD["Share card"] --> SHARE
+    NP --> JAM["Jam sheet"]
+    NP --> DEV["Devices sheet"]
+    NP --> SLEEP["Sleep timer sheet"]
+    HOME --> ACC["Account sheet"]
+    ACC --> SET["Settings"]
+    ACC --> HIS["History and stats"]
+    ACC --> THM["Themes"]
+    ACC --> LN
+    ACC --> JAM
+    ACC --> DEV
+    SET --> SETD["Data and downloads"]
+    SET --> SETA["Accounts · sign out"]
+    NOTIF(["Notification / lock screen"]) --> NP
+    LINK(["Jam / Connect link"]) --> JAM
+    LINK --> DEV
+```
+
+## Patterns borrowed, and from whom
+
+| Pattern | Seen in | What we take |
+|---|---|---|
+| Mini player swipe to skip, Cast where Next was | YouTube Music ([9to5Google 2023](https://9to5google.com/2023/05/10/youtube-music-miniplayer-redesign/), [2024](https://9to5google.com/2024/06/08/youtube-music-swipe-gesture)) | swipe to skip; we keep Next (Connect lives on Now Playing) |
+| Swipe down to dismiss the player and queue | YouTube Music ([9to5Google 2023](https://9to5google.com/2023/07/13/youtube-music-dismiss-queue/)) | while paused, with Undo |
+| Separate Wi-Fi and mobile quality, "Always high" | YouTube Music ([help](https://support.google.com/youtubemusic/answer/6313535)) | per-network quality |
+| Downloads off on cellular by default, Data Saver | Spotify ([offline](https://support.spotify.com/us/article/listen-offline/), [data use](https://support.spotify.com/us/article/internet-and-data-usage/)) | Wi-Fi-only default |
+| Jam by link and QR | Spotify ([Jam](https://support.spotify.com/us/article/jam/)) | our Jam already does this; now hostable from the phone |
+| Tap a lyric line to seek | Apple Music ([HT204459](https://support.apple.com/HT204459)) | tap to seek |
+| Full-screen lyrics with share | Spotify ([lyrics](https://support.spotify.com/us/article/lyrics/)), Apple Music | share cards |
+| Sleep timer | all three (links above) | new engine feature |
+
+We don't copy their look, icons or wording.
+
+## Later (not M14)
+
+- Home-screen widgets: a 4×1 mini player and a 2×2 artwork-plus-controls widget, through `RemoteViews` or Glance in Kotlin, reading the session.
+- Android Auto (ADR-0254).
+- Tabletop posture.
+- In-app QR scanning.
+- Smart downloads.
+- Visualizer as an opt-in.
+- Settings and themes backup opt-in.
+- Material You themed icon variants beyond the monochrome layer.
+
+## Sources
+
+Read on 2026-12-29. Material 3 values (navigation bar, sheets, motion, type, shape) are from the M3 spec pages; M3 Expressive values are noted where they differ.
+
+- Material 3: [navigation bar](https://m3.material.io/components/navigation-bar/specs), [navigation rail](https://m3.material.io/components/navigation-rail/specs), [bottom sheets](https://m3.material.io/components/bottom-sheets/specs), [easing and duration tokens](https://m3.material.io/styles/motion/easing-and-duration/tokens-specs), [type scale tokens](https://m3.material.io/styles/typography/type-scale-tokens), [shape corner radius scale](https://m3.material.io/styles/shape/corner-radius-scale), [M3 Expressive (motion springs)](https://developer.android.com/develop/ui/compose/designsystems/material3-expressive)
+- Android: [predictive back](https://developer.android.com/design/ui/mobile/guides/patterns/predictive-back), [edge-to-edge](https://developer.android.com/develop/ui/views/layout/edge-to-edge), [touch target size](https://support.google.com/accessibility/android/answer/7101858), [dynamic colours](https://developer.android.com/develop/ui/views/theming/dynamic-colors), [media controls](https://developer.android.com/media/implement/surfaces/mobile), [notification permission](https://developer.android.com/develop/ui/compose/notifications/notification-permission), [window size classes](https://developer.android.com/develop/ui/compose/layouts/adaptive/use-window-size-classes), [Android 16 orientation changes](https://developer.android.com/about/versions/16/behavior-changes-16#ignore-orientation), [haptics principles](https://developer.android.com/develop/ui/views/haptics/haptics-principles), [accessibility principles](https://developer.android.com/guide/topics/ui/accessibility/principles), [AccessibilityAction](https://developer.android.com/reference/android/view/accessibility/AccessibilityNodeInfo.AccessibilityAction), [Android 14 (non-linear font scaling)](https://developer.android.com/about/versions/14), [Data Saver](https://developer.android.com/develop/connectivity/network-ops/data-saver), [Doze and App Standby](https://developer.android.com/training/monitoring-device-state/doze-standby)
+- Qt 6.12: [what's new](https://doc.qt.io/qt-6/whatsnew612.html), [SafeArea](https://doc.qt.io/qt-6/qml-qtquick-safearea.html), [Android platform notes](https://doc.qt.io/qt-6/android-platform-notes.html)
+- Apps: [YouTube Music audio quality](https://support.google.com/youtubemusic/answer/9076559), [YouTube Music mobile streaming quality](https://support.google.com/youtubemusic/answer/6313535), [Spotify audio quality](https://support.spotify.com/us/article/audio-quality/), [Spotify data use](https://support.spotify.com/us/article/internet-and-data-usage/), [Spotify offline](https://support.spotify.com/us/article/listen-offline/), [Spotify Jam](https://support.spotify.com/us/article/jam/), [Spotify lyrics](https://support.spotify.com/us/article/lyrics/), [Apple Music lyrics](https://support.apple.com/HT204459), 9to5Google on [YouTube Music's mini player](https://9to5google.com/2023/05/10/youtube-music-miniplayer-redesign/), [swipe gesture](https://9to5google.com/2024/06/08/youtube-music-swipe-gesture), [dismiss queue](https://9to5google.com/2023/07/13/youtube-music-dismiss-queue/), sleep timers in [YouTube Music](https://9to5google.com/2023/04/27/youtube-music-sleep-timer-rolling-out/), [Spotify](https://9to5google.com/2019/05/27/spotify-sleep-timer-android/) and [Apple Music](https://9to5google.com/2022/05/03/apple-music-sleep-timer/)
