@@ -1358,6 +1358,7 @@ A failed connect to a gateway is retried elsewhere at once (`timeout connect 1s`
 **Context:** the user decided there will be no iPhone version (2026-12-29). Building for iOS would also need macOS, Xcode and an Apple developer account.
 **Decision:** Unrecorded's mobile client is Android only. No iOS work, no future-consideration entry.
 **Consequences:** portable engine code still avoids Android-only types (ADR-0251), because the desktop shares it, not for an iOS port.
+
 ### ADR-0248: Android toolchain: Qt cross-built from the same verified sources, NDK r30 with vcpkg chained, OpenSSL 3.5 LTS as curl's TLS on Android, Gradle 9.9.4 for APKs (2026-12-29, ROADMAP 14.0)
 **Context:** Phase 14 needs Qt 6.12.1 for Android arm64-v8a, the engine's vcpkg dependencies for Android, and a proven APK pipeline. Qt 6.12's supported configuration is NDK r30 (30.0.16248370), Android API 28 to 37, JDK 21, Gradle 9.5.1 with AGP 9.2.1; its source-build page mentions Mingw-w64 13.1 on Windows hosts. On Android, where curl has no Schannel, vcpkg's `curl[ssl]` resolves to the baseline's OpenSSL 3.6.5, and the 3.6 series is out of support (openssl-library.org lists only 4.1, 4.0 and 3.5 LTS, "all versions not listed above are out of support"). Qt 6.12.1's Gradle 9.5.1 is affected by 12 Gradle advisories (GRADLE-2026-0003 to -0015) fixed in 9.9.4.
 **Decision:**
