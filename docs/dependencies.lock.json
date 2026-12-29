@@ -1,7 +1,7 @@
 {
   "$comment": "Pins that tools/cve-check.ps1 sends to OSV.dev (docs/DEPENDENCIES.md, 'Automated CVE check'). Each 'osv' block is the query: a package (ecosystem + name, version from the entry) or the upstream commit of the release tag. 'check' makes the script fail when the file no longer contains the pinned string, so this list cannot silently drift from the build. Update the entry (version, tag, commit) in the same commit as the pin.",
   "schema": 1,
-  "reviewed": "2026-11-28",
+  "reviewed": "2026-12-29",
   "vcpkg": {
     "manifest": "vcpkg.json",
     "baselineFrom": "vcpkg.json builtin-baseline (read from VCPKG_ROOT's git: versions/baseline.json at that commit)",
@@ -17,15 +17,24 @@
       "zlib":          { "version": "1.4",          "via": "curl",   "repo": "https://github.com/madler/zlib",             "tag": "v1.4",            "osv": { "commit": "99623ef7097352da7993ba614161fd6a311e046e" } },
       "brotli":        { "version": "1.2.1",        "via": "curl[brotli]", "repo": "https://github.com/google/brotli",     "tag": "v1.2.1",          "osv": { "commit": "db24a98aed38a16de78cc05ca15cdd8dc2a0d92d" } },
       "nghttp2":       { "version": "1.71.0",       "via": "curl[http2]",  "repo": "https://github.com/nghttp2/nghttp2",   "tag": "v1.71.0",         "osv": { "commit": "80dcb8140af050fac91a7e6af4fc6dd013404bd1" } },
-      "wil":           { "version": "1.0.260126.7", "via": "webview2", "repo": "https://github.com/microsoft/wil",         "tag": "v1.0.260126.7",   "osv": { "commit": "cbf677fb0a942557d08fd129f4c106a76247b2ec" } }
+      "wil":           { "version": "1.0.260126.7", "via": "webview2", "repo": "https://github.com/microsoft/wil",         "tag": "v1.0.260126.7",   "osv": { "commit": "cbf677fb0a942557d08fd129f4c106a76247b2ec" } },
+      "openssl":       { "version": "3.5.10",       "via": "curl[ssl] on Android only (Windows uses Schannel)", "overlay": "ports/openssl/portfile.cmake", "pin": "SHA512 49493c3a39e46275140dba404d6f0130a5c9a55523284ac2982954fb4797eeb04ae5bccd01efc86f97444cff2416b3a1f684a664be8d7ca098455d9a741987dd", "repo": "https://github.com/openssl/openssl", "tag": "openssl-3.5.10 (signed release tarball)", "osv": { "commit": "938b2b47eb2a7c2d12fd0f23aa14b560249883ca" } }
     }
   },
   "components": [
-    { "name": "Qt qtbase",          "version": "6.12.1", "role": "app (Core, Gui, Network, Qml runtime)", "check": { "file": "tools/build-qt.ps1", "contains": "[string]$Version = '6.12.1'" }, "osv": { "commit": "5af1a37e31a869cd6eb8a73d82e2c71a450e6634" } },
+    { "name": "Qt qtbase",          "version": "6.12.1", "role": "app (Core, Gui, Network, Qml runtime); desktop and Android builds", "check": { "file": "tools/build-qt.ps1", "contains": "[string]$Version = '6.12.1'" }, "osv": { "commit": "5af1a37e31a869cd6eb8a73d82e2c71a450e6634" } },
     { "name": "Qt qtdeclarative",   "version": "6.12.1", "role": "app (Qml, Quick, Controls)", "check": { "file": "tools/build-qt.ps1", "contains": "'qtdeclarative'" }, "osv": { "commit": "935c3c01bc74fee3b8725ae502cd67bb99e3b7e2" } },
     { "name": "Qt qtsvg",           "version": "6.12.1", "role": "app (icons, qsvg plugin)", "check": { "file": "tools/build-qt.ps1", "contains": "'qtsvg'" }, "osv": { "commit": "ce2d9787bf7c6e4d9ab79b33b99ebbcfec7aef00" } },
     { "name": "Qt qtimageformats",  "version": "6.12.1", "role": "app (qwebp plugin)", "check": { "file": "tools/build-qt.ps1", "contains": "'qtimageformats'" }, "osv": { "commit": "032f617fbb10c3116e1cf23b630974f9f729efd1" } },
     { "name": "Qt qtshadertools",   "version": "6.12.1", "role": "build only (qsb)", "check": { "file": "tools/build-qt.ps1", "contains": "'qtshadertools'" }, "osv": { "commit": "e727b6e7e5f0f3b33f6472d8fb66dff637ac2cb1" } },
+    { "name": "Qt for Android (same five modules)", "version": "6.12.1", "role": "Android arm64-v8a build from the same verified archives", "check": { "file": "tools/build-qt-android.ps1", "contains": "[string]$Version = '6.12.1'" }, "osv": null, "manual": "Same source commits as the Qt rows above (queried there); read qt.io/security-advisories for Android-only issues (FreeType renders all fonts there)." },
+    { "name": "Android NDK",        "version": "30.0.16248370", "role": "Android compiler (r30, Clang 21)", "check": { "file": "tools/dev-shell-android.ps1", "contains": "'30.0.16248370'" }, "osv": { "commit": "83bbb5ac0d70b4d61f3a6abf90e18da62175e072" } },
+    { "name": "Android SDK build-tools", "version": "37.0.0", "role": "aapt2, zipalign, apksigner", "check": { "file": "tools/dev-shell-android.ps1", "contains": "'37.0.0'" }, "osv": null, "manual": "No OSV ecosystem: check source.android.com/security/bulletin and the build-tools release notes." },
+    { "name": "Android SDK platform", "version": "android-37.0", "role": "compileSdk stubs (never shipped)", "check": { "file": "tools/dev-shell-android.ps1", "contains": "'android-37.0'" }, "osv": null, "manual": "Compile-time stubs only; re-check the archive SHA-1 against repository2-3.xml when it changes." },
+    { "name": "Temurin JDK",        "version": "21.0.13.1", "role": "Gradle / androiddeployqt runtime (build machine only)", "check": { "file": "tools/dev-shell-android.ps1", "contains": "'21.0.13.1'" }, "osv": null, "manual": "No OSV ecosystem for the JDK: compare with the Oracle Critical Patch Update and Adoptium's newest 21 release each quarter." },
+    { "name": "Gradle (Qt's bundled wrapper)", "version": "9.5.1", "role": "builds Qt for Android's own jars at Qt build time only", "check": { "file": "tools/build-qt-android.ps1", "contains": "ACTION_RESOLVE_GRADLE" }, "osv": { "ecosystem": "Maven", "name": "org.gradle:gradle-core" } },
+    { "name": "Gradle (APK builds)", "version": "9.9.4", "role": "builds our APKs (wrapper override in the target's android/ folder)", "check": { "file": "tools/android-hello/android/gradle/wrapper/gradle-wrapper.properties", "contains": "b2e9488498a2495d12f499d55c9a16fc48b1961ef051d384e13276e333de9f9b" }, "osv": { "ecosystem": "Maven", "name": "org.gradle:gradle-core" } },
+    { "name": "Android Gradle Plugin", "version": "9.2.1", "role": "APK packaging (Qt 6.12's Gradle template)", "osv": { "ecosystem": "Maven", "name": "com.android.tools.build:gradle" } },
     { "name": "Node.js",            "version": "26.13.1", "role": "Jam server runtime (image) and server/jam dev", "check": { "file": "server/jam/Dockerfile", "contains": "node:26.13.1-alpine3.23@sha256:39d8c143e60e99ae98f014bebea1e72fc96d3c9bdf9504bc3a27af5c05bfa39f" }, "osv": { "commit": "e9c277643b0249c50f6e6de5413be8a88ea11b6a" } },
     { "name": "Caddy",              "version": "2.11.9", "role": "TLS proxy on the production Jam nodes", "check": { "file": "server/jam/deploy/aws/setup.sh", "contains": "caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0" }, "osv": { "ecosystem": "Go", "name": "github.com/caddyserver/caddy/v2" } },
     { "name": "Caddy (git)",        "version": "2.11.9", "role": "same pin, commit query", "osv": { "commit": "0d98caea58f794f88e709b1bef2880996a471bca" } },

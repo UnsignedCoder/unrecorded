@@ -21,7 +21,7 @@ flowchart LR
 | MSVC | 14.51 (VS Build Tools 2026) | Visual Studio Installer | C++ workload + Windows SDK 10.0.26100 |
 | CMake / Ninja | 4.3.1 / 1.13.2 | bundled with VS (or CLion) | `dev-shell.ps1` puts them on PATH |
 | vcpkg | commit `2ab92b4e3e752f1f9d4bf4385f840c52d211e1ef`, tool 2026-10-29 | `git clone https://github.com/microsoft/vcpkg C:\dev\vcpkg` | Pinned and audited (`docs/DEPENDENCIES.md`). Verify `vcpkg.exe` with `Get-AuthenticodeSignature`: it must say Valid, Microsoft Corporation |
-| Qt | 6.12.1 LTS | `tools/build-qt.ps1` (source build, SHA-256 verified) | Modules: qtbase, qtshadertools, qtsvg, qtimageformats, qtdeclarative |
+| Qt | 6.12.1 LTS | `tools/build-qt.ps1` (source build, SHA-256 verified; `tools/qt-source.ps1` does the check, shared with the Android build) | Modules: qtbase, qtshadertools, qtsvg, qtimageformats, qtdeclarative |
 
 > Visual Studio ships its own vcpkg, and `vcvars` points `VCPKG_ROOT` at it. `dev-shell.ps1` overrides that with the pinned clone (relocatable via `YTM_VCPKG_ROOT`).
 
@@ -155,6 +155,69 @@ powershell -ExecutionPolicy Bypass -File tools\signing-selftest.ps1
 3. Use `find_package(... CONFIG REQUIRED)` in the relevant `CMakeLists.txt`. Link PRIVATE unless it appears in a public header.
 4. Never vendor code without recording the exact commit and hash in `DEPENDENCIES.md`.
 5. Add it to `docs/dependencies.lock.json`: version, upstream tag and the tag's commit (`git ls-remote <repo> refs/tags/<tag>^{}`), or its OSV ecosystem and name. `tools\cve-check.ps1` fails while a vcpkg dependency has no entry, or when an entry no longer matches the pin.
+
+## Android (Phase 14 toolchain, ADR-0248)
+
+```mermaid
+flowchart LR
+    SRC[("C:\dev\qt-src\6.12.1<br/>tarballs checked against<br/>tools/qt-6.12.1.sha256")] --> HQ["tools/build-qt.ps1<br/>msvc2022_64 (host Qt)"]
+    SRC --> AQ["tools/build-qt-android.ps1<br/>android_arm64_v8a"]
+    HQ -->|"QT_HOST_PATH<br/>moc, rcc, qmlcachegen, qsb,<br/>androiddeployqt"| AQ
+    GR[("C:\dev\gradle<br/>GRADLE_USER_HOME")] -->|"Qt's Java parts"| AQ
+    DS["tools/dev-shell-android.ps1<br/>SDK, NDK r30, JDK 21,<br/>CMake/Ninja, no MSVC"] --> P["cmake --preset android-debug"]
+    VC[("vcpkg + triplets/arm64-android-ytm<br/>chained with the NDK toolchain")] --> P
+    AQ -->|"QT_ROOT_ANDROID"| P
+    P --> H["app-android-hello_make_apk<br/>androiddeployqt + Gradle 9.9.4"]
+    H --> APK["debug-signed APK<br/>apksigner verify"]
+```
+
+### Toolchain (Android)
+
+| Tool | Version | Source | Notes |
+|---|---|---|---|
+| Android NDK | **r30, 30.0.16248370** | `sdkmanager "ndk;30.0.16248370"` | The NDK Qt 6.12 is built and tested with (Qt "Supported Configurations"). Clang 21 |
+| SDK platform | **android-37.0** (r02) | `sdkmanager "platforms;android-37.0"` | compileSdk; Qt 6.12's default for its Java code |
+| SDK build-tools | **37.0.0** | `sdkmanager "build-tools;37.0.0"` | `apksigner`, `zipalign`, `aapt2` |
+| SDK cmdline-tools, platform-tools | 24.0, 37.0.3 | Android Studio SDK Manager | `sdkmanager`; `adb` is not used by the build |
+| JDK | **Temurin 21.0.13.1+2** | adoptium.net | `%LOCALAPPDATA%\Programs\Temurin\jdk-21.0.13.1+2`, Authenticode: Eclipse Foundation |
+| Gradle | 9.5.1 (Qt's own Java build), **9.9.4 (APKs)** | services.gradle.org, SHA-256 pinned in each `gradle-wrapper.properties` | APKs override Qt's template pin (ADR-0248) |
+| Android Gradle Plugin | 9.2.1 | Google Maven | Pinned by Qt 6.12.1's templates |
+| Qt for Android | 6.12.1, `C:\dev\Qt\6.12.1\android_arm64_v8a` | `tools/build-qt-android.ps1` | Same modules and the same verified sources as the desktop; release-only |
+| API levels | minSdk **30** (Android 11), targetSdk and compileSdk **37** | user decision (ADR-0260); Qt 6.12 supports API 28 to 37 | `ANDROID_PLATFORM=android-30` and `ANDROID_MIN_SDK_VERSION=30` in the presets, `VCPKG_CMAKE_SYSTEM_VERSION 30` in both Android triplets. Qt itself is built for its own minimum, `android-28`, which runs on 30 and up |
+
+All pins, CVE checks and provenance: `docs/DEPENDENCIES.md` "Audit 2026-12-29: Android toolchain".
+
+### First-time setup (Android)
+
+```powershell
+# SDK packages (Android Studio's SDK Manager or the cmdline-tools' sdkmanager):
+sdkmanager "ndk;30.0.16248370" "platforms;android-37.0" "build-tools;37.0.0" "platform-tools"
+# The desktop Qt first (it is the host Qt), then Qt for Android: about 50 minutes, ~10 GB scratch.
+powershell -ExecutionPolicy Bypass -File tools\build-qt-android.ps1
+python -I tools\verify-gradle-cache.py --gradle-home C:\dev\gradle   # every Maven artifact vs. its repository's .sha1
+```
+
+`build-qt-android.ps1` resolves Qt's Gradle dependencies as its own step (Qt 6.12 refuses to download during the build), then configures qtbase with `-qt-host-path`, `-android-sdk`, `-android-ndk`, `-android-ndk-platform android-28`, `-android-abis arm64-v8a`, and the other modules with `qt-configure-module`. Qt's configure turns on `-fstack-protector-strong`, libc++ hardening, `-z relro -z now` and `-ftrivial-auto-var-init=pattern` for this toolchain (see `config.summary` in the qtbase build folder).
+
+### Everyday (Android)
+
+```powershell
+. .\tools\dev-shell-android.ps1             # sets ANDROID_SDK_ROOT/NDK_ROOT/NDK_HOME, JAVA_HOME, GRADLE_USER_HOME,
+                                            # VCPKG_ROOT, QT_HOST_PATH, QT_ROOT_ANDROID; CMake/Ninja on PATH
+cmake --preset android-debug                # or android-release (RelWithDebInfo)
+cmake --build --preset android-debug --target app-android-hello_make_apk
+apksigner verify --verbose --print-certs build\android-debug\tools\android-hello\android-build\build\outputs\apk\debug\android-build-debug.apk
+```
+
+- **Use a fresh PowerShell** for `dev-shell-android.ps1`: it does not load MSVC, removes any MinGW directory from `PATH`, and points `VCPKG_ROOT` at the pinned clone.
+- **What the presets build:** the engine libraries (`YTM_BUILD_TESTS`, `YTM_BUILD_CLI` and `YTM_BUILD_APP` are OFF), `ytm-jsbox`, `ytm_drift_analysis` and the `app-android-hello` smoke test. vcpkg installs the manifest without the `tests` feature (`VCPKG_MANIFEST_NO_DEFAULT_FEATURES`).
+- **The engine does not compile for Android yet** (26 of its translation units fail; porting it is the next Phase 14 step). The causes: Win32 APIs (`windows.h`: BCrypt, DPAPI, `SecureZeroMemory`, file APIs, `LCMapStringEx`; and `Logger.cpp`'s `CreateFile` flags), `std::chrono::current_zone` (no time-zone database in the NDK's libc++), and nested structs with default member initializers used as default arguments in `PlaybackController.h` and `LibrarySyncScheduler.h` (MSVC accepts it, Clang doesn't). The probe also needs `-DCMAKE_CXX_SCAN_FOR_MODULES=OFF`, or the first failing dependency scan hides every other error. Build only the hello target until then.
+- **Windows-only pieces are gated, not deleted:** `webview2` (and its `wil`) is `"platform": "windows"` in `vcpkg.json`; `engine/Private/Platform/Win/*`, the Media Foundation and WinHTTP links, the delay-load list, `mcp-shim` and the `drift-meter` capture exe are inside `if (WIN32)`.
+- **Compile SDK is pinned** to `android-37.0` with the target property `QT_ANDROID_COMPILE_SDK_VERSION`; unset, Qt picks the newest platform installed. Qt's default manifest also asks for `READ/WRITE_EXTERNAL_STORAGE`, and androiddeployqt deploys every image-format and `qmltooling` plugin: trim both for the real app, as the desktop does (`YTM_DEPLOY_EXCLUDES`).
+- **The APK is signed with the Android debug key** (`%USERPROFILE%\.android\debug.keystore`, created by the Android Gradle Plugin on first use). It is for development only, never for release.
+- **`app-android-hello`** (`tools/android-hello`) is a minimal Qt Quick app, `qt_add_executable` + `qt_add_qml_module`, package `com.unsignedhub.unrecorded` (the app's ID), minSdk 30, targetSdk 37. It links no engine code. Its `android/` folder is its `QT_ANDROID_PACKAGE_SOURCE_DIR`; today it holds only the Gradle 9.9.4 wrapper pin.
+- **Emulator ABI:** `triplets/x64-android-ytm.cmake` is the x86_64 twin of `arm64-android-ytm` for the API 30 and 37 emulator images (ADR-0260). It isn't wired to a preset yet: that needs a Qt for Android x86_64 build (`build-qt-android.ps1` builds arm64-v8a only today).
+- **Gradle home:** `C:\dev\gradle` holds the Gradle distributions and every Maven artifact the Android builds resolve, apart from any other Android project on the machine. Re-run `tools\verify-gradle-cache.py` after anything new is resolved.
 
 ## Gotchas
 

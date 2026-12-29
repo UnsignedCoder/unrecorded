@@ -16,6 +16,61 @@ flowchart LR
     G --> H[Re-check every milestone]
 ```
 
+## Audit 2026-12-29: Android toolchain (Phase 14.0, ADR-0248)
+
+**Result: every new pin is verified and no advisory is open for what we build.** Three findings changed the plan, and each is reviewed below: **OpenSSL 3.6 is out of support**, so Android uses an overlay of **3.5.10 LTS**. **Gradle 9.5.1**, which Qt's template wraps, has **12 advisories**, so our APKs build with **9.9.4**. And **Qt 6.12.1 has two FreeType CVEs** that matter on Android, where FreeType draws every glyph, so the 6.12.2 bump is a watch item. Nothing is installed on a phone.
+
+```mermaid
+flowchart LR
+    SRC["Qt 6.12.1 source archives<br/>(tools/qt-6.12.1.sha256)"] --> QA["Qt for Android arm64-v8a<br/>C:\dev\Qt\6.12.1\android_arm64_v8a"]
+    HOST["host Qt msvc2022_64<br/>(QT_HOST_PATH)"] --> QA
+    NDK["NDK r30 30.0.16248370<br/>(byte-compared with Google's zip)"] --> QA
+    NDK --> VC["vcpkg arm64-android-ytm<br/>(OpenSSL 3.5.10 overlay)"]
+    QA --> APK["app-android-hello APK<br/>(androiddeployqt + Gradle 9.9.4)"]
+    VC --> ENG["engine (compile probe)"]
+    JDK["Temurin 21.0.13.1+2"] --> APK
+    GC["Gradle cache<br/>(tools/verify-gradle-cache.py)"] --> APK
+```
+
+**Android SDK and NDK (already installed by Android Studio's SDK manager; nothing new downloaded into the SDK).** Qt 6.12's supported configuration is NDK r30 (Clang 21), JDK 21, build-tools 37.0.0, platform android-37, min API 28; our minSdk is **30** (Android 11, ADR-0260), and Qt is built for 28, which runs on 30 and up. To verify what was on disk, the three archives were downloaded again from `dl.google.com` into a scratch folder, checked against the SHA-1 in Google's signed-over-HTTPS repository manifest `repository2-3.xml` (all three on `channel-0`, stable), then unpacked and compared file by file with the installed trees (`C:\dev\android-verify\scripts\compare.py`). Each installed tree has exactly one extra file, the `package.xml` sdkmanager writes.
+
+| Component | Pin | Provenance | CVE check |
+|---|---|---|---|
+| Android NDK | r30, `30.0.16248370` ("Latest LTS") | `android-ndk-r30-windows.zip` SHA-1 `9bf167a1985fa7d4a036186b78f702eab9179408` = manifest; **8627 of 8627 files byte-identical** | OSV commit `83bbb5ac` (tag r30): 0; NVD: nothing for r30 |
+| Android SDK build-tools | `37.0.0` | `build-tools_r37_windows.zip` SHA-1 `e9c97e26b5b5678002e9d3fed632c841ae62d99f` = manifest; 169 of 169 identical | NVD/OSV: none |
+| Android SDK platform | `android-37.0` (`platform-37.0_r02.zip`) | SHA-1 `ed8ebf7f8822a4de5686d427f237d2fa30ff7410` = manifest; 11384 of 11384 identical | n/a (stubs, never shipped) |
+| JDK | Temurin `21.0.13.1+2` | `java.exe` Authenticode valid, signer `CN=Eclipse Foundation`; it's the Latest 21 release on adoptium/temurin21-binaries (2026-11-18) | OSV/NVD: no open record for 21.0.13.1 |
+| Gradle (Qt's bundled wrapper, builds Qt's own Java jars) | `9.5.1` | wrapper jar SHA-256 `497c8c2a…a9c7` and dist `bafc141b…7b031f` = gradle.org/release-checksums | **12 advisories**, reviewed below |
+| Gradle (our APKs) | `9.9.4` | dist SHA-256 `b2e9488498a2495d12f499d55c9a16fc48b1961ef051d384e13276e333de9f9b` and wrapper jar `621008af…cdaf8` = gradle.org/release-checksums; the dist hash is pinned as `distributionSha256Sum` in `tools/android-hello/android/gradle/wrapper/gradle-wrapper.properties`, so the wrapper refuses any other file | OSV Maven `org.gradle:gradle-core` 9.9.4: 0 |
+| Android Gradle Plugin | `9.2.1` (Qt 6.12's template) | Google Maven, checked by `tools/verify-gradle-cache.py` | OSV Maven `com.android.tools.build:gradle`: 0; no Android security bulletin entry |
+| Gradle cache (AGP and its Maven dependencies) | `GRADLE_USER_HOME=C:\dev\gradle` | `tools/verify-gradle-cache.py` re-hashes every cached jar/pom/module (SHA-1 = its cache folder name) and compares it with the `.sha1` published next to it on Google Maven, Maven Central or the Gradle plugin portal: **389 of 389 files (201 module versions) OK** after the APK build, 152 against Google Maven and 237 against Maven Central (322 of 322 after Qt's own resolve) | covered by AGP row |
+| OpenSSL (Android only, curl's TLS) | **3.5.10 LTS**, overlay `ports/openssl` | release tarball from github.com/openssl/openssl releases, SHA-256 `809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03` = published `.sha256`; **PGP signature Good** from subkey `C46E D3F2 CBEF DA1F DAAD A442 64ED 7B1D CCE7 1CB2` of `B146 647E 45A7 B339 47AB 226B 2A2C 87D1 6169 2D40`, a key listed on openssl-library.org/source (checked in a throwaway `GNUPGHOME`); the portfile pins the SHA-512 | OSV commit `938b2b47` (tag `openssl-3.5.10`): **CVE-2026-72896**, reviewed below |
+| MSYS2 make 4.4.1-3, perl 5.42.3-2 (build only, OpenSSL's Configure) | vcpkg baseline | SHA-512 pinned in vcpkg's `vcpkg_acquire_msys.cmake` at our baseline | never shipped |
+| Qt for Android (qtbase, qtshadertools, qtsvg, qtimageformats, qtdeclarative) | 6.12.1 | **the same archives and SHA-256 pins** as the desktop build (`tools/qt-6.12.1.sha256`, shared code in `tools/qt-source.ps1`) | see Qt row below |
+
+**OpenSSL: why 3.5.10 and not the baseline's 3.6.5.** On Android, curl has no Schannel, so `curl[ssl]` resolves to OpenSSL; it's a new dependency on this platform only (Windows still uses Schannel, and its vcpkg graph is unchanged). openssl-library.org/source lists the supported lines as 4.1, 4.0 and **3.5 LTS (EOL 2030-04-08)**: 3.6 got 13 months as a non-LTS line and is out of support, so 3.6.5 would get no more fixes. 4.x is a major API change for one dependency we don't call directly; 3.5 LTS is the conservative pick. mbedTLS was considered and rejected: its 3.6 LTS ends 2027-03-28. The overlay is vcpkg's own 3.6.5#2 port (same 10 patches, which all apply) built from the signed release tarball instead of a git ref. Two changes for 3.5: OpenSSL's 3.5 Makefile has no `build_inst_sw` target (`build_sw` is the 3.5 one), and on Android the Configure options drop what we don't use: `no-tests no-docs no-dtls no-rfc3779 no-srp no-ssl3 no-comp no-engine no-dynamic-engine`. The triplet sets `OPENSSL_NO_AUTOLOAD_CONFIG`, so the library never reads an `openssl.cnf`.
+
+- **CVE-2026-72896 (3.5.10, reviewed, not affected):** CCM nonce truncation in the `EVP_CIPHER` CCM path. The advisory itself says OpenSSL's TLS implementation sets the parameters before the key and never reaches the path. We only use OpenSSL through curl's TLS. Allowlisted.
+- **The Dec 22 and Dec 29 advisories** are all Low and fixed in 3.5.11, which isn't tagged yet (404 on 2026-12-29). Watch item: move the overlay to 3.5.11 when the tarball and its signature are published.
+
+**Gradle 9.5.1 (Qt's bundled wrapper): 12 advisories, reviewed.** OSV finds them only under the Maven name `org.gradle:gradle-core` (the commit query and `gradle-tooling-api` both return 0). They are GRADLE-2026-0003 to -0012, -0014 and -0015 (GHSA-mvvg-497x-hmj8, GHSA-xwqc-3h47-hg64, GHSA-j5m7-59rp-24f5, GHSA-pcp8-98xm-c6pr, GHSA-gqrr-4j89-5267, GHSA-3cfg-jpcr-gfp3, GHSA-35pj-rg5r-8rpv, GHSA-4mf6-7pm2-6wm8, GHSA-7f7r-77ff-fr6f, GHSA-99wf-vhq9-wm2x, GHSA-586q-8676-p43g, GHSA-882j-w269-vr32), all fixed in 9.9.4; the 9.5.x fixes are subscription-only. 9.5.1 ran once, at Qt build time, on Qt's own `src/android/jar` project:
+
+| Class | Advisories | Why it doesn't reach us |
+|---|---|---|
+| Gradle daemon and local registry issues | several | need a second local user on this single-user build machine |
+| TestKit | GRADLE-2026-0012 | Linux only; no TestKit |
+| SFTP repositories, dependency verification metadata, `includeModule` filters | -0010, -0011, -0015 | not used: Qt's Gradle files have no SFTP repo, no verification metadata and no `includeModule` (grep), no `.kts` and no `buildSrc` |
+| Version-catalog and Kotlin DSL injection | several | need a malicious build script or a malicious publisher; Qt's scripts come from the verified Qt archive and no remote catalog is used |
+| Fallback after a TLS failure | GRADLE-2026-0005 | mitigated: every file it fetched was checked afterwards by `tools/verify-gradle-cache.py` |
+
+Our own APKs use 9.9.4 (`tools/android-hello/android/gradle/wrapper/gradle-wrapper.properties` overrides the wrapper of Qt's template: androiddeployqt copies the target's `QT_ANDROID_PACKAGE_SOURCE_DIR` after the template). AGP 9.2.1 builds with Gradle 9.9.4: the hello APK built clean (`BUILD SUCCESSFUL`, 35 tasks). Gradle prints a generic deprecation notice (incompatible with Gradle 10); that's for the Qt 6.13 template bump to deal with.
+
+**Qt 6.12.1 on Android.** Same pins and the same OSV result (0) as the desktop rows. The vendor page (qt.io/security-advisories) lists five 2026 advisories against 6.12.1: CVE-2026-149259 and CVE-2026-149248 (Qt Interface Framework) and CVE-2026-150057 (QHttpServer) are in modules we don't build. **CVE-2026-124632** (FreeType bitmap-font information disclosure) and **CVE-2026-124650** (stack overflow with color fonts) are in Qt's bundled FreeType, which on Android renders every font. The app ships no font files and loads none at run time (no `FontLoader`, no `addApplicationFont`), so only the system's fonts reach FreeType: reviewed, low risk, but **move both Qt builds to 6.12.2 when it ships** (not released on 2026-12-29). Hardening in the Qt for Android build, from its configure summary: stack protector, libc++ hardening, RELRO + `-z now`, `-ftrivial-auto-var-init=pattern`. Stack-clash protection is off: Qt's configure skips its test for every Clang (kitware issue 21998), although NDK Clang supports it on aarch64; the vcpkg triplet turns it on for our dependencies. OpenSSL and SQL are off in Qt (`-no-openssl -no-feature-sql`): the app's network goes through the engine's curl.
+
+**vcpkg for `arm64-android-ytm`** (triplet `triplets/arm64-android-ytm.cmake`, mirrors `x64-windows-ytm`): static libraries, `-fstack-protector-strong -fstack-clash-protection -fPIC -ftrivial-auto-var-init=pattern`, `-D_FORTIFY_SOURCE=2` (release), `-z relro -z now -z noexecstack -z max-page-size=16384` (Android 15+ 16 KB pages), and the same per-port settings as Windows for sqlite3 and curl. Ports and versions are the baseline's (no change to `vcpkg.json` pins); `webview2` and `wil` are already Windows-only by the manifest's `platform` field. All ten target ports built and installed at API 30 (the arm64 compile at API 28 had also passed before the minSdk decision): openssl 3.5.10 (8.2 min), nghttp2 1.71.0, zlib 1.4, brotli 1.2.1, curl 8.23.0 `[brotli,http2,openssl,ssl]`, miniaudio 0.11.26, nlohmann-json 3.12.0#2, quickjs-ng 0.18.0#1, sqlite3 3.54.1 `[omit-load-extension]`, valijson 1.1.4. gtest (tests feature) is not built for Android.
+
+**curl 8.23.0: 19 new advisories (all platforms, not just Android).** `tools/cve-check.ps1` now reports CURL-CVE-2026-111480 to -125701. curl's `vuln.json` dates them 2026-12-09, all fixed in **curl 8.24.0** (same day). Six are Medium. They include Schannel advisories (our Windows TLS: refcount UAF, TLS 1.3 setting, automatic session resumption), OpenSSL-provider use-after-frees (our Android TLS), and core UAFs (pause from a callback, `duphandle` header list, failed-redirect upload reader). They are **not allowlisted**: the fix is a vcpkg baseline with curl 8.24.0, which changes the Windows build too and is outside this toolchain step. The local vcpkg clone (2026-11-25) doesn't have it yet. Nothing on Android ships curl yet, because the engine doesn't compile there.
+
 ## Re-check 2026-11-28: every pin (nothing upgraded)
 
 **Result: no pinned component is affected by a known, unmitigated vulnerability.** One advisory matches a pinned version and is reviewed as not affecting us (SQLite CLI, below). One fix isn't released for our Redis line yet: we're exposed only in theory (mitigated, below). The table is the CVE result for every row in the older sections below, as of today; their own CVE columns record what was known at their audit date.
@@ -219,6 +274,10 @@ flowchart LR
 - **libcurl**: track the next release (early December 2026).
 - **Redis 8.10.4** (TLS resumption fix #16127, ZRANGESTORE UAF #16153) for the Phase 11 stack.
 - **prom-client** is deprecated upstream in favour of `@prometheus-io/client`.
+- **curl 8.24.0** (2026-12-09) fixes 19 advisories in our 8.23.0, Schannel ones included: bump the vcpkg baseline (Audit 2026-12-29). **Urgent; not done on the Android branch.**
+- **Qt 6.12.2**: fixes the FreeType CVE-2026-124632 / CVE-2026-124650 that matter on Android; move both Qt builds when it ships.
+- **OpenSSL 3.5.11** (Android overlay): the Dec 22 and Dec 29 Low advisories; move when the signed tarball is out.
+- **Gradle**: our APKs use 9.9.4 over Qt's 9.5.1 template pin; drop the override when Qt's template moves past 9.9.4. Re-run `tools/verify-gradle-cache.py` after any Android build that resolves something new.
 - **OSV lag**: `tools/cve-check.ps1` misses advisories for days to weeks, so keep reading the vendor pages at every milestone.
 - Re-run the audit before every release and at every milestone; `tools/cve-check.ps1` runs automatically in packaging and local CI.
 
