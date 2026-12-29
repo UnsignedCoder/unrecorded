@@ -54,11 +54,11 @@ SystemAccessibilitySettings QuerySystemAccessibility() {
     HIGHCONTRASTW Contrast{sizeof(HIGHCONTRASTW)};
     if (SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(Contrast), &Contrast, 0)) {
         Out.bHighContrast = (Contrast.dwFlags & HCF_HIGHCONTRASTON) != 0;
-        // The system allocates the scheme name for the caller, who frees it (it leaked once
-        // per settings change before).
-        if (Contrast.lpszDefaultScheme) {
-            LocalFree(Contrast.lpszDefaultScheme);
-        }
+        // lpszDefaultScheme points at user32's own buffer: the same pointer on every call, and
+        // user32 writes the scheme name into it each time. Never free it. A LocalFree here
+        // freed that buffer under user32, whose next SPI_GETHIGHCONTRAST wrote into freed heap
+        // memory; the QML tests then crashed at random (0xC0000409 at exit, access violations
+        // in Qt teardown).
     }
     if (Out.bHighContrast) {
         Out.HighContrastColours = HighContrastPalette();
