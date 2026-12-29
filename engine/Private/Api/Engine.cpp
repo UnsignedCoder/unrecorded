@@ -936,6 +936,9 @@ Result<std::unique_ptr<Engine>> Engine::Create(const EngineOptions& Options) {
                      },
                      .OnInstance = [&I](const PlaybackInstanceEvent& E) { I.OnInstance(E); },
                  });
+    // Gapless / crossfade (ADR-0247): the controller pre-loads the next track; the player mixes.
+    I.Controller->SetCrossfade(std::chrono::seconds{std::clamp(Options.CrossfadeSeconds, 0, 12)});
+    I.Controller->SetGapless(Options.bGapless);
     if (I.AudioCache) {
         I.Downloads = std::make_unique<OfflineDownloader>(
             *I.AudioCache,
@@ -1727,7 +1730,14 @@ void Engine::SetLoudnessNormalization(const bool bEnabled) {
 }
 
 void Engine::SetCrossfadeSeconds(const int Seconds) {
-    Pimpl->Native->GetPlayer().SetCrossfade(std::chrono::seconds{std::clamp(Seconds, 0, 12)});
+    // The player mixes with this length; the controller plans the pre-load with it (ADR-0247).
+    const std::chrono::milliseconds Length = std::chrono::seconds{std::clamp(Seconds, 0, 12)};
+    Pimpl->Native->GetPlayer().SetCrossfade(Length);
+    Pimpl->Controller->SetCrossfade(Length);
+}
+
+void Engine::SetGapless(const bool bEnabled) {
+    Pimpl->Controller->SetGapless(bEnabled);
 }
 
 MusicApi& Engine::Music() { return Pimpl->Api; }
