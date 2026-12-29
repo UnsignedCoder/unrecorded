@@ -42,6 +42,7 @@ add_library(ytm_engine STATIC
         Private/Api/Engine.cpp
         # --- Net ---
         Private/Net/HttpClient.cpp
+        Private/Net/NetworkMonitor.cpp
         # --- Auth ---
         Private/Auth/AccountIdentity.cpp
         Private/Auth/AccountDirectory.cpp
@@ -164,7 +165,7 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/PlatformSources.cmake)
 target_sources(ytm_engine PRIVATE ${YTM_ENGINE_SEAM_SOURCES})
 
 if (WIN32)
-    target_sources(ytm_engine PRIVATE Private/Platform/Win/LoginWindow.cpp Private/Platform/Win/MfDecoder.cpp Private/Platform/Win/NetworkMonitor.cpp Private/Platform/Win/JsSandbox.cpp Private/Platform/Win/FallbackBackend.cpp Private/Platform/Win/WebView2Runtime.cpp Private/Platform/Win/CrashReporter.cpp
+    target_sources(ytm_engine PRIVATE Private/Platform/Win/LoginWindow.cpp Private/Platform/Win/MfDecoder.cpp Private/Platform/Win/JsSandbox.cpp Private/Platform/Win/FallbackBackend.cpp Private/Platform/Win/WebView2Runtime.cpp Private/Platform/Win/CrashReporter.cpp
             Private/Platform/Win/ProcessIdentity.cpp Private/Platform/Win/McpPipeServer.cpp)
     # McpService checks pipe clients with ProcessIdentity (SIDs, image paths): the MCP transport
     # is Windows-only and compiled out on Android (ADR-0262, ADR-0265).

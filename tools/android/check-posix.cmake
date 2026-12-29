@@ -48,22 +48,34 @@ set(PORTABLE
         Private/Core/ProcessHardening.cpp
         Private/Core/Logger.cpp
         Private/Core/LogCategories.cpp
-        Private/Core/Result.cpp)
+        Private/Core/Result.cpp
+        Private/Net/NetworkMonitor.cpp)
+
+# Header-only seams, checked as C++ translation units (paths relative to the repo).
+set(HEADERS
+        engine/Public/Api/IAndroidHost.h
+        tests/engine/Api/FakeAndroidHost.h)
 
 set(FILES ${PORTABLE} ${YTM_ENGINE_SEAM_SOURCES_POSIX} ${YTM_ENGINE_SEAM_SOURCES_ANDROID})
 list(REMOVE_DUPLICATES FILES)
+list(TRANSFORM FILES PREPEND engine/)
+list(APPEND FILES ${HEADERS})
 
 set(FLAGS --target=aarch64-linux-android${API} -std=c++23 -fsyntax-only -I${REPO}
         -Wall -Wextra -Wshadow -Wconversion -Wno-sign-conversion -Werror)
 
 set(FAILED 0)
 foreach (_file IN LISTS FILES)
-    execute_process(COMMAND ${CLANG} ${FLAGS} ${REPO}/engine/${_file}
+    set(_lang)
+    if (_file MATCHES "\\.h$")
+        set(_lang -x c++ -Wno-pragma-once-outside-header)
+    endif ()
+    execute_process(COMMAND ${CLANG} ${FLAGS} ${_lang} ${REPO}/${_file}
             RESULT_VARIABLE _result OUTPUT_VARIABLE _out ERROR_VARIABLE _out)
     if (_result EQUAL 0)
-        message(STATUS "ok    engine/${_file}")
+        message(STATUS "ok    ${_file}")
     else ()
-        message(STATUS "FAIL  engine/${_file}\n${_out}")
+        message(STATUS "FAIL  ${_file}\n${_out}")
         math(EXPR FAILED "${FAILED} + 1")
     endif ()
 endforeach ()

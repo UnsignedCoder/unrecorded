@@ -2,7 +2,7 @@
 
 > **When to read this:** adding or changing a command or event that a UI uses, or syncing the `ui/web` branch after an API change.
 
-**Status:** **v1 frozen 2026-11-26, now v19** (`EngineApiVersion = 19`; v16 to v18 were taken by parallel branches, tag `engine-api-v1`). Headers: `engine/Public/Api/EngineApi.h` and `engine/Public/Api/Events.h`, plus the model, queue and playback types they use. Implementation: `engine/Private/Api/Engine.cpp`.
+**Status:** **v1 frozen 2026-11-26, now v21** (`EngineApiVersion = 21`; v16 to v18 were taken by parallel branches, tag `engine-api-v1`). Headers: `engine/Public/Api/EngineApi.h` and `engine/Public/Api/Events.h`, plus the model, queue and playback types they use. Implementation: `engine/Private/Api/Engine.cpp`.
 
 ## Contract shape
 
@@ -124,6 +124,20 @@ sequenceDiagram
 ## Changelog
 
 > **Version numbers on parallel branches:** `phase/13-assistant` adds v10 on top of mainline v9; the numbers are reconciled when branches merge.
+
+### v21 (2026-12-30: the platform host, ADR-0251, Phase 14.1)
+
+> Branch `phase/14-engine-seams`; other branches may also take v21. Reconcile at merge.
+
+Additions only. Desktop callers compile and behave as before.
+
+| Addition | What for |
+|---|---|
+| `Engine::Create(Options, std::shared_ptr<IAndroidHost> Host = nullptr)` | Android passes its JNI `AndroidHost`; the desktop passes nothing. With a host, online/offline follows `IAndroidHost::SetNetworkListener` (no polling thread). The engine clears the listener first thing in its destructor |
+| `Engine::IsOnline()` | The current online state (the Android UI needs it before the first `NetworkChanged`) |
+| `engine/Public/Api/IAndroidHost.h` | The interface (Keystore seal/open, network state and listener, proxy, system CA roots, jsbox attach, exit reasons). Only the network part is used yet; the rest arrives with 14.1.2, 14.1.3 and the jsbox work. Tests use `tests/engine/Api/FakeAndroidHost.h` |
+
+Engine-internal: `NetworkMonitor` gained a host-driven mode (`NetworkMonitor::HostDriven`, `SetOnline`); its poll loop is portable and `QueryOnline` is per platform (POSIX reports online). For `ui/web`: nothing to map (`isOnline` may mirror `IsOnline`).
 
 ### v20 (2026-12-28: gapless and crossfade wired to the queue, ADR-0247)
 

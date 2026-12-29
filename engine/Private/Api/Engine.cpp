@@ -49,6 +49,7 @@
 #include "engine/Public/Lyrics/YtmPlainProvider.h"
 #include "engine/Public/Lyrics/YtmTimedProvider.h"
 #include "engine/Public/Net/HttpClient.h"
+#include "engine/Public/Api/IAndroidHost.h"
 #include "engine/Public/Net/NetworkMonitor.h"
 #include "engine/Public/Playback/FallbackBackend.h"
 #include "engine/Public/Playback/NativeBackend.h"
@@ -86,7 +87,10 @@ struct Engine::Impl {
     InnerTubeClient InnerTube{Http, Bootstrap};
     CredentialStore Credentials{Paths::GetNoBackupDir() / "cookies.bin"};
     MusicApi Api{InnerTube};
-    NetworkMonitor Network;
+    /** The platform services (Android); null on the desktop (v21, ADR-0251). */
+    std::shared_ptr<IAndroidHost> Host;
+    /** Polling on the desktop, host-driven with a Host. Built first thing in Create. */
+    std::unique_ptr<NetworkMonitor> Network;
 
     // --- Streams ---
     JsSandbox Sandbox{JsSandbox::DefaultExePath()};
@@ -661,7 +665,7 @@ struct Engine::Impl {
                     if (E.Item) {
                         Recorder->OnInstanceStarted(E.InstanceId, E.Item->Song,
                                                    PlayContext{.Source = E.Item->Source.empty() ? "context" : E.Item->Source,
-                                                               .bOffline = !Network.IsOnline(),
+                                                               .bOffline = !Network->IsOnline(),
                                                                .ClockSource = E.Source == "fallback" ? "fallback-estimated" : "native"});
                     }
                     break;
@@ -825,6 +829,9 @@ struct Engine::Impl {
 Engine::Engine() : Pimpl(std::make_unique<Impl>()) {}
 
 Engine::~Engine() {
+    if (Pimpl->Host) {
+        Pimpl->Host->SetNetworkListener({}); // returns once no host callback still runs against Network
+    }
     {
         std::scoped_lock Lock(Pimpl->MigrationMutex);
         Pimpl->MigrationSvc.reset(); // joins the migration worker while the pool can still finish its commands
@@ -853,13 +860,21 @@ Engine::~Engine() {
     Pimpl->Reporter.Flush();
 }
 
-Result<std::unique_ptr<Engine>> Engine::Create(const EngineOptions& Options) {
+Result<std::unique_ptr<Engine>> Engine::Create(const EngineOptions& Options, std::shared_ptr<IAndroidHost> Host) {
     if (Result<void> Init = Paths::Initialise(); !Init) {
         return std::unexpected(Init.error());
     }
     std::unique_ptr<Engine> Self(new Engine());
     Impl& I = *Self->Pimpl;
     I.Options = Options;
+    // v21 (ADR-0251): with a platform host, online/offline comes from its network callback.
+    if (Host) {
+        I.Network = std::make_unique<NetworkMonitor>(NetworkMonitor::HostDriven{}, Host->CurrentNetwork().bOnline);
+        I.Host = std::move(Host);
+        I.Host->SetNetworkListener([Net = I.Network.get()](const HostNetworkState& State) { Net->SetOnline(State.bOnline); });
+    } else {
+        I.Network = std::make_unique<NetworkMonitor>();
+    }
     I.LyricsLrclib.SetEnabled(Options.bLyricsLrclib);
 
     if (Result<CookieJar> Jar = I.Credentials.Load(); Jar) {
@@ -926,7 +941,7 @@ Result<std::unique_ptr<Engine>> Engine::Create(const EngineOptions& Options) {
                          }
                          return I.Resolver.FetchTracking(Id);
                      },
-                     .IsOnline = [&I] { return I.Network.IsOnline(); },
+                     .IsOnline = [&I] { return I.Network->IsOnline(); },
                      // No prefetch signed out: streams are cut off after ~1 min (ADR-0017).
                      .Download = [&I](const std::string& Id, const std::stop_token& Token) -> Result<DownloadedTrack> {
                          if (!I.InnerTube.HasSession()) {
@@ -976,7 +991,7 @@ Result<std::unique_ptr<Engine>> Engine::Create(const EngineOptions& Options) {
             I.Bus.Publish(Events::QueueChanged{Revision});
         }
     });
-    I.Network.SetChangeCallback([&I](bool bOnline) { I.Bus.Publish(Events::NetworkChanged{bOnline}); });
+    I.Network->SetChangeCallback([&I](bool bOnline) { I.Bus.Publish(Events::NetworkChanged{bOnline}); });
     I.CueRestored(); // v16: the last song shows in the player, paused where it was (nothing loads until play)
     I.Library.SetUpdatedCallback([&I](std::shared_ptr<const LibrarySnapshot> Snapshot) { I.OnLibrary(std::move(Snapshot)); });
     I.Scheduler = std::make_unique<LibrarySyncScheduler>(
@@ -1033,6 +1048,10 @@ EventBus& Engine::Events() {
 }
 
 // --- Account ---
+
+bool Engine::IsOnline() const {
+    return Pimpl->Network->IsOnline();
+}
 
 bool Engine::IsSignedIn() const {
     return Pimpl->InnerTube.HasSession();

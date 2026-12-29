@@ -33,9 +33,10 @@
 
 namespace unsignedhx {
     class ThumbnailCache;
+    class IAndroidHost;
 
     /** @brief Engine API level. Bumped on every change to this header or Events.h (ENGINE_API.md changelog). */
-    inline constexpr int EngineApiVersion = 20;
+    inline constexpr int EngineApiVersion = 21;
 
     /** @brief Completion of an async command. Runs on an engine worker thread, never the caller's. */
     template <typename T>
@@ -156,8 +157,13 @@ namespace unsignedhx {
      */
     class Engine {
     public:
-        /** @brief Builds the engine (fast; network work starts in the background). */
-        static Result<std::unique_ptr<Engine>> Create(const EngineOptions& Options = {});
+        /**
+         * @brief Builds the engine (fast; network work starts in the background).
+         * @param Host v21: the platform services on Android (IAndroidHost.h, ADR-0251); null on the
+         *        desktop. With a host, online/offline follows the host's network callback instead
+         *        of polling. The engine keeps it until destroyed and clears its listener first.
+         */
+        static Result<std::unique_ptr<Engine>> Create(const EngineOptions& Options = {}, std::shared_ptr<IAndroidHost> Host = nullptr);
         ~Engine();
 
         Engine(const Engine&) = delete;
@@ -165,6 +171,8 @@ namespace unsignedhx {
 
         /** @brief Event bus for everything in Events.h. */
         EventBus& Events();
+        /** @brief v21: online as the network monitor sees it now (Events::NetworkChanged reports changes). */
+        bool IsOnline() const;
 
         // --- Account ---
         /** @brief True if a session is loaded. */

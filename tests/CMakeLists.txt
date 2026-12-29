@@ -78,6 +78,7 @@ add_executable(ytm_engine_tests
         engine/Api/EngineApiTests.cpp
         engine/Api/EngineLayoutTests.cpp
         engine/Api/PortableHeadersTests.cpp
+        engine/Api/AndroidHostTests.cpp
         engine/Lyrics/LrcParserTests.cpp
         engine/Lyrics/LyricsSyncTests.cpp
         engine/Lyrics/LyricsProviderTests.cpp
