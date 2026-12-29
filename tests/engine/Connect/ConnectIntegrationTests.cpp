@@ -90,21 +90,32 @@ namespace {
     class ConnectE2E : public ::testing::Test {
     protected:
         void SetUp() override {
+            // Skipping here stops the test body; a GTEST_SKIP inside StartServer only left the
+            // helper, and the body then ran against no server (PinnedServer... indexed an empty
+            // Plan.Servers: an access violation).
+            if (std::string Why; !Testing::JamServerProcess::IsAvailable(Why)) {
+                GTEST_SKIP() << "Jam server not available: " << Why;
+            }
             Dir = Testing::TestTempDir("ytm-connect-e2e-" + std::to_string(::testing::UnitTest::GetInstance()->random_seed()) + "-" +
                                        ::testing::UnitTest::GetInstance()->current_test_info()->name());
             std::filesystem::create_directories(Dir);
         }
         void TearDown() override {
-            std::error_code Ignored;
-            std::filesystem::remove_all(Dir, Ignored);
+            if (!Dir.empty()) {
+                std::error_code Ignored;
+                std::filesystem::remove_all(Dir, Ignored);
+            }
         }
 
-        void StartServer(const std::map<std::string, std::string>& Env = {}) {
+        /** Starts the server; a failure here (node and node_modules exist) is a failure, not a skip. */
+        [[nodiscard]] bool StartServer(const std::map<std::string, std::string>& Env = {}) {
             std::string Why;
             if (!Server.Start(Env, Why)) {
-                GTEST_SKIP() << "Jam server not available: " << Why;
+                ADD_FAILURE() << "the Jam server didn't start: " << Why;
+                return false;
             }
             Plan.Servers = {JamServerTarget{.Url = Server.Url(), .Label = "Local", .Trust = {}}};
+            return true;
         }
 
         /** Pairs B into A's group (A makes the group if it has none). Returns false on failure. */
@@ -136,7 +147,7 @@ namespace {
 } // namespace
 
 TEST_F(ConnectE2E, PairPresenceAndNames) {
-    StartServer();
+    ASSERT_TRUE(StartServer());
     Device A("Desk", Dir);
     Device B("Laptop", Dir);
     A.Client->Start(Plan);
@@ -153,7 +164,7 @@ TEST_F(ConnectE2E, PairPresenceAndNames) {
 }
 
 TEST_F(ConnectE2E, TransferHandsOffWithoutSilenceAndRemoteControlWorks) {
-    StartServer();
+    ASSERT_TRUE(StartServer());
     Device A("Desk", Dir);
     Device B("Laptop", Dir);
     A.Client->Start(Plan);
@@ -218,7 +229,7 @@ TEST_F(ConnectE2E, TransferHandsOffWithoutSilenceAndRemoteControlWorks) {
 }
 
 TEST_F(ConnectE2E, ADeviceStartingWhileAnotherPlaysShowsThatPlayback) {
-    StartServer();
+    ASSERT_TRUE(StartServer());
     Device A("Desk", Dir);
     Device B("Laptop", Dir);
     A.Client->Start(Plan);
@@ -244,7 +255,7 @@ TEST_F(ConnectE2E, ADeviceStartingWhileAnotherPlaysShowsThatPlayback) {
 }
 
 TEST_F(ConnectE2E, RemovingADeviceCutsItOffAndRekeysTheRest) {
-    StartServer();
+    ASSERT_TRUE(StartServer());
     Device A("Desk", Dir);
     Device B("Laptop", Dir);
     Device C("Old phone", Dir);
@@ -267,7 +278,7 @@ TEST_F(ConnectE2E, RemovingADeviceCutsItOffAndRekeysTheRest) {
 }
 
 TEST_F(ConnectE2E, AWrongCodeFailsAndKeepsTheOldGroup) {
-    StartServer();
+    ASSERT_TRUE(StartServer());
     Device A("Desk", Dir);
     Device B("Laptop", Dir);
     A.Client->Start(Plan);
@@ -298,7 +309,7 @@ TEST_F(ConnectE2E, APinnedServerMustProveItsKeyOnTheConnectSocket) {
     }
     const std::filesystem::path KeyFile = Dir / "server-key.pem";
     std::ofstream(KeyFile, std::ios::binary) << "-----BEGIN PRIVATE KEY-----\n" << Pem << "\n-----END PRIVATE KEY-----\n";
-    StartServer({{"JAM_SERVER_KEY_FILE", KeyFile.string()}, {"JAM_SERVER_ID", "test-1"}});
+    ASSERT_TRUE(StartServer({{"JAM_SERVER_KEY_FILE", KeyFile.string()}, {"JAM_SERVER_ID", "test-1"}}));
     const std::string Pub = Base64UrlEncode(Ed25519::DerivePublicKey(Seed));
     Plan.Servers[0].Trust = {.ServerId = "test-1", .PinnedKeys = {Pub}, .bRequireChannelBinding = false};
     Device A("Desk", Dir);

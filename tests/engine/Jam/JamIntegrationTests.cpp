@@ -159,6 +159,13 @@ namespace {
 
     class JamIntegration : public ::testing::Test {
     protected:
+        void SetUp() override {
+            // Here a skip stops the test body; the one in StartServer needs IsSkipped() after it.
+            if (std::string Why; !Testing::JamServerProcess::IsAvailable(Why)) {
+                GTEST_SKIP() << "Jam server not available: " << Why;
+            }
+        }
+
         void StartServer(const std::map<std::string, std::string>& Env = {}) {
             std::string Why;
             if (!Server.Start(Env, Why)) {
@@ -459,6 +466,9 @@ TEST_F(JamIntegration, HostStaysConnectedWhileOnlySendingPulses) {
 // and "auto" measures /meta on each and creates on the faster one.
 TEST_F(JamIntegration, JoinFindsTheRoomOnTheSecondServerAndAutoCreates) {
     StartServer();
+    if (IsSkipped()) {
+        return;
+    }
     Testing::JamServerProcess Other;
     if (std::string Why; !Other.Start({}, Why)) {
         GTEST_SKIP() << "second Jam server not available: " << Why;

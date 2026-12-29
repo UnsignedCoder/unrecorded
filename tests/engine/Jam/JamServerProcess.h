@@ -22,6 +22,12 @@ namespace unsignedhx::Testing {
         JamServerProcess& operator=(const JamServerProcess&) = delete;
 
         /**
+         * @brief Whether the server can run here at all: `server/jam/node_modules/ws` exists and
+         *        node is on PATH. Fixtures call it from SetUp, where a GTEST_SKIP really skips
+         *        (one inside a helper only returns from the helper; the test body runs on).
+         */
+        static bool IsAvailable(std::string& OutWhy);
+        /**
          * @brief Starts the server and waits (up to 15 s) for its `server.listening` line.
          * @param Env Extra JAM_* variables (e.g. JAM_FAILOVER_GRACE_MS).
          * @param OutWhy Why it couldn't start.

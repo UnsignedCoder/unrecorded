@@ -47,10 +47,22 @@ namespace {
 
 JamServerProcess::~JamServerProcess() { Stop(); }
 
+bool JamServerProcess::IsAvailable(std::string& OutWhy) {
+    if (!std::filesystem::exists(std::filesystem::path(YTM_JAM_SERVER_DIR) / "node_modules" / "ws" / "package.json")) {
+        OutWhy = "server/jam/node_modules is missing (run npm ci in server/jam)";
+        return false;
+    }
+    wchar_t NodePath[MAX_PATH]{};
+    if (SearchPathW(nullptr, L"node.exe", nullptr, MAX_PATH, NodePath, nullptr) == 0) {
+        OutWhy = "node is not on PATH";
+        return false;
+    }
+    return true;
+}
+
 bool JamServerProcess::Start(const std::map<std::string, std::string>& Env, std::string& OutWhy) {
     const std::filesystem::path ServerDir = std::filesystem::path(YTM_JAM_SERVER_DIR);
-    if (!std::filesystem::exists(ServerDir / "node_modules" / "ws" / "package.json")) {
-        OutWhy = "server/jam/node_modules is missing (run npm ci in server/jam)";
+    if (!IsAvailable(OutWhy)) {
         return false;
     }
     wchar_t NodePath[MAX_PATH]{};
