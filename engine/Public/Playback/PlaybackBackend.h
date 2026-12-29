@@ -15,6 +15,24 @@
 
 namespace unsignedhx {
     /**
+     * @brief The next track, opened ahead of time for a gapless or crossfaded transition (ADR-0247).
+     *
+     * Backend-specific: only the backend that prepared it can queue it. Dropping it closes it.
+     */
+    class IPlaybackBackend;
+    struct PreparedTrack {
+        virtual ~PreparedTrack() = default;
+        /** The backend that prepared it (the only one that can queue it). */
+        const IPlaybackBackend* Owner = nullptr;
+        /** The track it plays. */
+        std::string VideoId;
+        /** Opened from the encrypted cache (the play shows source "cache"). */
+        bool bFromCache = false;
+        /** Stats URLs for reporting the play: a streamed track's own; for a cached one the controller fetches them. */
+        std::optional<PlaybackTracking> Tracking;
+    };
+
+    /**
      * @brief One way of playing a track: the native engine, or the WebView2 fallback.
      *
      * The playback controller (queue, UI, Jam) talks only to this interface, so a switch to
@@ -84,5 +102,46 @@ namespace unsignedhx {
         virtual void SetPlaybackRate(double Rate) { (void)Rate; }
         /** @brief Output device for backends that own one (native); empty = system default. Others ignore it. */
         virtual void SetOutputDevice(const std::string& DeviceId) { (void)DeviceId; }
+
+        // --- Gapless / crossfade (ADR-0247). Only the native backend can; the defaults say no. ---
+
+        /** @brief True if this backend can start a queued next track gaplessly or crossfaded. */
+        virtual bool SupportsTransitions() const { return false; }
+        /**
+         * @brief Resolves and opens VideoId as the next track, without touching the current one.
+         * @note May block (resolves the stream). Safe on any thread, concurrently with playback.
+         */
+        virtual Result<std::unique_ptr<PreparedTrack>> PrepareNext(const std::string& VideoId) {
+            (void)VideoId;
+            return MakeError(ErrorCode::InvalidState, "this backend has no gapless transitions");
+        }
+        /** @brief As PrepareNext, from a local byte source (the encrypted cache). Any thread. */
+        virtual Result<std::unique_ptr<PreparedTrack>> PrepareNextSource(const std::string& VideoId, std::shared_ptr<IByteSource> Source,
+                                                                         std::optional<double> LoudnessDb) {
+            (void)VideoId;
+            (void)Source;
+            (void)LoudnessDb;
+            return MakeError(ErrorCode::InvalidState, "this backend has no gapless transitions");
+        }
+        /**
+         * @brief Queues a prepared track to follow the current one: it starts gaplessly when the
+         *        current one ends, or crossfaded (the length the backend was given) before that.
+         *        Replaces a queued track whose transition hasn't started. The track-changed
+         *        callback fires when it becomes audible.
+         * @return An error if it can't (another backend's track, format mismatch, the transition
+         *         or the end already under way): the current track then ends normally.
+         */
+        virtual Result<void> QueueNext(std::unique_ptr<PreparedTrack> Next) {
+            (void)Next;
+            return MakeError(ErrorCode::InvalidState, "this backend has no gapless transitions");
+        }
+        /** @brief Drops the queued next track. @return False if its transition already started (it will complete). */
+        virtual bool CancelNext() { return true; }
+        /** @brief After the track-changed callback: the queued track's details (tracking, buffered ranges) become the current track's. */
+        virtual void AdoptNext() {}
+        /** @brief Where the previous track's clock stood when the queued one became audible. */
+        virtual std::chrono::milliseconds GetHandOverPosition() const { return std::chrono::milliseconds{0}; }
+        /** @brief Called on a backend thread when a queued track becomes audible. Keep it short. */
+        virtual void SetTrackChangedCallback(std::function<void()> Callback) { (void)Callback; }
     };
 } // namespace unsignedhx

@@ -36,6 +36,8 @@ namespace {
             }
             State = PlayerState::Paused;
             Position = 0ms;
+            QueuedId.reset(); // a load drops the queued next track, as the Player does
+            bCommitted = false;
             return {};
         }
         Result<void> LoadSource(std::shared_ptr<IByteSource>, std::optional<double> LoudnessDb) override {
@@ -48,12 +50,59 @@ namespace {
         void Play() override { std::scoped_lock Lock(Mutex); State = PlayerState::Playing; }
         void Pause() override { std::scoped_lock Lock(Mutex); State = PlayerState::Paused; }
         void Seek(std::chrono::milliseconds P) override { std::scoped_lock Lock(Mutex); Position = P; }
-        void Stop() override { std::scoped_lock Lock(Mutex); State = PlayerState::Idle; }
+        void Stop() override { std::scoped_lock Lock(Mutex); State = PlayerState::Idle; QueuedId.reset(); bCommitted = false; }
         void SetVolume(float V) override { std::scoped_lock Lock(Mutex); Volumes.push_back(V); }
         std::vector<float> GetVolumes() const { std::scoped_lock Lock(Mutex); return Volumes; }
         PlayerState GetState() const override { std::scoped_lock Lock(Mutex); return State; }
         std::chrono::milliseconds GetPosition() const override { std::scoped_lock Lock(Mutex); return Position; }
         std::chrono::milliseconds GetDuration() const override { return 200s; }
+
+        // --- Gapless / crossfade (off unless bTransitions) ---
+        bool SupportsTransitions() const override { return bTransitions; }
+        Result<std::unique_ptr<PreparedTrack>> PrepareNext(const std::string& VideoId) override { return Prepare(VideoId, false); }
+        Result<std::unique_ptr<PreparedTrack>> PrepareNextSource(const std::string& VideoId, std::shared_ptr<IByteSource>, std::optional<double>) override {
+            return Prepare(VideoId, true);
+        }
+        Result<void> QueueNext(std::unique_ptr<PreparedTrack> Next) override {
+            std::scoped_lock Lock(Mutex);
+            if (!Next || Next->Owner != this) { return MakeError(ErrorCode::InvalidArgument, "not ours"); }
+            if (bRefuseQueue) { return MakeError(ErrorCode::InvalidArgument, "queued track has a different PCM format"); }
+            QueuedId = Next->VideoId;
+            return {};
+        }
+        bool CancelNext() override {
+            std::scoped_lock Lock(Mutex);
+            if (bCommitted) { return false; }
+            if (QueuedId) { ++Cancels; }
+            QueuedId.reset();
+            return true;
+        }
+        void AdoptNext() override { std::scoped_lock Lock(Mutex); ++Adopted; }
+        std::chrono::milliseconds GetHandOverPosition() const override { std::scoped_lock Lock(Mutex); return HandOver; }
+        void SetTrackChangedCallback(std::function<void()> C) override { std::scoped_lock Lock(Mutex); TrackChanged = std::move(C); }
+
+        /** The queued track's fade began (the Player can't cancel it any more). */
+        void Commit() { std::scoped_lock Lock(Mutex); bCommitted = true; }
+        /** The queued track became audible with the old track's clock at At, as the Player reports it. */
+        void StartQueued(std::chrono::milliseconds At) {
+            std::function<void()> C;
+            {
+                std::scoped_lock Lock(Mutex);
+                HandOver = At;
+                Position = 0ms;
+                QueuedId.reset();
+                bCommitted = false;
+                C = TrackChanged;
+            }
+            if (C) { C(); }
+        }
+        std::optional<std::string> GetQueued() const { std::scoped_lock Lock(Mutex); return QueuedId; }
+        std::vector<std::string> GetPrepared() const { std::scoped_lock Lock(Mutex); return PreparedIds; }
+        int GetCancels() const { std::scoped_lock Lock(Mutex); return Cancels; }
+        int GetAdopted() const { std::scoped_lock Lock(Mutex); return Adopted; }
+        bool bTransitions = false;
+        bool bRefuseQueue = false;
+        std::set<std::string> PrepareFailures;
         bool SupportsRateControl() const override { return true; }
         void SetStateCallback(StateCallback C) override { std::scoped_lock Lock(Mutex); Callback = std::move(C); }
         const PlaybackTracking* GetTracking() const override { return bReports ? &Tracking : nullptr; }
@@ -100,6 +149,27 @@ namespace {
         std::vector<std::pair<double, double>> Buffered;
         std::vector<std::string> Devices;
         std::vector<float> Volumes;
+        std::optional<std::string> QueuedId;
+        bool bCommitted = false;
+        std::vector<std::string> PreparedIds;
+        int Cancels = 0;
+        int Adopted = 0;
+        std::chrono::milliseconds HandOver{0};
+        std::function<void()> TrackChanged;
+
+        Result<std::unique_ptr<PreparedTrack>> Prepare(const std::string& VideoId, const bool bCache) {
+            std::scoped_lock Lock(Mutex);
+            PreparedIds.push_back(VideoId);
+            if (PrepareFailures.contains(VideoId)) {
+                return MakeError(ErrorCode::Unplayable, "scripted resolve failure");
+            }
+            auto P = std::make_unique<PreparedTrack>();
+            P->Owner = this;
+            P->VideoId = VideoId;
+            P->bFromCache = bCache;
+            if (bReports && !bCache) { P->Tracking = Tracking; }
+            return P;
+        }
     };
 
     std::vector<Track> Tracks(std::initializer_list<const char*> Ids) {
@@ -563,4 +633,284 @@ TEST(PlaybackController, EmitsPlayInstancesWithRenderedTimeSeeksAndEndReasons) {
     EXPECT_EQ(Find(K::Ended, A).Reason, InstanceEndReason::Skipped);
     EXPECT_EQ(Find(K::Ended, B).Reason, InstanceEndReason::Completed);
     EXPECT_EQ(Find(K::Started, A).Item->Song.VideoId, "aaaaaaaaaaa");
+}
+
+// --- Gapless / crossfade (ADR-0247) ---
+
+namespace {
+    /** Collects play-instance events. */
+    struct InstanceLog {
+        std::mutex Mutex;
+        std::vector<PlaybackInstanceEvent> Events;
+        std::function<void(const PlaybackInstanceEvent&)> Sink() {
+            return [this](const PlaybackInstanceEvent& E) { std::scoped_lock Lock(Mutex); Events.push_back(E); };
+        }
+        std::vector<PlaybackInstanceEvent::Kind> Kinds() {
+            std::scoped_lock Lock(Mutex);
+            std::vector<PlaybackInstanceEvent::Kind> Out;
+            for (const auto& E : Events) {
+                // Progress and Seeked depend on when the 1 s tick sees the test's clock jumps.
+                if (E.Type != PlaybackInstanceEvent::Kind::Progress && E.Type != PlaybackInstanceEvent::Kind::Seeked) { Out.push_back(E.Type); }
+            }
+            return Out;
+        }
+        std::vector<PlaybackInstanceEvent> Of(PlaybackInstanceEvent::Kind Kind) {
+            std::scoped_lock Lock(Mutex);
+            std::vector<PlaybackInstanceEvent> Out;
+            std::copy_if(Events.begin(), Events.end(), std::back_inserter(Out), [&](const auto& E) { return E.Type == Kind; });
+            return Out;
+        }
+    };
+
+    /** Plays the queue's current item and moves its clock to At (200 s tracks); then sets gapless, which re-plans at once (the 1 s tick would too). */
+    void PlayUntil(PlaybackController& C, FakeBackend& Native, const std::chrono::milliseconds At, const bool bGapless = true) {
+        C.PlayCurrent();
+        C.WaitIdle();
+        Native.SetPosition(At);
+        C.SetGapless(bGapless);
+        C.WaitIdle();
+    }
+} // namespace
+
+TEST(PlaybackController, GaplessPreloadsTheNextTrackAndSwitchesWithoutLoadingOrDoubleCounting) {
+    QueueModel Queue;
+    Queue.SetQueue(Tracks({"aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc"}), 0, {});
+    FakeBackend Native("native", /*bReports*/ true);
+    Native.bTransitions = true;
+    std::atomic<int> Pings{0};
+    PlaybackReporter Reporter([&](const std::string&) -> Result<void> { ++Pings; return {}; });
+    InstanceLog Log;
+    std::vector<PlayerState> States;
+    std::mutex StatesMutex;
+    PlaybackController C(Queue, {.Native = &Native, .Reporter = &Reporter, .OnInstance = Log.Sink()});
+    C.SetChangeCallback([&](const PlaybackSnapshot& S) {
+        std::scoped_lock Lock(StatesMutex);
+        if (S.Current && S.Current->Song.VideoId == "bbbbbbbbbbb") { States.push_back(S.State); }
+    });
+
+    PlayUntil(C, Native, 100s);
+    EXPECT_EQ(C.GetTransitionPlan(), TransitionPlan::TooEarly);
+    EXPECT_TRUE(Native.GetPrepared().empty()) << "nothing is resolved while more than the lead time is left";
+
+    Native.SetPosition(190s); // 10 s left: within 15 s + crossfade
+    C.SetGapless(true);
+    C.WaitIdle();
+    EXPECT_EQ(C.GetTransitionPlan(), TransitionPlan::Preload);
+    EXPECT_EQ(Native.GetPrepared(), (std::vector<std::string>{"bbbbbbbbbbb"}));
+    EXPECT_EQ(Native.GetQueued(), "bbbbbbbbbbb");
+    EXPECT_EQ(Queue.GetCurrent()->Song.VideoId, "aaaaaaaaaaa") << "the queue moves when the next track is heard, not when it is queued";
+
+    C.Seek(199'500ms); // pins the instance clock, so the heard time below is exact
+    C.WaitIdle();
+    Native.StartQueued(200s); // the boundary: a's clock stood at 200 s
+    C.WaitIdle();
+
+    const PlaybackSnapshot S = C.GetSnapshot();
+    ASSERT_TRUE(S.Current);
+    EXPECT_EQ(S.Current->Song.VideoId, "bbbbbbbbbbb");
+    EXPECT_EQ(Queue.GetCurrent()->Song.VideoId, "bbbbbbbbbbb");
+    EXPECT_EQ(Native.GetLoads(), (std::vector<std::string>{"aaaaaaaaaaa"})) << "b was never loaded the ordinary way";
+    EXPECT_EQ(Native.GetAdopted(), 1);
+    {
+        std::scoped_lock Lock(StatesMutex);
+        EXPECT_EQ(std::count(States.begin(), States.end(), PlayerState::Loading), 0) << "no Loading state between gapless tracks";
+    }
+    using K = PlaybackInstanceEvent::Kind;
+    EXPECT_EQ(Log.Kinds(), (std::vector<K>{K::Started, K::Ended, K::Started})) << "each track counted once";
+    const auto Ended = Log.Of(K::Ended);
+    ASSERT_EQ(Ended.size(), 1u);
+    EXPECT_EQ(Ended[0].Reason, InstanceEndReason::Completed);
+    EXPECT_EQ(Ended[0].MediaMs, 200'000) << "closed where its clock stood at the hand-over";
+    std::int64_t HeardA = 0;
+    for (const auto& E : Log.Of(K::Progress)) {
+        if (E.InstanceId == Ended[0].InstanceId) { HeardA += E.DeltaMs; }
+    }
+    EXPECT_EQ(HeardA, 500) << "199.5 s to the hand-over at 200 s (the test's clock jumps before count as seeks)";
+    Reporter.Flush();
+    EXPECT_EQ(Pings.load(), 2) << "one playback ping per track";
+
+    // The next one is planned from b now.
+    Native.SetPosition(195s);
+    C.SetGapless(true);
+    C.WaitIdle();
+    EXPECT_EQ(Native.GetQueued(), "ccccccccccc");
+}
+
+TEST(PlaybackController, NoPreloadWhenOffDuringAJamOnTheFallbackOrAtTheEnd) {
+    {
+        QueueModel Queue;
+        Queue.SetQueue(Tracks({"aaaaaaaaaaa", "bbbbbbbbbbb"}), 0, {});
+        FakeBackend Native("native");
+        Native.bTransitions = true;
+        PlaybackController C(Queue, {.Native = &Native});
+        PlayUntil(C, Native, 195s, /*bGapless*/ false); // and crossfade stays 0
+        EXPECT_EQ(C.GetTransitionPlan(), TransitionPlan::Disabled);
+        EXPECT_TRUE(Native.GetPrepared().empty());
+        C.SetCrossfade(5s); // crossfade alone turns it on
+        C.WaitIdle();
+        EXPECT_EQ(Native.GetQueued(), "bbbbbbbbbbb");
+    }
+    {
+        // Jam: the room decides what plays next; a queued track is dropped when one begins.
+        QueueModel Queue;
+        Queue.SetQueue(Tracks({"aaaaaaaaaaa", "bbbbbbbbbbb"}), 0, {});
+        FakeBackend Native("native");
+        Native.bTransitions = true;
+        PlaybackController C(Queue, {.Native = &Native});
+        PlayUntil(C, Native, 195s);
+        ASSERT_EQ(Native.GetQueued(), "bbbbbbbbbbb");
+        C.SetAutoAdvance(false);
+        C.WaitIdle();
+        EXPECT_EQ(C.GetTransitionPlan(), TransitionPlan::JamActive);
+        EXPECT_FALSE(Native.GetQueued().has_value());
+        EXPECT_EQ(Native.GetCancels(), 1);
+    }
+    {
+        // The fallback can't mix: the ordinary switch.
+        QueueModel Queue;
+        Queue.SetQueue(Tracks({"aaaaaaaaaaa", "bbbbbbbbbbb"}), 0, {});
+        FakeBackend Native("native");
+        Native.bTransitions = true;
+        FakeBackend Fallback("fallback");
+        PlaybackController C(Queue, {.Native = &Native, .GetFallback = [&]() -> IPlaybackBackend* { return &Fallback; }, .Choice = BackendChoice::Fallback});
+        C.PlayCurrent();
+        C.WaitIdle();
+        Fallback.SetPosition(195s);
+        C.SetGapless(true);
+        C.WaitIdle();
+        EXPECT_EQ(C.GetTransitionPlan(), TransitionPlan::NotNative);
+        EXPECT_TRUE(Native.GetPrepared().empty());
+        Fallback.FinishTrack();
+        C.WaitIdle();
+        EXPECT_EQ(C.GetSnapshot().Current->Song.VideoId, "bbbbbbbbbbb");
+    }
+    {
+        // End of the queue with repeat off: nothing follows.
+        QueueModel Queue;
+        Queue.SetQueue(Tracks({"aaaaaaaaaaa"}), 0, {});
+        FakeBackend Native("native");
+        Native.bTransitions = true;
+        PlaybackController C(Queue, {.Native = &Native});
+        PlayUntil(C, Native, 195s);
+        EXPECT_EQ(C.GetTransitionPlan(), TransitionPlan::NothingNext);
+        EXPECT_TRUE(Native.GetPrepared().empty());
+    }
+}
+
+TEST(PlaybackController, ANextTrackThatFailsToResolveSwitchesTheOrdinaryWay) {
+    QueueModel Queue;
+    Queue.SetQueue(Tracks({"aaaaaaaaaaa", "bbbbbbbbbbb"}), 0, {});
+    FakeBackend Native("native");
+    Native.bTransitions = true;
+    Native.PrepareFailures.insert("bbbbbbbbbbb");
+    PlaybackController C(Queue, {.Native = &Native});
+    PlayUntil(C, Native, 195s);
+    EXPECT_EQ(Native.GetPrepared().size(), 1u);
+    C.SetGapless(true);
+    C.WaitIdle();
+    EXPECT_EQ(Native.GetPrepared().size(), 1u) << "a failed pre-load is not retried every tick";
+    EXPECT_FALSE(Native.GetQueued().has_value());
+    Native.FinishTrack();
+    C.WaitIdle();
+    EXPECT_EQ(Native.GetLoads(), (std::vector<std::string>{"aaaaaaaaaaa", "bbbbbbbbbbb"})) << "loaded after a ended";
+    EXPECT_EQ(C.GetSnapshot().Current->Song.VideoId, "bbbbbbbbbbb");
+
+    // A queue refusal (e.g. a different sample rate) is the same.
+    QueueModel Queue2;
+    Queue2.SetQueue(Tracks({"aaaaaaaaaaa", "bbbbbbbbbbb"}), 0, {});
+    FakeBackend Native2("native");
+    Native2.bTransitions = true;
+    Native2.bRefuseQueue = true;
+    PlaybackController C2(Queue2, {.Native = &Native2});
+    PlayUntil(C2, Native2, 195s);
+    EXPECT_FALSE(Native2.GetQueued().has_value());
+    Native2.FinishTrack();
+    C2.WaitIdle();
+    EXPECT_EQ(C2.GetSnapshot().Current->Song.VideoId, "bbbbbbbbbbb");
+}
+
+TEST(PlaybackController, QueueEditsRetargetTheQueuedTrackOrReconcileAfterTheFadeBegan) {
+    QueueModel Queue;
+    Queue.SetQueue(Tracks({"aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc"}), 0, {});
+    FakeBackend Native("native");
+    Native.bTransitions = true;
+    PlaybackController C(Queue, {.Native = &Native});
+    PlayUntil(C, Native, 195s);
+    ASSERT_EQ(Native.GetQueued(), "bbbbbbbbbbb");
+
+    // Before the fade: "play next" puts d first, so d replaces b.
+    Queue.PlayNext(Tracks({"ddddddddddd"}));
+    C.SetGapless(true);
+    C.WaitIdle();
+    EXPECT_EQ(Native.GetQueued(), "ddddddddddd");
+    EXPECT_EQ(Native.GetCancels(), 1);
+
+    // After the fade began, an edit can't stop it: d plays, and the queue follows it.
+    Native.Commit();
+    ASSERT_TRUE(Queue.Move(1, 3)); // d to the end
+    C.SetGapless(true);
+    C.WaitIdle();
+    EXPECT_EQ(Native.GetQueued(), "ddddddddddd") << "already mixing: not cancelled";
+    Native.StartQueued(196s);
+    C.WaitIdle();
+    EXPECT_EQ(C.GetSnapshot().Current->Song.VideoId, "ddddddddddd");
+    EXPECT_EQ(Queue.GetCurrent()->Song.VideoId, "ddddddddddd") << "the queue jumps to where d is now";
+    EXPECT_EQ(Native.GetLoads().size(), 1u);
+}
+
+TEST(PlaybackController, ATrackRemovedWhileItFadedInFallsBackToAnOrdinarySwitch) {
+    QueueModel Queue;
+    Queue.SetQueue(Tracks({"aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc"}), 0, {});
+    FakeBackend Native("native");
+    Native.bTransitions = true;
+    InstanceLog Log;
+    PlaybackController C(Queue, {.Native = &Native, .OnInstance = Log.Sink()});
+    PlayUntil(C, Native, 195s);
+    Native.Commit();
+    ASSERT_TRUE(Queue.Remove(1)); // b goes while it is fading in
+    Native.StartQueued(196s);
+    C.WaitIdle();
+    EXPECT_EQ(C.GetSnapshot().Current->Song.VideoId, "ccccccccccc");
+    EXPECT_EQ(Native.GetLoads(), (std::vector<std::string>{"aaaaaaaaaaa", "ccccccccccc"}));
+    using K = PlaybackInstanceEvent::Kind;
+    EXPECT_EQ(Log.Kinds(), (std::vector<K>{K::Started, K::Ended, K::Started})) << "a once, then c; b never counted";
+}
+
+TEST(PlaybackController, RepeatOnePreloadsTheSameSongAsANewPlay) {
+    QueueModel Queue;
+    Queue.SetQueue(Tracks({"aaaaaaaaaaa", "bbbbbbbbbbb"}), 0, {});
+    Queue.SetRepeat(RepeatMode::One);
+    FakeBackend Native("native");
+    Native.bTransitions = true;
+    InstanceLog Log;
+    PlaybackController C(Queue, {.Native = &Native, .OnInstance = Log.Sink()});
+    PlayUntil(C, Native, 195s);
+    EXPECT_EQ(Native.GetQueued(), "aaaaaaaaaaa");
+    Native.StartQueued(200s);
+    C.WaitIdle();
+    EXPECT_EQ(C.GetSnapshot().Current->Song.VideoId, "aaaaaaaaaaa");
+    const auto Started = Log.Of(PlaybackInstanceEvent::Kind::Started);
+    ASSERT_EQ(Started.size(), 2u);
+    EXPECT_NE(Started[0].InstanceId, Started[1].InstanceId) << "a repeat is a new play";
+}
+
+TEST(PlaybackController, ASkipDuringTheTransitionWinsOverTheTrackChange) {
+    QueueModel Queue;
+    Queue.SetQueue(Tracks({"aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc"}), 0, {});
+    FakeBackend Native("native");
+    Native.bTransitions = true;
+    InstanceLog Log;
+    PlaybackController C(Queue, {.Native = &Native, .OnInstance = Log.Sink()});
+    PlayUntil(C, Native, 195s);
+    Native.Hold(); // the skip's load blocks, so the track change below queues behind it
+    C.Next();      // the user skips to b while a fades out
+    Native.WaitForLoads(2);
+    Native.StartQueued(196s); // the decode thread reports b audible just before the skip lands
+    Native.Release();
+    C.WaitIdle();
+    EXPECT_EQ(C.GetSnapshot().Current->Song.VideoId, "bbbbbbbbbbb");
+    EXPECT_EQ(Queue.GetCurrent()->Song.VideoId, "bbbbbbbbbbb") << "moved once, not twice";
+    using K = PlaybackInstanceEvent::Kind;
+    EXPECT_EQ(Log.Kinds(), (std::vector<K>{K::Started, K::Ended, K::Started}));
+    EXPECT_EQ(Log.Of(K::Ended)[0].Reason, InstanceEndReason::Skipped);
 }

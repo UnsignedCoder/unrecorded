@@ -23,9 +23,18 @@ PlaybackController::PlaybackController(QueueModel& InQueue, Dependencies InDeps)
                 }
             });
         });
+        // Gapless / crossfade: the queued track became audible (decode thread).
+        Deps.Native->SetTrackChangedCallback([this] {
+            Post([this] {
+                if (Active == Deps.Native) {
+                    OnTrackChanged();
+                }
+            });
+        });
     }
     Worker = std::jthread([this](std::stop_token Token) { WorkerLoop(Token); });
     Prefetcher = std::jthread([this](std::stop_token Token) { PrefetchLoop(Token); });
+    Preloader = std::jthread([this](std::stop_token Token) { PreloadLoop(Token); });
 }
 
 PlaybackController::~PlaybackController() {
@@ -38,11 +47,16 @@ PlaybackController::~PlaybackController() {
         }
     }
     Prefetcher.request_stop();
+    Preloader.request_stop();
     Worker.request_stop();
     PrefetchCv.notify_all();
+    PreloadCv.notify_all();
     Cv.notify_all();
     if (Prefetcher.joinable()) {
         Prefetcher.join();
+    }
+    if (Preloader.joinable()) {
+        Preloader.join(); // a resolve in flight finishes first; its result is dropped with the command queue
     }
     if (Worker.joinable()) {
         Worker.join();
@@ -50,6 +64,7 @@ PlaybackController::~PlaybackController() {
     // Backends outlive us: make sure they can't call into a dead controller.
     if (Deps.Native) {
         Deps.Native->SetStateCallback(nullptr);
+        Deps.Native->SetTrackChangedCallback(nullptr);
     }
     if (FallbackHooked) {
         FallbackHooked->SetStateCallback(nullptr);
@@ -274,9 +289,10 @@ void PlaybackController::Stop() {
         CloseInstance(InstanceEndReason::Stopped);
         EndReporting();
         if (Active) {
-            Active->Stop();
+            Active->Stop(); // drops a queued next track too
         }
         Active = nullptr;
+        Transition = {};
         Publish();
     });
 }
@@ -307,6 +323,21 @@ void PlaybackController::SetOutputDevice(std::string DeviceId) {
     });
 }
 
+void PlaybackController::SetAutoAdvance(const bool bEnabled) {
+    bAutoAdvance.store(bEnabled);
+    Post([this] { PlanNextTransition(); }); // a Jam starting drops a queued next track
+}
+
+void PlaybackController::SetGapless(const bool bEnabled) {
+    bGapless.store(bEnabled);
+    Post([this] { PlanNextTransition(); });
+}
+
+void PlaybackController::SetCrossfade(const std::chrono::milliseconds Length) {
+    CrossfadeMs.store(std::clamp<long long>(Length.count(), 0, 12'000));
+    Post([this] { PlanNextTransition(); });
+}
+
 void PlaybackController::SetBackendChoice(const BackendChoice Choice) {
     Post([this, Choice] { Deps.Choice = Choice; });
 }
@@ -321,6 +352,7 @@ void PlaybackController::DetachFallback() {
                 EndReporting();
                 Active->Stop();
                 Active = nullptr;
+                Transition = {};
                 Publish();
             }
             FallbackHooked->SetStateCallback(nullptr);
@@ -363,7 +395,7 @@ void PlaybackController::WaitForCommands() {
 
 void PlaybackController::WaitIdle() {
     std::unique_lock Lock(Mutex);
-    IdleCv.wait(Lock, [&] { return Commands.empty() && !bBusy && PrefetchPlan.empty() && PrefetchCurrent.empty(); });
+    IdleCv.wait(Lock, [&] { return Commands.empty() && !bBusy && PrefetchPlan.empty() && PrefetchCurrent.empty() && !PendingPreload && !bPreloadBusy; });
 }
 
 bool PlaybackController::IsOnlineNow() const {
@@ -442,11 +474,16 @@ void PlaybackController::LoadAndPlay(std::optional<QueueItem> Item, int SkipsLef
     PendingCloseReason = InstanceEndReason::Skipped;
     EndReporting();
     if (Active) {
-        Active->Stop();
+        Active->Stop(); // drops a queued next track too
     }
     Active = nullptr;
     bFromCache = false;
     bEndHandled = false;
+    Transition = {};
+    {
+        std::scoped_lock Lock(Mutex);
+        PendingPreload.reset(); // one already resolving is dropped when it reports (stale serial)
+    }
     if (!Item) {
         {
             std::scoped_lock Lock(Mutex);
@@ -578,16 +615,7 @@ void PlaybackController::LoadAndPlay(std::optional<QueueItem> Item, int SkipsLef
             YTM_LOG(LogAudio, Info, "{}: cached play not reported ({})", VideoId, Tracking.error().ToString());
         }
     }
-    InstancePosition = std::chrono::milliseconds{0};
-    bInstancePlaying = true;
-    if (Result<std::string> NewInstance = PlaybackPings::MakeCpn(); NewInstance) {
-        InstanceId = std::move(*NewInstance);
-        EmitInstance({.Type = PlaybackInstanceEvent::Kind::Started, .Item = Item, .Source = bFromCache ? "cache" : Active->GetName()});
-    } else {
-        // No instance id means no instance events (history skips this play); playback itself goes on.
-        YTM_LOG(LogAudio, Error, "Play instance not tracked: {}", NewInstance.error().ToString());
-        InstanceId.clear();
-    }
+    OpenInstance(*Item);
     {
         std::scoped_lock Lock(Mutex);
         // A request that arrived since the check above keeps its pending item on screen; its
@@ -602,6 +630,20 @@ void PlaybackController::LoadAndPlay(std::optional<QueueItem> Item, int SkipsLef
     }
     Publish();
     PlanPrefetch();
+    PlanNextTransition(); // a track shorter than the lead time pre-loads its successor at once
+}
+
+void PlaybackController::OpenInstance(const QueueItem& Item) {
+    InstancePosition = std::chrono::milliseconds{0};
+    bInstancePlaying = true;
+    if (Result<std::string> NewInstance = PlaybackPings::MakeCpn(); NewInstance) {
+        InstanceId = std::move(*NewInstance);
+        EmitInstance({.Type = PlaybackInstanceEvent::Kind::Started, .Item = Item, .Source = bFromCache ? "cache" : Active->GetName()});
+    } else {
+        // No instance id means no instance events (history skips this play); playback itself goes on.
+        YTM_LOG(LogAudio, Error, "Play instance not tracked: {}", NewInstance.error().ToString());
+        InstanceId.clear();
+    }
 }
 
 void PlaybackController::OnTrackEnded() {
@@ -610,6 +652,7 @@ void PlaybackController::OnTrackEnded() {
     }
     bEndHandled = true;
     TrackInstance();
+    Transition = {}; // whatever was being prepared is moot: the next track loads the ordinary way
     if (CurrentGeneration != LoadGeneration.load()) {
         return; // the user already asked for something else; that request is queued
     }
@@ -664,6 +707,22 @@ void PlaybackController::CloseInstance(const InstanceEndReason Reason) {
     InstanceId.clear();
 }
 
+void PlaybackController::CloseInstanceAt(const std::chrono::milliseconds Position) {
+    if (InstanceId.empty()) {
+        return;
+    }
+    // The player's clock already belongs to the next track: count up to where the old one stopped.
+    const auto Delta = Position - InstancePosition;
+    if (bInstancePlaying && Delta > std::chrono::milliseconds{0} && Delta <= std::chrono::milliseconds{3000}) {
+        EmitInstance({.Type = PlaybackInstanceEvent::Kind::Progress, .MediaMs = Position.count(), .DeltaMs = Delta.count()});
+    } else if (Delta != std::chrono::milliseconds{0} && (Delta > std::chrono::milliseconds{3000} || Delta < std::chrono::milliseconds{0})) {
+        EmitInstance({.Type = PlaybackInstanceEvent::Kind::Seeked, .MediaMs = Position.count(), .FromMs = InstancePosition.count(), .ToMs = Position.count()});
+    }
+    InstancePosition = Position;
+    EmitInstance({.Type = PlaybackInstanceEvent::Kind::Ended, .MediaMs = Position.count(), .Reason = InstanceEndReason::Completed});
+    InstanceId.clear();
+}
+
 void PlaybackController::Tick() {
     TrackInstance();
     if (Active && bReporting && Deps.Reporter) {
@@ -672,6 +731,7 @@ void PlaybackController::Tick() {
     if (Queue.GetRevision() != PlannedRevision) {
         PlanPrefetch();
     }
+    PlanNextTransition(); // near the end: pre-load; queue edited: re-target
     PrefetchCv.notify_all(); // re-check online state
     if (Active) {
         Publish();
@@ -788,6 +848,211 @@ void PlaybackController::PrefetchLoop(std::stop_token Token) {
             }
             PrefetchCurrent.clear();
             PrefetchCancel.reset();
+        }
+        IdleCv.notify_all();
+    }
+}
+
+// --- Gapless / crossfade (ADR-0247) ---
+
+void PlaybackController::PlanNextTransition() {
+    if (!Active || bEndHandled) {
+        return;
+    }
+    {
+        std::scoped_lock Lock(Mutex);
+        if (bPendingLoad) {
+            return; // a newer request replaces this track anyway
+        }
+    }
+    const PlayerState State = Active->GetState();
+    if (State != PlayerState::Playing && State != PlayerState::Paused) {
+        return;
+    }
+    const std::optional<QueueItem> Next = Queue.PeekNext();
+    const bool bNextCached = Next && Deps.Cache && Deps.Cache->IsCached(Next->Song.VideoId);
+    const TransitionPlan Plan = PlanTransition(TransitionInputs{
+        .bGapless = bGapless.load(),
+        .Crossfade = std::chrono::milliseconds{CrossfadeMs.load()},
+        .bAutoAdvance = bAutoAdvance.load(),
+        .bActiveSupportsTransitions = Active == Deps.Native && Active->SupportsTransitions(),
+        .bHasNext = Next.has_value(),
+        .bNextCached = bNextCached,
+        .bOnline = IsOnlineNow(),
+        .bNativeChoice = Deps.Choice == BackendChoice::Native,
+        .Position = Active->GetPosition(),
+        .Duration = Active->GetDuration(),
+    });
+    LastPlan.store(Plan);
+
+    if (Transition.Step != TransitionState::Phase::None) {
+        // Keep what is prepared while it is still the queue's next item and still wanted (a seek
+        // back makes it TooEarly, not unwanted). Anything else (a queue edit, repeat or shuffle
+        // changed, a Jam began, the settings turned off) drops it, unless it is already fading in.
+        const bool bSameTarget = Next && Next->ItemId == Transition.ItemId && Transition.Generation == CurrentGeneration;
+        const bool bWanted = Plan == TransitionPlan::Preload || Plan == TransitionPlan::TooEarly;
+        if (bSameTarget && bWanted) {
+            return; // resolving, queued, or failed (not retried: the track switches the ordinary way)
+        }
+        if (!CancelTransition()) {
+            return; // already audible or mixing: it completes and OnTrackChanged reconciles the queue
+        }
+    }
+    if (Plan != TransitionPlan::Preload) {
+        return;
+    }
+    // AI-queued plays that aren't reported don't need their stats URLs either.
+    const bool bFetchTracking = bNextCached && !(Next->Source.starts_with("ai:") && !bReportAiPlays.load());
+    Transition = TransitionState{.Step = TransitionState::Phase::Resolving,
+                                 .Serial = ++TransitionSerial,
+                                 .Generation = CurrentGeneration,
+                                 .ItemId = Next->ItemId,
+                                 .Item = Next,
+                                 .bFromCache = bNextCached};
+    {
+        std::scoped_lock Lock(Mutex);
+        PendingPreload = PreloadJob{.Serial = Transition.Serial, .VideoId = Next->Song.VideoId, .bCached = bNextCached, .bFetchTracking = bFetchTracking};
+    }
+    PreloadCv.notify_all();
+    YTM_LOG(LogAudio, Info, "{}: pre-loading the next track ({})", Next->Song.VideoId, bNextCached ? "cache" : "stream");
+}
+
+bool PlaybackController::CancelTransition() {
+    if (Transition.Step == TransitionState::Phase::Queued && Active && !Active->CancelNext()) {
+        return false;
+    }
+    {
+        std::scoped_lock Lock(Mutex);
+        PendingPreload.reset();
+    }
+    Transition = {};
+    return true;
+}
+
+void PlaybackController::OnPreloaded(const std::uint64_t Serial, std::shared_ptr<Result<std::unique_ptr<PreparedTrack>>> Prepared) {
+    if (Transition.Step != TransitionState::Phase::Resolving || Transition.Serial != Serial || !Active) {
+        return; // stale: the track changed, the queue moved on or the transition was dropped
+    }
+    const std::string VideoId = Transition.Item ? Transition.Item->Song.VideoId : std::string();
+    if (!*Prepared) {
+        // Not fatal: when this track ends, the next one loads the ordinary way (and is skipped
+        // there if it really can't play).
+        YTM_LOG(LogAudio, Info, "{}: not pre-loaded ({}); it starts after this one ends", VideoId, Prepared->error().ToString());
+        Transition.Step = TransitionState::Phase::Failed;
+        return;
+    }
+    Transition.Tracking = (**Prepared)->Tracking;
+    Transition.bFromCache = (**Prepared)->bFromCache;
+    if (Result<void> Queued = Active->QueueNext(std::move(**Prepared)); !Queued) {
+        YTM_LOG(LogAudio, Info, "{}: not queued for a gapless start ({}); it starts after this one ends", VideoId, Queued.error().ToString());
+        Transition.Step = TransitionState::Phase::Failed;
+        return;
+    }
+    Transition.Step = TransitionState::Phase::Queued;
+}
+
+void PlaybackController::OnTrackChanged() {
+    if (Transition.Step != TransitionState::Phase::Queued || Transition.Generation != CurrentGeneration) {
+        YTM_LOG(LogAudio, Warning, "Track change without a queued transition; ignored");
+        return;
+    }
+    {
+        std::scoped_lock Lock(Mutex);
+        if (CurrentGeneration != LoadGeneration.load()) {
+            return; // the user asked for something else meanwhile; that load replaces this track
+        }
+    }
+    TransitionState Done = std::move(Transition);
+    Transition = {};
+
+    // 1. The finished play: counted up to where its clock stood when the next track became
+    //    audible, closed as Completed, its report ended. Exactly once: the player reports no
+    //    Ended between the two tracks.
+    const std::chrono::milliseconds HandOver = Active->GetHandOverPosition();
+    CloseInstanceAt(HandOver);
+    if (bReporting && Deps.Reporter) {
+        Deps.Reporter->Update(HandOver, false);
+        Deps.Reporter->End();
+    }
+    bReporting = false;
+    Active->AdoptNext();
+
+    // 2. The queue follows the audio.
+    std::optional<QueueItem> Item = Queue.AdvanceTo(Done.ItemId);
+    if (!Item) {
+        // Removed from the queue while it faded in: switch the ordinary way to what the queue says now.
+        YTM_LOG(LogAudio, Info, "The track that started was removed from the queue; switching to the queue's next one");
+        PendingCloseReason = InstanceEndReason::Replaced;
+        std::optional<QueueItem> Next = Queue.Next();
+        const std::uint64_t Generation = PublishPending(Next);
+        LoadAndPlay(std::move(Next), static_cast<int>(Queue.GetItems().size()), Generation);
+        return;
+    }
+
+    // 3. The new play: a new generation (it is the current track now), no Loading state.
+    {
+        std::scoped_lock Lock(Mutex);
+        if (CurrentGeneration != LoadGeneration.load()) {
+            return; // a request arrived during the steps above; it replaces this track
+        }
+        CurrentGeneration = ++LoadGeneration;
+        bPendingLoad = false;
+        Snapshot.Current = Item;
+        Snapshot.LastError.clear();
+        Snapshot.LastErrorCode = ErrorCode::None;
+        Snapshot.LastErrorVideoId.clear();
+    }
+    bFromCache = Done.bFromCache;
+    bEndHandled = false;
+    PendingCloseReason = InstanceEndReason::Skipped;
+    const bool bSuppressReport = Item->Source.starts_with("ai:") && !bReportAiPlays.load();
+    if (bSuppressReport) {
+        YTM_LOG(LogAudio, Info, "{}: AI-queued play not reported (recommendations setting)", Item->Song.VideoId);
+    } else if (Deps.Reporter && Done.Tracking) {
+        Deps.Reporter->Begin(*Done.Tracking, std::chrono::seconds(Item->Song.DurationSeconds));
+        bReporting = true;
+    }
+    OpenInstance(*Item);
+    YTM_LOG(LogAudio, Info, "{}: started {} after the previous track", Item->Song.VideoId, CrossfadeMs.load() > 0 ? "crossfaded" : "gapless");
+    Publish();
+    PlanPrefetch();
+}
+
+void PlaybackController::PreloadLoop(std::stop_token Token) {
+    while (!Token.stop_requested()) {
+        PreloadJob Job;
+        {
+            std::unique_lock Lock(Mutex);
+            PreloadCv.wait(Lock, Token, [&] { return PendingPreload.has_value(); });
+            if (Token.stop_requested()) {
+                return;
+            }
+            Job = std::move(*PendingPreload);
+            PendingPreload.reset();
+            bPreloadBusy = true;
+        }
+        auto Prepared = std::make_shared<Result<std::unique_ptr<PreparedTrack>>>(MakeError(ErrorCode::Unknown, "not prepared"));
+        if (Job.bCached && Deps.Cache) {
+            if (Result<std::shared_ptr<IByteSource>> Source = Deps.Cache->Open(Job.VideoId); Source) {
+                *Prepared = Deps.Native->PrepareNextSource(Job.VideoId, std::move(*Source), Deps.Cache->GetLoudnessDb(Job.VideoId));
+            } else {
+                *Prepared = std::unexpected(Source.error());
+            }
+            // A cached play reaches YouTube Music history like LoadAndPlay's (ask /player for the stats URLs alone).
+            if (*Prepared && Job.bFetchTracking && Deps.Reporter && Deps.FetchTracking && IsOnlineNow()) {
+                if (Result<PlaybackTracking> Tracking = Deps.FetchTracking(Job.VideoId); Tracking) {
+                    (**Prepared)->Tracking = std::move(*Tracking);
+                } else {
+                    YTM_LOG(LogAudio, Info, "{}: cached play not reported ({})", Job.VideoId, Tracking.error().ToString());
+                }
+            }
+        } else {
+            *Prepared = Deps.Native->PrepareNext(Job.VideoId);
+        }
+        Post([this, Serial = Job.Serial, Prepared] { OnPreloaded(Serial, Prepared); });
+        {
+            std::scoped_lock Lock(Mutex);
+            bPreloadBusy = false;
         }
         IdleCv.notify_all();
     }

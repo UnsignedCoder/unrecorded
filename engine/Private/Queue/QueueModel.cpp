@@ -330,36 +330,45 @@ bool QueueModel::JumpTo(const std::size_t Index) {
     return true;
 }
 
-std::optional<QueueItem> QueueModel::PeekNext() const {
-    std::scoped_lock Lock(Mutex);
+std::optional<std::size_t> QueueModel::NextIndexLocked() const {
     if (Items.empty()) {
         return std::nullopt;
     }
     switch (Repeat) {
-        case RepeatMode::One: return Items[Current];
-        case RepeatMode::All: return Items[(Current + 1) % Items.size()];
-        case RepeatMode::Off: return Current + 1 < Items.size() ? std::optional<QueueItem>(Items[Current + 1]) : std::nullopt;
+        case RepeatMode::One: return Current;
+        case RepeatMode::All: return (Current + 1) % Items.size();
+        case RepeatMode::Off: return Current + 1 < Items.size() ? std::optional<std::size_t>(Current + 1) : std::nullopt;
     }
     return std::nullopt;
 }
 
+std::optional<QueueItem> QueueModel::PeekNext() const {
+    std::scoped_lock Lock(Mutex);
+    const std::optional<std::size_t> Index = NextIndexLocked();
+    return Index ? std::optional<QueueItem>(Items[*Index]) : std::nullopt;
+}
+
 std::optional<QueueItem> QueueModel::Next() {
     std::scoped_lock Lock(Mutex);
-    if (Items.empty()) {
+    const std::optional<std::size_t> Index = NextIndexLocked();
+    if (!Index) {
         return std::nullopt;
     }
-    switch (Repeat) {
-        case RepeatMode::One:
-            break;
-        case RepeatMode::All:
-            Current = (Current + 1) % Items.size();
-            break;
-        case RepeatMode::Off:
-            if (Current + 1 >= Items.size()) {
-                return std::nullopt;
-            }
-            ++Current;
-            break;
+    Current = *Index;
+    Touch();
+    return Items[Current];
+}
+
+std::optional<QueueItem> QueueModel::AdvanceTo(const std::uint64_t ItemId) {
+    std::scoped_lock Lock(Mutex);
+    if (const std::optional<std::size_t> Index = NextIndexLocked(); Index && Items[*Index].ItemId == ItemId) {
+        Current = *Index;
+    } else {
+        const auto It = std::ranges::find_if(Items, [&](const QueueItem& I) { return I.ItemId == ItemId; });
+        if (It == Items.end()) {
+            return std::nullopt;
+        }
+        Current = static_cast<std::size_t>(It - Items.begin());
     }
     Touch();
     return Items[Current];

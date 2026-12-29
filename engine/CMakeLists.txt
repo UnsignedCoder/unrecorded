@@ -38,6 +38,7 @@ add_library(ytm_engine STATIC
         Private/Playback/BackendPolicy.cpp
         Private/Playback/PlaybackReporter.cpp
         Private/Playback/PlaybackController.cpp
+        Private/Playback/TrackTransition.cpp
 
         Private/Api/Engine.cpp
         # --- Net ---

@@ -34,7 +34,7 @@ namespace unsignedhx {
         void Play() override { Output.Play(); }
         void Pause() override { Output.Pause(); }
         void Seek(std::chrono::milliseconds Position) override { Output.Seek(Position); }
-        void Stop() override { Output.Stop(); }
+        void Stop() override;
         void SetVolume(float Linear) override { Output.SetVolume(Linear); }
         PlayerState GetState() const override { return Output.GetState(); }
         std::chrono::milliseconds GetPosition() const override { return Output.GetPosition(); }
@@ -47,6 +47,16 @@ namespace unsignedhx {
         std::vector<std::pair<double, double>> GetBufferedRanges() const override;
         void SetOutputDevice(const std::string& DeviceId) override { Output.SetOutputDevice(DeviceId); }
         const PlaybackTracking* GetTracking() const override { return bTrackingValid ? &CurrentStream.Tracking : nullptr; }
+
+        bool SupportsTransitions() const override { return true; }
+        Result<std::unique_ptr<PreparedTrack>> PrepareNext(const std::string& VideoId) override;
+        Result<std::unique_ptr<PreparedTrack>> PrepareNextSource(const std::string& VideoId, std::shared_ptr<IByteSource> Source,
+                                                                 std::optional<double> LoudnessDb) override;
+        Result<void> QueueNext(std::unique_ptr<PreparedTrack> Next) override;
+        bool CancelNext() override;
+        void AdoptNext() override;
+        std::chrono::milliseconds GetHandOverPosition() const override { return Output.GetHandOverPosition(); }
+        void SetTrackChangedCallback(std::function<void()> Callback) override { Output.SetTrackChangedCallback(std::move(Callback)); }
 
         /** @brief The underlying player (gapless queueing, rate control, crossfade). */
         Player& GetPlayer() { return Output; }
@@ -81,5 +91,15 @@ namespace unsignedhx {
         std::shared_ptr<RangeFetcher> CurrentSource;
         /** The current track plays from a local source, so all of it is available. */
         bool bFullyBuffered = false;
+
+        /** What the queued next track brings along; it becomes the current track's on AdoptNext. */
+        struct QueuedDetails {
+            ResolvedStream Stream;
+            bool bTrackingValid = false;
+            std::shared_ptr<RangeFetcher> Source;
+            bool bFullyBuffered = false;
+        };
+        /** Set by QueueNext, cleared by Load, Stop, CancelNext and AdoptNext (controller worker only). */
+        std::optional<QueuedDetails> Queued;
     };
 } // namespace unsignedhx
