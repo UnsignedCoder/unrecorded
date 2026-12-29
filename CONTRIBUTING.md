@@ -26,6 +26,8 @@ How to build, test and change Unrecorded, and the rules every change follows. Th
 | `ui/web` branch | `docs/ui/WEB_UI_BRANCH.md` |
 | The Jam | `docs/jam/JAM_PROTOCOL.md`, `JAM_SERVER.md`, `JAM_CLIENT_SYNC.md`, `JAM_OPERATIONS.md` |
 | Windows integration, installer | `docs/PLATFORM_WINDOWS.md` |
+| Android port (engine platform code, `app/android/`, media service, jsbox service, packaging) | `docs/PLATFORM_ANDROID.md`, `docs/ANDROID_PORTABILITY.md` (ADR-0250 to ADR-0264) |
+| Mobile UI (`app/qml/mobile/`), gestures, mobile specs | `docs/ui/MOBILE_UX.md`, then `docs/ui/QT_UI.md` and `docs/ui/THEMING_AND_SKINS.md` |
 | Listening history, Liner Notes, MCP server, AI assistant | `docs/ai/AI_AND_MCP.md` (**its rules are mandatory, because the audit closed specific loopholes**) |
 | Performance work | `docs/PERFORMANCE.md` |
 | Something broke after a YouTube change | `docs/TROUBLESHOOTING.md`, then `docs/engine/STREAM_RESOLVER.md` |

@@ -59,9 +59,12 @@ flowchart LR
 |---|---|
 | [ui/QT_UI.md](ui/QT_UI.md) | The Qt Quick app: bridges, models, routing, every page, the player, accessibility, motion |
 | [ui/THEMING_AND_SKINS.md](ui/THEMING_AND_SKINS.md) | Themes, the colour editor, `.ytmtheme` files, skins and their safety rules |
+| [ui/MOBILE_UX.md](ui/MOBILE_UX.md) | The Android client's screens: navigation, mini player, sheets, gestures, dp/sp specs, motion, accessibility, tablets and foldables, data and battery budgets |
 | [examples/skins/](examples/skins/compact-sidebar/skin.json) | An example skin (`compact-sidebar`) |
 | [ui/WEB_UI_BRANCH.md](ui/WEB_UI_BRANCH.md) | The alternative web UI on the `ui/web` branch and its bridge |
 | [PLATFORM_WINDOWS.md](PLATFORM_WINDOWS.md) | Media keys, tray, taskbar, links, crash reports, the installer and the update check |
+| [PLATFORM_ANDROID.md](PLATFORM_ANDROID.md) | The Android client's processes, manifest, media session, login WebView, Keystore, JS sandbox service, links and packaging |
+| [ANDROID_PORTABILITY.md](ANDROID_PORTABILITY.md) | What each module needs for Android, the effort, and what's dropped or deferred |
 
 ## Jam and Connect
 

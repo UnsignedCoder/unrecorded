@@ -20,6 +20,7 @@
 | F1 Jam scale-out (future consideration) | **Parked 2026-11-28**: built and tested, not deployed; the two single-node servers are enough today (see "Future considerations") | `phase/11-jam-scale` |
 | P12 ui/web | **Scaffold done**: web shell, JSON-RPC bridge, generated TS client, Vite placeholder; 12.3 is the collaborator's | `ui/web` |
 | P13 AI & MCP | **In progress** (5.9.6, MCP, consent, assistant, Liner Notes) | `phase/13-mcp`, `phase/13-assistant` |
+| P14 Android client | **Planned (2026-12-29)**: portability audit, ADR-0250 to ADR-0264, PLATFORM_ANDROID.md, MOBILE_UX.md; 14.0 toolchain in progress on its own branch | `phase/14-android`, `phase/14-android-toolchain` |
 
 ```mermaid
 flowchart LR
@@ -28,6 +29,8 @@ flowchart LR
     P2 --> P6[P6 Qt foundations]
     P5 & P6 --> P7[P7 Pages] --> P8[P8 Lyrics] --> P9[P9 Windows + v1.0]
     P9 --> P10[P10 Jam core] -.-> F1[F1 Jam scale-out<br/>future consideration]
+    P9 --> P14[P14 Android client]
+    P10 -.-> P14
     P6 -. API freeze .-> P12[P12 ui/web branch]
     classDef active fill:#1f6feb,stroke:#58a6ff,color:#fff
     class P10 active
@@ -704,6 +707,148 @@ Plan v2 (audited): `docs/ai/AI_AND_MCP.md`. Depends on P5 (recorder, queue), P2 
 
 ---
 
+## Phase 14: Android client → M14 "Unrecorded in your pocket"
+
+Plan: `docs/ANDROID_PORTABILITY.md` (the audit), `docs/PLATFORM_ANDROID.md` (the platform layer), `docs/ui/MOBILE_UX.md` (the screens). Decisions ADR-0250 to ADR-0264 (ADR-0248 and ADR-0249 are left to the toolchain branch). Depends on P9 (a finished desktop), P10 (the Jam client), 10.10 (Connect), P13 (Liner Notes, stats). The engine is shared, not forked (ADR-0250). The UI is Qt 6.12 Quick/QML with its own mobile shell and pages (ADR-0252). Branches `phase/14-*`.
+
+**Android additions to the working rules:**
+
+- **DoD:** "builds clean at `/W4`" reads, for Android code, "no new warnings under the NDK r30 Clang set (`-Wall -Wextra -Wshadow -Wconversion -Wno-sign-conversion`) and Android Lint with `warningsAsErrors` for the Kotlin side". "Exercised in the running app" means on the x86_64 emulator (API 31 and API 37 images) and, for playback, focus, Bluetooth and battery items, on a real arm64 phone.
+- **Tests:**
+  - The engine's ctest suites run on the emulator through `CMAKE_CROSSCOMPILING_EMULATOR` (`tools/android/adb-run.ps1`).
+  - QML tests run through `androidtestrunner`.
+  - Kotlin glue is covered by instrumented tests (`connectedAndroidTest`).
+  - The desktop suites must stay green on every `phase/14-*` commit.
+- **Account safety:** the user signs in on the phone themselves. Agents test against fixtures and a loopback fake. LIVE_ tests on Android need the same explicit opt-in as on desktop.
+
+**Sizes** are rough agent-days: S ≤ 1, M 2–5, L 6–10, XL > 10. Phase total ≈ 85–110 agent-days, about 6 to 8 weeks with 3 to 4 agents in parallel.
+
+- [ ] 14.0 **Toolchain** (L; branch `phase/14-android-toolchain`, another agent). Dependency gate for every tool.
+  - [ ] 14.0.1 Android SDK command-line tools, platform `android-37`, build-tools 37.0.0, NDK r30 (30.0.16248370), JDK 21, emulator and system images (x86_64 API 31 and 37). Each tool is pinned, checksummed and recorded in DEPENDENCIES.md. **Gate:** Google's SDK manifest checksums, the JDK vendor's signature, CVE check.
+  - [ ] 14.0.2 Qt 6.12.1 for Android (arm64-v8a, x86_64). Official binaries through the Qt online installer or `aqtinstall`, or a source build. A source build on Windows needs MinGW-w64 13.1 and a host Qt (`-qt-host-path`); MSVC can't build Qt for Android ([Qt docs](https://doc.qt.io/qt-6/android-building.html)). **Gate:** Qt's own checksums, the aqtinstall release check (as in 0.x).
+  - [ ] 14.0.3 vcpkg triplets `arm64-android`, `x64-android` (API 31) on the pinned baseline; all current ports build (curl with OpenSSL, sqlite3, nlohmann-json, valijson, quickjs-ng port, miniaudio). WebView2 is excluded by platform.
+  - [ ] 14.0.4 CMake presets `android-arm64-debug/release`, `android-x64-debug` plus `qt-cmake` and `androiddeployqt` wiring; a Hello-Qt APK installs and starts on the emulator and a phone (the 0.x "Hello-Qt" check, Android edition).
+  - [ ] 14.0.5 `tools/android/adb-run.ps1` (push and run a test binary, return its exit code) and an emulator script for local CI; BUILD.md "Android" section.
+  - [ ] 14.0.6 Gradle 9.5.1 and AGP 9.2.1 through Qt's Gradle template, with a Gradle wrapper checksum (`distributionSha256Sum`) and dependency verification metadata (`verification-metadata.xml`) for every Maven artefact. **Gate:** each Maven dependency (Media3, androidx.webkit, androidx.core, Kotlin stdlib) checked for CVEs and provenance before it's added.
+- [ ] 14.1 **Engine portability** (XL; parallel across 3 agents once 14.0.3 builds). ANDROID_PORTABILITY.md per module, ADR-0251.
+  - [ ] 14.1.1 Seams: public headers without `wchar_t` (SecretProtector, LoginWindow, Paths, McpPipeServer), `IAndroidHost` with a fake for tests, `Paths::InitialiseRoots`, `Engine::Create` taking the host; Platform/Posix for the plain POSIX pieces (AtomicFile/SafeFs with `rename`/`fsync`/`O_CLOEXEC`, Logger to `__android_log_write`, `CompareStringOrdinal` → our own ordinal compare). Desktop builds and tests unchanged.
+  - [ ] 14.1.2 **OpenSSL 3.5 LTS**: vcpkg port, curl's TLS backend on Android, and `Hash`/`AesGcm`/HKDF/HMAC on `libcrypto`; `getrandom` randomness; the CNG test vectors run on both backends. **Gate:** OpenSSL 3.5.x latest patch, NVD/OSV/openssl.org vulnerabilities page checked, build options `no-legacy no-engine no-apps no-docs`; record in DEPENDENCIES.md.
+  - [ ] 14.1.3 System CA roots: `AndroidHost.systemRoots()` (`AndroidCAStore` `system:` aliases) → `CURLOPT_CAINFO_BLOB`; user CAs refused (test with a user-installed CA on the emulator: connection fails).
+  - [ ] 14.1.4 Search folding: `NormalizeString`/`LCMapStringEx` → ICU4C (`libicu.so`, API 31) `unorm2` + case folding; the 50k-row benchmark recorded in PERFORMANCE.md (budget: within 2× of the desktop's 0.29 ms).
+  - [ ] 14.1.5 Audio: miniaudio AAudio-only build; `AndroidAacDecoder` (own fMP4 reader → `AMediaCodec`), seeks through sidx, the decoder fixture suite on the emulator; exclusive mode and the device picker compiled out (ADR-0256).
+  - [ ] 14.1.6 **JS sandbox:** `libytm_jsbox.so` with the shared `RunJsBoxLoop(int Fd)`, `JsBoxService` (isolated, app zygote), socketpair over binder, QuickJS limits and deadline, seccomp-bpf baseline, watchdog, rebind on overrun, 60 s idle unbind; `Inspect()` tests (isolated UID, seccomp mode 2, `socket()` fails) on API 31 and 37 images. If an isolated process can't install a filter on some release, record it in an ADR and keep the process isolation (ADR-0255).
+  - [ ] 14.1.7 Jam and Connect transport on curl WebSockets (`CreateJamTransport` Android), the leaf certificate SHA-256 from `CURLINFO_CERTINFO`; the Jam client's integration tests against a local server on the host from the emulator.
+  - [ ] 14.1.8 Compile out on Android: MCP and its shim, Discord, OAuthLoopback and Migration, the Windows-only platform files; `ProcessHardening` → no-op with a log line (the app sandbox and ADR-0255 cover it).
+  - [ ] 14.1.9 Every engine test suite (except Windows-only ones, listed in TESTING.md) green on the x86_64 emulator, and `ytm-cli` runs there via `adb shell` with fixtures.
+- [ ] 14.2 **Platform layer** (L; starts with the spike; parallel with 14.1 after 14.1.1). PLATFORM_ANDROID.md.
+  - [ ] 14.2.0 **Spike (gate):** engine in `libytm_engine.so` owned by `EngineHost`, survives `MainActivity` destruction while a dummy tone plays from a foreground service; a cold media-button start brings it up; Qt 6.12 re-enters `main()` in a live process. Results and the fallback (if needed) recorded as an ADR (ADR-0253).
+  - [ ] 14.2.1 `app/android/`: manifest per PLATFORM_ANDROID.md (exports table, `taskAffinity=""`, `singleTask`, backups off, `dataExtractionRules`, network security config, `extractNativeLibs=false`, predictive back on), `UnrecordedApplication`, `MainActivity extends QtActivity`.
+  - [ ] 14.2.2 `AndroidHost` (Kotlin + JNI, `registerNativeMethods`): Keystore seal/open (`UNRA`, StrongBox when present), network callbacks → `NetworkKind`, Data Saver, proxy, system roots, jsbox binding, exit reasons. Instrumented tests per method.
+  - [ ] 14.2.3 Storage layout (filesDir / noBackupFilesDir / cacheDir) and the lost-key path (treated as signed out, blobs deleted); a test that a restored backup contains nothing (`adb shell bmgr` backup run and inspection).
+  - [ ] 14.2.4 Links: VIEW (`unrecorded://`, verified App Links for the Jam host), `ACTION_SEND text/plain` → `LinkRouter`; prefilled sheets never act on their own (ADR-0076); fuzz the link extraction with the desktop corpus.
+  - [ ] 14.2.5 Crash handling: `ApplicationExitInfo` reader, Java crash writer, `__android_log` sink with redaction, diagnostic bundle through the share sheet; unstripped `.so` kept for symbolication.
+  - [ ] 14.2.6 `AndroidUi` JNI singleton: haptics (`performHapticFeedback` table in MOBILE_UX.md), dynamic colour read (API 31+), window insets and cutouts to QML, keep-screen-on, share sheet, obscured-touch filter, system animator scale → `Theme`.
+- [ ] 14.3 **Playback service and media session** (L; after 14.2.0 and 14.1.5). ADR-0254.
+  - [ ] 14.3.1 `PlaybackService` (Media3 `MediaSessionService`) and `EnginePlayer` (`SimpleBasePlayer`) fed by `MediaSessionState`; notification with Previous/Play/Next compact, Like and Close custom commands; artwork from `ThumbnailCache`. **Gate:** Media3 1.11.x (latest patch) through the dependency gate.
+  - [ ] 14.3.2 Start rules: the service starts from a foreground action; the AAudio stream opens only after it is foreground (Android 17 rule); tested on the API 37 image with the app backgrounded right after Play.
+  - [ ] 14.3.3 Audio focus (request, loss, transient, duck through the engine gain, abandon), becoming-noisy pause; tests with a second app taking focus (`adb shell` media test app) and on a phone with a call.
+  - [ ] 14.3.4 Controllers: `onConnect` allowlist (system UI, trusted controllers, own package); media buttons through `MediaButtonReceiver`; `onPlaybackResumption` with the last song cued (ADR-0221). Verified with a Bluetooth headset and a car head unit or AVRCP test app.
+  - [ ] 14.3.5 Wake lock and Wi-Fi lock only while Playing or Buffering (checked in `dumpsys power`), foreground stop 10 min after pause.
+  - [ ] 14.3.6 Jam host and guest keep sync with the screen off for 30 min (drift log from the 10.8 meter).
+- [ ] 14.4 **Login and auth** (M; parallel with 14.3). ADR-0258, AUTH.md Android section.
+  - [ ] 14.4.0 **Spike (the user signs in themselves, on a test device):** does the music.youtube.com sign-in work in an Android WebView with the default UA? Which UA should InnerTube calls send with those cookies? Result in AUTH.md; if Google refuses, 14.4.3 becomes the main path and the risk register is updated. **Gate:** androidx.webkit 1.18.x through the dependency gate.
+  - [ ] 14.4.1 `LoginActivity`: settings and allowlist per PLATFORM_ANDROID.md, no JS bridge, cookies → JNI → `CredentialStore`, `FLAG_SECURE`, sign-out wipe (cookies, storage, cache, `app_webview/`); instrumented tests with a local fake sign-in page (no live Google).
+  - [ ] 14.4.2 Account switching (1.7.3) and the default account (1.7.4) on the phone: the account sheet.
+  - [ ] 14.4.3 cookies.txt import through `ACTION_OPEN_DOCUMENT`, the desktop parser, no URI persisted.
+  - [ ] 14.4.4 Fallback player WebView (foreground only): `addDocumentStartJavaScript` and `addWebMessageListener` limited to `https://music.youtube.com`, request allowlist, the desktop's message parser; non-Premium plays with ads in the foreground only (ADR-0008).
+- [ ] 14.5 **Mobile UI shell and design system** (L; after 14.2.0; parallel with 14.3 and 14.4). MOBILE_UX.md, ADR-0252, ADR-0263.
+  - [ ] 14.5.0 **Spike (gate for ADR-0252):** a sample page in `app/qml/mobile/` on the reference phone. Measure TalkBack reach and custom actions, IME composition (Gboard Latin and a CJK layout), predictive back preview, cold start ≤ 1.2 s, APK ≤ 35 MB. Numbers go in PERFORMANCE.md. If two or more fail, a new ADR re-decides before 14.6.
+  - [ ] 14.5.1 Mobile tokens in dp/sp (type scale, spacing, radii, motion defaults from MOBILE_UX.md); the theme loader picks mobile defaults; "System colours" theme from dynamic colour, contrast-validated; the "no duration literal" test covers `app/qml/mobile/`.
+  - [ ] 14.5.2 Shell: navigation bar (compact) and rail (medium+), per-tab back stacks, top app bar with avatar, `SafeArea` edge-to-edge, cutouts; window size class property from the window width.
+  - [ ] 14.5.3 Back: `Shortcut { sequence: "Back" }` routing, predictive back animations (page preview, sheet follow, Now Playing collapse), leaving moves the task to the back.
+  - [ ] 14.5.4 Mobile components: bottom sheet (modal, half and full, drag handle, max 640 dp), context sheet over `ContextMenuModel`, list rows (56/64/72 dp), cards, chips, snackbar with Undo, pull-to-refresh, swipe-to-remove row, segmented controls, switches, 48 dp touch targets (a test walks every component's hit area).
+  - [ ] 14.5.5 Mini player (64 dp, docked, swipe up/left/right/down, TalkBack actions) and the Jam/Connect pill.
+  - [ ] 14.5.6 Accessibility base: accessible names and roles on every mobile component, custom actions for gestures, focus into and back out of sheets, font scale to 200 %, reduced motion from the system animator scale.
+  - [ ] 14.5.7 Startup: Android 12 splash → in-app splash (`hideSplashScreen`), window first and engine after (ADR-0210); first-run (sign in, data choices, battery tips).
+- [ ] 14.6 **Pages** (XL; one agent per row after 14.5.4, as in Phase 7). Every page gets TalkBack, 200 % font and landscape checks in its own task, not at the end.
+  - [ ] 14.6.1 Home (shelves, carousels, Quick picks pages), pull to refresh, cached first.
+  - [ ] 14.6.2 Search (field, suggestions, filter chips, results) with Explore, moods and charts as the empty state.
+  - [ ] 14.6.3 Library (chips, sort, grid/list, Downloads entry) and the playlist/album page (collapsing header, owned-playlist edit with drag handles).
+  - [ ] 14.6.4 Artist page.
+  - [ ] 14.6.5 Now Playing (full screen, swipe skip, collapse gesture, landscape side-by-side) and the queue sheet (drag reorder, swipe remove, TalkBack actions).
+  - [ ] 14.6.6 Settings (grouped full-screen pages; desktop-only sections hidden; new Data and downloads, Haptics), Themes (import through the file picker), History and stats, Liner Notes (no AI narrative).
+  - [ ] 14.6.7 Tablets and foldables: rail, list-detail Library, Now Playing supporting pane (queue, lyrics), large-screen player bar; state kept across fold/unfold and multi-window resizes. Tabletop posture is later.
+  - [ ] 14.6.8 Banners, snackbars and the error UX (7.14) on mobile; offline banner.
+- [ ] 14.7 **Offline and downloads** (M; after 14.2.2 and 14.6.3).
+  - [ ] 14.7.1 Engine network policy (Engine API v21): quality per network kind, prefetch per network kind, Data Saver handling; defaults per MOBILE_UX.md. Desktop keeps its behaviour (unmetered).
+  - [ ] 14.7.2 Downloads as user-initiated data transfer jobs with a progress notification (`dataSync` FGS only for API 31–33), Wi-Fi only by default, resume after network loss, per-item state ring, Remove all; storage in `no_backup/cache/audio`.
+  - [ ] 14.7.3 Offline mode: banner, Downloads first, unavailable items dimmed; airplane-mode test of browse and playback (the M5 test, Android edition).
+- [ ] 14.8 **Lyrics, sleep timer, Jam and Connect** (L; after 14.6.5; three agents).
+  - [ ] 14.8.1 Full-screen lyrics: tap a line to seek, auto-scroll pause and "Back to current line", keep-screen-on while playing, supporting pane on tablets.
+  - [ ] 14.8.2 Share cards: line picker → `ShareCardRenderer` 9:16 → `FileProvider` → Android share sheet; `share/` cleaned after 1 hour.
+  - [ ] 14.8.3 Sleep timer (new engine feature, Engine API v21; desktop gets it too): durations, end of track, 10 s fade, glyph and remaining time.
+  - [ ] 14.8.4 Jam on the phone: host (link, QR, share), join from a link (prefilled, ADR-0076), guest plays in sync; the 10.8 drift meter run phone-to-desktop and phone-to-phone.
+  - [ ] 14.8.5 Connect on the phone: the phone as a playing device, the Devices sheet as a remote, typed pairing code and shared-link pairing; group keys Keystore-wrapped. Camera QR scanning is later.
+- [ ] 14.9 **Performance, battery and APK size** (M; measured on the reference phone; numbers in PERFORMANCE.md "Android").
+  - [ ] 14.9.1 Cold start to first frame < 1 s and to cached Home < 2 s; tap-to-sound < 1.5 s on Wi-Fi (cached player JS).
+  - [ ] 14.9.2 Frames: no dropped frames at 60 Hz on Home and a 500-track playlist; < 5 % janky at 120 Hz (`dumpsys gfxinfo`).
+  - [ ] 14.9.3 Memory: < 250 MB PSS while playing in the foreground; jsbox not resident when idle; no leak over a 2-hour session; trim on `onTrimMemory`.
+  - [ ] 14.9.4 Battery: 1 hour screen-off streaming within ±10 % of the YouTube Music app on the same device and list (`batterystats`, 3 runs); no wakeups when idle (Doze test with `adb shell dumpsys deviceidle force-idle`).
+  - [ ] 14.9.5 Data: the per-hour numbers in MOBILE_UX.md measured per quality (`dumpsys netstats`).
+  - [ ] 14.9.6 APK < 30 MB arm64: only the Qt modules we use, R8, stripped libraries; 16 KB alignment check passes.
+- [ ] 14.10 **Packaging, signing and the M14 security pass** (L).
+  - [ ] 14.10.1 Release build: `Unrecorded-<v>-arm64-v8a.apk`, v2+v3 signing with the release key (custody per NEEDS_YOU), `apksigner verify`, published certificate fingerprint, `SHA256SUMS`, provenance attestation, `versionCode` scheme; `tools/package.ps1` Android target.
+  - [ ] 14.10.2 Update check: notify-only, opens the release page; never `REQUEST_INSTALL_PACKAGES`; `play` flavour compiles it out.
+  - [ ] 14.10.3 Developer verification: package name and signing key registered (the user's account, NEEDS_YOU), before the 2027 global rollout.
+  - [ ] 14.10.4 **M14 Android security pass** (SECURITY.md "M14 (Android)"). The standing milestone pass, plus every item below checked and tested:
+    - [ ] Exported components: only those in PLATFORM_ANDROID.md's table; `aapt2 dump xmltree` check in packaging; each exported entry fuzzed with malformed intents (`adb shell am` scripts; Drozer-style checks without installing third-party tools on the dev box).
+    - [ ] Intents: no intent redirection (we never launch an `Intent` taken from an extra; the TikTok-style deep link into a WebView, CVE-2022-28799, can't happen because no intent picks a WebView URL); all `PendingIntent`s immutable and explicit.
+    - [ ] WebView bridges: no `addJavascriptInterface` anywhere (lint check), message listener origin-restricted, navigation and request allowlists tested with hostile pages, file/content access off; the Dr.Web-style WebView cookie-stealing trojans don't apply (they're other apps abusing their own WebViews) but the same "cookies only to the engine" rule is tested.
+    - [ ] Backup and data extraction: `allowBackup=false`, `dataExtractionRules` exclude everything; test that `adb backup` and a device-to-device transfer carry nothing.
+    - [ ] Tapjacking and overlays: `filterTouchesWhenObscured` on sensitive surfaces, tested with an overlay test app.
+    - [ ] Clipboard: we never read it on our own; sensitive copies flagged `EXTRA_IS_SENSITIVE`.
+    - [ ] Insecure storage: no secret outside `UNRA` envelopes in `no_backup`; nothing on external storage; logs redacted (logcat capture during sign-in, playback and Jam reviewed); no WebView debugging in release (`setWebContentsDebuggingEnabled(false)`).
+    - [ ] File sharing: our `FileProvider` exposes only `share/`; imports come from `ACTION_OPEN_DOCUMENT` streams, never sender-chosen paths (Microsoft's 2024 "Dirty Stream").
+    - [ ] Task hijacking: `taskAffinity=""`, `singleTask`, minSdk 31 (StrandHogg 1 and 2.0, CVE-2020-0096).
+    - [ ] Native code and media parsing: the fMP4 reader fuzzed (libFuzzer on the host plus the corpus on the emulator), `AMediaExtractor` not linked; Stagefright, Bad ALAC (Check Point 2022) and recent media-codec CVEs reviewed against our path.
+    - [ ] JS sandbox escape drills: a payload that tries `socket()`, `execve`, file reads and `ptrace` from QuickJS host calls (test-only native hook) is killed; the box can't reach the app's files.
+    - [ ] TLS: user CA refused, cleartext refused, Jam identity proof unchanged; the native CT gap written down.
+    - [ ] Supply chain: Gradle dependency verification on; Maven artefacts pinned and checked; the release key never on the build machine in plain form. Real cases studied: malicious modded music clients (Necro in a Spotify mod, Kaspersky; Android.Phantom in mods, Dr.Web; Nexus through fake YouTube Vanced) and the 2025 SmartTube build-machine compromise. Our answer is signed releases, a published certificate fingerprint and attestation, and telling users never to install a "mod" of Unrecorded.
+    - [ ] Comparable apps' CVEs checked against us: VLC for Android (CVE-2026-26228), Poweramp (CVE-2023-27645), and the WebView/bridge issues above.
+    - [ ] Findings fixed before the merge, written into SECURITY.md.
+
+**Exit M14:** a signed `arm64-v8a` APK installs by sideload on a phone running Android 12 or later. You sign in yourself, browse Home, Search and Library, and play a Premium session with the screen off for an hour. Controls work from the notification, the lock screen and a Bluetooth headset, and focus and calls behave. Downloads work on Wi-Fi only and play in airplane mode. Lyrics seek by tap. The phone hosts and joins a Jam in sync with the desktop and acts as a Connect device and remote. TalkBack can do all of that, and so can the app at 200 % font size. The performance, battery and size budgets are met and recorded. The engine's test suites are green on the emulator, and the M14 Android security pass is done. The desktop suites still pass.
+
+**Order and parallelism:**
+
+```mermaid
+flowchart LR
+    T0["14.0 toolchain<br/>(other agent)"] --> E1["14.1.1 seams"]
+    E1 --> E2["14.1.2–.4 TLS, crypto, ICU"]
+    E1 --> E5["14.1.5 audio"]
+    E1 --> E6["14.1.6 jsbox"]
+    E1 --> E7["14.1.7 Jam transport"]
+    T0 --> S0["14.2.0 spike"]
+    S0 --> PL["14.2.1–.6 platform"]
+    S0 --> U0["14.5.0 UI spike"]
+    PL & E5 --> PB["14.3 playback service"]
+    PL --> LG["14.4 login"]
+    U0 --> UI["14.5.1–.7 shell + components"]
+    UI --> PG["14.6 pages (1 agent each)"]
+    PG & PL --> DL["14.7 downloads"]
+    PG & PB & E7 --> LJ["14.8 lyrics, timer, Jam, Connect"]
+    PB & PG & DL --> PF["14.9 perf, battery, size"]
+    PF & LG & LJ --> PK["14.10 packaging + security pass"]
+```
+
+- After 14.1.1, four agents can work at once: TLS/crypto/ICU, audio, jsbox and Jam transport.
+- 14.2.0 and 14.5.0 are spikes that gate a decision each. They run first and in parallel with 14.1.
+- After 14.5.4, pages go one agent per page against a `MockEngine` (as in Phase 7). They don't need the playback service.
+- 14.3 and 14.4 run in parallel and touch different Kotlin files.
+- The security pass reviews continuously: each sub-phase writes its threat notes as it lands, and 14.10.4 closes them.
+
+---
+
 # Future considerations
 
 Built or designed, deliberately not scheduled. They don't count toward roadmap progress.
@@ -747,6 +892,27 @@ Built or designed, deliberately not scheduled. They don't count toward roadmap p
 
 ---
 
+## Future consideration F2: iOS client (ADR-0264)
+
+Out of scope for now. Building for iOS needs macOS and Xcode, an Apple developer account and its own decisions:
+
+- **Background audio:** the `audio` background mode with `AVAudioSession`.
+- **Media controls:** `MPNowPlayingInfoCenter` and `MPRemoteCommandCenter`.
+- **Secrets:** the Keychain.
+- **Login:** `WKWebView` with a non-persistent data store.
+- **Decoder:** AudioToolbox behind our fMP4 reader.
+- **JS sandbox:** iOS has no isolated-process equivalent. QuickJS in-process with limits, or JavaScriptCore without JIT, would need its own ADR and threat model.
+
+What Phase 14 leaves reusable:
+
+- the engine seams (ADR-0251) and the Platform/Posix files
+- the mobile QML shell (Qt supports iOS)
+- MOBILE_UX.md's patterns (adapted to the iOS Human Interface Guidelines)
+
+Rule meanwhile: no Android-only types in portable engine code.
+
+---
+
 ## Phase dependencies and parallelism
 
 ```
@@ -758,6 +924,7 @@ P0 â†’ P1 â†’ P2 â”€â”¬â†’ P3 â†’ P4 â†’ P5 â
 - P6 can start once P2 models exist, using a `MockEngine` fed by fixtures.
 - P7 pages: parallel subagents after the design system is done.
 - P10: server (TS) and JamClient (C++) can be built in parallel against `protocol/jam`.
+- P14: after the toolchain (14.0) and the seams (14.1.1), engine porting runs in 4 parallel streams; the two spikes (14.2.0 process model, 14.5.0 UI stack) gate their sub-phases; pages run one agent each against a `MockEngine`. Graph in Phase 14.
 
 ---
 
@@ -788,6 +955,9 @@ P0 â†’ P1 â†’ P2 â”€â”¬â†’ P3 â†’ P4 â†’ P5 â
 | `docs/ui/WEB_UI_BRANCH.md` | web-shell, JSON-RPC bridge, TS client generation, sync policy |
 | `docs/jam/JAM_PROTOCOL.md`, `JAM_SERVER.md`, `JAM_CLIENT_SYNC.md`, `JAM_OPERATIONS.md` | Protocol, server modules, drift algorithm, deploy, metrics and alerts |
 | `docs/PLATFORM_WINDOWS.md` | SMTC, tray, hotkeys, share sheet, installer |
+| `docs/PLATFORM_ANDROID.md` | Android process model, manifest, media session, login WebView, Keystore, jsbox service, links, packaging and signing |
+| `docs/ANDROID_PORTABILITY.md` | Module-by-module Android audit: equivalents, effort, dropped and deferred features |
+| `docs/ui/MOBILE_UX.md` | Mobile screens, navigation, gestures, specs in dp/sp, motion, accessibility, large screens, data and battery budgets |
 | `docs/PERFORMANCE.md` | Budgets and measurements |
 | `docs/SECURITY.md` | Threat model, plus a per-milestone security pass log: review findings, real-world exploit research checked, fixes |
 | `docs/DEPENDENCIES.md` | Every dependency: pinned version, source, CVE check (date and result), provenance notes, and own-implementation replacements |
@@ -808,6 +978,19 @@ After approval, I'll also save memory entries for the key decisions (native engi
 | YTM timed lyrics not reachable | LRCLIB synced lyrics, then plain lyrics |
 | Qt/FFmpeg licensing | Qt LGPL dynamic linking; FFmpeg LGPL build (no GPL components); notices in About |
 | Jam needs a host | Resolved: two servers on AWS (ADR-0184); a dead region is skipped by Auto, and anyone can still run their own server (Custom) |
+| Google blocks sign-in in the Android WebView (`disallowed_useragent` or similar) | 14.4.0 spike before building on it; cookies.txt import from the system file picker; no UA spoofing (ADR-0258). If both fail, Android can't sign in: decide then (e.g. pairing the phone from the desktop over Connect to hand over a session, which needs its own ADR) |
+| YouTube treats a phone `WEB_REMIX` client differently (UA from an Android WebView, mobile IPs, a session seen from two clients) | Send the WebView's own UA consistently; never impersonate the `ANDROID_MUSIC`/`ANDROID_VR` profiles for playback (they exist in `ClientProfile` for lyrics and the client chain only, as on desktop); the canary runs on Android too; the fallback backend stays available |
+| Qt's Android lifecycle tears down the engine, or can't re-enter `main()` | 14.2.0 spike; engine owned by `EngineHost` in its own `.so` (ADR-0253); fallback: keep the activity alive and move the task to the back |
+| Qt for Android's TalkBack, IME or foldable bugs block a good mobile UX | 14.5.0 gate with thresholds (ADR-0252); Kotlin for anything native-only; re-decide (Compose for the failing surfaces) in a new ADR if the gate fails |
+| Android 17 background-audio hardening (silent failures) | Stream opens only after the mediaPlayback service is foreground and started while in use (ADR-0254); tested on the API 37 image |
+| Low-memory kills of the 176 MB jsbox on small phones | Unbind after 60 s idle; per-player-version solver cache; QuickJS limit; a kill means a fresh instance, not a failed song |
+| OEM battery managers kill the service | Media3's standard foreground service; first-run tip linking to the system battery settings; documented in TROUBLESHOOTING.md per vendor |
+| Developer verification blocks sideloading (global in 2027) | Register the package name and key before the rollout (14.10.3); keep the release key safe (losing it means losing the package name) |
+| Play blocks updates without 16 KB page support (2027-02-01) | NDK r28+ alignment, `zipalign -P 16` and ELF checks in packaging (ADR-0260) |
+| Native curl doesn't enforce Certificate Transparency | System roots only, user CAs refused (ADR-0257); pinned hosts and the Jam identity proof; tracked as a known gap in SECURITY.md |
+| OpenSSL is a large new dependency | Dependency gate, LTS branch, minimal build, re-checked every milestone |
+| Qt for Android on Windows can't use MSVC | 14.0 uses Qt's prebuilt Android binaries; a source build needs MinGW-w64 13.1 plus a host Qt |
+| Fake "Unrecorded mod" APKs carrying malware | Signed releases with a published certificate fingerprint and attestation; README warning; only GitHub Releases (and Play later) |
 
 ---
 
@@ -819,3 +1002,4 @@ After approval, I'll also save memory entries for the key decisions (native engi
 - **M7:** full manual session script in `docs/TESTING.md`, with screenshots compared side by side against YTM pages in the browser for information completeness.
 - **M8:** drift-meter on lyrics highlighting; golden-image share cards.
 - **M10/M11:** FR integration suite, drift-meter across instances, the load and chaos suites against the doc §5 SLOs.
+- **M14:** the Exit M14 script on a real phone (sideloaded release APK) plus the emulator test run; battery, data and frame numbers recorded in PERFORMANCE.md "Android".
