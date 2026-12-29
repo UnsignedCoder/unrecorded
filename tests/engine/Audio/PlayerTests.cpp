@@ -422,3 +422,155 @@ TEST(Player, LIVE_ExclusiveModeOpensOrFallsBackToShared) {
     ASSERT_TRUE(WaitFor(P, PlayerState::Ended, 5s)) << PlayerStateName(P.GetState());
     std::printf("exclusive: %s\n", P.IsExclusive() ? "yes" : "no (device refused; shared fallback)");
 }
+
+// --- Gapless / crossfade edge cases (ADR-0247) ---
+
+namespace {
+    /** Renders 10 ms blocks until Done() (at most MaxMs). @return Done(). */
+    template <typename Predicate>
+    bool RenderUntil(Player& P, Predicate Done, const int MaxMs = 5000) {
+        std::vector<float> Out(441 * 2);
+        for (int I = 0; I < MaxMs / 10 && !Done(); ++I) {
+            P.RenderAudio(Out.data(), 441);
+            std::this_thread::sleep_for(1ms);
+        }
+        return Done();
+    }
+
+    /** A manual-output player with a short ring, counting TrackChanged. */
+    struct FadeRig {
+        Player P{PlayerOptions{.bManualOutput = true, .BufferLength = 250ms}};
+        std::atomic<int> Changes{0};
+        FadeRig() { P.SetTrackChangedCallback([this] { ++Changes; }); }
+        bool UntilChanged(const int Count = 1) { return RenderUntil(P, [&] { return Changes.load() >= Count; }); }
+        /** Renders until the callback crosses the first boundary (no decode-thread lag, unlike Changes). */
+        bool UntilAudible() { return RenderUntil(P, [&] { return P.GetHandOverPosition() > 0ms; }); }
+    };
+} // namespace
+
+TEST(Player, TheFadeIsCappedAtHalfTheShorterTrackAndFollowsTheEqualPowerCurve) {
+    FadeRig R;
+    R.P.SetCrossfade(2000ms); // asked for 2 s, but the next song is 0.6 s: 0.3 s
+    ASSERT_TRUE(R.P.Load(std::make_unique<LevelDecoder>(0.5f, 2000, 2000)));
+    ASSERT_TRUE(R.P.QueueNext(std::make_unique<LevelDecoder>(0.25f, 600, 600)));
+    R.P.Play();
+    ASSERT_TRUE(R.UntilAudible());
+    EXPECT_NEAR(static_cast<double>(R.P.GetHandOverPosition().count()), 1700.0, 25.0) << "the fade starts 0.3 s before the end, not 2 s";
+    ASSERT_TRUE(R.UntilChanged());
+    EXPECT_NEAR(static_cast<double>(R.P.GetDuration().count()), 600.0, 1.0) << "the duration is the new track's from the switch";
+    // About 45% into the fade: equal power gives 0.5*cos + 0.25*sin = ~0.54; a linear fade would dip to ~0.39.
+    ASSERT_TRUE(RenderUntil(R.P, [&] { return R.P.GetPosition() >= 130ms; }));
+    ASSERT_LT(R.P.GetPosition(), 145ms);
+    const float Mid = RenderFor(R.P, 10);
+    EXPECT_GT(Mid, 0.52f);
+    EXPECT_LT(Mid, 0.56f);
+    EXPECT_NEAR(RenderFor(R.P, 250), 0.25f, 1e-3f) << "after the fade: the new track alone";
+    ASSERT_TRUE(RenderUntil(R.P, [&] { return R.P.GetState() == PlayerState::Ended; }));
+    EXPECT_EQ(R.Changes.load(), 1);
+}
+
+TEST(Player, AQueuedTrackCanBeReplacedOrCancelledOnlyUntilItsFadeStarts) {
+    {
+        FadeRig R;
+        R.P.SetCrossfade(200ms);
+        ASSERT_TRUE(R.P.Load(std::make_unique<LevelDecoder>(0.5f, 800, 800)));
+        ASSERT_TRUE(R.P.QueueNext(std::make_unique<LevelDecoder>(0.25f, 3000, 3000)));
+        ASSERT_TRUE(R.P.QueueNext(std::make_unique<LevelDecoder>(0.125f, 3000, 3000))) << "replaced before it started";
+        EXPECT_TRUE(R.P.HasQueuedNext());
+        EXPECT_TRUE(R.P.CancelNext());
+        EXPECT_FALSE(R.P.HasQueuedNext());
+        R.P.Play();
+        ASSERT_TRUE(RenderUntil(R.P, [&] { return R.P.GetState() == PlayerState::Ended; }));
+        EXPECT_EQ(R.Changes.load(), 0) << "cancelled: the track just ends";
+        EXPECT_FALSE(R.P.QueueNext(std::make_unique<LevelDecoder>(0.25f, 3000, 3000))) << "too late once Ended: the controller loads the next one";
+    }
+    {
+        // A fade longer than the 250 ms ring: when it becomes audible the decode thread is still mixing.
+        FadeRig R;
+        R.P.SetCrossfade(600ms);
+        ASSERT_TRUE(R.P.Load(std::make_unique<LevelDecoder>(0.5f, 2000, 2000)));
+        ASSERT_TRUE(R.P.QueueNext(std::make_unique<LevelDecoder>(0.25f, 3000, 3000)));
+        R.P.Play();
+        ASSERT_TRUE(R.UntilChanged()); // the fade is audible
+        const Result<void> Late = R.P.QueueNext(std::make_unique<LevelDecoder>(0.125f, 3000, 3000));
+        ASSERT_FALSE(Late);
+        EXPECT_EQ(Late.error().Code, ErrorCode::InvalidState);
+        EXPECT_FALSE(R.P.CancelNext()) << "mixing: it completes";
+        RenderFor(R.P, 1000); // fade over, hand-over done
+        EXPECT_TRUE(R.P.QueueNext(std::make_unique<LevelDecoder>(0.125f, 3000, 3000))) << "the one after can be queued now";
+    }
+}
+
+TEST(Player, ASeekDuringAnAudibleFadeSeeksTheNewTrackAndDropsTheOldTail) {
+    FadeRig R;
+    R.P.SetCrossfade(400ms);
+    ASSERT_TRUE(R.P.Load(std::make_unique<LevelDecoder>(0.5f, 1000, 1000)));
+    ASSERT_TRUE(R.P.QueueNext(std::make_unique<LevelDecoder>(0.25f, 6000, 6000)));
+    R.P.Play();
+    ASSERT_TRUE(R.UntilChanged());
+    R.P.Seek(2000ms); // the user sees the new track and seeks in it
+    EXPECT_NEAR(RenderFor(R.P, 100), 0.25f, 1e-3f) << "the new track alone: the old tail is gone";
+    EXPECT_NEAR(static_cast<double>(R.P.GetPosition().count()), 2100.0, 40.0);
+    EXPECT_NEAR(static_cast<double>(R.P.GetDuration().count()), 6000.0, 1.0);
+    RenderFor(R.P, 500);
+    EXPECT_EQ(R.Changes.load(), 1) << "no second switch";
+}
+
+TEST(Player, ASeekBeforeTheFadeIsAudibleSeeksTheOldTrackAndTheFadeComesAgain) {
+    FadeRig R;
+    R.P.SetCrossfade(200ms);
+    ASSERT_TRUE(R.P.Load(std::make_unique<LevelDecoder>(0.5f, 1000, 1000)));
+    ASSERT_TRUE(R.P.QueueNext(std::make_unique<LevelDecoder>(0.25f, 3000, 3000)));
+    R.P.Play();
+    ASSERT_TRUE(RenderUntil(R.P, [&] { return R.P.GetPosition() >= 650ms; }));
+    std::this_thread::sleep_for(50ms); // the decode thread fills the 250 ms ring: the fade (from 800 ms) is written, not heard
+    ASSERT_EQ(R.Changes.load(), 0);
+    R.P.Seek(100ms);
+    EXPECT_NEAR(RenderFor(R.P, 100), 0.5f, 1e-3f) << "the old track, unmixed";
+    EXPECT_NEAR(static_cast<double>(R.P.GetPosition().count()), 200.0, 40.0);
+    EXPECT_NEAR(static_cast<double>(R.P.GetDuration().count()), 1000.0, 1.0);
+    EXPECT_EQ(R.Changes.load(), 0);
+    ASSERT_TRUE(R.UntilChanged());
+    EXPECT_NEAR(static_cast<double>(R.P.GetHandOverPosition().count()), 800.0, 25.0) << "the fade starts over at its place";
+    EXPECT_LT(R.P.GetPosition().count(), 100) << "and the next track from its beginning";
+}
+
+TEST(Player, PauseMidFadeFreezesBothTracksAndPlayFinishesTheFade) {
+    FadeRig R;
+    R.P.SetCrossfade(400ms);
+    ASSERT_TRUE(R.P.Load(std::make_unique<LevelDecoder>(0.5f, 1000, 1000)));
+    ASSERT_TRUE(R.P.QueueNext(std::make_unique<LevelDecoder>(0.25f, 3000, 3000)));
+    R.P.Play();
+    ASSERT_TRUE(R.UntilChanged());
+    RenderFor(R.P, 100);
+    R.P.Pause();
+    const auto Frozen = R.P.GetPosition();
+    EXPECT_EQ(RenderFor(R.P, 200), 0.0f) << "paused: silence";
+    EXPECT_EQ(R.P.GetPosition(), Frozen);
+    R.P.Play();
+    EXPECT_NEAR(RenderFor(R.P, 500), 0.25f, 1e-3f) << "the fade finished after the pause";
+    EXPECT_EQ(R.Changes.load(), 1);
+}
+
+TEST(Player, EachTrackKeepsItsOwnLoudnessGainAcrossTheSwitch) {
+    // Gapless: A at -6 dB gain, B at +6 dB; the gain changes where B starts.
+    FadeRig R;
+    R.P.SetTrackLoudnessDb(6.0f); // loud: x0.501
+    ASSERT_TRUE(R.P.Load(std::make_unique<LevelDecoder>(0.5f, 600, 600)));
+    ASSERT_TRUE(R.P.QueueNext(std::make_unique<LevelDecoder>(0.25f, 3000, 3000), -6.0f)); // quiet: x1.995
+    R.P.Play();
+    EXPECT_NEAR(RenderFor(R.P, 200), 0.5f * 0.5012f, 2e-3f);
+    ASSERT_TRUE(R.UntilAudible());
+    EXPECT_NEAR(RenderFor(R.P, 100), 0.25f * 1.9953f, 2e-3f);
+
+    // Crossfaded: the old track keeps its own level through the fade (it isn't boosted by the new gain).
+    FadeRig X;
+    X.P.SetCrossfade(300ms);
+    X.P.SetTrackLoudnessDb(6.0f);
+    ASSERT_TRUE(X.P.Load(std::make_unique<LevelDecoder>(0.5f, 1000, 1000)));
+    ASSERT_TRUE(X.P.QueueNext(std::make_unique<LevelDecoder>(0.25f, 3000, 3000), -6.0f));
+    X.P.Play();
+    ASSERT_TRUE(X.UntilAudible());
+    EXPECT_LT(RenderFor(X.P, 10), 0.35f) << "fade start: about the old track's 0.25, not 0.5 x 2";
+    EXPECT_NEAR(RenderFor(X.P, 400), 0.25f * 1.9953f, 2e-3f);
+}
