@@ -5,7 +5,7 @@ import YtmDesktop
 // Unrecorded Connect's desktop UI (plan 10.10.5) without an engine: the devices button and panel,
 // pairing (code + QR, check code), and the player bar showing another device that plays
 // ("Playing on <device>", ADR-0205). The bridge's simulateForTest stands in for the engine.
-// Screenshots go to D:\ytm-builds\phase-10-connect\shots when that folder exists.
+// Screenshots go to ytmShotsDir (QuickTestMain.cpp: YTM_SHOTS_DIR, else the test process's temp folder).
 Item {
     id: stage
     width: 1200
@@ -17,8 +17,6 @@ TestCase {
     when: windowShown
     width: 1200
     height: 760
-
-    readonly property string shots: "D:/ytm-builds/phase-10-connect/shots/"
 
     Component { id: buttonComponent; ConnectButton { x: 900; y: 680; width: 40; height: 40 } }
     Component { id: barComponent; PlayerBar { y: 676; width: 1200 } }
@@ -50,8 +48,10 @@ TestCase {
         return null
     }
     function shot(name) {
-        const image = grabImage(stage.Window.contentItem)
-        image.save(shots + name + ".png")
+        const dir = typeof ytmShotsDir !== "undefined" ? ytmShotsDir : ""
+        if (dir === "")
+            return
+        grabImage(stage.Window.contentItem).save(dir + "/" + name + ".png") // throws when it can't be written
     }
 
     function cleanup() {

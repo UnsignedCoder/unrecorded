@@ -1,10 +1,11 @@
+#include <QtCore/QDir>
 #include <QtQml/QQmlContext>
 #include <QtQml/QQmlEngine>
 #include <QtQml/QQmlExtensionPlugin>
 #include <QtQuickTest/quicktest.h>
 
 #include "app/Public/Design/SkinManager.h"
-
+#include "tests/common/TestTempDir.h"
 #ifdef _WIN32
 #include <crtdbg.h>
 #include <cstdlib>
@@ -37,9 +38,15 @@ public slots:
         Engine->addImportPath(QStringLiteral("qrc:/qt/qml"));
         // The same import/plugin path lockdown as the app (M6): the tests prove QtQuick and our
         // module still resolve from qrc: and the deployed app folder alone.
-        unsignedhx::SkinManager::HardenEngine(*Engine, QCoreApplication::applicationDirPath());
-        // Tests that take screenshots save them here when YTM_SHOTS_DIR is set (tst_migrate.qml).
-        Engine->rootContext()->setContextProperty(QStringLiteral("ytmShotsDir"), qEnvironmentVariable("YTM_SHOTS_DIR"));
+        unsignedhx::SkinManager::HardenEngine(*Engine, QCoreApplication::applicationDirPath());        // Tests that take screenshots (tst_connect.qml, tst_migrate.qml) save them to ytmShotsDir:
+        // YTM_SHOTS_DIR when set (to keep them), else this process's own temp folder
+        // (tests/common/TestTempDir.h), removed with the test home at exit. Never a fixed path.
+        QString Shots = qEnvironmentVariable("YTM_SHOTS_DIR");
+        if (Shots.isEmpty()) {
+            Shots = QString::fromStdWString(unsignedhx::Testing::TestTempDir("qml-shots").wstring());
+        }
+        QDir().mkpath(Shots);
+        Engine->rootContext()->setContextProperty(QStringLiteral("ytmShotsDir"), QDir::fromNativeSeparators(Shots));
     }
 };
 
