@@ -439,8 +439,10 @@ TEST(McpShim, VerifySignerTellsSignedFromUnsigned) {
     EXPECT_FALSE(ProcessInfo::VerifySigner(L"C:\\definitely\\not\\here.exe").bVerified);
     wchar_t ProgramFiles[MAX_PATH] = {};
     GetEnvironmentVariableW(L"ProgramFiles(x86)", ProgramFiles, MAX_PATH);
+    wchar_t VcpkgRoot[MAX_PATH] = {};
+    GetEnvironmentVariableW(L"VCPKG_ROOT", VcpkgRoot, MAX_PATH);
     const std::wstring Candidates[] = {std::wstring(ProgramFiles) + L"\\Microsoft Visual Studio\\Installer\\vswhere.exe",
-                                       L"C:\\dev\\vcpkg\\vcpkg.exe"};
+                                       VcpkgRoot[0] != L'\0' ? std::wstring(VcpkgRoot) + L"\\vcpkg.exe" : std::wstring()};
     for (const std::wstring& Path : Candidates) {
         if (GetFileAttributesW(Path.c_str()) == INVALID_FILE_ATTRIBUTES) {
             continue;
