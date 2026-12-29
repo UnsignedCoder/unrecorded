@@ -337,10 +337,10 @@ Changed on mobile:
 | Hairlines and shadows | hairline + soft shadow | elevation by tonal colour shift (M3 style) plus a hairline in dark themes; no shadow under the nav bar |
 | Motion tokens | desktop defaults | mobile defaults above; themes may still override in range |
 | Hover states | fade on hover | none; pressed state is an 8 % state layer plus the dip |
-| Extra theme | n/a | **System colours** (Material You): Android 12+ dynamic colour from the wallpaper, read through JNI ([dynamic colours](https://developer.android.com/develop/ui/views/theming/dynamic-colors)), mapped onto our roles, contrast-checked like any theme (ADR-0263). Not the default: the default stays our dark theme |
+| Extra theme | n/a | **System colours** (Material You): Android 12+ dynamic colour from the wallpaper (the theme is hidden on Android 11), read through JNI ([dynamic colours](https://developer.android.com/develop/ui/views/theming/dynamic-colors)), mapped onto our roles, contrast-checked like any theme (ADR-0263). Not the default: the default stays our dark theme |
 | Skins (QML) | user QML skins (ADR-0025) | not supported (ADR-0262); themes only |
 | App icon | Windows icon | adaptive icon (foreground + background layers) and a **monochrome** layer for themed icons |
-| Splash | in-app startup animation | Android 12 system splash with the icon, handed over to the in-app splash with `QAndroidApplication::hideSplashScreen` (Qt 6.10+) |
+| Splash | in-app startup animation | System splash with the icon (androidx core-splashscreen, so it works on Android 11 too), handed over to the in-app splash with `QAndroidApplication::hideSplashScreen` (Qt 6.10+) |
 
 ## Media notification, lock screen and other surfaces
 
