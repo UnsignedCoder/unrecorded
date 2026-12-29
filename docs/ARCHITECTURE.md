@@ -123,6 +123,7 @@ flowchart TD
 | `EngineApi` + `EventBus` | Both UIs (Qt and web) drive the same engine. Versioned in `docs/ENGINE_API.md`. |
 | `ILyricsProvider` | YTM timed lyrics, then LRCLIB, then plain lyrics, chained by confidence. |
 | Platform interfaces | DPAPI, SMTC, WebView2 and the share sheet are Windows-only. Ports swap the implementation. |
+| Engine platform files (ADR-0251) | One portable header (UTF-8 `std::string`, `std::filesystem::path`, no Windows types) and one `.cpp` per platform: `engine/Private/Platform/Win/`, `Posix/` (plain POSIX: `openat`/`O_NOFOLLOW`/`renameat`/`fsync`), `Android/` (replaces a Posix file of the same name). `engine/PlatformSources.cmake` lists them; CMake picks by target. |
 | Jam `Bus` / `StateStore` (server) | Single-node in-memory (P10), swapped for Redis (P11) without touching business logic. |
 
 ## On-disk layout (see `Paths`)
@@ -146,6 +147,8 @@ flowchart LR
 ```
 
 `YTM_DESKTOP_HOME` overrides both roots (tests and the CLI).
+
+On Android the platform hands the engine its folders (`Paths::InitialiseRoots`, ADR-0251): settings, library and logs in `filesDir` (`files/logs`), secrets (`cookies.bin`, the cache and Jam keys, `Paths::GetNoBackupDir`) and the audio cache with downloads (`no_backup/cache/audio`, `Paths::GetAudioCacheDir`) in `noBackupFilesDir`, regenerable caches in `cacheDir`. On desktop `GetNoBackupDir` is the roaming root and `GetAudioCacheDir` is `cache/audio`, so nothing moves.
 
 ## Diagram conventions for all docs
 

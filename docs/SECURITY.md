@@ -411,6 +411,8 @@ flowchart LR
 
 The trusted roots are the data and local folders. The roots themselves and their parents may be junctions, so a user who moved AppData keeps working (`ATrustedRootMayItselfBeAJunction`).
 
+POSIX (Android, ADR-0251; `engine/Private/Platform/Posix/SafeFs.cpp`) keeps the same rules with POSIX calls: every folder below a trusted root is opened with `openat(..., O_NOFOLLOW | O_DIRECTORY)` from the root's descriptor, so a symlinked component fails with `ELOOP`/`ENOTDIR` instead of being followed; fresh files are `O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC`, mode 0600, after unlinking whatever had the name; a rename checks the open file's (device, inode) against the name it renames, then `renameat` and `fsync` of the destination folder; `RemoveTree` walks with `fdopendir`/`unlinkat` and never follows a link. The trusted roots are the injected `filesDir`, `noBackupFilesDir` and `cacheDir`. The Windows suite (`SafeFsTests.cpp`) needs junctions; `SafeFsHandleTests.cpp` checks the handle API on both.
+
 Tests in `SafeFsTests.cpp`:
 - `AtomicWriteUnlinksAPlantedHardLinkedTemp` and `AtomicWriteUnlinksAPlantedSymlinkedTemp`
 - `AtomicWriteRefusesAJunctionedFolderBelowARoot`

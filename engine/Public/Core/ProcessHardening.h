@@ -27,6 +27,14 @@ namespace unsignedhx {
      *       therefore delay-loaded, and the delay-load hook loads them from System32 only
      *       (M9-08, ADR-0056). The imports of Qt's own DLLs can't be changed that way; that
      *       residual is M9-20 in docs/SECURITY.md.
+     *
+     * Elsewhere (Android, POSIX) it only logs that there is nothing to do: app processes fork
+     * from the zygote, the loader environment doesn't reach them, and the packaging rules
+     * (`extractNativeLibs=false`, no dynamic code loading) take the place of the DLL rules
+     * (ANDROID_PORTABILITY.md, ROADMAP 14.1.8).
+     *
+     * Implementations: `Private/Core/ProcessHardening.cpp` (portable),
+     * `Private/Platform/Win/ProcessHardening.cpp`, `Private/Platform/Posix/ProcessHardening.cpp`.
      * @see docs/SECURITY.md (M0, M6 and M9 security passes)
      */
     void HardenProcess();
@@ -38,19 +46,20 @@ namespace unsignedhx {
      * The delay-load hook uses it for every delay-loaded import, so a copy of `dbghelp.dll`
      * planted next to the exe is never picked up.
      *
-     * @param FileName A bare file name such as `L"dbghelp.dll"`. Anything with a path
+     * @param FileName A bare ASCII file name such as `"dbghelp.dll"`. Anything with a path
      *        separator or a drive is refused.
      * @return The module handle (owned by the process for its lifetime), or null.
      * @note Returns null off Windows.
      */
-    void* LoadSystemLibrary(std::wstring_view FileName);
+    void* LoadSystemLibrary(std::string_view FileName);
 
     /**
      * @brief Full path of the file a loaded module came from, lower-cased; empty if the
      *        module isn't loaded. For tests and the startup self-check.
-     * @param FileName Module name such as `L"dbghelp.dll"`.
+     * @param FileName Module name such as `"dbghelp.dll"`.
+     * @return UTF-8 path; empty off Windows.
      */
-    std::wstring LoadedModulePath(std::wstring_view FileName);
+    std::string LoadedModulePath(std::string_view FileName);
 
     /**
      * @brief True if an environment variable of this name can redirect what the app loads
@@ -64,9 +73,9 @@ namespace unsignedhx {
      * `WEBVIEW2_RELEASE_CHANNEL_PREFERENCE`, ...). No allowlist: the shipped app sets none of
      * them, and tests that need one (`QT_QPA_PLATFORM=offscreen`) never call HardenProcess.
      *
-     * @param Name Variable name (without `=value`).
+     * @param Name Variable name (without `=value`), UTF-8 (the prefixes are ASCII).
      */
-    bool IsLoaderEnvironmentVariable(std::wstring_view Name);
+    bool IsLoaderEnvironmentVariable(std::string_view Name);
 
     /**
      * @brief Removes every variable matched by IsLoaderEnvironmentVariable from the process

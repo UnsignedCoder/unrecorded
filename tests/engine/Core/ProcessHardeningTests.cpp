@@ -25,12 +25,12 @@
 using namespace unsignedhx;
 
 TEST(ProcessHardening, MatchesLoaderVariablesCaseInsensitively) {
-    for (const wchar_t* Name : {L"QT_PLUGIN_PATH", L"QT_QPA_PLATFORM_PLUGIN_PATH", L"QT_QPA_PLATFORM", L"qt_quick_backend", L"QML_IMPORT_PATH",
-                                L"QML2_IMPORT_PATH", L"QML_DISABLE_DISK_CACHE", L"WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", L"WEBVIEW2_USER_DATA_FOLDER",
-                                L"WebView2_Additional_Browser_Arguments", L"WEBVIEW2_RELEASE_CHANNEL_PREFERENCE"}) {
+    for (const char* Name : {"QT_PLUGIN_PATH", "QT_QPA_PLATFORM_PLUGIN_PATH", "QT_QPA_PLATFORM", "qt_quick_backend", "QML_IMPORT_PATH",
+                             "QML2_IMPORT_PATH", "QML_DISABLE_DISK_CACHE", "WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", "WEBVIEW2_USER_DATA_FOLDER",
+                             "WebView2_Additional_Browser_Arguments", "WEBVIEW2_RELEASE_CHANNEL_PREFERENCE"}) {
         EXPECT_TRUE(IsLoaderEnvironmentVariable(Name));
     }
-    for (const wchar_t* Name : {L"PATH", L"APPDATA", L"YTM_DESKTOP_HOME", L"QTDIR", L"MY_QT_PATH", L"WEBVIEW", L"WEBVIEW2", L"Q", L""}) {
+    for (const char* Name : {"PATH", "APPDATA", "YTM_DESKTOP_HOME", "QTDIR", "MY_QT_PATH", "WEBVIEW", "WEBVIEW2", "Q", ""}) {
         EXPECT_FALSE(IsLoaderEnvironmentVariable(Name));
     }
 }
@@ -94,17 +94,26 @@ namespace {
         }
         return Out + L"\\";
     }
+
+    /** SystemFolder() in UTF-8, the form LoadedModulePath returns. */
+    std::string SystemFolderUtf8() {
+        const std::wstring Wide = SystemFolder();
+        const int Size = WideCharToMultiByte(CP_UTF8, 0, Wide.data(), static_cast<int>(Wide.size()), nullptr, 0, nullptr, nullptr);
+        std::string Out(static_cast<std::size_t>(Size), '\0');
+        WideCharToMultiByte(CP_UTF8, 0, Wide.data(), static_cast<int>(Wide.size()), Out.data(), Size, nullptr, nullptr);
+        return Out;
+    }
 } // namespace
 
 TEST(ProcessHardening, LoadSystemLibraryRefusesPathsAndLoadsFromSystem32) {
-    EXPECT_EQ(LoadSystemLibrary(L""), nullptr);
-    EXPECT_EQ(LoadSystemLibrary(L"..\\dbghelp.dll"), nullptr);
-    EXPECT_EQ(LoadSystemLibrary(L"C:\\attacker\\dbghelp.dll"), nullptr);
-    EXPECT_EQ(LoadSystemLibrary(L"sub/dbghelp.dll"), nullptr);
-    EXPECT_EQ(LoadSystemLibrary(L"c:dbghelp.dll"), nullptr);
-    EXPECT_EQ(LoadSystemLibrary(L"no-such-library-ytm.dll"), nullptr);
-    ASSERT_NE(LoadSystemLibrary(L"wintrust.dll"), nullptr);
-    EXPECT_TRUE(LoadedModulePath(L"wintrust.dll").starts_with(SystemFolder()));
+    EXPECT_EQ(LoadSystemLibrary(""), nullptr);
+    EXPECT_EQ(LoadSystemLibrary("..\\dbghelp.dll"), nullptr);
+    EXPECT_EQ(LoadSystemLibrary("C:\\attacker\\dbghelp.dll"), nullptr);
+    EXPECT_EQ(LoadSystemLibrary("sub/dbghelp.dll"), nullptr);
+    EXPECT_EQ(LoadSystemLibrary("c:dbghelp.dll"), nullptr);
+    EXPECT_EQ(LoadSystemLibrary("no-such-library-ytm.dll"), nullptr);
+    ASSERT_NE(LoadSystemLibrary("wintrust.dll"), nullptr);
+    EXPECT_TRUE(LoadedModulePath("wintrust.dll").starts_with(SystemFolderUtf8()));
 }
 
 // M9-08: dbghelp.dll is delay-loaded by every executable that links the engine; the first
@@ -112,9 +121,9 @@ TEST(ProcessHardening, LoadSystemLibraryRefusesPathsAndLoadsFromSystem32) {
 TEST(ProcessHardening, DelayLoadedImportsComeFromSystem32) {
     const API_VERSION* Version = ImagehlpApiVersion(); // first call into dbghelp
     ASSERT_NE(Version, nullptr);
-    const std::wstring Path = LoadedModulePath(L"dbghelp.dll");
+    const std::string Path = LoadedModulePath("dbghelp.dll");
     ASSERT_FALSE(Path.empty());
-    EXPECT_TRUE(Path.starts_with(SystemFolder())) << "dbghelp came from outside System32";
+    EXPECT_TRUE(Path.starts_with(SystemFolderUtf8())) << "dbghelp came from outside System32";
 }
 
 namespace {
@@ -173,12 +182,12 @@ TEST(ProcessHardening, PlantedCopyNextToTheExeLosesToSystem32) {
     EXPECT_TRUE(GetProcessMitigationPolicy(GetCurrentProcess(), ProcessImageLoadPolicy, &Policy, sizeof(Policy)));
     EXPECT_EQ(Policy.NoRemoteImages, 1u);
     const HMODULE Loaded = LoadLibraryW(L"wtsapi32.dll"); // how a plugin's import resolves it
-    const std::wstring From = LoadedModulePath(L"wtsapi32.dll");
+    const std::string From = LoadedModulePath("wtsapi32.dll");
     if (Loaded) {
         FreeLibrary(Loaded);
     }
     DeleteFileW(Planted.c_str());
     ASSERT_NE(Loaded, nullptr);
-    EXPECT_TRUE(From.starts_with(SystemFolder())) << "the planted copy was loaded";
+    EXPECT_TRUE(From.starts_with(SystemFolderUtf8())) << "the planted copy was loaded";
 }
 #endif

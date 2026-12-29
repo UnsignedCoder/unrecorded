@@ -296,7 +296,7 @@ sequenceDiagram
   - It's shared by the user through the share sheet. Nothing is uploaded automatically.
 - **Java crashes:** a default `UncaughtExceptionHandler` writes the stack trace to `filesDir/crash/` before chaining to the system handler.
 - **ANRs:** `ApplicationExitInfo` reasons `ANR` go into the bundle. StrictMode (debug builds) flags disk and network on the main thread.
-- **Logging:** `YTM_LOG` goes to `__android_log_write` with tag `Unrecorded`, at Info and up in release. The redaction rules are the same as on desktop: no cookies, tokens, URLs with signatures, or user names.
+- **Logging:** `YTM_LOG` goes to the file log in `files/logs` and to `__android_log_write` with tag `Unrecorded`: every level in debug builds, Warning and up in release (any app with `READ_LOGS` on a rooted or debug device, and `adb logcat`, can read logcat; ANDROID_PORTABILITY.md, Core/Logger). Implemented in `engine/Private/Platform/Android/LogSink.cpp`. The redaction rules are the same as on desktop: no cookies, tokens, URLs with signatures, or user names.
 
 ## Features
 

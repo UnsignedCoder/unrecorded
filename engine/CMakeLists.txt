@@ -160,6 +160,10 @@ add_library(ytm_engine STATIC
         Private/Diagnostics/DiagnosticBundle.cpp
 )
 
+# The platform halves of the portable classes (ADR-0251).
+include(${CMAKE_CURRENT_SOURCE_DIR}/PlatformSources.cmake)
+target_sources(ytm_engine PRIVATE ${YTM_ENGINE_SEAM_SOURCES})
+
 if (WIN32)
     target_sources(ytm_engine PRIVATE Private/Platform/Win/LoginWindow.cpp Private/Platform/Win/MfDecoder.cpp Private/Platform/Win/NetworkMonitor.cpp Private/Platform/Win/JsSandbox.cpp Private/Platform/Win/FallbackBackend.cpp Private/Platform/Win/WebView2Runtime.cpp Private/Platform/Win/CrashReporter.cpp
             Private/Platform/Win/ProcessIdentity.cpp Private/Platform/Win/McpPipeServer.cpp)
@@ -233,7 +237,7 @@ if (WIN32)
     target_link_libraries(ytm_engine PUBLIC shell32 ole32 PRIVATE bcrypt crypt32 ncrypt winhttp ws2_32)
     # M9-08: system DLLs that aren't KnownDLLs would be resolved from the exe's folder first
     # (a planted copy wins). Every executable that links the engine delay-loads them instead,
-    # and the delay-load hook in ProcessHardening.cpp loads them from System32 only.
+    # and the delay-load hook in Platform/Win/ProcessHardening.cpp loads them from System32 only.
     # /IGNORE:4199: an exe that never calls into one of them (ytm-cli has no crash reporter UI,
     # tests skip WebView2) gets "no imports found"; that's expected, not a new problem.
     set(YTM_DELAYLOAD_SYSTEM_DLLS bcrypt.dll crypt32.dll dbghelp.dll ncrypt.dll mfplat.dll mfreadwrite.dll userenv.dll winhttp.dll wintrust.dll

@@ -145,14 +145,14 @@ TEST(SafeFs, VerifyHandlePathCatchesAHandleThatLandedElsewhere) {
     WriteText(Elsewhere / "f.txt", "x");
     WriteText(Root / "f.txt", "x");
     // What a swap between the name check and the open would produce: a handle to another file.
-    const HANDLE Other = CreateFileW((Elsewhere / "f.txt").c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
-    ASSERT_NE(Other, INVALID_HANDLE_VALUE);
+    const UniqueFileHandle Other(reinterpret_cast<std::intptr_t>(CreateFileW((Elsewhere / "f.txt").c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ,
+                                                                             nullptr, OPEN_EXISTING, 0, nullptr)));
+    ASSERT_TRUE(Other);
     EXPECT_FALSE(SafeFs::VerifyHandlePath(Other, Root / "f.txt"));
-    CloseHandle(Other);
-    const HANDLE Same = CreateFileW((Root / "f.txt").c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
-    ASSERT_NE(Same, INVALID_HANDLE_VALUE);
+    const UniqueFileHandle Same(
+        reinterpret_cast<std::intptr_t>(CreateFileW((Root / "f.txt").c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr)));
+    ASSERT_TRUE(Same);
     EXPECT_TRUE(SafeFs::VerifyHandlePath(Same, Root / "f.txt"));
-    CloseHandle(Same);
 }
 
 TEST(SafeFs, RemoveTreeNeverDescendsThroughAJunction) {
@@ -170,7 +170,7 @@ TEST(SafeFs, RemoveTreeNeverDescendsThroughAJunction) {
 TEST(SafeFs, CreateNewFileRefusesAFolderInTheWay) {
     const auto Dir = Scratch("folder-in-way");
     std::filesystem::create_directories(Dir / "x.tmp");
-    EXPECT_FALSE(SafeFs::CreateNewFile(Dir / "x.tmp", GENERIC_WRITE, 0));
+    EXPECT_FALSE(SafeFs::CreateNewFile(Dir / "x.tmp", FileAccess::WriteExclusive));
     EXPECT_TRUE(std::filesystem::is_directory(Dir / "x.tmp"));
 }
 

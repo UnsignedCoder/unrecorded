@@ -84,7 +84,7 @@ struct Engine::Impl {
     HttpClient Http{DefaultUserAgent};
     ContextBootstrap Bootstrap{Http, Paths::GetCacheDir() / "innertube_context.json"};
     InnerTubeClient InnerTube{Http, Bootstrap};
-    CredentialStore Credentials{Paths::GetDataDir() / "cookies.bin"};
+    CredentialStore Credentials{Paths::GetNoBackupDir() / "cookies.bin"};
     MusicApi Api{InnerTube};
     NetworkMonitor Network;
 
@@ -241,7 +241,7 @@ struct Engine::Impl {
         if (InstallKey) {
             return InstallKey;
         }
-        if (Result<JamIdentity> Key = JamIdentity::LoadOrCreate(Paths::GetDataDir() / "jam-key.bin"); Key) {
+        if (Result<JamIdentity> Key = JamIdentity::LoadOrCreate(Paths::GetNoBackupDir() / "jam-key.bin"); Key) {
             InstallKey = std::make_shared<const JamIdentity>(std::move(*Key));
         } else {
             // A key that can't be decrypted is kept on disk (never silently replaced); this
@@ -897,7 +897,7 @@ Result<std::unique_ptr<Engine>> Engine::Create(const EngineOptions& Options) {
     // it is done waits for it (bounded by PageCache::MaxFileBytes; timing in docs/PERFORMANCE.md).
     const std::uint64_t PagesEpoch = I.Pages.BeginRebind(StartFiles.Pages);
     const std::uint64_t DetailsEpoch = I.Details.BeginRebind(StartFiles.Details); // v19, read after the pages
-    if (auto Cache = AudioCacheManager::Create(Paths::GetCacheDir() / "audio", Paths::GetDataDir() / "audio_cache_key.bin", Options.AudioCacheBytes); Cache) {
+    if (auto Cache = AudioCacheManager::Create(Paths::GetAudioCacheDir(), Paths::GetNoBackupDir() / "audio_cache_key.bin", Options.AudioCacheBytes); Cache) {
         I.AudioCache = std::move(*Cache);
     } else {
         YTM_LOG(LogCache, Warning, "Audio cache unavailable: {}", Cache.error().ToString());
@@ -1656,7 +1656,7 @@ AudioCacheInfo Engine::GetAudioCacheInfo() const {
         return Info;
     }
     Info.bAvailable = true;
-    const std::u8string Dir = (Paths::GetCacheDir() / "audio").u8string();
+    const std::u8string Dir = Paths::GetAudioCacheDir().u8string();
     Info.Directory.assign(Dir.begin(), Dir.end());
     // One inventory copy, so the totals and the list agree.
     std::vector<CacheEntry> Rows = Cache->GetInventory();

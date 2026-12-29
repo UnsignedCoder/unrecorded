@@ -7,17 +7,9 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
-#include <iostream>
+#include <span>
 
-#ifdef _WIN32
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#endif
+#include "engine/Private/Core/LogSink.h"
 
 namespace unsignedhx {
 
@@ -76,17 +68,12 @@ bool Logger::EnableFileOutput(const std::filesystem::path& InLogDirectory, const
 }
 
 bool Logger::OpenLiveFile() {
-    // Share read so the user (and the diagnostics bundle) can open the live log; share write so the
-    // re-open below can take over the file object.
-    Result<UniqueFileHandle> File = SafeFs::CreateNewFile(LogDirectory / "ytm.log", FILE_APPEND_DATA | SYNCHRONIZE, FILE_SHARE_READ | FILE_SHARE_WRITE);
+    // A fresh file (a planted link or hard link at the name is unlinked, never written through),
+    // readable by the user and the diagnostics bundle while open (FileAccess::AppendShared).
+    Result<UniqueFileHandle> File = SafeFs::CreateNewFile(LogDirectory / "ytm.log", FileAccess::AppendShared);
     LogFile = UniqueFileHandle();
     if (File) {
-        // Re-open the verified file object without DELETE access: readers that don't share delete
-        // (the CRT's fopen, the diagnostics bundle) must still be able to open the live log.
-        if (const HANDLE Reopened = ReOpenFile(static_cast<HANDLE>(File->Get()), FILE_APPEND_DATA | SYNCHRONIZE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, 0);
-            Reopened != INVALID_HANDLE_VALUE) {
-            LogFile = UniqueFileHandle(Reopened);
-        }
+        LogFile = std::move(*File);
     }
     CurrentFileBytes = 0;
     return static_cast<bool>(LogFile);
@@ -97,15 +84,8 @@ void Logger::FlushBuffer() {
         LogBuffer.clear();
         return;
     }
-    std::string_view Pending = LogBuffer;
-    while (!Pending.empty()) {
-        DWORD Written = 0;
-        const DWORD Chunk = static_cast<DWORD>(std::min<std::size_t>(Pending.size(), 1u << 20));
-        if (!WriteFile(static_cast<HANDLE>(LogFile.Get()), Pending.data(), Chunk, &Written, nullptr) || Written == 0) {
-            break; // disk full or similar: drop the buffer rather than grow without bound
-        }
-        Pending.remove_prefix(Written);
-    }
+    // A failed write (disk full or similar) drops the buffer rather than letting it grow without bound.
+    (void)SafeFs::WriteAll(LogFile, std::span(reinterpret_cast<const std::uint8_t*>(LogBuffer.data()), LogBuffer.size()));
     LogBuffer.clear();
 }
 
@@ -442,9 +422,7 @@ void Logger::Log(const LogCategory& Category, const LogLevel Level, const std::s
     try {
         WriteLine(Category, Level, Message);
     } catch (...) {
-#ifdef _WIN32
-        OutputDebugStringA("[ytm] Logger: dropped a message after an internal error\n");
-#endif
+        LogSink::ReportDroppedMessage();
     }
 }
 
@@ -457,27 +435,8 @@ void Logger::WriteLine(const LogCategory& Category, const LogLevel Level, const 
     std::scoped_lock Lock(Mutex);
 
     if (bConsoleOutput.load(std::memory_order_relaxed)) {
-#ifdef _WIN32
-        const HANDLE ConsoleHandle = GetStdHandle(STD_OUTPUT_HANDLE);
-        // Same colour scheme as the original logger, extended to the new levels:
-        // 8=DarkGray, 11=Cyan, 10=Green, 6=Yellow, 12=Red, 79=White on Red, 7=LightGray (default)
-        WORD Colour = 7;
-        switch (Level) {
-            case LogLevel::Trace:    Colour = 8;  break;
-            case LogLevel::Debug:    Colour = 11; break;
-            case LogLevel::Info:     Colour = 10; break;
-            case LogLevel::Warning:  Colour = 6;  break;
-            case LogLevel::Error:    Colour = 12; break;
-            case LogLevel::Critical: Colour = 79; break;
-        }
-        SetConsoleTextAttribute(ConsoleHandle, Colour);
-        std::cout << Line;
-        SetConsoleTextAttribute(ConsoleHandle, 7);
-        // Visible in the debugger output window even for the windowed (no console) app.
-        OutputDebugStringA(Line.c_str());
-#else
-        std::cout << Line;
-#endif
+        // The console, the debugger and logcat: per platform (Private/Platform/*/LogSink.cpp).
+        LogSink::WriteToConsole(Level, Line);
     }
 
     if (LogFile) {

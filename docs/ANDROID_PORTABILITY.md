@@ -2,7 +2,7 @@
 
 > **When to read this:** before porting any engine module, app class or dependency to Android (Phase 14), or when deciding whether a desktop feature ships on the phone. The decisions behind it are ADR-0250 to ADR-0264; the platform layer itself is `docs/PLATFORM_ANDROID.md`.
 
-**Status:** audit done 2026-12-29 on `phase/14-android` (from `phase/09-windows` at `1d3058e`). Nothing is ported yet.
+**Status:** audit done 2026-12-29 on `phase/14-android` (from `phase/09-windows` at `1d3058e`). Porting has started with the seams (14.1.1, branch `phase/14-engine-seams`); what is done is in "Port status" below.
 
 ```mermaid
 flowchart LR
@@ -150,3 +150,16 @@ Effort scale used below (agent-days, including tests and docs): **S** ≤ 1, **M
 ## Totals
 
 Roughly 80 % of `engine/` (by file) needs no change. The platform work is about **25 engine files** plus the new JNI/Kotlin layer and the mobile QML. The rough split by phase is in `docs/ROADMAP.md` "Phase 14".
+
+## Port status
+
+Updated with each 14.1 step. "Posix" means a real POSIX implementation in `engine/Private/Platform/Posix/`, compiled for Android by `tools/android/check-posix.cmake` (BUILD.md) but not yet run on a device; "stub" means the Android/POSIX file exists and returns a clear error or does nothing on purpose.
+
+| Module | Windows | Posix / Android | Notes |
+|---|---|---|---|
+| Core/SafeFs | `Platform/Win/SafeFs.cpp` (unchanged rules) | **Posix**: `openat` walk from the trusted root with `O_NOFOLLOW\|O_DIRECTORY`, `O_CREAT\|O_EXCL\|O_NOFOLLOW\|O_CLOEXEC` files at 0600, `renameat` after a (dev, inode) check then `fsync` of the folder, `RemoveTree` with `fdopendir`/`unlinkat` | Handle API is portable (`UniqueFileHandle`, `FileAccess`, `WriteAll`, `Flush`, `RenameHandle`, `DeleteOpenFile`). Names compare case-insensitively on Windows (`CompareStringOrdinal`, NTFS), byte for byte on POSIX |
+| Core/AtomicFile | portable | portable | No Windows calls left: temp file, `Flush`, `RenameHandle` through SafeFs |
+| Core/Logger | `Platform/Win/LogSink.cpp` (console colours, `OutputDebugStringA`) | **Posix** (stdout) and **Android** (`__android_log_write`, tag `Unrecorded`, Warning and up in release) | The file log is portable (`SafeFs::CreateNewFile(..., AppendShared)`) |
+| Core/Paths | `Platform/Win/Paths.cpp` (known folders, `YTM_DESKTOP_HOME` checks) | **Posix**: the override only; without it, an error asking for `InitialiseRoots` | `InitialiseRoots(Data, NoBackup, Cache)`, `GetNoBackupDir`, `GetAudioCacheDir`; secrets and the audio cache already use them, so Android gets `no_backup/` with no further change |
+| Core/ProcessHardening | `Platform/Win/ProcessHardening.cpp` (delay-load hook, DLL order, loader environment) | **stub**: logs one Info line, no-op (14.1.8) | UTF-8 API; the loader-variable match is portable |
+

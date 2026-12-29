@@ -4,17 +4,19 @@
 #include <span>
 
 #include "engine/Public/Core/Result.h"
+#include "engine/Public/Core/SafeFs.h"
 
 namespace unsignedhx {
     /**
      * @brief Crash-safe file replacement: write a sibling `<target>.tmp`, flush it to disk, then
      *        rename it over the target through the still-open handle and flush again.
      *
-     * Link-safe (M0-10, SafeFs): the temp file is created fresh with `CREATE_NEW` +
-     * `FILE_FLAG_OPEN_REPARSE_POINT` after unlinking anything at its name, its final path is
-     * verified, the rename goes through the exclusive handle (`FileRenameInfo`, the
-     * `MOVEFILE_REPLACE_EXISTING` equivalent) while the destination folder is pinned, and a target
-     * or folder that is a junction or symlink is refused.
+     * Link-safe (M0-10, SafeFs): the temp file is created fresh (`CREATE_NEW` +
+     * `FILE_FLAG_OPEN_REPARSE_POINT` on Windows, `O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC` on
+     * POSIX) after unlinking anything at its name, the rename goes through SafeFs::RenameHandle
+     * (by handle on Windows; `renameat` after an inode check plus an `fsync` of the folder on
+     * POSIX), and a target or folder that is a junction or symlink is refused. Portable: all
+     * platform work is in SafeFs.
      *
      * A crash or power loss leaves either the old file or the new one, never a torn mix. A
      * leftover `.tmp` from a crash is harmless; owners sweep them at startup (AudioCacheManager,
@@ -59,8 +61,8 @@ namespace unsignedhx {
         std::filesystem::path Target;
         /** `<Target>.tmp`, written first. */
         std::filesystem::path Temp;
-        /** Win32 HANDLE of the temp file (void* keeps windows.h out of this header). */
-        void* Handle = nullptr;
+        /** The open temp file (from SafeFs::CreateNewFile). */
+        UniqueFileHandle File;
         /** True once the rename succeeded (the temp file no longer exists). */
         bool bCommitted = false;
     };

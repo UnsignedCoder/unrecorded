@@ -126,7 +126,7 @@ int RunConnectClientCommand(const std::vector<std::string_view>& Argv) {
         return 2;
     }
 
-    Result<JamIdentity> Key = JamIdentity::LoadOrCreate(Paths::GetDataDir() / "jam-key.bin");
+    Result<JamIdentity> Key = JamIdentity::LoadOrCreate(Paths::GetNoBackupDir() / "jam-key.bin");
     if (!Key) {
         std::fprintf(stderr, "no device key: %s\n", Key.error().Message.c_str());
         return 1;

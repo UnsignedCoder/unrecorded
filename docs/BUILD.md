@@ -53,6 +53,17 @@ ctest --preset win-debug
 - The app target is skipped with a message if Qt 6.12+ isn't found, so engine, CLI and test work never needs Qt.
 - Build output goes to `build/<preset>/` (gitignored).
 
+### Android compile check (Phase 14.1, no vcpkg)
+
+The engine's POSIX and Android platform files (`engine/PlatformSources.cmake`) and the portable core files above them are compiled with the NDK's clang for `aarch64-linux-android30` (minSdk 30, ADR-0260), `-std=c++23 -fsyntax-only`, the Android warning set and `-Werror`. It needs only the NDK, no vcpkg packages, and runs on the Windows desktop:
+
+```powershell
+cmake -P tools/android/check-posix.cmake                      # newest NDK under %LOCALAPPDATA%\Android\Sdk\ndk
+cmake -DNDK=C:/path/to/ndk -P tools/android/check-posix.cmake  # or $env:ANDROID_NDK_ROOT
+```
+
+Run it after touching any file under `engine/Private/Platform/Posix` or `Android`, or a portable file it lists. The full Android build (Qt, vcpkg's Android triplet) is Phase 14.0.
+
 ### Where the builds are
 
 There is one build of each kind, always in the same place at the project root. Nothing else in the repo is a build to run.

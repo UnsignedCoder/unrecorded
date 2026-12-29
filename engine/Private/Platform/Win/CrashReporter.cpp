@@ -235,7 +235,7 @@ void Install(const std::filesystem::path& Directory) {
     wcsncpy_s(ReportDirectory.data(), ReportDirectory.size(), Text.c_str(), _TRUNCATE);
     // dbghelp is delay-loaded (M9-08); load it now from System32 so the handler never has
     // to enter the loader in a crashed process.
-    LoadSystemLibrary(L"dbghelp.dll");
+    LoadSystemLibrary("dbghelp.dll");
     SetUnhandledExceptionFilter(&OnCrash);
     // C runtime failures become reports too (they never reach the filter on their own: the
     // CRT shows a dialog or calls __fastfail).

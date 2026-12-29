@@ -1,6 +1,7 @@
 #pragma once
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <type_traits>
 #include <utility>
@@ -34,6 +35,22 @@ namespace unsignedhx {
         static std::string ToUtf8(const std::filesystem::path& Path) {
             const std::u8string Text = Path.u8string();
             return {reinterpret_cast<const char*>(Text.data()), Text.size()};
+        }
+
+        /**
+         * @brief A path from UTF-8 text; never throws (the inverse of ToUtf8).
+         *
+         * Portable public headers carry paths and names as UTF-8 `std::string` (ADR-0251);
+         * `path(const char*)` would read them in the ANSI code page on Windows.
+         * @param Text UTF-8 bytes.
+         * @return The path, or an empty path when Text isn't valid UTF-8 for the platform.
+         */
+        static std::filesystem::path FromUtf8(const std::string_view Text) {
+            try {
+                return std::filesystem::path(std::u8string_view(reinterpret_cast<const char8_t*>(Text.data()), Text.size()));
+            } catch (...) {
+                return {};
+            }
         }
 
         /**
