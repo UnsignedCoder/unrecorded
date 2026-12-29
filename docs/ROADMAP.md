@@ -892,27 +892,6 @@ Built or designed, deliberately not scheduled. They don't count toward roadmap p
 
 ---
 
-## Future consideration F2: iOS client (ADR-0264)
-
-Out of scope for now. Building for iOS needs macOS and Xcode, an Apple developer account and its own decisions:
-
-- **Background audio:** the `audio` background mode with `AVAudioSession`.
-- **Media controls:** `MPNowPlayingInfoCenter` and `MPRemoteCommandCenter`.
-- **Secrets:** the Keychain.
-- **Login:** `WKWebView` with a non-persistent data store.
-- **Decoder:** AudioToolbox behind our fMP4 reader.
-- **JS sandbox:** iOS has no isolated-process equivalent. QuickJS in-process with limits, or JavaScriptCore without JIT, would need its own ADR and threat model.
-
-What Phase 14 leaves reusable:
-
-- the engine seams (ADR-0251) and the Platform/Posix files
-- the mobile QML shell (Qt supports iOS)
-- MOBILE_UX.md's patterns (adapted to the iOS Human Interface Guidelines)
-
-Rule meanwhile: no Android-only types in portable engine code.
-
----
-
 ## Phase dependencies and parallelism
 
 ```
