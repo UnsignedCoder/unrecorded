@@ -72,7 +72,7 @@ sequenceDiagram
 - **Repeat:** off / all / one.
 - **Edits:** play next, add to queue, reorder, remove, clear.
 - **Persisted** across restarts.
-- Queue changes drive AoT cache prefetch (next 2–3 tracks) and gapless pre-resolve (15s ahead).
+- Queue changes drive AoT cache prefetch (next 2–3 tracks) and gapless pre-resolve (15 s plus the fade ahead). The track pre-resolved is `PeekNext`, the same item the queue would advance to; an edit re-targets it within a tick, and after the fade starts `AdvanceTo` follows the audio (ADR-0247, AUDIO_PIPELINE.md "Gapless and crossfade"). As built, nothing calls `NeedsMore`/`AppendRadio`: a radio arrives as one full list and isn't extended at its end.
 
 ## Tasks (from the plan)
 

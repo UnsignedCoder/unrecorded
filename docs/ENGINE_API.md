@@ -83,7 +83,7 @@ sequenceDiagram
 | Lyrics | `GetLyrics(videoId)`: plain YTM lyrics (v1). v4: `GetSyncedLyrics(videoId)` (provider chain + cache, `Lyrics::Document`), `SetLyricsOffset(videoId, ms)`, `SetLrclibEnabled(bool)`, `GetPlaybackPosition()` (sample clock, per frame) with `Lyrics::Locate` |
 | Images | `GetThumbnail(url, sizePx)` (allowlisted image hosts, disk + memory cache) |
 | History (v3) | `GetListeningHistory`, `DeleteHistoryPlay`, `ClearListeningHistory` (local, work signed out) |
-| Settings | The app owns `settings.json` (SettingsBridge). v3 adds `EngineOptions::OutputDeviceId / bNormalizeLoudness / CrossfadeSeconds` (read at startup) and live `SetLoudnessNormalization`, `SetCrossfadeSeconds`, `SetAudioCacheLimit` |
+| Settings | The app owns `settings.json` (SettingsBridge). v3 adds `EngineOptions::OutputDeviceId / bNormalizeLoudness / CrossfadeSeconds` (read at startup) and live `SetLoudnessNormalization`, `SetCrossfadeSeconds`, `SetAudioCacheLimit`. v20 adds `bGapless` / `SetGapless` |
 | Offline (v3) | `GetAudioCacheInfo()` (size, folder, downloads; no file names; `PinnedBytes` since ADR-0240: downloads sit outside the size limit), `ClearAudioCache(done)` (downloads kept), `SetDownloaded(videoId, bool, done)` (fetches first if needed; NotSignedIn signed out), `IsDownloaded(videoId)` |
 | Jam | Not in v1 (Phase 10 adds it as v2) |
 | Migration (v17) | `Migration()` returns `MigrationService`: `ConnectSpotify`, `LoadFromSpotify`, `ImportExport`, `StartMigration`, `Pause`/`Resume`/`Cancel`, review (`GetReviewItems`, `ResolveReview`, `SearchForReview`, `ApplyReview`), sync (`PreviewSyncSetup`, `ConfirmSyncSetup`, `SetSyncEnabled`, `SyncNow`, `PreviewSyncNow`, `ResolvePending`, `UndoLastSync`). See `docs/engine/MIGRATION.md` |
@@ -124,6 +124,19 @@ sequenceDiagram
 ## Changelog
 
 > **Version numbers on parallel branches:** `phase/13-assistant` adds v10 on top of mainline v9; the numbers are reconciled when branches merge.
+
+### v20 (2026-12-28: gapless and crossfade wired to the queue, ADR-0247)
+
+> v19 is the newest number on this branch's base; other branches may also take v20. Reconcile at merge.
+
+Additions, plus one behaviour change.
+
+| Addition | What for |
+|---|---|
+| `EngineOptions::bGapless` (default true) | `playback.gapless` at startup |
+| `Engine::SetGapless(bool)` | Live change. It matters only with crossfade 0 |
+
+Behaviour: `CrossfadeSeconds` / `SetCrossfadeSeconds` and gapless now take effect. Near the end of a track on the native player, the queue's next item is resolved and queued, then starts crossfaded or gaplessly (`docs/engine/AUDIO_PIPELINE.md` "Gapless and crossfade"). At that switch, `PlaybackInstanceEnded` (Completed, at the hand-over position) and `PlaybackInstanceStarted` follow each other with no `Loading` snapshot in between, and the snapshot's `Current` changes when the new track becomes audible. No transition on the WebView2 fallback or during a Jam: tracks switch there as before. Engine-internal additions: `IPlaybackBackend` transition hooks (`SupportsTransitions`, `PrepareNext`, `QueueNext`, `CancelNext`, `AdoptNext`, `GetHandOverPosition`, `SetTrackChangedCallback`, all with "unsupported" defaults), `QueueModel::AdvanceTo`, `PlaybackController::SetGapless`/`SetCrossfade`/`GetTransitionPlan`, `Player::CancelNext`/`HasQueuedNext`/`GetHandOverPosition` and the optional loudness on `Player::QueueNext`. For `ui/web`: `setGapless` maps one to one.
 
 ### v19 (2026-11-28: albums and artists on disk, ADR-0211)
 
@@ -353,6 +366,7 @@ Additions only (no signature changes), for the settings page and error UX (plan 
 
 | Version | Date | Change |
 |---|---|---|
+| v20 | 2026-12-28 | Gapless and crossfade wired to the queue (ADR-0247): `EngineOptions::bGapless`, `Engine::SetGapless`; crossfade/gapless now take effect on the native player |
 | v19 | 2026-11-28 | Albums and artists on disk (ADR-0211): `GetCachedAlbum`, `GetCachedArtist`, `AlbumFromJson`, `ArtistFromJson`; `GetAlbum`/`GetArtist` store what they return |
 | v18 | 2026-11-28 | Unrecorded Connect (ADR-0200 to ADR-0205): `Connect()`, `ConnectChanged`/`ConnectNoticeRaised`/`ConnectVolumeRequested`, `PlaybackController::SetFadeGain`/`DropCue`, X25519, HKDF, QR |
 | v17 | 2026-11-28 | Spotify migration and two-way sync (ADR-0191 to ADR-0195): `Migration()`, `Events::MigrationChanged`, `HttpMethod::Put/Delete` |

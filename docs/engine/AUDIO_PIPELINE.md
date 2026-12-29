@@ -35,7 +35,7 @@ stateDiagram-v2
 | Decoder | Media Foundation (ADR-0014, no FFmpeg) behind the MP4 validation gate. MP4/AAC to float32 PCM at the track's rate; the device is opened at that rate. |
 | Output | miniaudio on WASAPI shared mode, device enumeration and selection, follows default-device changes, optional exclusive mode. |
 | Player | Sample-accurate position clock. Seek via WebM Cues or MP4 sidx (range-request the right byte offset). Perceptual volume curve and mute. |
-| Gapless + crossfade | Crossfade 0–12s. The next track is pre-resolved and pre-decoded 15s ahead. |
+| Gapless + crossfade | Crossfade 0–12 s, or a gapless sample-accurate start with crossfade 0. The queue's next item is resolved and opened 15 s plus the fade before the end and queued in the Player. Native player only, off during a Jam (ADR-0247, see "Gapless and crossfade" below). |
 | Loudness | Gain from `loudnessDb` (like YTM's stable volume), then the output limiter (`PeakLimiter`, -0.1 dBFS, see "Output limiter" below). |
 | RateController | Variable-ratio resampling, ±2%, for Jam drift correction. |
 | Jitter buffer | Configurable pre-roll, 2s in Jam mode (doc §10.3). |
@@ -53,7 +53,7 @@ stateDiagram-v2
 - [ ] 4.2 Decoder (AVIO, Opus/AAC, swresample)
 - [ ] 4.3 Output (WASAPI shared, device selection, default-device follow, exclusive)
 - [ ] 4.4 Player state machine, sample clock, Cues/sidx seek, volume and mute
-- [ ] 4.5 Gapless + crossfade
+- [x] 4.5 Gapless + crossfade (wired to the queue by ADR-0247)
 - [ ] 4.6 Loudness normalisation with limiter
 - [ ] 4.7 RateController ±2%
 - [ ] 4.8 Jitter buffer
@@ -128,6 +128,75 @@ The bytes the decoder parses come from googlevideo or the cache, so they are hos
 - **Failure.** Every rule returns `ErrorCode::DecodeError` ("MP4 rejected: <rule>") and logs one `LogAudio` warning with the rule only, never a URL. A rejection during playback is sticky: every later read fails, Media Foundation stops cleanly, and the backend policy retries the track on the fallback player.
 
 Tests: `tests/engine/Audio/Mp4ValidatorTests.cpp` builds every malformed file in-test (oversized and parent-overflowing boxes, size 0/1 abuse, depth and box-count bombs, sample tables and `trun`s larger than their boxes, two tracks, a video track, Opus/AC-3/MP3/AAC Main/HE-AAC v2, 0/6 channels, `mfra`, hierarchical `sidx`, truncations). It also repackages real Media Foundation-encoded AAC frames into a YouTube-shaped stream (`sidx` + fragments + edit list) that must decode and seek through the whole hardened path.
+
+## Gapless and crossfade (4.5, ADR-0247)
+
+**How the next song is picked.** The next song is the queue's next item, exactly what `QueueModel::PeekNext` returns and what a track ending the ordinary way would play. There is no separate rule for transitions:
+
+| Queue state | Next song |
+|---|---|
+| Repeat One | The same item again (a new play, counted again) |
+| Shuffle on | The item after the current one in the queue as shown: shuffle reorders the items themselves, so "next" is never re-drawn at random |
+| Repeat All, last item | The first item |
+| Repeat Off, last item | Nothing: the track ends normally and playback stops |
+| "Play next" / queue edits | Whatever sits after the current item when the preload starts; an edit later re-targets it (below) |
+
+Radio and autoplay don't extend the queue at its end (`QueueModel::NeedsMore` / `AppendRadio` have no caller): a radio arrives as a full list, so the last song of a radio queue is followed by nothing, as before.
+
+```mermaid
+sequenceDiagram
+    participant W as Controller worker
+    participant P as Preload thread
+    participant N as NativeBackend / Player
+    W->>W: Tick (1 s): PlanTransition
+    Note over W: Preload once 15 s + fade are left
+    W->>P: job (videoId, cached?)
+    P->>P: cache open or stream resolve + open decoder
+    P-->>W: PreparedTrack (or an error)
+    W->>N: QueueNext (decoder + loudness)
+    N->>N: decode thread mixes the tail and the head<br/>(equal power) or appends gaplessly
+    N-->>W: TrackChanged (callback crossed the boundary)
+    W->>W: close old play at the hand-over position,<br/>AdoptNext, Queue.AdvanceTo, open new play
+```
+
+`PlanTransition` (`Playback/TrackTransition.h`, pure, tested case by case) decides at the end of every load and on every tick, in this order:
+
+| Reason | No preload when |
+|---|---|
+| `Disabled` | Gapless is off and crossfade is 0 |
+| `JamActive` | Auto-advance is off (a Jam: the room decides what plays and when, for everyone at once) |
+| `NotNative` | The current track plays on the WebView2 fallback, which can't mix two tracks |
+| `NothingNext` | `PeekNext` is empty |
+| `NextNotNative` | The next track isn't cached and would stream on the fallback (fallback backend choice, or offline) |
+| `UnknownDuration` | The current track's length isn't known yet |
+| `TooEarly` | More than `PreloadLead` = 15 s + the fade is left |
+| `Preload` | Otherwise: resolve and open the next track now |
+
+The preload runs on its own thread (a stream resolve can take seconds and must not hold up the worker). A cached track opens from the encrypted cache with its stored loudness and fetches its `playbackTracking`; a streamed one goes through `NativeBackend::PrepareNext`, the same resolve as a normal load. The prepared decoder is handed to `Player::QueueNext` with its loudness.
+
+**In the Player.** The decode thread starts the fade `Crossfade::EffectiveFrames` before the current track's end: the set length, but at most half of the current track and half of the next one. The two are mixed with the equal-power curve (`out = cos(p·π/2)`, `in = sin(p·π/2)`, so `out² + in² = 1`). With crossfade 0 and gapless on, the next track's first frame follows the current one's last frame in the ring, with no gap and no overlap. The loudness gain switches at the boundary (the old track's samples are scaled by `old gain / new gain` while they mix), so each track keeps its own level. A `PendingBoundary` marks the ring frame where the new track starts; when the callback crosses it, it stores the old track's final position (`GetHandOverPosition`), switches the gain and restarts the clock at 0, using only atomics, and sets `TrackChanged`. That is the moment the app switches: the now-playing info, the snapshot and the plays all change when the new track is first heard, not when the fade is decoded 2 s earlier.
+
+**Counted once.** At the switch the controller closes the old play as `Completed` at the hand-over position (its report ends there) and opens a new play for the new item, with no `Loading` state and no `Ended` in between. History, stats and YouTube's watchtime each see one play per track. The overlap is counted for both tracks, as the media time each actually rendered.
+
+**Edge cases**
+
+| What happens | Result |
+|---|---|
+| The next track can't be resolved or opened | Logged at Info, not retried. The current track ends and the next loads the ordinary way (and is skipped there if it really can't play) |
+| Skip, previous, play an item, or a new load during the fade | The new request wins: `Load` drops the queued track and the fade, and a `TrackChanged` that arrives late is ignored (load generation) |
+| Seek before the fade is heard | Seeks the current track. The queued track stays and the fade happens again near the new end |
+| Seek after the new track is heard | Seeks the new track. The rest of the old track's tail is dropped |
+| Pause during the fade | Both tracks freeze where they are; play continues the fade |
+| Queue edited, repeat or shuffle changed, before the fade starts | The next tick (at most 1 s) sees a different next item and replaces the queued one |
+| Queue edited after the fade started | The fade finishes. If the item moved, the queue jumps to wherever it is now. If it was removed, the controller switches the ordinary way to the queue's next item |
+| Track shorter than 2 × the fade | The fade is capped at half the shorter track. A track shorter than the lead time preloads its successor as soon as it starts |
+| Current or next track on the fallback player | A clean switch with a short gap, no fade. Settings says so |
+| Jam | Off: a Jam turning on drops a queued track. Every listener changes song when the room says so, which a local crossfade would break. Settings says so |
+| Settings changed | Applies from the next transition. A fade that has started finishes |
+
+**Real-time rule kept.** The callback still only reads and writes atomics: the boundary, the hand-over position and the pending gain are atomics set by the decode thread, and the decoders are swapped on the decode thread under its control mutex, never in the callback.
+
+Tests: `TrackTransitionTests.cpp` (the curve, the half-track cap, each plan reason, the lead time, next-song selection with repeat, shuffle, the end of the queue and play next, `AdvanceTo` after edits), `PlayerTests.cpp` (fade cap and curve on real samples, replace and cancel until the fade starts, seek before and after the fade is heard, pause mid-fade, per-track loudness) and `PlaybackControllerTests.cpp` (no load and one play per track at a gapless switch, no preload during a Jam, on the fallback or at the end, resolve failure, queue edits before and after the fade, a removed track, Repeat One, a skip racing the switch).
 
 ## Output limiter (4.6, ADR-0235)
 
