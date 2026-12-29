@@ -106,20 +106,38 @@ TEST(Player, SwitchingTheOutputDeviceMidTrackKeepsPlayingWithoutLosingTime) {
 }
 
 TEST(Player, PlaybackRateSpeedsUpTheMediaClock) {
-    // Two players side by side: rate 1.02 must gain ~2% of media time over rate 1.0.
-    Player Normal(PlayerOptions{.bNullOutput = true});
-    Player Fast(PlayerOptions{.bNullOutput = true});
+    // Two players side by side: rate 1.02 must gain 2% of media time over rate 1.0 for the same
+    // device output. Both are driven by hand with exactly the same number of output frames, so
+    // the comparison doesn't depend on when two null-backend threads happened to start or were
+    // sampled (that version was flaky under load).
+    (void)Tone(5.0); // encode before anything is timed
+    Player Normal(PlayerOptions{.bManualOutput = true});
+    Player Fast(PlayerOptions{.bManualOutput = true});
     ASSERT_TRUE(Normal.Load(Decoder(5.0)));
     ASSERT_TRUE(Fast.Load(Decoder(5.0)));
     Fast.SetPlaybackRate(1.02);
+    // Not playing yet, so RenderAudio would consume nothing: let the decode threads fill the
+    // rings (2 s each, more than the 2 s x 1.02 rendered below) before the clocks start.
+    std::this_thread::sleep_for(300ms);
     Normal.Play();
     Fast.Play();
-    std::this_thread::sleep_for(2500ms);
+    std::vector<float> Out(441 * 2);
+    for (int I = 0; I < 200; ++I) { // 88200 output frames each
+        Normal.RenderAudio(Out.data(), 441);
+        Fast.RenderAudio(Out.data(), 441);
+        if (I % 10 == 9) {
+            std::this_thread::sleep_for(1ms); // let the decode threads keep the rings topped up
+        }
+    }
+    // No underrun on either: every rendered frame came from the track, so the clocks saw the same output.
+    EXPECT_EQ(Normal.GetUnderrunCount(), 0u);
+    EXPECT_EQ(Fast.GetUnderrunCount(), 0u);
     const double N = static_cast<double>(Normal.GetPosition().count());
     const double F = static_cast<double>(Fast.GetPosition().count());
     ASSERT_GT(N, 1500.0);
-    EXPECT_NEAR(F / N, 1.02, 0.006) << "normal " << N << "ms, fast " << F << "ms";
-    EXPECT_EQ(Fast.GetUnderrunCount(), 0u);
+    EXPECT_NEAR(F / N, 1.02, 0.002) << "normal " << N << "ms, fast " << F << "ms";
+    Normal.Stop();
+    Fast.Stop();
 }
 
 TEST(Player, GaplessHandOverSwitchesClockAndFiresTrackChanged) {
