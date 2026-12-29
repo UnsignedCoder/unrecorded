@@ -12,7 +12,7 @@
 
 #include "engine/Private/Core/UrlHost.h"
 #include "engine/Private/Platform/Win/WebView2Environment.h"
-#include "engine/Public/Auth/WebView2Runtime.h"
+#include "engine/Public/Platform/Win/WebView2Runtime.h"
 #include "engine/Public/Core/FsNoThrow.h"
 #include "engine/Public/Core/LogCategories.h"
 #include "engine/Public/Core/SafeFs.h"

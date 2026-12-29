@@ -11,8 +11,8 @@
 #include "engine/Public/Mcp/McpPairingStore.h"
 #include "engine/Public/Mcp/McpPipeServer.h"
 #include "engine/Public/Mcp/McpService.h"
-#include "engine/Public/Mcp/ProcessIdentity.h"
-#include "engine/Public/Mcp/ShimProtocol.h"
+#include "engine/Public/Platform/Win/ProcessIdentity.h"
+#include "engine/Public/Platform/Win/ShimPipe.h"
 #include "tests/common/TestTempDir.h"
 
 using namespace unsignedhx;
@@ -223,9 +223,9 @@ namespace {
                                      }});
             const ProcessIdentity Me = ProcessInfo::Self();
             McpServiceOptions Options;
-            Options.PipeName = ShimProtocol::PipeName(Me.UserSid, Me.SessionId, Home);
+            Options.PipeName = ProcessInfo::ToUtf8(ShimProtocol::PipeName(Me.UserSid, Me.SessionId, Home));
             Options.PairingFile = Dir / "clients.json";
-            Options.ExpectedShimPath = std::move(ExpectedShim);
+            Options.ExpectedShimPath = std::filesystem::path(ExpectedShim);
             Options.PairingTimeout = std::chrono::milliseconds(10'000);
             Options.Server.Version = "test";
             Service = std::make_unique<McpService>(Options, Registry, std::vector<McpPrompt>{}, McpResourceProvider{}, Gate, Log, Pool);
@@ -256,12 +256,12 @@ namespace {
 } // namespace
 
 TEST(McpPipe, SecurityDescriptorIsOwnerOnlyWithNoEveryoneAce) {
-    const std::wstring Sddl = McpPipeServer::SecurityDescriptorFor(L"S-1-5-21-1-2-3-1001");
-    EXPECT_TRUE(Sddl.starts_with(L"D:P(A;;GA;;;S-1-5-21-1-2-3-1001)")) << "protected DACL, owner allowed";
-    EXPECT_NE(Sddl.find(L"(D;;GA;;;NU)"), std::wstring::npos) << "network logons denied";
-    EXPECT_NE(Sddl.find(L"(D;;GA;;;AN)"), std::wstring::npos) << "anonymous denied";
-    EXPECT_EQ(Sddl.find(L";;;WD)"), std::wstring::npos) << "no Everyone ACE: an Everyone deny would lock out the owner";
-    EXPECT_NE(Sddl.find(L"S:(ML;;NW;;;ME)"), std::wstring::npos) << "medium label, no write up";
+    const std::string Sddl = McpPipeServer::SecurityDescriptorFor("S-1-5-21-1-2-3-1001");
+    EXPECT_TRUE(Sddl.starts_with("D:P(A;;GA;;;S-1-5-21-1-2-3-1001)")) << "protected DACL, owner allowed";
+    EXPECT_NE(Sddl.find("(D;;GA;;;NU)"), std::string::npos) << "network logons denied";
+    EXPECT_NE(Sddl.find("(D;;GA;;;AN)"), std::string::npos) << "anonymous denied";
+    EXPECT_EQ(Sddl.find(";;;WD)"), std::string::npos) << "no Everyone ACE: an Everyone deny would lock out the owner";
+    EXPECT_NE(Sddl.find("S:(ML;;NW;;;ME)"), std::string::npos) << "medium label, no write up";
 }
 
 TEST(McpPipe, SquattedNameIsASecurityEventWithNoFallback) {
@@ -272,7 +272,7 @@ TEST(McpPipe, SquattedNameIsASecurityEventWithNoFallback) {
     std::string Alert;
     McpPipeCallbacks Callbacks;
     Callbacks.OnSquatDetected = [&](const std::string& Text) { Alert = Text; };
-    McpPipeServer Server({Name}, Callbacks);
+    McpPipeServer Server({ProcessInfo::ToUtf8(Name)}, Callbacks);
     auto Started = Server.Start();
     ASSERT_FALSE(Started);
     EXPECT_EQ(Started.error().Code, ErrorCode::InvalidState);
@@ -283,7 +283,7 @@ TEST(McpPipe, SquattedNameIsASecurityEventWithNoFallback) {
 
 TEST(McpPipe, RemotePathClientsAreRejected) {
     const std::wstring Name = UniquePipe(L"remote");
-    McpPipeServer Server({Name}, {});
+    McpPipeServer Server({ProcessInfo::ToUtf8(Name)}, {});
     ASSERT_TRUE(Server.Start());
     // The same pipe through the SMB redirector looks remote: PIPE_REJECT_REMOTE_CLIENTS refuses it
     // (or the redirector isn't running at all); either way no connection is made.
@@ -322,7 +322,7 @@ TEST(McpPipe, LinesAreFramedAndOversizeLinesDisconnect) {
         bClosed = true;
         Cv.notify_all();
     };
-    McpPipeServer Server({Name, 4, 1024}, Callbacks);
+    McpPipeServer Server({ProcessInfo::ToUtf8(Name), 4, 1024}, Callbacks);
     ASSERT_TRUE(Server.Start());
     HANDLE H = Connect(Name);
     ASSERT_NE(H, INVALID_HANDLE_VALUE);
@@ -478,7 +478,7 @@ TEST(McpShim, RefusesASquatterServingThePipe) {
     std::atomic<bool> bGotBytes{false};
     McpPipeCallbacks Callbacks;
     Callbacks.OnLine = [&](const std::shared_ptr<McpPipeConnection>&, std::string) { bGotBytes = true; };
-    McpPipeServer Squatter({Name}, Callbacks);
+    McpPipeServer Squatter({ProcessInfo::ToUtf8(Name)}, Callbacks);
     ASSERT_TRUE(Squatter.Start());
     auto Shim = StartShim({{L"YTM_DESKTOP_HOME", Dir.wstring()}});
     Send(*Shim, R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25"}})");

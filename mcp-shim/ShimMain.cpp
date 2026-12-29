@@ -22,8 +22,8 @@
 
 #include <nlohmann/json.hpp>
 
-#include "engine/Public/Mcp/ProcessIdentity.h"
-#include "engine/Public/Mcp/ShimProtocol.h"
+#include "engine/Public/Platform/Win/ProcessIdentity.h"
+#include "engine/Public/Platform/Win/ShimPipe.h"
 
 #if defined(UNRECORDED_MCP_ALLOW_UNSIGNED_DEV) && defined(YTM_RELEASE_BUILD_FLAG)
 #error "The unsigned-dev signer exception must never be compiled into a release build"

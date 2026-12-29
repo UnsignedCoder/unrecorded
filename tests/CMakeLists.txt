@@ -77,6 +77,7 @@ add_executable(ytm_engine_tests
         engine/Playback/TrackTransitionTests.cpp
         engine/Api/EngineApiTests.cpp
         engine/Api/EngineLayoutTests.cpp
+        engine/Api/PortableHeadersTests.cpp
         engine/Lyrics/LrcParserTests.cpp
         engine/Lyrics/LyricsSyncTests.cpp
         engine/Lyrics/LyricsProviderTests.cpp
@@ -111,7 +112,7 @@ target_compile_definitions(ytm_engine_tests PRIVATE YTM_TEST_FIXTURES_DIR="${CMA
         # Gitignored: third-party captures (e.g. player base.js) that must not be committed.
         YTM_LOCAL_FIXTURES_DIR="${CMAKE_SOURCE_DIR}/local/fixtures"
         YTM_JAM_PROTOCOL_DIR="${CMAKE_SOURCE_DIR}/protocol/jam"
-        # Structural checks that read engine sources (EngineLayoutTests).
+        # Structural checks that read engine sources (EngineLayoutTests, PortableHeadersTests).
         YTM_ENGINE_SOURCE_DIR="${CMAKE_SOURCE_DIR}/engine")
 
 # Tests named LIVE_* hit the real account; they get the "live" label and are excluded from the default preset.

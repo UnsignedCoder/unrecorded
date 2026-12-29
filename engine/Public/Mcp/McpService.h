@@ -50,15 +50,15 @@ namespace unsignedhx {
 
     /** @brief Where and how the service runs. */
     struct McpServiceOptions {
-        /** Pipe name (ShimProtocol::PipeName). */
-        std::wstring PipeName;
+        /** Pipe name, UTF-8 (ShimProtocol::PipeName, converted). */
+        std::string PipeName;
         /** `<Data>/mcp/clients.json`. */
         std::filesystem::path PairingFile;
         /**
          * The shim the app shipped (`<app folder>\unrecorded-mcp.exe`): a pipe client with any other
          * image is refused before a byte is read. Empty only in tests that connect directly.
          */
-        std::wstring ExpectedShimPath;
+        std::filesystem::path ExpectedShimPath;
         /** An unanswered pairing prompt denies after this long. */
         std::chrono::milliseconds PairingTimeout{120'000};
         /** Allow buttons are locked this long after the pairing dialog shows. */

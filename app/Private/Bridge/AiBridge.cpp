@@ -20,8 +20,8 @@
 #include "engine/Public/Mcp/McpClientConfig.h"
 #include "engine/Public/Mcp/McpService.h"
 #include "engine/Public/Mcp/MusicTools.h"
-#include "engine/Public/Mcp/ProcessIdentity.h"
-#include "engine/Public/Mcp/ShimProtocol.h"
+#include "engine/Public/Platform/Win/ProcessIdentity.h"
+#include "engine/Public/Platform/Win/ShimPipe.h"
 #include "engine/Public/Mcp/ToolRegistry.h"
 #include "engine/Public/Stats/StatsService.h"
 
@@ -135,9 +135,9 @@ AiBridge::AiBridge(Engine* InEngine, QObject* Parent) : QObject(Parent), EngineR
     const ProcessIdentity Me = ProcessInfo::Self();
     const QString Home = qEnvironmentVariable("YTM_DESKTOP_HOME");
     McpServiceOptions Options;
-    Options.PipeName = ShimProtocol::PipeName(Me.UserSid, Me.SessionId, Home.toStdWString());
+    Options.PipeName = ProcessInfo::ToUtf8(ShimProtocol::PipeName(Me.UserSid, Me.SessionId, Home.toStdWString()));
     Options.PairingFile = Paths::GetDataDir() / "mcp" / "clients.json";
-    Options.ExpectedShimPath = ShimPath.toStdWString();
+    Options.ExpectedShimPath = std::filesystem::path(ShimPath.toStdWString());
     Options.Server.Version = BuildVersion;
     Options.Server.Instructions = Instructions;
     Service = std::make_unique<McpService>(Options, *Registry, Tools->Prompts(), Tools->Resources(), *Gate, *Activity, *Pool);

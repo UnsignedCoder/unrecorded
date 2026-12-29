@@ -5,6 +5,7 @@
 #include "engine/Public/Core/TaskPool.h"
 #include "engine/Public/Mcp/OutputSanitizer.h"
 #include "engine/Public/Mcp/ShimProtocol.h"
+#include "engine/Public/Platform/Win/ProcessIdentity.h" // the pipe transport is Windows-only (ADR-0265)
 
 namespace unsignedhx {
 
@@ -50,7 +51,7 @@ Result<void> McpService::Start() {
     McpPipeCallbacks Callbacks;
     Callbacks.AcceptClient = [this](const ProcessIdentity& Client) {
         // Only the shim we ship may talk to the pipe (before a single byte is read).
-        if (!Options.ExpectedShimPath.empty() && !ProcessInfo::SamePath(Client.ImagePath, Options.ExpectedShimPath)) {
+        if (!Options.ExpectedShimPath.empty() && !ProcessInfo::SamePath(Client.ImagePath, Options.ExpectedShimPath.wstring())) {
             YTM_LOG(LogMcp, Warning, "Refused an MCP pipe client that isn't the shipped shim");
             return false;
         }

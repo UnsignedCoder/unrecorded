@@ -4,13 +4,16 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
 #include "engine/Public/Core/Result.h"
-#include "engine/Public/Mcp/ProcessIdentity.h"
 
 namespace unsignedhx {
+    /** Who a pipe client is (engine/Public/Platform/Win/ProcessIdentity.h: SIDs and image paths are Windows-only). */
+    struct ProcessIdentity;
+
     /**
      * @brief One connected pipe client. Write() is thread-safe; lines are newline-terminated by it.
      * @note Owned by the server; callbacks get a shared_ptr that stays valid after Close().
@@ -50,8 +53,8 @@ namespace unsignedhx {
 
     /** @brief Limits. */
     struct McpPipeOptions {
-        /** Full pipe name (ShimProtocol::PipeName). */
-        std::wstring PipeName;
+        /** Full pipe name, UTF-8 (`ShimProtocol::PipeName` in Platform/Win/ShimPipe.h, converted). */
+        std::string PipeName;
         /** Concurrent connections (AI_AND_MCP: 4). */
         int MaxConnections = 4;
         /** Largest line; a longer one closes the connection. */
@@ -93,8 +96,8 @@ namespace unsignedhx {
         /** @brief Connections currently open. */
         int GetConnectionCount() const;
 
-        /** @brief The SDDL used for the pipe (tests check it). */
-        static std::wstring SecurityDescriptorFor(const std::wstring& UserSid);
+        /** @brief The SDDL used for the pipe (tests check it). UTF-8 in and out (SIDs and SDDL are ASCII). */
+        static std::string SecurityDescriptorFor(std::string_view UserSid);
 
     private:
         class Connection;

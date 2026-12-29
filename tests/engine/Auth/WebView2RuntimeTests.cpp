@@ -7,7 +7,7 @@
 #include <windows.h>
 #endif
 
-#include "engine/Public/Auth/WebView2Runtime.h"
+#include "engine/Public/Platform/Win/WebView2Runtime.h"
 
 using namespace unsignedhx;
 using namespace unsignedhx::WebView2Runtime;

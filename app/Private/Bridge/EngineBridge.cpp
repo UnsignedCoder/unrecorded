@@ -8,7 +8,7 @@
 #include "app/Public/Bridge/Artwork.h"
 #include "app/Public/Bridge/BridgeSupport.h"
 #include "engine/Public/Auth/AccountDirectory.h"
-#include "engine/Public/Auth/WebView2Runtime.h"
+#include "engine/Public/Platform/Win/WebView2Runtime.h"
 #include "engine/Public/Core/Paths.h"
 #include "engine/Public/Core/Settings.h"
 #include "engine/Public/Core/Version.h"

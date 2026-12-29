@@ -9,6 +9,7 @@
 #include <thread>
 
 #include "engine/Public/Core/LogCategories.h"
+#include "engine/Public/Platform/Win/ProcessIdentity.h"
 
 namespace unsignedhx {
 
@@ -127,11 +128,11 @@ McpPipeServer::McpPipeServer(McpPipeOptions InOptions, McpPipeCallbacks InCallba
 
 McpPipeServer::~McpPipeServer() { Stop(); }
 
-std::wstring McpPipeServer::SecurityDescriptorFor(const std::wstring& UserSid) {
+std::string McpPipeServer::SecurityDescriptorFor(const std::string_view UserSid) {
     // P: protected (no inherited ACEs). One allow for the user; deny network and anonymous logons;
     // Everyone gets no ACE (implicitly denied: an explicit Everyone deny would deny the owner too).
     // S: Medium mandatory label, no-write-up: Low-IL processes (sandboxes) can't open it for writing.
-    return L"D:P(A;;GA;;;" + UserSid + L")(D;;GA;;;NU)(D;;GA;;;AN)S:(ML;;NW;;;ME)";
+    return "D:P(A;;GA;;;" + std::string(UserSid) + ")(D;;GA;;;NU)(D;;GA;;;AN)S:(ML;;NW;;;ME)";
 }
 
 Result<void> McpPipeServer::Start() {
@@ -141,11 +142,13 @@ Result<void> McpPipeServer::Start() {
     const ProcessIdentity Me = ProcessInfo::Self();
     PSECURITY_DESCRIPTOR Descriptor = nullptr;
     if (Me.UserSid.empty() ||
-        !ConvertStringSecurityDescriptorToSecurityDescriptorW(SecurityDescriptorFor(Me.UserSid).c_str(), SDDL_REVISION_1, &Descriptor, nullptr)) {
+        !ConvertStringSecurityDescriptorToSecurityDescriptorW(ProcessInfo::FromUtf8(SecurityDescriptorFor(ProcessInfo::ToUtf8(Me.UserSid))).c_str(), SDDL_REVISION_1,
+                                                              &Descriptor, nullptr)) {
         return MakeError(ErrorCode::IoError, "couldn't build the MCP pipe's security descriptor");
     }
     SECURITY_ATTRIBUTES Attributes{sizeof(Attributes), Descriptor, FALSE};
-    HANDLE First = CreateNamedPipeW(Options.PipeName.c_str(), PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE | FILE_FLAG_OVERLAPPED,
+    const std::wstring PipeName = ProcessInfo::FromUtf8(Options.PipeName);
+    HANDLE First = CreateNamedPipeW(PipeName.c_str(), PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE | FILE_FLAG_OVERLAPPED,
                                     PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, PIPE_UNLIMITED_INSTANCES, BufferBytes,
                                     BufferBytes, 0, &Attributes);
     const DWORD Error = GetLastError();
@@ -205,7 +208,9 @@ void McpPipeServer::Listen(const std::stop_token Stop) {
     const HANDLE Stopper = static_cast<HANDLE>(StopEvent);
     const ProcessIdentity Me = ProcessInfo::Self();
     PSECURITY_DESCRIPTOR Descriptor = nullptr;
-    ConvertStringSecurityDescriptorToSecurityDescriptorW(SecurityDescriptorFor(Me.UserSid).c_str(), SDDL_REVISION_1, &Descriptor, nullptr);
+    ConvertStringSecurityDescriptorToSecurityDescriptorW(ProcessInfo::FromUtf8(SecurityDescriptorFor(ProcessInfo::ToUtf8(Me.UserSid))).c_str(), SDDL_REVISION_1,
+                                                          &Descriptor, nullptr);
+    const std::wstring PipeName = ProcessInfo::FromUtf8(Options.PipeName);
     SECURITY_ATTRIBUTES Attributes{sizeof(Attributes), Descriptor, FALSE};
     OVERLAPPED Io{};
     Io.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
@@ -253,7 +258,7 @@ void McpPipeServer::Listen(const std::stop_token Stop) {
             bAccept = Callbacks.AcceptClient(*Client);
         }
         // Create the next instance before handing this one over, so the name is never free for a squatter.
-        HANDLE Next = CreateNamedPipeW(Options.PipeName.c_str(), PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
+        HANDLE Next = CreateNamedPipeW(PipeName.c_str(), PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
                                        PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, PIPE_UNLIMITED_INSTANCES,
                                        BufferBytes, BufferBytes, 0, &Attributes);
         if (!bAccept) {
