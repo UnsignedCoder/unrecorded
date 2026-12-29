@@ -14,6 +14,7 @@
 #include "engine/Public/Mcp/ToolRegistry.h"
 #include "engine/Public/Queue/QueueModel.h"
 #include "tests/engine/Assistant/FakeLlmServer.h"
+#include "tests/common/TestTempDir.h"
 
 using namespace unsignedhx;
 using TestSupport::FakeLlmServer;
@@ -145,7 +146,7 @@ namespace {
         SpendLedger Ledger;
         std::unique_ptr<AssistantSession> Session;
 
-        explicit Rig(const char* Name) : Ledger(std::filesystem::temp_directory_path() / "ytm-assistant-consent-tests" / Name / "spend.json", 5.0, 50.0) {
+        explicit Rig(const char* Name) : Ledger(Testing::TestTempDir("ytm-assistant-consent-tests") / Name / "spend.json", 5.0, 50.0) {
             EXPECT_TRUE(Toolset.RegisterAll(Registry));
             const auto Hostile = Catalogue();
             for (std::size_t I = 0; I < Hostile.size(); ++I) {

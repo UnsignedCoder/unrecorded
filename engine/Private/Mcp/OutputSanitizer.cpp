@@ -66,18 +66,19 @@ namespace {
                Cp == 0x1680 || (Cp >= 0x2000 && Cp <= 0x200A) || Cp == 0x2028 || Cp == 0x2029 || Cp == 0x202F || Cp == 0x205F || Cp == 0x3000;
     }
 
-    /** Characters that are invisible, reorder text, or smuggle hidden payloads. */
-    bool IsHostile(const char32_t Cp) {
-        if (Cp < 0x20 || (Cp >= 0x7F && Cp <= 0x9F)) {
-            return true; // C0 / DEL / C1 (whitespace among them is handled before this)
-        }
-        return Cp == 0x00AD || Cp == 0x061C || Cp == 0x180E || (Cp >= 0x200B && Cp <= 0x200F) || (Cp >= 0x202A && Cp <= 0x202E) ||
-               (Cp >= 0x2060 && Cp <= 0x2069) || Cp == 0xFEFF || (Cp >= 0xFFF9 && Cp <= 0xFFFB) ||
-               (Cp >= 0xE0000 && Cp <= 0xE007F) || (Cp >= 0xE0100 && Cp <= 0xE01EF) ||
-               (Cp >= 0xE000 && Cp <= 0xF8FF) || Cp >= 0xF0000 || // private use
-               (Cp >= 0xFDD0 && Cp <= 0xFDEF) || (Cp & 0xFFFE) == 0xFFFE; // noncharacters
-    }
 } // namespace
+
+bool IsInvisibleOrHostile(const char32_t Cp) {
+    if (Cp < 0x20 || (Cp >= 0x7F && Cp <= 0x9F)) {
+        return true; // C0 / DEL / C1 (whitespace among them is handled before this)
+    }
+    return Cp == 0x00AD || Cp == 0x061C || Cp == 0x180E || (Cp >= 0x200B && Cp <= 0x200F) || (Cp >= 0x202A && Cp <= 0x202E) ||
+           (Cp >= 0x2060 && Cp <= 0x2069) || Cp == 0xFEFF || (Cp >= 0xFFF9 && Cp <= 0xFFFB) ||
+           (Cp >= 0xFE00 && Cp <= 0xFE0F) ||                                  // variation selectors (byte smuggling)
+           (Cp >= 0xE0000 && Cp <= 0xE007F) || (Cp >= 0xE0100 && Cp <= 0xE01EF) ||
+           (Cp >= 0xE000 && Cp <= 0xF8FF) || Cp >= 0xF0000 ||                 // private use
+           (Cp >= 0xFDD0 && Cp <= 0xFDEF) || (Cp & 0xFFFE) == 0xFFFE;         // noncharacters
+}
 
 std::string SanitizeText(const std::string_view Text, const std::size_t MaxChars) {
     std::string Out;
@@ -91,7 +92,7 @@ std::string SanitizeText(const std::string_view Text, const std::size_t MaxChars
             bPendingSpace = Count > 0;
             continue;
         }
-        if (IsHostile(Cp)) {
+        if (IsInvisibleOrHostile(Cp)) {
             continue;
         }
         const std::size_t Needed = bPendingSpace ? 2 : 1;
@@ -128,7 +129,7 @@ bool IsPlainQuery(const std::string_view Query) {
     bool bVisible = false;
     while (Pos < Query.size()) {
         const char32_t Cp = Decode(Query, Pos);
-        if (Cp == Replacement || (IsHostile(Cp) && Cp != ' ') || (IsWhitespace(Cp) && Cp != ' ')) {
+        if (Cp == Replacement || (IsInvisibleOrHostile(Cp) && Cp != ' ') || (IsWhitespace(Cp) && Cp != ' ')) {
             return false;
         }
         bVisible = bVisible || Cp != ' ';

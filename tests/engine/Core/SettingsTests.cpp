@@ -6,12 +6,13 @@
 #include <vector>
 
 #include "engine/Public/Core/Settings.h"
+#include "tests/common/TestTempDir.h"
 
 using namespace unsignedhx;
 
 namespace {
     std::filesystem::path FreshFile(const char* Name) {
-        const auto Dir = std::filesystem::temp_directory_path() / "ytm-settings-tests";
+        const auto Dir = Testing::TestTempDir("ytm-settings-tests");
         std::filesystem::create_directories(Dir);
         const auto Path = Dir / Name;
         std::filesystem::remove(Path);

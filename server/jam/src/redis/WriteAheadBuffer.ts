@@ -51,6 +51,12 @@ export class WriteAheadBuffer<T> {
     return this.Entries.some((e) => e.key === key);
   }
 
+  /** The newest write waiting for key, or undefined. */
+  Newest(key: string): T | undefined {
+    for (let i = this.Entries.length - 1; i >= 0; i--) if (this.Entries[i]!.key === key) return this.Entries[i]!.value;
+    return undefined;
+  }
+
   /** Appends a write (or replaces the older write for the same key when coalescing). */
   Push(key: string, value: T): void {
     if (this.Options.bCoalesce) this.Entries = this.Entries.filter((e) => e.key !== key);

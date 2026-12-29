@@ -100,6 +100,23 @@ TEST(QueueModel, ShuffleKeepsCurrentFirstAndUnshuffleRestoresOrder) {
     EXPECT_EQ(Q.GetCurrent()->Song.VideoId, Playing) << "current track stays current";
 }
 
+// Review batch 4: "play next" while shuffled was remembered at the end of the original order, so
+// turning shuffle off moved the song from "next" to the end of the queue.
+TEST(QueueModel, PlayNextWhileShuffledStillPlaysNextAfterUnshuffle) {
+    QueueModel Q;
+    Q.SeedForTests(7);
+    Q.SetQueue(Tracks({"a", "b", "c", "d", "e", "f"}), 2, {});
+    Q.SetShuffle(true);
+    Q.PlayNext(Tracks({"x"}));
+    Q.PlayNext(Tracks({"y"}));
+    EXPECT_EQ(Q.PeekNext()->Song.VideoId, "x");
+    Q.SetShuffle(false);
+    EXPECT_EQ(Order(Q), (std::vector<std::string>{"a", "b", "c", "x", "y", "d", "e", "f"}));
+    EXPECT_EQ(Q.GetCurrent()->Song.VideoId, "c");
+    EXPECT_EQ(Q.Next()->Song.VideoId, "x");
+    EXPECT_EQ(Q.Next()->Song.VideoId, "y");
+}
+
 TEST(QueueModel, MoveRemoveJumpTrackCurrentAndRevisionBumps) {
     QueueModel Q;
     Q.SetQueue(Tracks({"a", "b", "c", "d"}), 1, {});

@@ -683,6 +683,30 @@ private slots:
         QCOMPARE(Bridge.GetPosition(), qint64{200000}); // clamped to the track
     }
 
+    // Review batch 4: trackChanged went out before the buffered ranges (and the like state) were
+    // updated, so a handler saw the previous track's ranges.
+    void PlayerBridgeTrackChangedSeesTheNewTracksBufferedRanges() {
+        PlayerBridge Bridge(nullptr);
+        PlaybackSnapshot S;
+        S.Current = QueueItem{.Song = MakeTrack("aaaaaaaaaaa", "A"), .ItemId = 1};
+        S.State = PlayerState::Playing;
+        S.Duration = std::chrono::milliseconds{100000};
+        S.BufferedRanges = {{0.0, 1.0}};
+        Bridge.Apply(S);
+        QVariantList SeenRanges;
+        QString SeenTitle;
+        connect(&Bridge, &PlayerBridge::trackChanged, &Bridge, [&] {
+            SeenRanges = Bridge.GetBufferedRanges();
+            SeenTitle = Bridge.GetTrack().value("title").toString();
+        });
+        S.Current = QueueItem{.Song = MakeTrack("bbbbbbbbbbb", "B"), .ItemId = 2};
+        S.BufferedRanges = {{0.0, 0.1}};
+        Bridge.Apply(S);
+        QCOMPARE(SeenTitle, QStringLiteral("B"));
+        QCOMPARE(SeenRanges.size(), 1);
+        QCOMPARE(SeenRanges[0].toList()[1].toDouble(), 10000.0);
+    }
+
     // ADR-0039: play/pause answers in the same frame, even while the engine is busy resolving.
     void PlayerBridgeTogglesPlayPauseOptimistically() {
         PlayerBridge Bridge(nullptr);
@@ -1026,6 +1050,30 @@ private slots:
             QVERIFY2(Doc.value("visualizer").toObject().size() == 2, File); // ADR-0161: opacity, resolution
             const auto Built = Theme::MakeStandalone();
             QCOMPARE(Built->Load(Doc), QStringList());
+        }
+    }
+
+    // Review batch 4: filled buttons put 14 px accentText labels on the accent (white on #e8445a
+    // was 3.9:1), and text buttons put accent text on the background. WCAG AA needs 4.5:1 for both.
+    void EveryBuiltInThemeKeepsAccentLabelsAtWcagAa() {
+        const auto Contrast = [](const QColor& A, const QColor& B) {
+            const double La = RelativeLuminance(A), Lb = RelativeLuminance(B);
+            return (std::max(La, Lb) + 0.05) / (std::min(La, Lb) + 0.05);
+        };
+        const auto Check = [&](const Theme& T, const QString& Name) {
+            const double OnAccent = Contrast(T.GetAccentText(), T.GetAccent());
+            const double AccentOnBackground = Contrast(T.GetAccent(), T.GetBackground());
+            QVERIFY2(OnAccent >= 4.5, qPrintable(Name + QStringLiteral(": accentText on accent ") + QString::number(OnAccent)));
+            QVERIFY2(AccentOnBackground >= 4.5, qPrintable(Name + QStringLiteral(": accent on background ") + QString::number(AccentOnBackground)));
+        };
+        Check(*Theme::MakeStandalone(), QStringLiteral("Default Dark"));
+        for (const char* File : {":/qt/qml/YtmDesktop/resources/themes/amoled.json", ":/qt/qml/YtmDesktop/resources/themes/nord.json",
+                                 ":/qt/qml/YtmDesktop/resources/themes/catppuccin_mocha.json"}) {
+            QFile F(QString::fromLatin1(File));
+            QVERIFY2(F.open(QIODevice::ReadOnly), File);
+            const auto Built = Theme::MakeStandalone();
+            QCOMPARE(Built->Load(QJsonDocument::fromJson(F.readAll()).object()), QStringList());
+            Check(*Built, QString::fromLatin1(File));
         }
     }
 

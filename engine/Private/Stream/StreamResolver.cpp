@@ -371,7 +371,25 @@ Result<ResolvedStream> StreamResolver::Resolve(const std::string& VideoId, const
             case ErrorCode::NetworkUnavailable:
             case ErrorCode::RateLimited:
                 return std::unexpected(Last);
-            default:
+            // Listed one by one, not `default:`, so a new ErrorCode is a compile warning here (CONVENTIONS.md).
+            case ErrorCode::None:
+            case ErrorCode::Unknown:
+            case ErrorCode::InvalidState:
+            case ErrorCode::IoError:
+            case ErrorCode::ParseError:
+            case ErrorCode::SchemaViolation:
+            case ErrorCode::Timeout:
+            case ErrorCode::HttpError:
+            case ErrorCode::NotSignedIn:
+            case ErrorCode::AuthExpired:
+            case ErrorCode::Forbidden:
+            case ErrorCode::BotCheck:
+            case ErrorCode::Unplayable:
+            case ErrorCode::NeedsFallback:
+            case ErrorCode::DecodeError:
+            case ErrorCode::DeviceError:
+            case ErrorCode::CryptoError:
+            case ErrorCode::WebViewOutdated:
                 YTM_LOG(LogStream, Info, "{}: {} failed ({}); trying the next client", VideoId, Profile ? Profile->ClientName : std::string("WEB_REMIX"),
                         Last.ToString());
                 break;

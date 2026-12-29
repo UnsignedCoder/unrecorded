@@ -13,6 +13,7 @@
 #include "engine/Public/Stream/CipherSolver.h"
 #include "engine/Public/Stream/JsSandbox.h"
 #include "engine/Public/Stream/StreamResolver.h"
+#include "tests/common/TestTempDir.h"
 
 using namespace unsignedhx;
 using namespace unsignedhx::StreamParsing;
@@ -126,7 +127,7 @@ TEST(CipherSolver, PlayerIdValidation) {
 // the cache folder. The id is refused before any path is built, and the chain stops there, so
 // this test makes no network request.
 TEST(StreamResolver, RefusesTraversalPlayerIdBeforeTouchingDisk) {
-    const auto Root = std::filesystem::temp_directory_path() / std::format("ytm-sts-traversal-{}", std::chrono::steady_clock::now().time_since_epoch().count());
+    const auto Root = Testing::TestTempDir(std::format("ytm-sts-traversal-{}", std::chrono::steady_clock::now().time_since_epoch().count()));
     const auto Cache = Root / "cache" / "player";
     std::filesystem::create_directories(Cache);
     {
@@ -163,11 +164,11 @@ TEST(StreamResolver, RefusesTraversalPlayerIdBeforeTouchingDisk) {
 // what answers "is a PoToken needed?": a 200/206 with MP4 bytes means no.
 TEST(StreamResolver, LIVE_ResolvesAndStreamAnswers) {
     HttpClient Http(DefaultUserAgent);
-    ContextBootstrap Bootstrap(Http, std::filesystem::temp_directory_path() / "ytm-resolver-context.json", std::chrono::seconds(0));
+    ContextBootstrap Bootstrap(Http, Testing::TestTempDir("ytm-resolver-context.json"), std::chrono::seconds(0));
     InnerTubeClient Client(Http, Bootstrap);
     const auto BoxDir = JsSandbox::DefaultExePath().parent_path().parent_path() / "jsbox";
     JsSandbox Box(BoxDir / "ytm-jsbox.exe");
-    const auto Cache = std::filesystem::temp_directory_path() / "ytm-resolver-cache";
+    const auto Cache = Testing::TestTempDir("ytm-resolver-cache");
     CipherSolver Solver(Box, BoxDir / "ejs", Cache);
     StreamResolver Resolver(Http, Client, Solver, Cache);
 
@@ -197,11 +198,11 @@ TEST(StreamResolver, LIVE_ResolvesAndStreamAnswers) {
 // Probes 64 KB windows at increasing offsets of a track longer than 4 MB and prints the status.
 TEST(StreamResolver, LIVE_SPIKE_RangeReachabilityWithoutPoToken) {
     HttpClient Http(DefaultUserAgent);
-    ContextBootstrap Bootstrap(Http, std::filesystem::temp_directory_path() / "ytm-resolver-context.json", std::chrono::seconds(0));
+    ContextBootstrap Bootstrap(Http, Testing::TestTempDir("ytm-resolver-context.json"), std::chrono::seconds(0));
     InnerTubeClient Client(Http, Bootstrap);
     const auto BoxDir = JsSandbox::DefaultExePath().parent_path().parent_path() / "jsbox";
     JsSandbox Box(BoxDir / "ytm-jsbox.exe");
-    const auto Cache = std::filesystem::temp_directory_path() / "ytm-resolver-cache";
+    const auto Cache = Testing::TestTempDir("ytm-resolver-cache");
     CipherSolver Solver(Box, BoxDir / "ejs", Cache);
     StreamResolver Resolver(Http, Client, Solver, Cache);
 

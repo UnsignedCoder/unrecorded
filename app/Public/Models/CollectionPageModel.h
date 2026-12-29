@@ -102,7 +102,8 @@ namespace unsignedhx {
         /** Offline download hooks. */
         struct Downloader {
             std::function<void(const std::vector<std::string>& VideoIds)> Download;
-            std::function<void(const std::vector<std::string>& VideoIds)> Remove;
+            /** Unpins the tracks; Done runs once the removal has landed, on any thread. */
+            std::function<void(const std::vector<std::string>& VideoIds, std::function<void(Result<void>)> Done)> Remove;
             std::function<bool(const std::string& VideoId)> IsDownloaded;
             std::function<bool(const std::string& VideoId)> IsPending;
         };

@@ -130,6 +130,8 @@ sequenceDiagram
 
 ## Configuration
 
+Unknown values fail startup. Switches (`JAM_TRUST_PROXY`, `JAM_ENABLED`, `JAM_REGION_ENABLED`, `JAM_CONNECT_ENABLED`, `JAM_REDIS_TLS`) take exactly `1` or `0`; empty or unset means the default, and anything else (`true`, `off`, …) stops the server. Until code review batch 4, `JAM_ENABLED=false` meant on and `JAM_TRUST_PROXY=true` meant off. In the `jam:flags` hash, which can't stop a running server, a value other than `1` or `0` counts as off and is logged once (`flags.invalid_value`). While Redis is down, the flags are read again once per cache time (2 s), by one request at a time, and the last known values stay in force.
+
 | Variable | Default | Meaning |
 |---|---|---|
 | `JAM_HOST` | `127.0.0.1` (`0.0.0.0` in the image) | bind address |

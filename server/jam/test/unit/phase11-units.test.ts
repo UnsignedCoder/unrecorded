@@ -25,11 +25,18 @@ test('RESP: replies parse across arbitrary chunk boundaries', () => {
   }
 });
 
+test('RESP: integers take the sign the spec allows, + included', () => {
+  assert.deepEqual(new RespParser().Feed(Buffer.from(':+7\r\n:-7\r\n:7\r\n:+0\r\n')), [7, -7, 7, 0]);
+});
+
 test('RESP: hostile replies are refused, not allocated', () => {
   assert.throws(() => new RespParser().Feed(Buffer.from('$999999999\r\n')), RespProtocolError);
   assert.throws(() => new RespParser().Feed(Buffer.from('*99999999\r\n')), RespProtocolError);
   assert.throws(() => new RespParser().Feed(Buffer.from('?x\r\n')), RespProtocolError);
   assert.throws(() => new RespParser().Feed(Buffer.from(':1e9\r\n')), RespProtocolError);
+  for (const bad of [':\r\n', ':+\r\n', ':-\r\n', ':+-1\r\n', ': 1\r\n', ':0x1\r\n', ':9007199254740993\r\n']) {
+    assert.throws(() => new RespParser().Feed(Buffer.from(bad)), RespProtocolError, JSON.stringify(bad));
+  }
   assert.throws(() => new RespParser().Feed(Buffer.from('*1\r\n'.repeat(20))), RespProtocolError);
   assert.throws(() => new RespParser().Feed(Buffer.alloc(70000, 0x41)), RespProtocolError);
 });

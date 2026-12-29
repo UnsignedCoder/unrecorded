@@ -129,7 +129,9 @@ int SearchEngine::Levenshtein(const std::string_view A, const std::string_view B
         }
         std::swap(Prev, Cur);
     }
-    return Prev[B.size()];
+    // Every row can stay within the cap while the last cell ends above it ("aa" vs "bbbb", cap 2:
+    // distance 4), so clamp: callers rely on Cap + 1 meaning "over the cap".
+    return std::min(Prev[B.size()], Cap + 1);
 }
 
 SearchEngine::SearchEngine(const std::vector<Playlist>& Playlists) {

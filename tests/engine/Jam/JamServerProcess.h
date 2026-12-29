@@ -8,6 +8,9 @@ namespace unsignedhx::Testing {
      * @brief Runs the real Jam server (`node src/main.ts` in server/jam) on an ephemeral port for
      *        integration tests, and kills it on destruction.
      *
+     * Node runs in a kill-on-close job object, so it dies with the test process even when that
+     * process crashes or is killed by a ctest timeout.
+     *
      * Start() returns false (and the test skips) when node or `server/jam/node_modules/ws` is
      * missing, so machines without Node still run the rest of the suite.
      */
@@ -30,13 +33,15 @@ namespace unsignedhx::Testing {
         void Suspend();
         /** @brief Undoes Suspend. */
         void Resume();
-        /** @brief Kills it. */
+        /** @brief Kills it (and its job). Url, Suspend and Resume do nothing useful afterwards. */
         void Stop();
 
     private:
+        /** Kill-on-close job object holding node (HANDLE). */
+        void* Job = nullptr;
         /** Process handle (HANDLE). */
         void* Process = nullptr;
-        /** Process id. */
+        /** Process id; 0 when not running. */
         std::uint32_t Pid = 0;
         /** Read end of its stdout (HANDLE). */
         void* StdoutRead = nullptr;

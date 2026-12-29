@@ -174,7 +174,9 @@ namespace {
                     "                                  lyrics through the provider chain: source, synced, timed lines\n"
                     "  record-as android_music <endpoint> <json> <name>\n"
                     "                                  one request as another client, saved to local/fixtures/<name>.json\n"
-                    "  scrub <in.json> <out.json>      scrub personal data from a recorded fixture\n"
+                    "  scrub <in.json> <out.json> [identity...]\n"
+                    "                                  scrub personal data from a recorded fixture; each\n"
+                    "                                  identity (name, handle, channel id) is also removed\n"
                     "  history-import [--status] [--db <file>] [--max-pages N]\n"
                     "                                  one-time import of YouTube Music history (5.9.6)\n"
                     "  devices                         list audio output devices (* = default)\n"
@@ -268,12 +270,17 @@ int main(int ArgCount, char** Args) {
         std::printf("\n%s (underruns: %llu)\n", PlayerStateName(P.GetState()), static_cast<unsigned long long>(P.GetUnderrunCount()));
         return P.GetState() == PlayerState::Ended ? 0 : 1;
     }
-    if (Command == "scrub" && Argv.size() == 4) {
+    if (Command == "scrub" && Argv.size() >= 4) {
         Result<nlohmann::json> Doc = ParseJson(ReadFile(std::string(Argv[2])));
         if (!Doc) {
             return Fail(Doc.error());
         }
         FixtureScrubber Scrubber;
+        // A capture without the account header (a library page, a playlist) never shows the
+        // scrubber who the user is; the caller names them so titles like "<name>'s Mix" go too.
+        for (std::size_t I = 4; I < Argv.size(); ++I) {
+            Scrubber.AddIdentityString(std::string(Argv[I]));
+        }
         Scrubber.Scrub(*Doc);
         std::ofstream(std::string(Argv[3]), std::ios::binary) << Doc->dump(2);
         std::printf("scrubbed -> %s (review the diff before committing)\n", std::string(Argv[3]).c_str());

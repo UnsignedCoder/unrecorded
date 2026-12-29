@@ -5,6 +5,7 @@
 
 #include "engine/Public/Cache/ThumbnailCache.h"
 #include "engine/Public/Net/NetworkMonitor.h"
+#include "tests/common/TestTempDir.h"
 
 using namespace unsignedhx;
 
@@ -49,7 +50,7 @@ TEST(ThumbnailCache, SizeRewriteMatchesTheOldPatternAndIsLinear) {
 }
 
 TEST(ThumbnailCache, MemoryThenDiskThenNetwork) {
-    const auto Dir = std::filesystem::temp_directory_path() / "ytm-thumb-tests";
+    const auto Dir = Testing::TestTempDir("ytm-thumb-tests");
     std::filesystem::remove_all(Dir);
     std::atomic<int> NetworkCalls{0};
     auto Fetch = [&](const std::string& Url, const std::stop_token&) -> Result<std::string> {
@@ -75,7 +76,7 @@ TEST(ThumbnailCache, MemoryThenDiskThenNetwork) {
 }
 
 TEST(ThumbnailCache, StartupSweepsTempsAndDiskStaysUnderTheCap) {
-    const auto Dir = std::filesystem::temp_directory_path() / "ytm-thumb-trim-tests";
+    const auto Dir = Testing::TestTempDir("ytm-thumb-trim-tests");
     std::filesystem::remove_all(Dir);
     std::filesystem::create_directories(Dir);
     for (const char* Name : {"a.img", "b.img", "c.img"}) {

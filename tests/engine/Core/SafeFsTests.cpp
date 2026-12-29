@@ -11,17 +11,18 @@
 #include "engine/Public/Core/LogCategories.h"
 #include "engine/Public/Core/Logger.h"
 #include "engine/Public/Core/SafeFs.h"
+#include "tests/common/TestTempDir.h"
 
 using namespace unsignedhx;
 
 // M0-10: every rename/replace refuses links. Junctions need no privilege, so they are what a
 // planter would use; file symlinks need Developer Mode and are skipped without it. Everything
-// lives under %TEMP%; junctions are removed with RemoveDirectoryW (removes the link, not its target).
+// lives in the test process's own scratch folder (Testing::TestTempDir); junctions are removed with RemoveDirectoryW (removes the link, not its target).
 
 namespace {
-    /** A fresh scratch folder under %TEMP%, never the profile. */
+    /** A fresh scratch folder of this test process (Testing::TestTempDir), never the profile. */
     std::filesystem::path Scratch(const char* Name) {
-        const auto Dir = std::filesystem::temp_directory_path() / "ytm-safefs-tests" / Name;
+        const auto Dir = Testing::TestTempDir("ytm-safefs-tests") / Name;
         std::error_code Ec;
         (void)SafeFs::RemoveTree(Dir);
         std::filesystem::create_directories(Dir, Ec);

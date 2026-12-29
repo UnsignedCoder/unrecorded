@@ -10,12 +10,13 @@
 #include <nlohmann/json.hpp>
 
 #include "engine/Public/Cache/PageCache.h"
+#include "tests/common/TestTempDir.h"
 
 using namespace unsignedhx;
 
 namespace {
     std::filesystem::path Fresh(const char* Name) {
-        const auto Dir = std::filesystem::temp_directory_path() / "ytm-page-cache-tests" / Name;
+        const auto Dir = Testing::TestTempDir("ytm-page-cache-tests") / Name;
         std::filesystem::remove_all(Dir);
         std::filesystem::create_directories(Dir);
         return Dir;

@@ -12,6 +12,7 @@
 #include "engine/Public/Cache/AudioCacheManager.h"
 #include "engine/Public/Playback/PlaybackController.h"
 #include "engine/Public/Playback/PlaybackReporter.h"
+#include "tests/common/TestTempDir.h"
 
 using namespace unsignedhx;
 using namespace std::chrono_literals;
@@ -110,7 +111,7 @@ namespace {
     }
 
     std::unique_ptr<AudioCacheManager> TempCache(const char* Name) {
-        const auto Dir = std::filesystem::temp_directory_path() / Name;
+        const auto Dir = Testing::TestTempDir(Name);
         std::filesystem::remove_all(Dir);
         auto Cache = AudioCacheManager::Create(Dir / "audio", Dir / "key.bin", 100ull * 1024 * 1024);
         return Cache ? std::move(*Cache) : nullptr;

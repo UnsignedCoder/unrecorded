@@ -8,12 +8,13 @@
 
 #include "engine/Public/History/HistoryRecorder.h"
 #include "engine/Public/Stats/StatsService.h"
+#include "tests/common/TestTempDir.h"
 
 using namespace unsignedhx;
 
 namespace {
     std::filesystem::path FreshDb(const char* Name) {
-        const auto Dir = std::filesystem::temp_directory_path() / "ytm-stats-tests" / Name;
+        const auto Dir = Testing::TestTempDir("ytm-stats-tests") / Name;
         std::filesystem::remove_all(Dir);
         std::filesystem::create_directories(Dir);
         const auto File = Dir / "listening.db";
@@ -144,7 +145,7 @@ TEST(StatsService, ExcludingAiPlaysUsesThePlaysTable) {
 }
 
 TEST(StatsService, IncognitoPlaysNeverReachStats) {
-    const auto Dir = std::filesystem::temp_directory_path() / "ytm-stats-tests" / "incognito";
+    const auto Dir = Testing::TestTempDir("ytm-stats-tests") / "incognito";
     std::filesystem::remove_all(Dir);
     std::filesystem::create_directories(Dir);
     auto Rec = HistoryRecorder::Open(Dir / "listening.db", "test");
@@ -180,7 +181,7 @@ TEST(StatsService, IncognitoPlaysNeverReachStats) {
 }
 
 TEST(StatsService, MissingDatabaseIsNotFoundAndNothingIsCreated) {
-    const auto File = std::filesystem::temp_directory_path() / "ytm-stats-tests" / "missing" / "listening.db";
+    const auto File = Testing::TestTempDir("ytm-stats-tests") / "missing" / "listening.db";
     std::filesystem::remove_all(File.parent_path());
     auto Stats = StatsService::Open(File);
     ASSERT_FALSE(Stats);

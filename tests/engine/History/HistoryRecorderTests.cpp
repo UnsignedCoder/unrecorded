@@ -5,12 +5,13 @@
 #include <sqlite3.h>
 
 #include "engine/Public/History/HistoryRecorder.h"
+#include "tests/common/TestTempDir.h"
 
 using namespace unsignedhx;
 
 namespace {
     std::filesystem::path FreshDb(const char* Name) {
-        const auto Dir = std::filesystem::temp_directory_path() / "ytm-history-tests" / Name;
+        const auto Dir = Testing::TestTempDir("ytm-history-tests") / Name;
         std::filesystem::remove_all(Dir);
         std::filesystem::create_directories(Dir);
         return Dir / "listening.db";
@@ -144,7 +145,7 @@ TEST(HistoryRecorder, DeleteRangeAlsoFixesRollupsAndDeleteAllWipes) {
     R.OnEnded("again", PlayEndReason::Completed);
     ASSERT_TRUE(R.DeleteAll());
     EXPECT_TRUE(R.GetRecentPlays(10).empty());
-    const auto Export = std::filesystem::temp_directory_path() / "ytm-history-tests" / "export.json";
+    const auto Export = Testing::TestTempDir("ytm-history-tests") / "export.json";
     ASSERT_TRUE(R.ExportJson(Export));
     EXPECT_TRUE(std::filesystem::exists(Export));
 }
@@ -296,7 +297,7 @@ TEST(HistoryRecorder, DeleteAllRemovesQuarantinedAndBackupCopies) {
 }
 
 TEST(HistoryRecorder, PathsWithQuotesAndNonAsciiAreBoundNotSpliced) {
-    const auto Root = std::filesystem::temp_directory_path() / "ytm-history-tests" / u8"quote's ü日本";
+    const auto Root = Testing::TestTempDir("ytm-history-tests") / u8"quote's ü日本";
     std::filesystem::remove_all(Root);
     std::filesystem::create_directories(Root);
     const auto Db = Root / "listening.db";

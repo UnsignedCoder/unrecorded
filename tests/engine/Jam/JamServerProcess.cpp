@@ -96,18 +96,45 @@ bool JamServerProcess::Start(const std::map<std::string, std::string>& Env, std:
     Si.hStdOutput = WriteEnd;
     Si.hStdError = WriteEnd;
     Si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+    // A kill-on-close job: if the test runner crashes or is killed (a ctest timeout), the
+    // kernel closes the job handle and node dies with it instead of keeping its port and Redis
+    // connections as an orphan. The process starts suspended so it is in the job before it runs.
+    HANDLE NewJob = CreateJobObjectW(nullptr, nullptr);
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION Limits{};
+    Limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    if (!NewJob || !SetInformationJobObject(NewJob, JobObjectExtendedLimitInformation, &Limits, sizeof(Limits))) {
+        if (NewJob) {
+            CloseHandle(NewJob);
+        }
+        CloseHandle(ReadEnd);
+        CloseHandle(WriteEnd);
+        OutWhy = "could not create a job object for node";
+        return false;
+    }
     PROCESS_INFORMATION Pi{};
     std::wstring Command = std::format(L"\"{}\" src/main.ts", NodePath);
     const std::wstring Dir = ServerDir.wstring();
-    const BOOL bStarted =
-        CreateProcessW(nullptr, Command.data(), nullptr, nullptr, TRUE, CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW, Block.data(), Dir.c_str(), &Si, &Pi);
+    const BOOL bStarted = CreateProcessW(nullptr, Command.data(), nullptr, nullptr, TRUE, CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW | CREATE_SUSPENDED,
+                                         Block.data(), Dir.c_str(), &Si, &Pi);
     CloseHandle(WriteEnd);
     if (!bStarted) {
         CloseHandle(ReadEnd);
+        CloseHandle(NewJob);
         OutWhy = "could not start node";
         return false;
     }
+    if (!AssignProcessToJobObject(NewJob, Pi.hProcess)) {
+        TerminateProcess(Pi.hProcess, 1);
+        CloseHandle(Pi.hThread);
+        CloseHandle(Pi.hProcess);
+        CloseHandle(ReadEnd);
+        CloseHandle(NewJob);
+        OutWhy = "could not put node in its job object";
+        return false;
+    }
+    ResumeThread(Pi.hThread);
     CloseHandle(Pi.hThread);
+    Job = NewJob;
     Process = Pi.hProcess;
     Pid = Pi.dwProcessId;
     StdoutRead = ReadEnd;
@@ -157,9 +184,17 @@ bool JamServerProcess::Start(const std::map<std::string, std::string>& Env, std:
 
 std::string JamServerProcess::Url() const { return std::format("ws://127.0.0.1:{}", Port); }
 
-void JamServerProcess::Suspend() { ForEachThread(Pid, true); }
+void JamServerProcess::Suspend() {
+    if (Pid != 0) {
+        ForEachThread(Pid, true);
+    }
+}
 
-void JamServerProcess::Resume() { ForEachThread(Pid, false); }
+void JamServerProcess::Resume() {
+    if (Pid != 0) {
+        ForEachThread(Pid, false);
+    }
+}
 
 void JamServerProcess::Stop() {
     if (Process) {
@@ -168,10 +203,18 @@ void JamServerProcess::Stop() {
         CloseHandle(Process);
         Process = nullptr;
     }
+    if (Job) {
+        CloseHandle(Job); // kill-on-close: anything node started goes too
+        Job = nullptr;
+    }
     if (StdoutRead) {
         CloseHandle(StdoutRead);
         StdoutRead = nullptr;
     }
+    // A stopped server has no id: a later Suspend/Resume must not touch whatever process
+    // Windows gives this pid next.
+    Pid = 0;
+    Port = 0;
 }
 
 } // namespace unsignedhx::Testing

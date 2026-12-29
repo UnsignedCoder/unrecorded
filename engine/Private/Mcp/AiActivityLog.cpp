@@ -45,14 +45,21 @@ bool AiActivityLog::MarkUndone(const std::uint64_t Id) {
     return bFound;
 }
 
-void AiActivityLog::ClearUndoable() {
+bool AiActivityLog::MarkNotUndoable(const std::uint64_t Id) {
+    bool bChanged = false;
     {
         std::scoped_lock Lock(Mutex);
         for (AiActivityEntry& E : Entries) {
-            E.bUndoable = false;
+            if (E.Id == Id && E.bUndoable) {
+                E.bUndoable = false;
+                bChanged = true;
+            }
         }
     }
-    Changed();
+    if (bChanged) {
+        Changed();
+    }
+    return bChanged;
 }
 
 void AiActivityLog::Clear() {

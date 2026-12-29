@@ -47,11 +47,11 @@ groups:
           summary: "{{ $value | humanizePercentage }} of commands fail with internal errors (budget 1%)."
           runbook: JAM_OPERATIONS.md#jamcommanderrors
       - alert: JamDriftHigh
-        expr: histogram_quantile(0.95, sum by (le) (rate(jam_playhead_drift_ms_bucket[10m]))) > 300
+        expr: histogram_quantile(0.95, sum by (le) (rate(jam_playhead_drift_seconds_bucket[10m]))) > 0.3
         for: 10m
         labels: { severity: page }
         annotations:
-          summary: "Client-reported drift p95 {{ $value }} ms (SLO: under 300 ms)."
+          summary: "Client-reported drift p95 {{ $value | humanizeDuration }} (SLO: under 300 ms)."
           runbook: JAM_OPERATIONS.md#jamdrifthigh
       - alert: JamBufferDropping
         expr: sum(increase(jam_wab_dropped_total[5m])) > 0

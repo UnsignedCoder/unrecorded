@@ -39,7 +39,7 @@ flowchart LR
 ## Fixtures
 
 1. The fixture recorder is `ytm-cli record <endpoint> <json> <name>`: it saves the raw response to `local/fixtures/<name>.json` (gitignored).
-2. The fixture scrubber is `ytm-cli scrub <in> <out>` (`FixtureScrubber`): it replaces names, channel IDs, emails, avatars, tokens, cookies and visitorData with stable fakes.
+2. The fixture scrubber is `ytm-cli scrub <in> <out> [identity...]` (`FixtureScrubber`): it replaces the account's name, handle, e-mail, avatar and own channel id (a `channelId`/`browseId` inside the account header or an account switcher row; artist channel ids are catalogue data and stay), tokens, cookies and visitorData with stable fakes. Every name or handle it finds, and every `identity` argument, is then removed from all other strings too, ignoring ASCII case and longest first. A capture without the account header (a library page, a playlist) can't tell the scrubber who the user is: pass the display name, handle and channel id as `identity` arguments.
 3. Review the scrubbed diff before committing. **Never commit an unscrubbed capture.**
 4. The `YTM_TEST_FIXTURES_DIR` compile definition points tests at `tests/fixtures`.
 
@@ -63,7 +63,7 @@ No real API key is used in tests and none is created. `tests/engine/Assistant/Fa
 | `AssistantService.*`, `LinerNotes.*` | gates (off by default, consent, key, local-only, consent reset on a new address), persisted settings without secrets; story cards and narrative cleaning |
 | `ytm_assistant_ui_tests` | the QML bridge and Liner Notes model; card layout measured without rendering; the 3× export skips without an exposed window |
 
-**libFuzzer.** `-DYTM_BUILD_FUZZERS=ON` builds `ytm_fuzz_sse` (`tests/fuzz/SseParserFuzz.cpp`, MSVC `/fsanitize=fuzzer,address`, seeds in `tests/fuzz/corpus/sse`). Run it with the MSVC ASan runtime on PATH: `ytm_fuzz_sse.exe -max_total_time=60 tests\fuzz\corpus\sse`. 2026-11-27: 331,824 runs in 61 s, no crash or sanitizer report.
+**libFuzzer.** `-DYTM_BUILD_FUZZERS=ON` builds `ytm_fuzz_sse` (`tests/fuzz/SseParserFuzz.cpp`, MSVC `/fsanitize=fuzzer /fsanitize=address`, seeds in `tests/fuzz/corpus/sse`, stored byte-exact by a `-text` rule in `.gitattributes` so their CR and CRLF line endings survive checkout). Run it with the MSVC ASan runtime on PATH: `ytm_fuzz_sse.exe -max_total_time=60 tests\fuzz\corpus\sse`. 2026-11-27: 331,824 runs in 61 s, no crash or sanitizer report.
 
 **Live calls** need the user's own key (AI_AND_MCP.md §3 "Adding an API key"); there is no LIVE_ assistant test in the suite.
 
@@ -335,8 +335,8 @@ flowchart LR
     O --> DB["dev board: Local CI line"]
 ```
 
-- **Run once:** `tools\ci\run-ci.ps1` (HEAD; `-Ref <branch>`, `-Clean` for a from-scratch build, `-Package` to also build the installer as an artifact).
-- **Runner:** `tools\ci\ci-agent.ps1` watches git HEAD and the Diversion commit id and runs the pipeline when either moves (`-Once` for a single check, `-Package` for CD). Optionally `tools\ci\install-hook.ps1` adds a git post-commit trigger (main working copy only, so agent worktrees don't queue builds).
+- **Run once:** `tools\ci\run-ci.ps1` (HEAD; `-Ref <branch>`, `-Clean` for a from-scratch build, `-Package` to also build the installer as an artifact). The artifacts are `SHA256SUMS` and exactly the files it lists, each re-hashed against it (an `artifacts` step after `package`).
+- **Runner:** `tools\ci\ci-agent.ps1` watches git HEAD and the Diversion commit id and runs the pipeline when either moves (`-Once` for a single check, `-Package` for CD). Optionally `tools\ci\install-hook.ps1` adds a git post-commit trigger (main working copy only, so agent worktrees don't queue builds). It installs where git runs hooks (`git rev-parse --git-path hooks`, so `core.hooksPath` is honoured) and never overwrites or removes a `post-commit` hook it didn't write.
 - **Isolation:** the pipeline builds a detached worktree at the commit, never your working copy; one run at a time (a lock file); `YTM_DESKTOP_HOME` points at `local/ci/home`.
 - **Account-data check:** set `YTM_CI_ACCOUNT_NAMES` (semicolon-separated) to names that must never appear in `tests/fixtures`; the names stay in your environment, never in the repo.
 - **First run (2026-11-27):** checkout 1 s, hygiene 2 s, configure 90 s, build 208 s, test 73 s, 354/354 green. Incremental runs take about 2 minutes.

@@ -18,10 +18,29 @@ QtObject {
      */
     property int direction: 0
 
-    /** Opens a page; re-opening the current page with the same props does nothing. */
+    /** Props that only seed the page's first paint; they don't make it a different destination. */
+    readonly property var displayOnlyKeys: ["title", "thumbnail", "subtitle"]
+    /**
+     * Whether two entries open the same destination: same page and the same identifying props.
+     * Callers pass different display seeds for the same playlist (the sidebar sends two keys, a
+     * card four), and comparing everything added a history entry for the page already shown.
+     */
+    function sameDestination(a, b) {
+        if (a.page !== b.page)
+            return false
+        const keys = new Set(Object.keys(a.props || {}).concat(Object.keys(b.props || {})))
+        for (const key of keys) {
+            if (displayOnlyKeys.indexOf(key) >= 0)
+                continue
+            if (JSON.stringify((a.props || {})[key]) !== JSON.stringify((b.props || {})[key]))
+                return false
+        }
+        return true
+    }
+    /** Opens a page; re-opening the current destination (see sameDestination) does nothing. */
     function go(page, props) {
         const next = { page: page, props: props || {} }
-        if (JSON.stringify(next) === JSON.stringify(current))
+        if (sameDestination(next, current))
             return
         backStack = backStack.concat([current]).slice(-50) // bounded history
         forwardStack = []

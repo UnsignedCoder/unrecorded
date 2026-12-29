@@ -113,7 +113,14 @@ export interface PlayheadRecord {
   bPlaying: boolean;
 }
 
-/** Storage for rooms. Implementations return copies: mutating a result never changes the store. */
+/**
+ * Storage for rooms. What a getter returns depends on the store, and callers must be correct for
+ * both: InMemoryStateStore returns copies, while RedisStateStore's GetRoom and Peek hand out its
+ * cached object (no clone per command, PERFORMANCE.md). So only the holder of the room's lock
+ * mutates a GetRoom result, it saves with PutRoom or calls Invalidate when it fails half way, and
+ * every reader outside the lock (Peek, lock-free REST reads) treats the result as read-only.
+ * LocalCopy always returns a copy.
+ */
 export interface StateStore {
   /**
    * True when the backing store can lose data the orchestrator still remembers (a Redis primary

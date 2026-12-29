@@ -79,7 +79,14 @@ long long StartupInfo::MsSinceProcessStart() {
     }
     GetSystemTimePreciseAsFileTime(&Now);
     const auto Ticks = [](const FILETIME& T) { return (static_cast<unsigned long long>(T.dwHighDateTime) << 32) | T.dwLowDateTime; };
-    return static_cast<long long>((Ticks(Now) - Ticks(Created)) / 10'000);
+    // Wall clock, so a clock step back since launch can put Now before Created: the unsigned
+    // difference would wrap to ~58,000 years. Report 0 then instead.
+    const unsigned long long NowTicks = Ticks(Now);
+    const unsigned long long CreatedTicks = Ticks(Created);
+    if (NowTicks < CreatedTicks) {
+        return 0;
+    }
+    return static_cast<long long>((NowTicks - CreatedTicks) / 10'000);
 #else
     return 0;
 #endif

@@ -2,7 +2,7 @@
 
 > **When to read this:** doing performance work, adding something to the startup or playback path, or recording a measurement before a release.
 
-**Status:** Planned (Phase 9)
+**Status:** Done (Phase 9: 9.7.1 to 9.7.5 measured and ticked in `docs/ROADMAP.md`; the RAM budget revised by ADR-0058, startup reworked by ADR-0140 and ADR-0210). Later sections record each pass.
 
 ## Where the budgets apply
 
@@ -20,7 +20,7 @@ flowchart LR
 
 | # | Budget | Target | How to measure |
 |---|---|---|---|
-| 9.7.1 | Warm start to interactive library | < 800ms | `First frame N ms after process start` in the log (process creation to the first swapped frame; the window takes input from then on). Since ADR-0210 that frame is the window with the startup animation; `Shell ready N ms after process start` is when the first page (the cached Home) is complete under it |
+| 9.7.1 | Warm start to interactive library | < 800ms | `First frame N ms after process start` in the log (process creation to the first swapped frame; the window takes input from then on). Since ADR-0210 that frame is the window with the startup animation, which takes input but shows no library yet; `Shell ready N ms after process start` is when the first page (the cached Home) is complete under it. The ADR-0210 run measured the first frame at 457–637 ms (inside the budget) and `Shell ready` at 830–1203 ms (over it, on a loaded machine); the budget is still judged on the first frame, so read both lines |
 | 9.7.2 | RAM while playing | ~~< 150MB~~ minimised < 50 MB working set; visible < 180 MB (ADR-0058) | Working set and private bytes of `ytm-desktop.exe` 15 s into native playback, window visible and minimised |
 | 9.7.3 | CPU while playing, window minimised | < 1% | Process CPU time over 30 s while minimised, as a share of the machine |
 | 9.7.4 | Installer size, excluding Qt runtime | < 30MB | Size of `Unrecorded-<ver>-setup.exe` |
@@ -89,13 +89,13 @@ flowchart LR
 - Release never froze in normal use: the lag was waiting. Every playback action waited for the stream to resolve, and rapid presses queued full resolves. Fixed in `PlaybackController` (pending snapshot on the caller's thread, newest request only).
 - The freeze while album tracks were skipping every 2 s (the Media Foundation edit-list bug, 648616b): each track change reset `QueueListModel` and rebuilt the delegates of two hidden queue views, and Now Playing fetched a palette per track. Fixed with a two-row `dataChanged` path and building Now Playing and the drawer on first open.
 - The watchdog itself could deadlock: it suspended the GUI thread and then walked the stack with dbghelp, which loads symbols and allocates. If the GUI thread held the heap or loader lock, both threads waited forever. The walk now uses `RtlVirtualUnwind` only while the thread is suspended.
-- Startup still blocks the GUI thread for 0.6 to 2.5 s before the first frame (window creation, QML type loading, the external URL guard reading 368 protocol keys from the registry). Not addressed here.
-- Left for the playlist page's owner: `CollectionPageModel::RefreshDownloads` walks every row on each `DownloadProgressChanged` (302 ms in debug on 427 tracks).
+- Startup still blocks the GUI thread for 0.6 to 2.5 s before the first frame (window creation, QML type loading, the external URL guard reading 368 protocol keys from the registry). Not addressed in this pass; later moved off the first frame by ADR-0140 (engine on a worker) and ADR-0210 (window and animation before the engine), see below.
+- Left for the playlist page's owner: `CollectionPageModel::RefreshDownloads` walks every row on each `DownloadProgressChanged` (302 ms in debug on 427 tracks). Since then the recount is coalesced by a 200 ms single-shot timer (at most 5 a second), not run per event.
 
 ## Tasks (from the plan)
 
-- [ ] 9.7.1–9.7.4 Measure and record each budget
-- [ ] 9.7.5 Profile with ETW/WPA and the QML profiler
+- [x] 9.7.1–9.7.4 Measure and record each budget (9.7 pass below; RAM budget revised by ADR-0058)
+- [x] 9.7.5 Profile with ETW/WPA and the QML profiler: done with our own tools instead (stall watchdog, `VirtualQueryEx` walks, process counters), see "Profiling tools" below and `docs/ROADMAP.md` 9.7.5
 
 ## 9.7 pass (2026-11-27)
 
@@ -121,7 +121,7 @@ flowchart LR
 
 ## Startup after the TPM layer (2026-11-27)
 
-The open-findings pass wrapped cookies.bin and the cache key with a TPM key (ADR-0140): two unwraps of ~85-90 ms each on the startup path pushed the warm first frame from 618-636 ms to 773-894 ms, over the 800 ms budget. `Engine::Create` (Qt-free) now runs on a worker thread started before `QGuiApplication`, and the GUI thread joins it only when the theme and skin managers need it, so the unwraps overlap Qt start-up, the URL guard and the QML engine setup. Warm first frame: **638-656 ms** (cold 663 ms), same Release build and signed-in throwaway profile.
+The open-findings pass wrapped cookies.bin and the cache key with a TPM key (ADR-0140): two unwraps of ~85-90 ms each on the startup path pushed the warm first frame from 618-636 ms to 773-894 ms, over the 800 ms budget. `Engine::Create` (Qt-free) now runs on a worker thread started before `QGuiApplication`, and the GUI thread joined it only when the theme and skin managers needed it (superseded by ADR-0210 below: the GUI thread no longer waits for it at all), so the unwraps overlap Qt start-up, the URL guard and the QML engine setup. Warm first frame: **638-656 ms** (cold 663 ms), same Release build and signed-in throwaway profile.
 
 ## Startup without waiting for the engine (2026-11-28, ADR-0210)
 
@@ -149,7 +149,7 @@ Debug build on the same machine: first frame 1579–2922 ms, shell ready 7.2–1
 
 ## Open questions / to fill in during implementation
 
-- ~~Exact definition of "interactive" for warm start~~: the first swapped frame of the main window (input is accepted from then on), logged as `First frame N ms after process start`.
+- ~~Exact definition of "interactive" for warm start~~: the first swapped frame of the main window (input is accepted from then on), logged as `First frame N ms after process start`. Since ADR-0210 that frame shows the startup animation; the library itself is complete at `Shell ready N ms after process start`.
 - Reference machine spec for measurements.
 - Which ETW providers and WPA profiles to standardise on.
 - Whether measurements run in CI or only by hand before a release.

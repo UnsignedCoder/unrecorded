@@ -44,9 +44,13 @@ test('11.6.4: guests report drift over REST; only current-track samples count; v
     const text = await server.metrics.Text();
     // Three accepted requests with one current-track sample each; the stale sample never counts.
     const accepted = statuses.filter((s) => s === 202).length + 1;
-    assert.match(text.body, new RegExp(`jam_playhead_drift_ms_count\\{role="single"\\} ${accepted}\\n`));
-    assert.match(text.body, new RegExp(`jam_transition_skew_ms_count\\{role="single"\\} ${accepted}\\n`));
-    assert.match(text.body, /jam_playhead_drift_ms_bucket\{le="50",role="single"\} \d+/);
+    // Seconds (Prometheus base units): |-42 ms| lands in the 0.05 s bucket, |12 ms| in 0.02 s (the old ms buckets read 50 and 20).
+    assert.match(text.body, new RegExp(`jam_playhead_drift_seconds_count\\{role="single"\\} ${accepted}\\n`));
+    assert.match(text.body, new RegExp(`jam_transition_skew_seconds_count\\{role="single"\\} ${accepted}\\n`));
+    assert.match(text.body, new RegExp(`jam_playhead_drift_seconds_bucket\\{le="0.03",role="single"\\} 0\\n`));
+    assert.match(text.body, new RegExp(`jam_playhead_drift_seconds_bucket\\{le="0.05",role="single"\\} ${accepted}\\n`));
+    assert.match(text.body, new RegExp(`jam_transition_skew_seconds_bucket\\{le="0.02",role="single"\\} ${accepted}\\n`));
+    assert.ok(!/jam_playhead_drift_ms|jam_transition_skew_ms/.test(text.body), 'the old ms names are gone');
   }
   await teardown(server, [host, ...guests]);
 });

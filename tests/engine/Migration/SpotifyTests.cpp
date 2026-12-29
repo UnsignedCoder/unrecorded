@@ -19,6 +19,7 @@
 #include "engine/Public/Migration/SpotifyExport.h"
 #include "engine/Public/Net/HttpClient.h"
 #include "tests/engine/Migration/MigrationFakes.h"
+#include "tests/common/TestTempDir.h"
 
 using namespace unsignedhx;
 using namespace unsignedhx::MigrationTest;
@@ -41,7 +42,7 @@ namespace {
     };
 
     std::filesystem::path TempDir(const std::string& Name) {
-        const std::filesystem::path Dir = std::filesystem::temp_directory_path() / "ytm-tests-migration" / Name;
+        const std::filesystem::path Dir = Testing::TestTempDir("ytm-tests-migration") / Name;
         std::error_code Ec;
         std::filesystem::remove_all(Dir, Ec);
         std::filesystem::create_directories(Dir);

@@ -13,6 +13,7 @@
 #include "engine/Public/Stream/CipherSolver.h"
 #include "engine/Public/Stream/JsSandbox.h"
 #include "engine/Public/Stream/StreamSource.h"
+#include "tests/common/TestTempDir.h"
 
 using namespace unsignedhx;
 using namespace std::chrono_literals;
@@ -91,11 +92,11 @@ TEST(StreamUrlLifecycle, RangeFetcherResumesAtTheSameOffsetAfter403) {
 // decode -> player (null output), including a seek.
 TEST(StreamSource, LIVE_PlaysAResolvedTrackAndSeeks) {
     HttpClient Http(DefaultUserAgent);
-    ContextBootstrap Bootstrap(Http, std::filesystem::temp_directory_path() / "ytm-resolver-context.json", std::chrono::seconds(0));
+    ContextBootstrap Bootstrap(Http, Testing::TestTempDir("ytm-resolver-context.json"), std::chrono::seconds(0));
     InnerTubeClient Client(Http, Bootstrap);
     const auto BoxDir = JsSandbox::DefaultExePath().parent_path().parent_path() / "jsbox";
     JsSandbox Box(BoxDir / "ytm-jsbox.exe");
-    const auto Cache = std::filesystem::temp_directory_path() / "ytm-resolver-cache";
+    const auto Cache = Testing::TestTempDir("ytm-resolver-cache");
     CipherSolver Solver(Box, BoxDir / "ejs", Cache);
     StreamResolver Resolver(Http, Client, Solver, Cache);
 

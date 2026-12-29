@@ -94,7 +94,7 @@ Rectangle {
 
     onPagesChanged: page = 0
 
-    /** HSL (0..1 each) to "#rrggbb", without the `Qt` global (it fails in this static module). */
+    /** HSL (0..1 each) to "#rrggbb" (a string the card can store and compare). */
     function hslColor(h, s, l) {
         const a = s * Math.min(l, 1 - l)
         function f(n) {
@@ -106,7 +106,7 @@ Rectangle {
         return "#" + f(0) + f(8) + f(4)
     }
 
-    // The card's inputs as Bindings (not Qt.binding: the `Qt` global fails in this static module).
+    // The card's inputs as Bindings, which also survive the card being reloaded.
     Binding { target: cardLoader.item; property: "lines"; value: panel.lines; when: cardLoader.item !== null }
     Binding { target: cardLoader.item; property: "pages"; value: panel.pages; when: cardLoader.item !== null }
     Binding { target: cardLoader.item; property: "page"; value: panel.page; when: cardLoader.item !== null }

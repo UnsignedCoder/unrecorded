@@ -14,6 +14,10 @@ import { InMemoryStateStore } from '../../src/store/InMemoryStateStore.ts';
 import { emptyStats, type RoomRecord } from '../../src/store/StateStore.ts';
 import { verifyEd25519, helloSigningInput, participantIdFor, hashEquals, hashSecret } from '../../src/util/crypto.ts';
 import { serverNow } from '../../src/clock.ts';
+import { request, Agent } from 'node:http';
+import { connect } from 'node:net';
+import { startMetricsServer } from '../../src/http/Edge.ts';
+import { JamMetrics } from '../../src/metrics/Metrics.ts';
 
 test('token bucket: burst, then refill at the rate (reactions 10 / 3 per s)', () => {
   let t = 0;
@@ -158,4 +162,28 @@ test('serverNow is monotonic and close to the wall clock', () => {
     last = t;
   }
   assert.ok(Math.abs(serverNow() - Date.now()) < 1000);
+});
+
+test('metrics listener: close() stops listening and ends open keep-alive connections', async () => {
+  const server = await startMetricsServer(new JamMetrics('test'), '127.0.0.1', 0);
+  const agent = new Agent({ keepAlive: true });
+  const status = await new Promise<number>((resolve, reject) => {
+    request({ host: '127.0.0.1', port: server.port, path: '/metrics', agent }, (res) => {
+      res.resume();
+      res.on('end', () => resolve(res.statusCode ?? 0));
+    }).on('error', reject).end();
+  });
+  assert.equal(status, 200);
+  // A keep-alive socket is still open here: close() must neither hang on it nor accept new ones.
+  await Promise.race([server.close(), new Promise((_, reject) => setTimeout(() => reject(new Error('close() hung on an open connection')), 3000))]);
+  const refused = await new Promise<boolean>((resolve) => {
+    const s = connect(server.port, '127.0.0.1');
+    s.on('connect', () => {
+      s.destroy();
+      resolve(false);
+    });
+    s.on('error', () => resolve(true));
+  });
+  assert.ok(refused, 'no connection accepted after close()');
+  agent.destroy();
 });

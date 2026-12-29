@@ -12,6 +12,7 @@
 #include "engine/Public/History/HistoryRecorder.h"
 #include "engine/Public/InnerTube/Parsers/Pages.h"
 #include "tests/engine/InnerTube/LiveSession.h"
+#include "tests/common/TestTempDir.h"
 
 using namespace unsignedhx;
 using nlohmann::json;
@@ -22,7 +23,7 @@ using nlohmann::json;
 
 namespace {
     std::filesystem::path FreshDb(const char* Name) {
-        const auto Dir = std::filesystem::temp_directory_path() / "ytm-backfill-tests" / Name;
+        const auto Dir = Testing::TestTempDir("ytm-backfill-tests") / Name;
         std::filesystem::remove_all(Dir);
         std::filesystem::create_directories(Dir);
         return Dir / "listening.db";

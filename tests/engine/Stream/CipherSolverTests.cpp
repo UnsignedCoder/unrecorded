@@ -13,6 +13,7 @@
 #include "engine/Public/Net/HttpClient.h"
 #include "engine/Public/Stream/CipherSolver.h"
 #include "engine/Public/Stream/JsSandbox.h"
+#include "tests/common/TestTempDir.h"
 
 using namespace unsignedhx;
 
@@ -23,7 +24,7 @@ namespace {
 } // namespace
 
 TEST(CipherSolver, RefusesTamperedSolverFiles) {
-    const auto Dir = std::filesystem::temp_directory_path() / "ytm-ejs-tampered";
+    const auto Dir = Testing::TestTempDir("ytm-ejs-tampered");
     std::filesystem::create_directories(Dir);
     std::filesystem::copy_file(JsboxDir() / "ejs" / "lib.min.js", Dir / "lib.min.js", std::filesystem::copy_options::overwrite_existing);
     { std::ofstream(Dir / "core.min.js") << "var jsc = function(){ /* evil */ };"; }
@@ -46,14 +47,14 @@ TEST(CipherSolver, RejectsBadPlayerIdsAndUnpreparedSolve) {
 // deterministic and different from the input (i.e. a transform actually ran).
 TEST(CipherSolver, LIVE_SolvesCurrentPlayer) {
     HttpClient Http(DefaultUserAgent);
-    ContextBootstrap Bootstrap(Http, std::filesystem::temp_directory_path() / "ytm-solver-context.json", std::chrono::seconds(0));
+    ContextBootstrap Bootstrap(Http, Testing::TestTempDir("ytm-solver-context.json"), std::chrono::seconds(0));
     InnerTubeClient Client(Http, Bootstrap);
     auto Config = Client.GetConfig(true);
     ASSERT_TRUE(Config) << Config.error().ToString();
     auto Js = Http.Send(HttpRequest{.Url = "https://music.youtube.com" + Config->PlayerJsUrl, .MaxResponseBytes = 16 * 1024 * 1024});
     ASSERT_TRUE(Js) << Js.error().ToString();
 
-    const auto Cache = std::filesystem::temp_directory_path() / "ytm-solver-cache";
+    const auto Cache = Testing::TestTempDir("ytm-solver-cache");
     std::filesystem::remove_all(Cache);
     JsSandbox Box(JsboxDir() / "ytm-jsbox.exe");
     {
@@ -141,7 +142,7 @@ TEST(CipherSolver, FIXTURE_HostileSolverRepliesAreErrorsNotCrashes) {
     std::ifstream JsFile(JsPath, std::ios::binary);
     const std::string Js{std::istreambuf_iterator<char>(JsFile), std::istreambuf_iterator<char>()};
     const auto BoxDir = JsSandbox::DefaultExePath().parent_path().parent_path() / "jsbox";
-    const auto Cache = std::filesystem::temp_directory_path() / "ytm-hostile-solver-cache";
+    const auto Cache = Testing::TestTempDir("ytm-hostile-solver-cache");
     std::filesystem::remove_all(Cache, Ec);
     JsSandbox Box(BoxDir / "ytm-jsbox.exe");
     CipherSolver Solver(Box, BoxDir / "ejs", Cache);

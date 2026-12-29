@@ -115,15 +115,20 @@ TEST(LiveMutations, LIVE_RateTrackLikeDislikeRemoveLike) {
     std::vector<LikeStatus> Steps = {LikeStatus::Like};
     Steps.push_back(*Original == LikeStatus::Dislike ? LikeStatus::Indifferent : LikeStatus::Dislike);
     Steps.push_back(*Original);
+    std::optional<LikeStatus> Last;
     for (const LikeStatus Step : Steps) {
         Guard.Arm();
         const Result<void> Rated = Live->Api.RateTrack(VideoId, Step);
         ASSERT_TRUE(Rated) << LikeName(Step) << ": " << Rated.error().ToString();
-        const std::optional<LikeStatus> Now = ReadRating(Live->Api, VideoId);
-        ASSERT_TRUE(Now.has_value());
-        EXPECT_EQ(*Now, Step) << "after " << LikeName(Step);
+        Last = ReadRating(Live->Api, VideoId);
+        ASSERT_TRUE(Last.has_value());
+        EXPECT_EQ(*Last, Step) << "after " << LikeName(Step);
     }
-    Guard.Dismiss(); // the last step was the original rating, and it read back as such
+    // Only a read-back of the original rating disarms the guard: the EXPECT above doesn't stop
+    // the test, so a mismatch on the last step must still leave the revert armed.
+    if (Last == *Original) {
+        Guard.Dismiss();
+    }
     std::printf("[live] %s rating after: %s\n", VideoId.c_str(), LikeName(*Original));
 }
 

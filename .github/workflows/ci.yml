@@ -46,7 +46,10 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
-          key: vcpkg-${{ env.VCPKG_COMMIT }}-${{ hashFiles('vcpkg.json') }}
+          # The overlay triplet and ports (CMakePresets.json) change the binaries too. A cache key is
+          # never overwritten, so a key without them would keep restoring the old binaries and never
+          # save the rebuilt ones. Same inputs as release.yml.
+          key: vcpkg-${{ env.VCPKG_COMMIT }}-${{ hashFiles('vcpkg.json', 'triplets/**', 'ports/**') }}
 
       - name: Configure, build, test
         shell: pwsh

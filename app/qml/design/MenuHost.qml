@@ -11,7 +11,7 @@ Item {
     Component.onDestruction: if (ItemMenus.host === host) ItemMenus.host = null
 
     function popupAt(menu, item, x, y) {
-        // No Qt.point here: the `Qt` global fails at runtime in this static module (QT_UI.md, 6.4).
+        // mapToItem already returns a point; the fallback is a plain object with the same x/y.
         const p = item ? item.mapToItem(host, x, y) : ({ x: x, y: y })
         menu.popup(p.x, p.y)
     }

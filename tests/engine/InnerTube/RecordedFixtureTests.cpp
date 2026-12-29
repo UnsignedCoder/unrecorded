@@ -13,6 +13,7 @@
 #include "engine/Public/InnerTube/Parsers/Pages.h"
 #include "engine/Public/Net/HttpClient.h"
 #include "tests/engine/InnerTube/ParserCheck.h"
+#include "tests/common/TestTempDir.h"
 
 using namespace unsignedhx;
 using namespace unsignedhx::ParserCheck;
@@ -258,7 +259,7 @@ TEST(RecordedFixtures, GetQueue) {
 // 2.4: bad ids are refused before anything reaches the network (the request counter stays 0).
 TEST(MusicApiMutations, BadIdsAreRefusedWithoutARequest) {
     HttpClient Http(DefaultUserAgent);
-    ContextBootstrap Bootstrap(Http, std::filesystem::temp_directory_path() / "ytm-mutation-offline-context.json");
+    ContextBootstrap Bootstrap(Http, Testing::TestTempDir("ytm-mutation-offline-context.json"));
     InnerTubeClient Client(Http, Bootstrap);
     MusicApi Api(Client);
     EXPECT_EQ(Api.RateTrack("not-a-video-id", LikeStatus::Like).error().Code, ErrorCode::InvalidArgument);

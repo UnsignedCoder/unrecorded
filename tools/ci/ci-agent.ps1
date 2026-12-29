@@ -40,9 +40,10 @@ do {
     $Moved = (-not $Last) -or ($Last.git -ne $Now.git) -or ($Last.diversion -ne $Now.diversion)
     if ($Moved) {
         Write-Output ("{0}  new revision (git {1}, Diversion {2}): running the pipeline" -f (Get-Date -Format 'HH:mm:ss'), ($Now.git.Substring(0, [Math]::Min(8, $Now.git.Length))), $Now.diversion)
-        $Args = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'run-ci.ps1'))
-        if ($Package) { $Args += '-Package' }
-        & powershell.exe @Args | Select-Object -Last 1
+        # Not $Args: that is PowerShell's automatic variable for unbound arguments.
+        $RunArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PSScriptRoot 'run-ci.ps1'))
+        if ($Package) { $RunArgs += '-Package' }
+        & powershell.exe @RunArgs | Select-Object -Last 1
         $Now | ConvertTo-Json | Set-Content $State -Encoding utf8
     }
     if (-not $Once) { Start-Sleep -Seconds $IntervalSeconds }

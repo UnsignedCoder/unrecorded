@@ -11,8 +11,8 @@ const { Registry: RegistryClass, Counter: CounterClass, Gauge: GaugeClass, Histo
 
 /** Seconds buckets for request-style latencies (5 ms to 5 s). */
 const LATENCY_BUCKETS = [0.005, 0.01, 0.025, 0.05, 0.1, 0.15, 0.25, 0.5, 1, 2.5, 5];
-/** Millisecond buckets for playhead drift and transition skew. */
-const DRIFT_BUCKETS = [5, 10, 20, 30, 50, 75, 100, 150, 200, 300, 500, 1000, 2000];
+/** Seconds buckets for playhead drift and transition skew (5 ms to 2 s; Prometheus base units). */
+const DRIFT_BUCKETS = [0.005, 0.01, 0.02, 0.03, 0.05, 0.075, 0.1, 0.15, 0.2, 0.3, 0.5, 1, 2];
 
 /** Every Jam metric. Gateways and orchestrators register the same set; each fills its own part. */
 export class JamMetrics {
@@ -59,8 +59,8 @@ export class JamMetrics {
   readonly GatewaysReaped: Counter;
 
   // Client reports (11.6.4).
-  readonly DriftMs: Histogram;
-  readonly TransitionSkewMs: Histogram;
+  readonly DriftSeconds: Histogram;
+  readonly TransitionSkewSeconds: Histogram;
   readonly DriftReports: Counter<'result'>;
 
   // Persistence (11.3).
@@ -114,8 +114,9 @@ export class JamMetrics {
     this.BusUndelivered = counter('jam_bus_undelivered_total', 'Bus messages no subscriber received (Redis PUBLISH returned 0).', ['topic']);
     this.GatewaysReaped = counter('jam_gateways_reaped_total', 'Dead gateways whose participants were marked disconnected.');
 
-    this.DriftMs = hist('jam_playhead_drift_ms', 'Absolute playhead drift reported by clients (11.6.4; SLO p95 under 300 ms, aim 50).', DRIFT_BUCKETS);
-    this.TransitionSkewMs = hist('jam_transition_skew_ms', 'Absolute difference between a scheduled start and when the client applied it.', DRIFT_BUCKETS);
+    // Seconds, not ms (Prometheus base units): renamed from jam_playhead_drift_ms / jam_transition_skew_ms.
+    this.DriftSeconds = hist('jam_playhead_drift_seconds', 'Absolute playhead drift reported by clients (11.6.4; SLO p95 under 0.3 s, aim 0.05).', DRIFT_BUCKETS);
+    this.TransitionSkewSeconds = hist('jam_transition_skew_seconds', 'Absolute difference between a scheduled start and when the client applied it.', DRIFT_BUCKETS);
     this.DriftReports = counter('jam_drift_reports_total', 'Drift report requests by result.', ['result']);
 
     this.SummariesEmitted = counter('jam_summaries_emitted_total', 'End-of-room summaries handed to the sink, by result.', ['result']);

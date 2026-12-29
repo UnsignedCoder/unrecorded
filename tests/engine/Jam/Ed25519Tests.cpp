@@ -7,6 +7,7 @@
 #include "engine/Public/Crypto/Ed25519.h"
 #include "engine/Public/Crypto/Hash.h"
 #include "engine/Public/Jam/JamIdentity.h"
+#include "tests/common/TestTempDir.h"
 
 using namespace unsignedhx;
 
@@ -129,7 +130,7 @@ TEST(JamIdentity, HelloSignatureMatchesTheServerFormatWithAFixedKey) {
 }
 
 TEST(JamIdentity, KeyFileIsCreatedOnceDpapiProtectedAndNeverSilentlyReplaced) {
-    const auto Dir = std::filesystem::temp_directory_path() / ("ytm-jam-key-" + std::to_string(::testing::UnitTest::GetInstance()->random_seed()));
+    const auto Dir = Testing::TestTempDir("ytm-jam-key-" + std::to_string(::testing::UnitTest::GetInstance()->random_seed()));
     std::filesystem::remove_all(Dir);
     const auto File = Dir / "jam-key.bin";
     Result<JamIdentity> First = JamIdentity::LoadOrCreate(File);

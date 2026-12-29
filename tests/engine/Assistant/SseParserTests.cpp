@@ -110,6 +110,7 @@ TEST(SseParser, EveryThreeWayChunkingMatchesTheWholeStream) {
             for (std::size_t I = 0; I < Events.size(); ++I) {
                 ASSERT_EQ(Events[I].Data, Whole[I].Data) << "cuts " << A << ", " << B;
                 ASSERT_EQ(Events[I].Event, Whole[I].Event) << "cuts " << A << ", " << B;
+                ASSERT_EQ(Events[I].Id, Whole[I].Id) << "cuts " << A << ", " << B;
             }
         }
     }
@@ -162,10 +163,11 @@ TEST(SseParser, OneByteChunksOfAHugeLineStayLinear) {
 
 TEST(SseParser, FuzzRandomStreamsKeepInvariants) {
     // Deterministic fuzz: random bytes biased towards SSE syntax, random chunkings. Invariants:
-    // no crash; same events whatever the chunking; caps hold; ids never contain NUL.
+    // no crash; same events (name, data and id) whatever the chunking; caps hold; ids never
+    // contain NUL. The NUL pieces are built with an explicit length: a "\x00" literal is empty.
     std::mt19937 Random(1337);
     const std::vector<std::string> Pieces = {"data:", "data: ", "event:", "id:", "retry:", ":", "\n", "\r", "\r\n", "\n\n", "\xEF\xBB\xBF",
-                                             "{\"type\":\"x\"}", "\x00", "\xFF", "abc", std::string(64, 'z')};
+                                             "{\"type\":\"x\"}", std::string(1, '\0'), "id: 7\n", std::string("id: a\0b\n", 8), "\xFF", "abc", std::string(64, 'z')};
     const SseLimits Limits{.MaxLineBytes = 512, .MaxEventBytes = 2048, .MaxStreamBytes = 1 << 20};
     for (int Round = 0; Round < 3000; ++Round) {
         std::string Stream;
@@ -187,6 +189,7 @@ TEST(SseParser, FuzzRandomStreamsKeepInvariants) {
             for (std::size_t I = 0; I < A.size(); ++I) {
                 ASSERT_EQ(A[I].Data, B[I].Data);
                 ASSERT_EQ(A[I].Event, B[I].Event);
+                ASSERT_EQ(A[I].Id, B[I].Id);
                 ASSERT_LE(A[I].Data.size(), Limits.MaxEventBytes);
                 ASSERT_EQ(A[I].Id.find('\0'), std::string::npos);
             }

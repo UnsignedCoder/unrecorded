@@ -25,9 +25,27 @@ bool ShouldRetryOnFallback(const Error& NativeError) {
         case ErrorCode::HttpError:
         case ErrorCode::CryptoError:
             return true;
-        default:
+        // Listed one by one, not `default:`, so a new ErrorCode is a compile warning here (CONVENTIONS.md).
+        case ErrorCode::None:
+        case ErrorCode::Unknown:
+        case ErrorCode::InvalidArgument:
+        case ErrorCode::InvalidState:
+        case ErrorCode::NotFound:
+        case ErrorCode::IoError:
+        case ErrorCode::ParseError:
+        case ErrorCode::SchemaViolation:
+        case ErrorCode::Cancelled:
+        case ErrorCode::Timeout:
+        case ErrorCode::NetworkUnavailable:
+        case ErrorCode::RateLimited:
+        case ErrorCode::NotSignedIn:
+        case ErrorCode::AuthExpired:
+        case ErrorCode::RegionRestricted:
+        case ErrorCode::DeviceError:
+        case ErrorCode::WebViewOutdated:
             return false;
     }
+    return false;
 }
 
 } // namespace unsignedhx

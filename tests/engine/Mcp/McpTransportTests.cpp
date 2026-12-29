@@ -13,6 +13,7 @@
 #include "engine/Public/Mcp/McpService.h"
 #include "engine/Public/Mcp/ProcessIdentity.h"
 #include "engine/Public/Mcp/ShimProtocol.h"
+#include "tests/common/TestTempDir.h"
 
 using namespace unsignedhx;
 using Json = nlohmann::json;
@@ -30,7 +31,7 @@ namespace {
     }
 
     std::filesystem::path FreshDir(const char* Name) {
-        const auto Dir = std::filesystem::temp_directory_path() / "ytm-mcp-transport" / Name;
+        const auto Dir = Testing::TestTempDir("ytm-mcp-transport") / Name;
         std::error_code Ec;
         std::filesystem::remove_all(Dir, Ec); // plain files only: never a build folder or junction
         std::filesystem::create_directories(Dir);

@@ -9,6 +9,7 @@
 #include "engine/Public/Library/LibraryCache.h"
 #include "engine/Public/Library/LibraryEdits.h"
 #include "engine/Public/Library/LibrarySyncScheduler.h"
+#include "tests/common/TestTempDir.h"
 
 // Automatic library sync (ADR-0170..0172): local edits after mutations, targeted refreshes,
 // and every trigger of the scheduler, against a fake library source and a stepped clock.
@@ -128,7 +129,7 @@ namespace {
     };
 
     std::filesystem::path FreshFile() {
-        const auto Dir = std::filesystem::temp_directory_path() / "ytm-autosync-tests";
+        const auto Dir = Testing::TestTempDir("ytm-autosync-tests");
         std::filesystem::create_directories(Dir);
         const auto Path = Dir / (std::string(::testing::UnitTest::GetInstance()->current_test_info()->name()) + ".json");
         std::filesystem::remove(Path);

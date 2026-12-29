@@ -98,7 +98,7 @@ ListView {
     }
     onContentYChanged: loadMoreIfNearEnd()
     onContentHeightChanged: moreCheck.restart()
-    // Deferred check (the `Qt` global isn't usable in this compiled module, so no callLater).
+    // Deferred check: a restarted Timer coalesces a burst of height changes into one check.
     Timer { id: moreCheck; interval: 50; onTriggered: page.loadMoreIfNearEnd() }
     Connections {
         target: page.source

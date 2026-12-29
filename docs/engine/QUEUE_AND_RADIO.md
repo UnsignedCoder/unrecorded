@@ -87,7 +87,7 @@ sequenceDiagram
 
 - When to fetch the radio continuation (how many tracks before the end).
 - How `music/get_queue` and `next` interact for album and playlist contexts.
-- Whether "play next" items survive a shuffle toggle in place.
+- ~~Whether "play next" items survive a shuffle toggle in place.~~ Answered (review batch 4): they do. Play next while shuffled is also remembered right after the current track in the original order, so turning shuffle off still plays it next.
 - Persistence format and file location (`settings.json` vs. its own file).
 
 ## PlaybackController (2026-11-26)

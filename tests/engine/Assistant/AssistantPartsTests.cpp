@@ -11,6 +11,8 @@
 #include "engine/Public/Assistant/SseParser.h"
 #include "engine/Public/Assistant/UntrustedText.h"
 #include "engine/Public/Core/Logger.h"
+#include "engine/Public/Mcp/OutputSanitizer.h"
+#include "tests/common/TestTempDir.h"
 
 using namespace unsignedhx;
 using nlohmann::json;
@@ -20,7 +22,7 @@ using nlohmann::json;
 
 namespace {
     std::filesystem::path FreshDir(const char* Name) {
-        const auto Dir = std::filesystem::temp_directory_path() / "ytm-assistant-tests" / Name;
+        const auto Dir = Testing::TestTempDir("ytm-assistant-tests") / Name;
         std::filesystem::remove_all(Dir);
         std::filesystem::create_directories(Dir);
         return Dir;
@@ -298,4 +300,47 @@ TEST(AssistantSpend, HardStopsAndPrices) {
     EXPECT_NE(Why.find("month"), std::string::npos);
     NextSession.SetMonthOverride("2026-12");
     EXPECT_TRUE(NextSession.CanSpend(Why)) << "a new month starts at zero";
+}
+
+// Review batch 4: the assistant's filter and the MCP output sanitiser kept two hand-written lists
+// that had drifted (soft hyphen, U+2061..2064, private use and noncharacters passed one filter;
+// variation selectors U+FE00..FE0F passed the other). Both now use Mcp::IsInvisibleOrHostile;
+// this walks every code point so a future edit can't split them again.
+TEST(AssistantText, TheAssistantAndMcpFiltersRemoveTheSameCharacters) {
+    const auto Utf8 = [](const char32_t C) {
+        std::string Out;
+        if (C < 0x80) {
+            Out += static_cast<char>(C);
+        } else if (C < 0x800) {
+            Out += static_cast<char>(0xC0 | (C >> 6));
+            Out += static_cast<char>(0x80 | (C & 0x3F));
+        } else if (C < 0x10000) {
+            Out += static_cast<char>(0xE0 | (C >> 12));
+            Out += static_cast<char>(0x80 | ((C >> 6) & 0x3F));
+            Out += static_cast<char>(0x80 | (C & 0x3F));
+        } else {
+            Out += static_cast<char>(0xF0 | (C >> 18));
+            Out += static_cast<char>(0x80 | ((C >> 12) & 0x3F));
+            Out += static_cast<char>(0x80 | ((C >> 6) & 0x3F));
+            Out += static_cast<char>(0x80 | (C & 0x3F));
+        }
+        return Out;
+    };
+    int Mismatches = 0;
+    for (char32_t C = 0x20; C <= 0x10FFFF && Mismatches < 10; ++C) {
+        if (C >= 0xD800 && C <= 0xDFFF) {
+            continue; // not encodable
+        }
+        const std::string One = "a" + Utf8(C) + "b";
+        const bool bAssistantDrops = UntrustedText::Clean(One, 64, true) == "ab";
+        const bool bMcpDrops = Mcp::SanitizeText(One, 64) == "ab";
+        const bool bListed = Mcp::IsInvisibleOrHostile(C);
+        if (bAssistantDrops != bListed || (bMcpDrops != bListed && !(C == 0x20 || C == 0x85 || C == 0xA0 || C == 0x1680 || (C >= 0x2000 && C <= 0x200A) ||
+                                                                      C == 0x2028 || C == 0x2029 || C == 0x202F || C == 0x205F || C == 0x3000))) {
+            ADD_FAILURE() << std::hex << "U+" << static_cast<std::uint32_t>(C) << ": assistant drops " << bAssistantDrops << ", MCP drops " << bMcpDrops
+                          << ", listed " << bListed;
+            ++Mismatches;
+        }
+    }
+    EXPECT_EQ(Mismatches, 0);
 }

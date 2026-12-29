@@ -14,12 +14,12 @@ flowchart LR
     subgraph EU["eu-west-1 (Ireland)"]
         EUIP(["Elastic IP 52.19.60.1"]) --> EUSG{{"SG unrecorded-jam<br/>in: tcp 443<br/>out: tcp 443"}}
         EUSG --> EUC["caddy 2.11.9<br/>TLS, LE IP cert"]
-        EUC -- "jam-int (internal)" --> EUJ["unrecorded-jam 0.2.0<br/>single node"]
+        EUC -- "jam-int (internal)" --> EUJ["unrecorded-jam 0.4.0<br/>single node"]
     end
     subgraph US["us-east-1 (N. Virginia)"]
         USIP(["Elastic IP 34.224.92.182"]) --> USSG{{"SG unrecorded-jam<br/>in: tcp 443<br/>out: tcp 443"}}
         USSG --> USC["caddy 2.11.9<br/>TLS, LE IP cert"]
-        USC -- "jam-int (internal)" --> USJ["unrecorded-jam 0.2.0<br/>single node"]
+        USC -- "jam-int (internal)" --> USJ["unrecorded-jam 0.4.0<br/>single node"]
     end
     S3[("S3 unrecorded-jam-deploy-…<br/>eu-west-1, private, SSE-S3,<br/>objects expire after 7 days")] -. "image parts + setup.sh<br/>(role: read this bucket only)" .-> EUJ & USJ
     SSM["SSM Run Command /<br/>Session Manager"] -. "admin, no SSH" .-> EU & US
@@ -83,11 +83,11 @@ Files: [`server/jam/deploy/aws/setup.sh`](../../server/jam/deploy/aws/setup.sh) 
 
 | Container | Hardening |
 |---|---|
-| `jam` (`unrecorded-jam:0.2.0`, image SHA-256 of the tarball `573c26dd…09b722c`) | uid/gid 10001 (`--user`; since ADR-0237, not Caddy's 1000), `--read-only`, `--cap-drop ALL`, `no-new-privileges`, 256 MiB (no swap), 100 pids, 1.5 CPUs, restart unless-stopped; network `jam-int` is `--internal`: no published port, no route out; `JAM_TRUST_PROXY=1` (Caddy replaces client `X-Forwarded-For` with the peer address) |
+| `jam` (`unrecorded-jam:0.4.0` since the 2026-11-28 Connect rollout, tarball SHA-256 `9cb0a4d2…c73984`; first deployed as 0.2.0, `573c26dd…09b722c`) | uid/gid 10001 (`--user`; since ADR-0237, not Caddy's 1000), `--read-only`, `--cap-drop ALL`, `no-new-privileges`, 256 MiB (no swap), 100 pids, 1.5 CPUs, restart unless-stopped; network `jam-int` is `--internal`: no published port, no route out; `JAM_TRUST_PROXY=1` (Caddy replaces client `X-Forwarded-For` with the peer address) |
 | `caddy` (`caddy:2.11.9-alpine@sha256:003a9780…26836f0`) | user 1000, `--read-only` (tmpfs `/tmp`, state in `/var/lib/unrecorded-jam/caddy`), `--cap-drop ALL`, `no-new-privileges`, 128 MiB, 100 pids; admin API off; HTTP challenge and redirects off (port 80 never opens); `default_sni` = the IP, since clients send no SNI for an IP; logs at WARN (no access log) |
 | Host | Docker log rotation (10 MB x 3), `icc` off, `live-restore`; IMDSv2 required with hop limit 1 (containers can't reach the metadata service: checked); only 443 listens publicly (checked with `ss`); sshd disabled; SSM agent for administration; daily OS updates (below) |
 
-**OS updates (ADR-0237).** AL2023 locks `dnf` to the release the AMI was built from, and security fixes ship only in newer releases ([AWS: Manage package and operating system updates in AL2023](https://docs.aws.amazon.com/linux/al2023/ug/managing-repos-os-updates.html), [Deterministic upgrades](https://docs.aws.amazon.com/linux/al2023/ug/deterministic-upgrades.html)). So `dnf-automatic`, which we used until ADR-0237, installed nothing. setup.sh now disables `dnf-automatic.timer` and installs `unrecorded-jam-os-update.timer`. It runs daily at 03:00 UTC on eu-1 and 09:00 UTC on us-1 (up to 30 minutes later), so an update reaches one node hours before the other. By default (`JAM_OS_UPDATES=security`, saved in `node.env`) it runs `dnf -y --refresh upgrade --releasever=latest --security`. With `JAM_OS_UPDATES=all` it installs every update in the latest release, which is what AWS recommends and also moves the release lock. It never reboots: each run ends with the output of `dnf needs-restarting -r` in the journal. A Docker package update restarts the daemon, and `live-restore` keeps the containers running. To check a node: `systemctl list-timers unrecorded-jam-os-update.timer`, `journalctl -u unrecorded-jam-os-update.service -n 30`, `rpm -q system-release`. After a kernel update, reboot at a quiet hour through SSM (`dnf needs-restarting -r`, then `reboot`). The containers restart by themselves.
+**OS updates (ADR-0237).** AL2023 locks `dnf` to the release the AMI was built from, and security fixes ship only in newer releases ([AWS: Manage package and operating system updates in AL2023](https://docs.aws.amazon.com/linux/al2023/ug/managing-repos-os-updates.html), [Deterministic upgrades](https://docs.aws.amazon.com/linux/al2023/ug/deterministic-upgrades.html)). So `dnf-automatic`, which we used until ADR-0237, installed nothing. setup.sh now disables `dnf-automatic.timer` and installs `unrecorded-jam-os-update.timer`. It runs daily at 03:00 UTC on eu-1 and 09:00 UTC on us-1 (up to 30 minutes later), so an update reaches one node hours before the other. By default (`JAM_OS_UPDATES=security`, saved in `node.env`) it runs `dnf -y --refresh upgrade --releasever=latest --security`. With `JAM_OS_UPDATES=all` it installs every update in the latest release, which is what AWS recommends and also moves the release lock. Security-only installs only packages that have an advisory in the latest release's metadata: a release whose advisories are missing (2023.8.20250721 was one) is not picked up. A node gets the timer only when setup.sh runs on it again after ADR-0237. It never reboots: each run ends with the output of `dnf needs-restarting -r` in the journal. A Docker package update restarts the daemon, and `live-restore` keeps the containers running. To check a node: `systemctl list-timers unrecorded-jam-os-update.timer`, `journalctl -u unrecorded-jam-os-update.service -n 30`, `rpm -q system-release`. After a kernel update, reboot at a quiet hour through SSM (`dnf needs-restarting -r`, then `reboot`). The containers restart by themselves.
 
 ### Updating the server
 
@@ -97,9 +97,11 @@ Files: [`server/jam/deploy/aws/setup.sh`](../../server/jam/deploy/aws/setup.sh) 
 4. For each instance, SSM Run Command, `AWS-RunShellScript`, no S3 output:
 
    ```bash
+   set -euo pipefail  # without pipefail the pipe's status is tail's, and Run Command reports a failed setup as Success
    export IMAGE_TAG=unrecorded-jam:<version> IMAGE_SHA256=<sha256>
    aws s3 cp s3://unrecorded-jam-deploy-<account-id>/setup.sh /opt/unrecorded-jam/setup.sh --region eu-west-1 --only-show-errors
-   echo "<setup.sh sha256>  /opt/unrecorded-jam/setup.sh" | sha256sum -c && bash /opt/unrecorded-jam/setup.sh 2>&1 | tail -4
+   echo "<setup.sh sha256>  /opt/unrecorded-jam/setup.sh" | sha256sum -c
+   bash /opt/unrecorded-jam/setup.sh 2>&1 | tee -a /var/log/unrecorded-jam-setup.log | tail -4
    ```
 
    The container restart ends the rooms on that server (in-memory state); clients see the Jam end and can start a new one. Update one region at a time, at a quiet hour.
@@ -170,7 +172,7 @@ Each server has its own Ed25519 identity key, so an address that ever changes ha
 | Full flow, per server (`ytm-cli jam-client`, temp `YTM_DESKTOP_HOME`) | host creates and queues a track, two guests join, chat both ways, all three in sync (drift under 50 ms, clock RTT 118 ms EU / 200 ms US); host killed without leaving: the earliest guest becomes DJ after the 5 s grace |
 | Reconnect | `docker restart caddy` during a room: both sockets closed (1001), both back in the same room 2 s later, host kept, playback open-loop for 2 s then in sync again |
 | Auto | `--server auto`: measured EU 137 ms, US 199 ms; a create went to EU; a join for a room on US asked EU (404) then US and joined |
-| Node audit (SSM) | image SHA-256 checked before load; both containers read-only, non-root, no capabilities, no-new-privileges; jam only on the internal network; IMDS unreachable from containers, IMDSv1 refused (401); only 443 listening; Docker socket root:docker 0660, no TCP API; `dnf-automatic.timer` active; logs carry ids and counts, no IP addresses |
+| Node audit (SSM) | image SHA-256 checked before load; both containers read-only, non-root, no capabilities, no-new-privileges; jam only on the internal network; IMDS unreachable from containers, IMDSv1 refused (401); only 443 listening; Docker socket root:docker 0660, no TCP API; `dnf-automatic.timer` active (it installed nothing, see "OS updates", ADR-0237: check `unrecorded-jam-os-update.timer` instead); logs carry ids and counts, no IP addresses |
 
 `ytm-cli jam-client --server` takes a URL, `auto`, `eu-1` or `us-1` (same plans as the app).
 
@@ -278,9 +280,9 @@ The server speaks plain HTTP and WebSocket on port 8787 and **must sit behind TL
 ```powershell
 # from the repository root
 docker build -f server/jam/Dockerfile --target test .        # typecheck + all tests on Node 26 LTS
-docker build -f server/jam/Dockerfile -t unrecorded-jam:0.1.0 .
+docker build -f server/jam/Dockerfile -t unrecorded-jam:0.4.0 .
 docker run --rm --name jam --read-only --cap-drop ALL --security-opt no-new-privileges `
-  --memory 256m --pids-limit 100 -p 127.0.0.1:8787:8787 unrecorded-jam:0.1.0
+  --memory 256m --pids-limit 100 -p 127.0.0.1:8787:8787 unrecorded-jam:0.4.0
 curl http://127.0.0.1:8787/meta
 ```
 
@@ -311,7 +313,7 @@ curl http://127.0.0.1:8787/meta
 
 1. A Debian or Ubuntu LTS VM (1 vCPU / 1 GB is plenty for Phase 10), unattended security upgrades on, SSH keys only, a firewall allowing 22 (better: only from your IP or over Tailscale), 80 and 443.
 2. Install Docker Engine from Docker's apt repository, then build or `docker load` the image.
-3. Run the container bound to localhost: `docker run -d --restart unless-stopped --name jam --read-only --cap-drop ALL --security-opt no-new-privileges --memory 256m --pids-limit 100 -e JAM_TRUST_PROXY=1 -p 127.0.0.1:8787:8787 unrecorded-jam:0.1.0`.
+3. Run the container bound to localhost: `docker run -d --restart unless-stopped --name jam --read-only --cap-drop ALL --security-opt no-new-privileges --memory 256m --pids-limit 100 -e JAM_TRUST_PROXY=1 -p 127.0.0.1:8787:8787 unrecorded-jam:0.4.0`.
 4. Caddy in front, with automatic HTTPS (Let's Encrypt): a `Caddyfile` of `jam.example.com { reverse_proxy 127.0.0.1:8787 }`. Caddy passes WebSocket upgrades and appends `X-Forwarded-For`.
 5. Point a DNS A/AAAA record at the VM, then set the server URL in Unrecorded's settings to `https://jam.example.com`.
 
@@ -468,7 +470,7 @@ flowchart LR
 | Errors | `jam_ws_closes_total{code}`, `jam_rate_limited_total{what}`, `jam_flag_refusals_total{where}`, `jam_redis_errors_total{conn,kind}`, `jam_bus_undelivered_total{topic}`, `jam_slow_readers_total` |
 | Saturation | `jam_process_*` (event loop lag, heap, CPU), `jam_wab_depth{buffer}`, `jam_wab_dropped_total`, `jam_wab_replayed_total` |
 | Availability | `up`, `jam_redis_up{conn}`, `jam_stale_reads_total`, `jam_lock_degraded_total`, `jam_reconstructions_total{source}`, `jam_gateways_reaped_total`, `jam_drain_closes_total`, `jam_host_changes_total{reason}` |
-| Drift (11.6.4) | `jam_playhead_drift_ms`, `jam_transition_skew_ms`, `jam_drift_reports_total{result}` |
+| Drift (11.6.4) | `jam_playhead_drift_seconds`, `jam_transition_skew_seconds` (in seconds since code review batch 4; were `jam_playhead_drift_ms` and `jam_transition_skew_ms`, so their history in Prometheus stops at the rename), `jam_drift_reports_total{result}` |
 | Persistence | `jam_summaries_emitted_total`, `jam_summaries_written_total{result}`, `jam_persist_lag_seconds` |
 
 **Dashboard:** `deploy/grafana/dashboards/jam.json` (generated by `deploy/grafana/build-dashboard.ts`), provisioned read-only: one row per golden signal (traffic, latency, errors, saturation, availability) plus playhead drift, 24 panels with SLO threshold lines. **Live** in the dev stack at http://127.0.0.1:3000 (admin password in `deploy/secrets/grafana_admin_password.txt`), checked 2026-11-27 with every target up and the rules loaded.

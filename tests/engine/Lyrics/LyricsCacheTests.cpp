@@ -10,13 +10,14 @@
 #include "engine/Public/Lyrics/LyricsCache.h"
 #include "engine/Public/Lyrics/LyricsOffsetStore.h"
 #include "engine/Public/Lyrics/LyricsService.h"
+#include "tests/common/TestTempDir.h"
 
 using namespace unsignedhx;
 using namespace unsignedhx::Lyrics;
 
 namespace {
     std::filesystem::path FreshDir(const char* Name) {
-        const auto Dir = std::filesystem::temp_directory_path() / "ytm-lyrics-tests" / Name;
+        const auto Dir = Testing::TestTempDir("ytm-lyrics-tests") / Name;
         std::filesystem::remove_all(Dir);
         return Dir;
     }

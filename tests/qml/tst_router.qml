@@ -45,6 +45,20 @@ TestCase {
         compare(router.backStack.length, 1)
     }
 
+    // Review batch 4: the sidebar opens a playlist with {playlistId, title} while a card sends
+    // thumbnail and subtitle too; the same playlist must not become a second history entry.
+    function test_sameDestinationWithOtherDisplaySeedsIsNotDuplicated() {
+        router.go("playlist", { playlistId: "PLabc", title: "Mix", thumbnail: "https://x/y.jpg", subtitle: "Playlist" })
+        router.go("playlist", { playlistId: "PLabc", title: "Mix" })
+        compare(router.backStack.length, 1)
+        compare(router.current.props.thumbnail, "https://x/y.jpg") // the richer seed stays
+        router.go("playlist", { playlistId: "PLother", title: "Mix" })
+        compare(router.backStack.length, 2)
+        router.go("browse", { browseId: "FEx", browseParams: "a", title: "T" })
+        router.go("browse", { browseId: "FEx", browseParams: "b", title: "T" })
+        compare(router.backStack.length, 4) // params are part of the destination
+    }
+
     function test_historyIsBounded() {
         for (let i = 0; i < 80; ++i)
             router.go("album", { browseId: "MPREb_" + i })

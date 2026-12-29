@@ -247,7 +247,14 @@ TEST(McpCore, FuzzFramingNeverCrashesAndAlwaysAnswersWellFormed) {
             case 0: Msg[Pos] = Alphabet[Rng() % Alphabet.size()]; break;
             case 1: Msg.erase(Pos, 1 + Rng() % 3); break;
             case 2: Msg.insert(Pos, 1, Alphabet[Rng() % Alphabet.size()]); break;
-            case 3: Msg.insert(Pos, Msg.substr(Rng() % Msg.size(), Rng() % 16)); break;
+            case 3: {
+                // Two draws in one argument list run in an unspecified order, so the "fixed seed"
+                // run would differ between compilers: draw them in sequence.
+                const std::size_t From = Rng() % Msg.size();
+                const std::size_t Length = Rng() % 16;
+                Msg.insert(Pos, Msg.substr(From, Length));
+                break;
+            }
             }
         }
         Session.HandleMessage(Msg);

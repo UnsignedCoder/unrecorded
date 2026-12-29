@@ -123,7 +123,9 @@ Item {
         onLoaded: if ("router" in item) item.router = appRouter
     }
 
-    // Routed content. Pages are re-created on navigation (their models reload; history is cheap).
+    // Routed content. A route to a different page component re-creates the page (its model reloads;
+    // history is cheap). Playlist and album share one component, so moving between two of them keeps
+    // the item and it reloads from its new bindings (kind, sourceId, seed).
     Loader {
         id: content
         // Laid out once for the sidebar's target width, then slid by the difference while the
@@ -294,7 +296,8 @@ Item {
         height: visible ? item.implicitHeight : 0
         // Reading `revision` makes the binding re-run on every skin (re)load: a bare function call wouldn't.
         source: SkinManager.revision >= 0 ? SkinManager.componentUrl("PlayerBar") : ""
-        onLoaded: if (item.router !== undefined) item.router = appRouter
+        // `"router" in item` as for the sidebar: a skin's `property var router` reads as undefined until set.
+        onLoaded: if ("router" in item) item.router = appRouter
     }
 
     // --- Player surfaces (7.2, 7.3, 7.13): view state lives in PlayerUi ---
