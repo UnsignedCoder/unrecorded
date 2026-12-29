@@ -59,7 +59,7 @@ Public methods never block on the page. They queue a command for the UI thread a
 | Off | DevTools, host objects |
 | Logging | hosts only, never full URLs (query strings can carry tokens) |
 
-Ad hosts are allowed on purpose: blocking them would make this an ad blocker for free accounts, which the product promises not to be.
+Ad hosts are allowed on purpose: blocking them would make this an ad blocker for free accounts, which the product promises not to be (ADR-0008: the app "does not strip advertisements", and non-Premium accounts get YouTube's own ad-supported playback here). The reason is that promise, not a known playback failure: nothing has shown that a track won't start with them blocked. They are not narrowed to subdomains or paths because no authoritative list of the hosts a YouTube Music ad uses exists, and a guessed list would quietly drop part of an ad's measurement. The hosts are Google's, the same party that already holds the account cookies, so a free user sends them what the website would. Reviewed in ADR-0246.
 
 ## Controller script
 
