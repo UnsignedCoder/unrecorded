@@ -77,7 +77,7 @@ namespace {
             }
             if (Opened && Opened->Plain.size() == AesGcm::KeyBytes) {
                 if (Opened->Format == SecretFormat::DpapiOnly && Protector.WillUseTpm()) {
-                    Result<std::vector<std::uint8_t>> Rewrapped = Protector.Protect(Opened->Plain, L"ytm-desktop cache key");
+                    Result<std::vector<std::uint8_t>> Rewrapped = Protector.Protect(Opened->Plain, "ytm-desktop cache key");
                     if (Rewrapped && SecretProtector::DetectFormat(*Rewrapped) == SecretFormat::TpmWrapped && WriteFileAtomic(KeyFile, *Rewrapped)) {
                         YTM_LOG(LogCache, Info, "Cache key migrated to TPM-wrapped protection");
                     } else {
@@ -95,7 +95,7 @@ namespace {
         if (!Key) {
             return std::unexpected(Key.error());
         }
-        Result<std::vector<std::uint8_t>> Blob = Protector.Protect(*Key, L"ytm-desktop cache key");
+        Result<std::vector<std::uint8_t>> Blob = Protector.Protect(*Key, "ytm-desktop cache key");
         if (!Blob) {
             SecureZeroMemory(Key->data(), Key->size());
             return MakeError(ErrorCode::CryptoError, "could not protect the cache key");

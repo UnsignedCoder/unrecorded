@@ -7,10 +7,10 @@
 #include <algorithm>
 #include <chrono>
 #include <format>
-#include <regex>
 #include <string>
 #include <thread>
 
+#include "engine/Private/Core/UrlHost.h"
 #include "engine/Private/Platform/Win/WebView2Environment.h"
 #include "engine/Public/Auth/WebView2Runtime.h"
 #include "engine/Public/Core/FsNoThrow.h"
@@ -23,6 +23,17 @@ using Microsoft::WRL::ComPtr;
 namespace unsignedhx {
 
 namespace {
+    /** UTF-8 to UTF-16 (window titles). */
+    std::wstring Widen(const std::string_view Text) {
+        if (Text.empty()) {
+            return {};
+        }
+        const int Size = MultiByteToWideChar(CP_UTF8, 0, Text.data(), static_cast<int>(Text.size()), nullptr, 0);
+        std::wstring Out(static_cast<std::size_t>(Size > 0 ? Size : 0), L'\0');
+        MultiByteToWideChar(CP_UTF8, 0, Text.data(), static_cast<int>(Text.size()), Out.data(), Size);
+        return Out;
+    }
+
     std::string Narrow(const std::wstring_view Wide) {
         if (Wide.empty()) {
             return {};
@@ -34,28 +45,6 @@ namespace {
     }
 
     /** Host part of an https URL, lower-cased; empty if not https. */
-    std::wstring HttpsHost(const std::wstring_view Url) {
-        constexpr std::wstring_view Scheme = L"https://";
-        if (Url.size() <= Scheme.size() || _wcsnicmp(Url.data(), Scheme.data(), Scheme.size()) != 0) {
-            return {};
-        }
-        std::wstring_view Rest = Url.substr(Scheme.size());
-        Rest = Rest.substr(0, Rest.find_first_of(L"/?#"));
-        if (Rest.find(L'@') != std::wstring_view::npos) {
-            return {}; // userinfo tricks (https://google.com@evil.example) are never legitimate here
-        }
-        Rest = Rest.substr(0, Rest.find(L':')); // strip port
-        std::wstring Host(Rest);
-        for (wchar_t& Character : Host) {
-            Character = static_cast<wchar_t>(towlower(Character));
-        }
-        return Host;
-    }
-
-    bool HostIsOrEndsWith(const std::wstring& Host, const std::wstring_view Root) {
-        return Host == Root || (Host.size() > Root.size() && Host.ends_with(Root) && Host[Host.size() - Root.size() - 1] == L'.');
-    }
-
     /** State shared between the window procedure and the WebView2 callbacks. */
     struct LoginState {
         HWND Window = nullptr;
@@ -304,24 +293,6 @@ namespace {
     }
 } // namespace
 
-bool IsAllowedLoginNavigation(const std::wstring_view Url) {
-    if (Url == L"about:blank") {
-        return true;
-    }
-    const std::wstring Host = HttpsHost(Url);
-    if (Host.empty()) {
-        return false;
-    }
-    if (HostIsOrEndsWith(Host, L"google.com") || HostIsOrEndsWith(Host, L"youtube.com")) {
-        return true;
-    }
-    // After sign-in Google sets the session on the user's country domain too
-    // (accounts.google.com.ng, accounts.google.de, www.google.co.uk). Exactly `accounts.` or
-    // `www.` + `google.` + one country label, optionally after `com.`/`co.`; nothing else.
-    static const std::wregex CountryGoogle(LR"(^(accounts|www)\.google\.(com?\.)?[a-z]{2}$)");
-    return std::regex_match(Host, CountryGoogle);
-}
-
 Result<void> RemoveProfileDirectory(const std::filesystem::path& Directory, const int Attempts, const std::chrono::milliseconds Delay) {
     Result<void> Removed;
     for (int Attempt = 1; Attempt <= std::max(1, Attempts); ++Attempt) {
@@ -383,7 +354,8 @@ Result<CookieJar> RunInteractiveLogin(const LoginOptions& Options) {
     RegisterClassExW(&Class);
 
     const UINT Dpi = GetDpiForSystem();
-    State.Window = CreateWindowExW(0, Class.lpszClassName, Options.Title.c_str(), WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
+    const std::wstring Title = Widen(Options.Title);
+    State.Window = CreateWindowExW(0, Class.lpszClassName, Title.c_str(), WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
                                    MulDiv(520, static_cast<int>(Dpi), 96), MulDiv(720, static_cast<int>(Dpi), 96), nullptr, nullptr, Instance, nullptr);
     if (!State.Window) {
         if (bUninitCom) { CoUninitialize(); }
@@ -431,9 +403,9 @@ Result<CookieJar> RunInteractiveLogin(const LoginOptions& Options) {
                             Args->get_Uri(&Uri);
                             const std::wstring Url = Uri ? Uri : L"";
                             CoTaskMemFree(Uri);
-                            if (!IsAllowedLoginNavigation(Url)) {
+                            if (const std::string Utf8 = Narrow(Url); !IsAllowedLoginNavigation(Utf8)) {
                                 Args->put_Cancel(TRUE);
-                                YTM_LOG(LogAuth, Warning, "Blocked sign-in navigation to host '{}'", Narrow(HttpsHost(Url)));
+                                YTM_LOG(LogAuth, Warning, "Blocked sign-in navigation to host '{}'", UrlHost::HttpsHost(Utf8));
                             }
                             return S_OK;
                         }).Get(), nullptr);
@@ -454,7 +426,7 @@ Result<CookieJar> RunInteractiveLogin(const LoginOptions& Options) {
                             Sender->get_Source(&Uri);
                             const std::wstring Url = Uri ? Uri : L"";
                             CoTaskMemFree(Uri);
-                            if (bSuccess && HttpsHost(Url) == L"music.youtube.com") {
+                            if (bSuccess && UrlHost::HttpsHost(Narrow(Url)) == "music.youtube.com") {
                                 TryCaptureCookies(&State);
                             }
                             return S_OK;

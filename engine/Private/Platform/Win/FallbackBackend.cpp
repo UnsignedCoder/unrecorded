@@ -223,7 +223,7 @@ struct FallbackBackend::Impl {
                     WebView->Navigate(CurrentWatchUrl.c_str());
                     return S_OK;
                 }
-                if (!FallbackProtocol::IsAllowedNavigation(Url)) {
+                if (!FallbackProtocol::IsAllowedNavigation(Narrow(Url))) {
                     Args->put_Cancel(TRUE);
                     YTM_LOG(LogFallback, Warning, "Fallback blocked navigation to '{}'", HostForLog(Url));
                 }
@@ -236,7 +236,7 @@ struct FallbackBackend::Impl {
                 Args->get_Uri(&Uri);
                 const std::wstring Url = Uri ? Uri : L"";
                 CoTaskMemFree(Uri);
-                if (Url != L"about:blank" && !FallbackProtocol::IsAllowedRequest(Url)) {
+                if (Url != L"about:blank" && !FallbackProtocol::IsAllowedRequest(Narrow(Url))) {
                     Args->put_Cancel(TRUE);
                 }
                 return S_OK;
@@ -310,7 +310,7 @@ struct FallbackBackend::Impl {
                 Request->get_Uri(&Uri);
                 const std::wstring Url = Uri ? Uri : L"";
                 CoTaskMemFree(Uri);
-                if (!FallbackProtocol::IsAllowedRequest(Url)) {
+                if (!FallbackProtocol::IsAllowedRequest(Narrow(Url))) {
                     BlockRequest(Args, Url);
                 }
                 return S_OK;
@@ -342,7 +342,8 @@ struct FallbackBackend::Impl {
             }).Get(),
             nullptr);
 
-        WebView->AddScriptToExecuteOnDocumentCreated(std::wstring(FallbackProtocol::ControllerScript()).c_str(), nullptr);
+        const std::string_view Script = FallbackProtocol::ControllerScript(); // ASCII
+        WebView->AddScriptToExecuteOnDocumentCreated(std::wstring(Script.begin(), Script.end()).c_str(), nullptr);
     }
 
     /**

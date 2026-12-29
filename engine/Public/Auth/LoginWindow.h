@@ -16,8 +16,8 @@ namespace unsignedhx {
          * prompts). Chromium encrypts its own cookie store with DPAPI. Deleted on sign-out.
          */
         std::filesystem::path ProfileDirectory;
-        /** Window title. */
-        std::wstring Title = L"Sign in to YouTube Music";
+        /** Window title (UTF-8). */
+        std::string Title = "Sign in to YouTube Music";
         /** Closes the window when stop is requested (sign-out while it is open). The result is then Cancelled. */
         std::stop_token StopToken;
         /**
@@ -82,6 +82,9 @@ namespace unsignedhx {
     Result<void> RemoveProfileDirectory(const std::filesystem::path& Directory, int Attempts = 20,
                                         std::chrono::milliseconds Delay = std::chrono::milliseconds(250));
 
-    /** @brief True if the URL is an https URL on an allowed sign-in host. Public for tests. */
-    bool IsAllowedLoginNavigation(std::wstring_view Url);
+    /**
+     * @brief True if the URL (UTF-8) is an https URL on an allowed sign-in host. Portable
+     *        (Private/Auth/LoginPolicy.cpp): the Android sign-in WebView applies the same list.
+     */
+    bool IsAllowedLoginNavigation(std::string_view Url);
 } // namespace unsignedhx

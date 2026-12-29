@@ -76,7 +76,7 @@ namespace {
         HttpClient Http{DefaultUserAgent};
         ContextBootstrap Bootstrap{Http, Paths::GetCacheDir() / "innertube_context.json"};
         InnerTubeClient InnerTube{Http, Bootstrap};
-        CredentialStore Credentials{Paths::GetDataDir() / "cookies.bin"};
+        CredentialStore Credentials{Paths::GetNoBackupDir() / "cookies.bin"};
 
         CliSession() {
             if (Result<CookieJar> Jar = Credentials.Load(); Jar) {
@@ -293,7 +293,7 @@ int main(int ArgCount, char** Args) {
         // `login --add-account` adds another Google account to the signed-in profile (1.7.3).
         const bool bAdd = Argv.size() > 2 && Argv[2] == "--add-account";
         Result<CookieJar> Jar = RunInteractiveLogin(LoginOptions{.ProfileDirectory = Paths::GetLocalDir() / "webview2-login",
-                                                                 .Title = bAdd ? L"Add a Google account" : L"Sign in to YouTube Music",
+                                                                 .Title = bAdd ? "Add a Google account" : "Sign in to YouTube Music",
                                                                  .bAddAccount = bAdd});
         if (!Jar) {
             return Fail(Jar.error());
@@ -629,7 +629,7 @@ int main(int ArgCount, char** Args) {
         };
         // Encrypted audio cache + prefetch of the next two tracks (5.6).
         std::unique_ptr<AudioCacheManager> Cache;
-        if (auto Created = AudioCacheManager::Create(Paths::GetCacheDir() / "audio", Paths::GetDataDir() / "audio_cache_key.bin", 2ull * 1024 * 1024 * 1024);
+        if (auto Created = AudioCacheManager::Create(Paths::GetAudioCacheDir(), Paths::GetNoBackupDir() / "audio_cache_key.bin", 2ull * 1024 * 1024 * 1024);
             Created) {
             Cache = std::move(*Created);
         } else {

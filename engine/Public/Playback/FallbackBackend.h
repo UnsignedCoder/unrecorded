@@ -43,13 +43,13 @@ namespace unsignedhx {
          *        hosts stay allowed so free accounts get YouTube's ads exactly as on the website
          *        (doc §8.1); docs/engine/FALLBACK_PLAYER.md has the same list.
          */
-        bool IsAllowedRequest(std::wstring_view Url);
+        bool IsAllowedRequest(std::string_view Url);
 
         /** @brief Top-level navigation allowlist: https music.youtube.com, consent.youtube.com, accounts.google.com. */
-        bool IsAllowedNavigation(std::wstring_view Url);
+        bool IsAllowedNavigation(std::string_view Url);
 
-        /** @brief The script injected into every music.youtube.com document. */
-        std::wstring_view ControllerScript();
+        /** @brief The script injected into every music.youtube.com document (ASCII). */
+        std::string_view ControllerScript();
 
         /**
          * @brief Volume for `video.volume`: the same cubic curve as the native Player, so the

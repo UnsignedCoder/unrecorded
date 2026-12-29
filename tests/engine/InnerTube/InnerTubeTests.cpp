@@ -193,23 +193,25 @@ TEST(FixtureScrubber, LongestFirstCaseInsensitiveAndOwnChannelId) {
 }
 
 TEST(LoginWindow, NavigationAllowlist) {
-    EXPECT_TRUE(IsAllowedLoginNavigation(L"https://accounts.google.com/ServiceLogin?x=1"));
-    EXPECT_TRUE(IsAllowedLoginNavigation(L"https://music.youtube.com/"));
-    EXPECT_TRUE(IsAllowedLoginNavigation(L"https://accounts.youtube.com/accounts/SetSID"));
-    EXPECT_FALSE(IsAllowedLoginNavigation(L"http://accounts.google.com/")) << "plain http";
-    EXPECT_FALSE(IsAllowedLoginNavigation(L"https://google.com.evil.example/"));
-    EXPECT_FALSE(IsAllowedLoginNavigation(L"https://notyoutube.com/"));
-    EXPECT_FALSE(IsAllowedLoginNavigation(L"https://accounts.google.com@evil.example/")) << "userinfo trick";
+    EXPECT_TRUE(IsAllowedLoginNavigation("https://accounts.google.com/ServiceLogin?x=1"));
+    EXPECT_TRUE(IsAllowedLoginNavigation("https://music.youtube.com/"));
+    EXPECT_TRUE(IsAllowedLoginNavigation("https://accounts.youtube.com/accounts/SetSID"));
+    EXPECT_FALSE(IsAllowedLoginNavigation("http://accounts.google.com/")) << "plain http";
+    EXPECT_FALSE(IsAllowedLoginNavigation("https://google.com.evil.example/"));
+    EXPECT_FALSE(IsAllowedLoginNavigation("https://notyoutube.com/"));
+    EXPECT_FALSE(IsAllowedLoginNavigation("https://accounts.google.com@evil.example/")) << "userinfo trick";
     // Google sets the session on the user's country domain after sign-in (seen live: .com.ng).
-    EXPECT_TRUE(IsAllowedLoginNavigation(L"https://accounts.google.com.ng/accounts/SetSID?x=1"));
-    EXPECT_TRUE(IsAllowedLoginNavigation(L"https://accounts.google.de/"));
-    EXPECT_TRUE(IsAllowedLoginNavigation(L"https://www.google.co.uk/"));
-    EXPECT_FALSE(IsAllowedLoginNavigation(L"https://accounts.google.com.ng.evil.example/"));
-    EXPECT_FALSE(IsAllowedLoginNavigation(L"https://evil.google.com.ng/")) << "only accounts. and www.";
-    EXPECT_FALSE(IsAllowedLoginNavigation(L"https://accounts.google.evil/")) << "country label is two letters";
-    EXPECT_FALSE(IsAllowedLoginNavigation(L"https://accounts.google.co.uk.example/"));
-    EXPECT_FALSE(IsAllowedLoginNavigation(L"javascript:alert(1)"));
-    EXPECT_FALSE(IsAllowedLoginNavigation(L"file:///C:/Windows"));
+    EXPECT_TRUE(IsAllowedLoginNavigation("https://accounts.google.com.ng/accounts/SetSID?x=1"));
+    EXPECT_TRUE(IsAllowedLoginNavigation("https://accounts.google.de/"));
+    EXPECT_TRUE(IsAllowedLoginNavigation("https://www.google.co.uk/"));
+    EXPECT_FALSE(IsAllowedLoginNavigation("https://accounts.google.com.ng.evil.example/"));
+    EXPECT_FALSE(IsAllowedLoginNavigation("https://evil.google.com.ng/")) << "only accounts. and www.";
+    EXPECT_FALSE(IsAllowedLoginNavigation("https://accounts.google.evil/")) << "country label is two letters";
+    EXPECT_FALSE(IsAllowedLoginNavigation("https://accounts.google.co.uk.example/"));
+    EXPECT_FALSE(IsAllowedLoginNavigation("javascript:alert(1)"));
+    EXPECT_FALSE(IsAllowedLoginNavigation("file:///C:/Windows"));
+    EXPECT_FALSE(IsAllowedLoginNavigation("https://evil.example\\@accounts.google.com/")) << "backslash in the authority";
+    EXPECT_FALSE(IsAllowedLoginNavigation("https://accounts.google.\xE2\x84\xAA\xE2\x84\xAA/")) << "non-ASCII is never folded";
 }
 
 TEST(ContextBootstrap, LIVE_SignedOutPageYieldsConfig) {

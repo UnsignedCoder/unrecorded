@@ -60,7 +60,7 @@ Result<void> ApiKeyStore::Save(const std::string& ProviderId, const std::string&
         return MakeError(ErrorCode::InvalidArgument, "that doesn't look like an API key");
     }
     Result<std::vector<std::uint8_t>> Blob =
-        Protector.Protect(std::span(reinterpret_cast<const std::uint8_t*>(Trimmed.data()), Trimmed.size()), L"Unrecorded assistant key");
+        Protector.Protect(std::span(reinterpret_cast<const std::uint8_t*>(Trimmed.data()), Trimmed.size()), "Unrecorded assistant key");
     WipeSecret(Trimmed);
     if (!Blob) {
         return std::unexpected(Blob.error());
@@ -96,7 +96,7 @@ Result<std::string> ApiKeyStore::Load(const std::string& ProviderId) const {
     if (Opened->Format == SecretFormat::DpapiOnly && Protector.WillUseTpm()) {
         // Upgrade an older DPAPI-only key file to the TPM-wrapped format (ADR-0140).
         if (Result<std::vector<std::uint8_t>> Rewrapped = Protector.Protect(std::span(reinterpret_cast<const std::uint8_t*>(Key.data()), Key.size()),
-                                                                             L"Unrecorded assistant key");
+                                                                             "Unrecorded assistant key");
             Rewrapped) {
             std::scoped_lock Lock(Mutex);
             (void)WriteFileAtomic(FileFor(ProviderId), *Rewrapped);

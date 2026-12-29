@@ -44,7 +44,7 @@ bool CredentialStore::Exists() const {
 
 Result<void> CredentialStore::Save(const CookieJar& Jar) const {
     std::string Plain = Jar.ToJson().dump();
-    Result<std::vector<std::uint8_t>> Blob = Protector.Protect(std::span(reinterpret_cast<const std::uint8_t*>(Plain.data()), Plain.size()), L"ytm-desktop session");
+    Result<std::vector<std::uint8_t>> Blob = Protector.Protect(std::span(reinterpret_cast<const std::uint8_t*>(Plain.data()), Plain.size()), "ytm-desktop session");
     Wipe(Plain);
     if (!Blob) {
         return std::unexpected(Blob.error());

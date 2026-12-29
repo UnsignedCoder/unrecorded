@@ -24,7 +24,7 @@ void ConnectGroupRecord::Wipe() { SecureZeroMemory(Secret.data(), Secret.size())
 
 namespace ConnectGroupStore {
 
-std::filesystem::path DefaultFile() { return Paths::GetDataDir() / "connect-group.bin"; }
+std::filesystem::path DefaultFile() { return Paths::GetNoBackupDir() / "connect-group.bin"; }
 
 Result<std::optional<ConnectGroupRecord>> Load(const std::filesystem::path& File) {
     std::error_code Ec;
@@ -62,7 +62,7 @@ Result<std::optional<ConnectGroupRecord>> Load(const std::filesystem::path& File
 Result<void> Save(const std::filesystem::path& File, const ConnectGroupRecord& Record) {
     std::string Text = nlohmann::json{{"v", 1}, {"secret", Base64UrlEncode(Record.Secret)}, {"server", Record.ServerUrl}}.dump();
     Result<std::vector<std::uint8_t>> Blob =
-        Protector().Protect(std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(Text.data()), Text.size()), L"Unrecorded Connect group");
+        Protector().Protect(std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(Text.data()), Text.size()), "Unrecorded Connect group");
     SecureZeroMemory(Text.data(), Text.size());
     if (!Blob) {
         return std::unexpected(Blob.error());

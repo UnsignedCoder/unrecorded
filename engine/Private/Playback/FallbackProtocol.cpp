@@ -2,42 +2,15 @@
 
 #include <algorithm>
 #include <array>
-#include <cwctype>
 #include <regex>
 
+#include "engine/Private/Core/UrlHost.h"
 #include "engine/Public/Core/Json.h"
 
 namespace unsignedhx::FallbackProtocol {
 
-namespace {
-    /** Lower-cased host of an https URL; empty if not https or if it has userinfo. */
-    std::wstring HttpsHost(const std::wstring_view Url) {
-        constexpr std::wstring_view Scheme = L"https://";
-        if (Url.size() <= Scheme.size()) {
-            return {};
-        }
-        for (std::size_t I = 0; I < Scheme.size(); ++I) {
-            if (std::towlower(Url[I]) != Scheme[I]) {
-                return {};
-            }
-        }
-        std::wstring_view Rest = Url.substr(Scheme.size());
-        Rest = Rest.substr(0, Rest.find_first_of(L"/?#"));
-        if (Rest.find(L'@') != std::wstring_view::npos || Rest.find(L'\\') != std::wstring_view::npos) {
-            return {};
-        }
-        Rest = Rest.substr(0, Rest.find(L':'));
-        std::wstring Host(Rest);
-        for (wchar_t& C : Host) {
-            C = static_cast<wchar_t>(std::towlower(C));
-        }
-        return Host;
-    }
-
-    bool IsOrSubdomainOf(const std::wstring& Host, const std::wstring_view Root) {
-        return Host == Root || (Host.size() > Root.size() && Host.ends_with(Root) && Host[Host.size() - Root.size() - 1] == L'.');
-    }
-} // namespace
+using UrlHost::HttpsHost;
+using UrlHost::IsOrSubdomainOf;
 
 std::optional<PageEvent> ParsePageMessage(const std::string_view Json) {
     Result<nlohmann::json> Doc = ParseJson(Json, JsonLimits{.MaxDepth = 2, .MaxBytes = 4096});
@@ -83,39 +56,39 @@ std::optional<PageEvent> ParsePageMessage(const std::string_view Json) {
     return Event;
 }
 
-bool IsAllowedRequest(const std::wstring_view Url) {
-    const std::wstring Host = HttpsHost(Url);
+bool IsAllowedRequest(const std::string_view Url) {
+    const std::string Host = HttpsHost(Url);
     if (Host.empty()) {
         return false;
     }
-    static constexpr std::array<std::wstring_view, 11> Roots = {
-        L"youtube.com", L"googlevideo.com", L"ytimg.com",       L"ggpht.com",           L"googleusercontent.com", L"gstatic.com",
-        L"google.com",  L"googleapis.com",  L"doubleclick.net", L"googleadservices.com", L"googlesyndication.com",
+    static constexpr std::array<std::string_view, 11> Roots = {
+        "youtube.com", "googlevideo.com", "ytimg.com",       "ggpht.com",            "googleusercontent.com", "gstatic.com",
+        "google.com",  "googleapis.com",  "doubleclick.net", "googleadservices.com", "googlesyndication.com",
     };
-    for (const std::wstring_view Root : Roots) {
+    for (const std::string_view Root : Roots) {
         if (IsOrSubdomainOf(Host, Root)) {
             return true;
         }
     }
     // Google's country domains (google.com.ng, google.de, google.co.uk), which ad
     // measurement uses. Exactly `[www.]google.` + one or two short labels.
-    static const std::wregex CountryGoogle(LR"(^(www\.)?google\.(com?\.)?[a-z]{2}$)");
+    static const std::regex CountryGoogle(R"(^(www\.)?google\.(com?\.)?[a-z]{2}$)");
     return std::regex_match(Host, CountryGoogle);
 }
 
-bool IsAllowedNavigation(const std::wstring_view Url) {
-    if (Url == L"about:blank") {
+bool IsAllowedNavigation(const std::string_view Url) {
+    if (Url == "about:blank") {
         return true;
     }
-    const std::wstring Host = HttpsHost(Url);
-    return Host == L"music.youtube.com" || Host == L"consent.youtube.com" || Host == L"accounts.google.com";
+    const std::string Host = HttpsHost(Url);
+    return Host == "music.youtube.com" || Host == "consent.youtube.com" || Host == "accounts.google.com";
 }
 
-std::wstring_view ControllerScript() {
+std::string_view ControllerScript() {
     // Runs in the page. It only reads the <video> element and reports its state; commands
     // from the engine are a fixed set with checked arguments. The `v=` is reported so the
     // engine can ignore YouTube Music's own autoplay into another track.
-    static constexpr std::wstring_view Script = LR"JS((() => {
+    static constexpr std::string_view Script = R"JS((() => {
   if (window.top !== window || location.hostname !== 'music.youtube.com') return;
   const wv = window.chrome && window.chrome.webview;
   if (!wv) return;

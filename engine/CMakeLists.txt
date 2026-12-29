@@ -20,7 +20,6 @@ add_library(ytm_engine STATIC
         # --- Crypto ---
         Private/Crypto/Hash.cpp
         Private/Crypto/AesGcm.cpp
-        Private/Crypto/SecretProtector.cpp
         # --- Cache ---
         Private/Cache/EncryptedFile.cpp
         Private/Cache/AudioCacheManager.cpp
@@ -50,6 +49,7 @@ add_library(ytm_engine STATIC
         Private/Auth/CookieJar.cpp
         Private/Auth/SapisidHash.cpp
         Private/Auth/CredentialStore.cpp
+        Private/Auth/LoginPolicy.cpp
         # --- InnerTube ---
         Private/InnerTube/ContextBootstrap.cpp
         Private/InnerTube/InnerTubeClient.cpp

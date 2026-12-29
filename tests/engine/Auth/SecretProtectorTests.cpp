@@ -24,11 +24,11 @@ using namespace unsignedhx;
 
 namespace {
     /** A TPM key name private to this test process. */
-    std::wstring TestKeyName(const wchar_t* Tag) { return std::wstring(L"Unrecorded-SecretWrap-test-") + Tag + L"-" + std::to_wstring(GetCurrentProcessId()); }
+    std::string TestKeyName(const char* Tag) { return std::string("Unrecorded-SecretWrap-test-") + Tag + "-" + std::to_string(GetCurrentProcessId()); }
 
     /** Deletes the test key when the test ends. */
     struct KeyCleanup {
-        std::wstring Name;
+        std::string Name;
         ~KeyCleanup() { (void)SecretProtector::DeleteTpmKey(Name); }
     };
 
@@ -61,7 +61,7 @@ namespace {
 TEST(SecretProtector, DpapiOnlyRoundTripKeepsTheLegacyFormat) {
     const SecretProtector Protector("test-entropy", SecretProtectorOptions{.bUseTpm = false});
     const auto Plain = Bytes("session-secret");
-    Result<std::vector<std::uint8_t>> Blob = Protector.Protect(Plain, L"t");
+    Result<std::vector<std::uint8_t>> Blob = Protector.Protect(Plain, "t");
     ASSERT_TRUE(Blob) << Blob.error().ToString();
     EXPECT_EQ(SecretProtector::DetectFormat(*Blob), SecretFormat::DpapiOnly);
     EXPECT_FALSE(Protector.WillUseTpm());
@@ -74,13 +74,13 @@ TEST(SecretProtector, DpapiOnlyRoundTripKeepsTheLegacyFormat) {
 }
 
 TEST(SecretProtector, TpmWrappedRoundTripAndTamperDetection) {
-    const KeyCleanup Cleanup{TestKeyName(L"roundtrip")};
+    const KeyCleanup Cleanup{TestKeyName("roundtrip")};
     const SecretProtector Protector("test-entropy", SecretProtectorOptions{.bUseTpm = true, .KeyName = Cleanup.Name});
     if (!Protector.WillUseTpm()) {
         GTEST_SKIP() << "no usable TPM (Microsoft Platform Crypto Provider) on this machine";
     }
     const auto Plain = Bytes("SAPISID=abc; SID=def");
-    Result<std::vector<std::uint8_t>> Blob = Protector.Protect(Plain, L"t");
+    Result<std::vector<std::uint8_t>> Blob = Protector.Protect(Plain, "t");
     ASSERT_TRUE(Blob) << Blob.error().ToString();
     ASSERT_EQ(SecretProtector::DetectFormat(*Blob), SecretFormat::TpmWrapped);
     const auto Start = std::chrono::steady_clock::now();
@@ -104,13 +104,13 @@ TEST(SecretProtector, TpmWrappedRoundTripAndTamperDetection) {
 
 TEST(SecretProtector, ABlobIsUselessOnceTheTpmKeyIsGone) {
     // What another machine (or a cleared TPM) sees: DPAPI alone is no longer enough.
-    const std::wstring Name = TestKeyName(L"gone");
+    const std::string Name = TestKeyName("gone");
     const KeyCleanup Cleanup{Name};
     const SecretProtector Protector("test-entropy", SecretProtectorOptions{.bUseTpm = true, .KeyName = Name});
     if (!Protector.WillUseTpm()) {
         GTEST_SKIP() << "no usable TPM";
     }
-    Result<std::vector<std::uint8_t>> Blob = Protector.Protect(Bytes("x"), L"t");
+    Result<std::vector<std::uint8_t>> Blob = Protector.Protect(Bytes("x"), "t");
     ASSERT_TRUE(Blob);
     ASSERT_TRUE(SecretProtector::DeleteTpmKey(Name));
     Result<SecretProtector::Unprotected> Opened = Protector.Unprotect(*Blob);
@@ -144,12 +144,12 @@ TEST(SecretProtector, HostileHeadersAreRejectedWithoutTouchingTheTpm) {
 
 TEST(SecretProtector, DefaultKeyNameIsolatesOverrideHomes) {
     // ctest sets YTM_DESKTOP_HOME, so tests never share the real profile's key.
-    EXPECT_NE(SecretProtector::DefaultKeyName(), L"Unrecorded-SecretWrap-v1");
-    EXPECT_TRUE(SecretProtector::DefaultKeyName().starts_with(L"Unrecorded-SecretWrap-v1-home-"));
+    EXPECT_NE(SecretProtector::DefaultKeyName(), "Unrecorded-SecretWrap-v1");
+    EXPECT_TRUE(SecretProtector::DefaultKeyName().starts_with("Unrecorded-SecretWrap-v1-home-"));
 }
 
 TEST(SecretProtector, CredentialStoreMigratesALegacyBlob) {
-    const KeyCleanup Cleanup{TestKeyName(L"cookies")};
+    const KeyCleanup Cleanup{TestKeyName("cookies")};
     const SecretProtectorOptions Options{.bUseTpm = true, .KeyName = Cleanup.Name};
     if (!SecretProtector("probe", Options).WillUseTpm()) {
         GTEST_SKIP() << "no usable TPM";

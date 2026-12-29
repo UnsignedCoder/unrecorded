@@ -22,8 +22,8 @@ namespace unsignedhx {
     struct SecretProtectorOptions {
         /** Wrap with the TPM when one is usable; false writes DPAPI-only blobs (and still reads both). */
         bool bUseTpm = true;
-        /** Name of the user-scoped TPM key; empty means SecretProtector::DefaultKeyName(). */
-        std::wstring KeyName;
+        /** Name of the user-scoped TPM key (ASCII letters, digits, `-`, `.`, `_`); empty means SecretProtector::DefaultKeyName(). */
+        std::string KeyName;
     };
 
     /**
@@ -70,9 +70,9 @@ namespace unsignedhx {
         /**
          * @brief Protects Plain: TPM envelope when a TPM is usable and allowed, else DPAPI-only.
          * @param Plain Secret bytes (at most 1 MiB).
-         * @param Description DPAPI description stored in the blob (not secret).
+         * @param Description DPAPI description stored in the blob (UTF-8, not secret).
          */
-        Result<std::vector<std::uint8_t>> Protect(std::span<const std::uint8_t> Plain, const wchar_t* Description) const;
+        Result<std::vector<std::uint8_t>> Protect(std::span<const std::uint8_t> Plain, std::string_view Description) const;
 
         /**
          * @brief Recovers a secret in either format.
@@ -93,13 +93,13 @@ namespace unsignedhx {
          * @brief `Unrecorded-SecretWrap-v1`, plus a hash of YTM_DESKTOP_HOME when that override is
          *        set, so test and CLI homes never share (or delete) the real profile's key.
          */
-        static std::wstring DefaultKeyName();
+        static std::string DefaultKeyName();
 
         /**
          * @brief Deletes a user-scoped TPM key (tests, and a future "reset secure storage").
          * @param Name Key name; succeeds if it doesn't exist.
          */
-        static Result<void> DeleteTpmKey(const std::wstring& Name);
+        static Result<void> DeleteTpmKey(const std::string& Name);
 
     private:
         /** DPAPI entropy bytes. */

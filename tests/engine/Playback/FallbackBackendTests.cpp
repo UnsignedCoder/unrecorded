@@ -41,43 +41,45 @@ TEST(FallbackProtocol, AcceptsOnlyTheFixedMessageShape) {
 }
 
 TEST(FallbackProtocol, RequestAndNavigationAllowlists) {
-    EXPECT_TRUE(IsAllowedRequest(L"https://music.youtube.com/youtubei/v1/player"));
-    EXPECT_TRUE(IsAllowedRequest(L"https://rr3---sn-abc.googlevideo.com/videoplayback?x=1"));
-    EXPECT_TRUE(IsAllowedRequest(L"https://i.ytimg.com/vi/x/hq.jpg"));
-    EXPECT_TRUE(IsAllowedRequest(L"https://yt3.ggpht.com/a")); EXPECT_TRUE(IsAllowedRequest(L"https://lh3.googleusercontent.com/a"));
-    EXPECT_TRUE(IsAllowedRequest(L"HTTPS://WWW.GSTATIC.COM/x.js"));
-    EXPECT_TRUE(IsAllowedRequest(L"https://jnn-pa.googleapis.com/$rpc/x"));
-    EXPECT_TRUE(IsAllowedRequest(L"https://googleads.g.doubleclick.net/pagead/x"));
-    EXPECT_TRUE(IsAllowedRequest(L"https://tpc.googlesyndication.com/x"));
-    EXPECT_TRUE(IsAllowedRequest(L"https://www.google.com.ng/pagead/1p-conversion"));
-    EXPECT_TRUE(IsAllowedRequest(L"https://www.google.de/x"));
-    EXPECT_TRUE(IsAllowedRequest(L"https://google.co.uk/x"));
-    EXPECT_FALSE(IsAllowedRequest(L"https://google.evil.ng/x"));
-    EXPECT_FALSE(IsAllowedRequest(L"https://google.com.evil/x"));
-    EXPECT_FALSE(IsAllowedRequest(L"https://www.googletagmanager.com/gtm.js")); // analytics stays blocked
-    EXPECT_FALSE(IsAllowedRequest(L"http://music.youtube.com/"));               // not https
-    EXPECT_FALSE(IsAllowedRequest(L"https://evil.example/youtube.com"));        // path trick
-    EXPECT_FALSE(IsAllowedRequest(L"https://youtube.com.evil.example/"));       // suffix trick
-    EXPECT_FALSE(IsAllowedRequest(L"https://notyoutube.com/"));                 // label trick
-    EXPECT_FALSE(IsAllowedRequest(L"https://music.youtube.com@evil.example/"));  // userinfo trick
-    EXPECT_FALSE(IsAllowedRequest(L"https://evil.example\\@music.youtube.com/"));
-    EXPECT_FALSE(IsAllowedRequest(L"wss://music.youtube.com/"));
-    EXPECT_FALSE(IsAllowedRequest(L"file:///C:/Windows/win.ini"));
+    EXPECT_TRUE(IsAllowedRequest("https://music.youtube.com/youtubei/v1/player"));
+    EXPECT_TRUE(IsAllowedRequest("https://rr3---sn-abc.googlevideo.com/videoplayback?x=1"));
+    EXPECT_TRUE(IsAllowedRequest("https://i.ytimg.com/vi/x/hq.jpg"));
+    EXPECT_TRUE(IsAllowedRequest("https://yt3.ggpht.com/a")); EXPECT_TRUE(IsAllowedRequest("https://lh3.googleusercontent.com/a"));
+    EXPECT_TRUE(IsAllowedRequest("HTTPS://WWW.GSTATIC.COM/x.js"));
+    EXPECT_TRUE(IsAllowedRequest("https://jnn-pa.googleapis.com/$rpc/x"));
+    EXPECT_TRUE(IsAllowedRequest("https://googleads.g.doubleclick.net/pagead/x"));
+    EXPECT_TRUE(IsAllowedRequest("https://tpc.googlesyndication.com/x"));
+    EXPECT_TRUE(IsAllowedRequest("https://www.google.com.ng/pagead/1p-conversion"));
+    EXPECT_TRUE(IsAllowedRequest("https://www.google.de/x"));
+    EXPECT_TRUE(IsAllowedRequest("https://google.co.uk/x"));
+    EXPECT_FALSE(IsAllowedRequest("https://google.evil.ng/x"));
+    EXPECT_FALSE(IsAllowedRequest("https://google.com.evil/x"));
+    EXPECT_FALSE(IsAllowedRequest("https://www.googletagmanager.com/gtm.js")); // analytics stays blocked
+    EXPECT_FALSE(IsAllowedRequest("http://music.youtube.com/"));               // not https
+    EXPECT_FALSE(IsAllowedRequest("https://evil.example/youtube.com"));        // path trick
+    EXPECT_FALSE(IsAllowedRequest("https://youtube.com.evil.example/"));       // suffix trick
+    EXPECT_FALSE(IsAllowedRequest("https://notyoutube.com/"));                 // label trick
+    EXPECT_FALSE(IsAllowedRequest("https://music.youtube.com@evil.example/"));  // userinfo trick
+    EXPECT_FALSE(IsAllowedRequest("https://evil.example\\@music.youtube.com/"));
+    EXPECT_FALSE(IsAllowedRequest("wss://music.youtube.com/"));
+    EXPECT_FALSE(IsAllowedRequest("file:///C:/Windows/win.ini"));
+    // UTF-8 hosts are compared byte for byte: U+212A KELVIN SIGN is not folded to 'k'.
+    EXPECT_FALSE(IsAllowedRequest("https://googleads.g.doubleclic\xE2\x84\xAA.net/x"));
 
-    EXPECT_TRUE(IsAllowedNavigation(L"https://music.youtube.com/watch?v=dQw4w9WgXcQ"));
-    EXPECT_TRUE(IsAllowedNavigation(L"https://consent.youtube.com/m?continue=x"));
-    EXPECT_TRUE(IsAllowedNavigation(L"about:blank"));
-    EXPECT_FALSE(IsAllowedNavigation(L"https://www.youtube.com/watch?v=dQw4w9WgXcQ")); // only YTM itself
-    EXPECT_FALSE(IsAllowedNavigation(L"https://example.com/"));
-    EXPECT_FALSE(IsAllowedNavigation(L"javascript:alert(1)"));
+    EXPECT_TRUE(IsAllowedNavigation("https://music.youtube.com/watch?v=dQw4w9WgXcQ"));
+    EXPECT_TRUE(IsAllowedNavigation("https://consent.youtube.com/m?continue=x"));
+    EXPECT_TRUE(IsAllowedNavigation("about:blank"));
+    EXPECT_FALSE(IsAllowedNavigation("https://www.youtube.com/watch?v=dQw4w9WgXcQ")); // only YTM itself
+    EXPECT_FALSE(IsAllowedNavigation("https://example.com/"));
+    EXPECT_FALSE(IsAllowedNavigation("javascript:alert(1)"));
 }
 
 TEST(FallbackProtocol, ControllerScriptIsScopedToTheTopLevelYtmDocument) {
-    const std::wstring_view Script = ControllerScript();
-    EXPECT_NE(Script.find(L"window.top !== window"), std::wstring_view::npos);
-    EXPECT_NE(Script.find(L"location.hostname !== 'music.youtube.com'"), std::wstring_view::npos);
-    EXPECT_EQ(Script.find(L"eval("), std::wstring_view::npos);
-    EXPECT_EQ(Script.find(L"innerHTML"), std::wstring_view::npos);
+    const std::string_view Script = ControllerScript();
+    EXPECT_NE(Script.find("window.top !== window"), std::string_view::npos);
+    EXPECT_NE(Script.find("location.hostname !== 'music.youtube.com'"), std::string_view::npos);
+    EXPECT_EQ(Script.find("eval("), std::string_view::npos);
+    EXPECT_EQ(Script.find("innerHTML"), std::string_view::npos);
 }
 
 namespace {
@@ -218,9 +220,9 @@ function scenario() {
 
 TEST(FallbackProtocol, ControllerScriptHoldsTheWantedVolumeAgainstThePage) {
     std::string Script;
-    for (const wchar_t C : ControllerScript()) {
-        ASSERT_LT(static_cast<unsigned>(C), 128u) << "the controller script is ASCII";
-        Script.push_back(static_cast<char>(C));
+    for (const char C : ControllerScript()) {
+        ASSERT_LT(static_cast<unsigned char>(C), 128u) << "the controller script is ASCII";
+        Script.push_back(C);
     }
     JsSandbox Box(BoxPath());
     const Result<void> Loaded = Box.Load(std::string(FakePage) + Script + Scenario);

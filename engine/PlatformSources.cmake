@@ -6,13 +6,16 @@
 # YTM_ENGINE_SEAM_SOURCES_POSIX    POSIX halves (Linux, Android, macOS), real implementations or
 #                                  explicit "not on this platform" errors.
 # YTM_ENGINE_SEAM_SOURCES_ANDROID  Android-only halves; each replaces the POSIX file of the same name.
-
+#
+# A class with only a Windows file so far (SecretProtector: Keystore through IAndroidHost in
+# 14.1.2) has no POSIX entry yet; ANDROID_PORTABILITY.md tracks which.
 
 set(YTM_ENGINE_SEAM_SOURCES_WIN
         Private/Platform/Win/SafeFs.cpp
         Private/Platform/Win/LogSink.cpp
         Private/Platform/Win/Paths.cpp
-        Private/Platform/Win/ProcessHardening.cpp)
+        Private/Platform/Win/ProcessHardening.cpp
+        Private/Platform/Win/SecretProtector.cpp)
 
 set(YTM_ENGINE_SEAM_SOURCES_POSIX
         Private/Platform/Posix/SafeFs.cpp

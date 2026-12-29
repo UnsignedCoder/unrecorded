@@ -43,18 +43,35 @@ namespace {
         }
     };
 
-    /** Key names come back from files we read: a closed charset keeps them plain identifiers. */
-    bool IsValidKeyName(const std::wstring& Name) {
-        if (Name.empty() || Name.size() * sizeof(wchar_t) > MaxKeyNameBytes) {
+    /**
+     * Key names come back from files we read: a closed ASCII charset keeps them plain identifiers.
+     * The limit is in envelope bytes, where the name is stored as UTF-16 (two bytes a character).
+     */
+    bool IsValidKeyName(const std::string_view Name) {
+        if (Name.empty() || Name.size() * sizeof(char16_t) > MaxKeyNameBytes) {
             return false;
         }
-        for (const wchar_t C : Name) {
-            const bool bOk = (C >= L'0' && C <= L'9') || (C >= L'a' && C <= L'z') || (C >= L'A' && C <= L'Z') || C == L'-' || C == L'.' || C == L'_';
+        for (const char C : Name) {
+            const bool bOk = (C >= '0' && C <= '9') || (C >= 'a' && C <= 'z') || (C >= 'A' && C <= 'Z') || C == '-' || C == '.' || C == '_';
             if (!bOk) {
                 return false;
             }
         }
         return true;
+    }
+
+    /** A valid (ASCII) key name as the wide string CNG takes and the envelope stores. */
+    std::wstring WideKeyName(const std::string_view Name) { return std::wstring(Name.begin(), Name.end()); }
+
+    /** UTF-8 to UTF-16 for the DPAPI description (not secret, shown by nothing we ship). */
+    std::wstring WideText(const std::string_view Text) {
+        if (Text.empty()) {
+            return {};
+        }
+        const int Size = MultiByteToWideChar(CP_UTF8, 0, Text.data(), static_cast<int>(Text.size()), nullptr, 0);
+        std::wstring Out(static_cast<std::size_t>(Size > 0 ? Size : 0), L'\0');
+        MultiByteToWideChar(CP_UTF8, 0, Text.data(), static_cast<int>(Text.size()), Out.data(), Size);
+        return Out;
     }
 
     /** True for the errors that mean "this key is gone for good" rather than "the TPM is busy/failing". */
@@ -156,15 +173,15 @@ SecretProtector::SecretProtector(const std::string_view InEntropy, SecretProtect
     }
 }
 
-std::wstring SecretProtector::DefaultKeyName() {
-    std::wstring Name = L"Unrecorded-SecretWrap-v1";
+std::string SecretProtector::DefaultKeyName() {
+    std::string Name = "Unrecorded-SecretWrap-v1";
     wchar_t* Home = nullptr;
     std::size_t Length = 0;
     if (_wdupenv_s(&Home, &Length, L"YTM_DESKTOP_HOME") == 0 && Home && *Home) {
         const std::filesystem::path HomePath(Home);
         const std::u8string Utf8 = HomePath.u8string();
         const std::string Hex = Hash::ToHex(Hash::Sha256(std::string_view(reinterpret_cast<const char*>(Utf8.data()), Utf8.size()))).substr(0, 16);
-        Name += L"-home-" + std::wstring(Hex.begin(), Hex.end());
+        Name += "-home-" + Hex;
     }
     free(Home);
     return Name;
@@ -176,7 +193,7 @@ bool SecretProtector::WillUseTpm() const {
     }
     NcryptHandle Provider;
     NcryptHandle Key;
-    return OpenTpmKey(Options.KeyName, true, Provider, Key).has_value();
+    return OpenTpmKey(WideKeyName(Options.KeyName), true, Provider, Key).has_value();
 }
 
 SecretFormat SecretProtector::DetectFormat(const std::span<const std::uint8_t> Blob) {
@@ -189,7 +206,7 @@ SecretFormat SecretProtector::DetectFormat(const std::span<const std::uint8_t> B
     return SecretFormat::Unknown;
 }
 
-Result<std::vector<std::uint8_t>> SecretProtector::Protect(const std::span<const std::uint8_t> Plain, const wchar_t* Description) const {
+Result<std::vector<std::uint8_t>> SecretProtector::Protect(const std::span<const std::uint8_t> Plain, const std::string_view Description) const {
     if (Plain.size() > MaxPlainBytes) {
         return MakeError(ErrorCode::InvalidArgument, "secret too large");
     }
@@ -197,7 +214,8 @@ Result<std::vector<std::uint8_t>> SecretProtector::Protect(const std::span<const
     DATA_BLOB In{static_cast<DWORD>(Plain.size()), const_cast<BYTE*>(Plain.data())};
     DATA_BLOB EntropyBlob{static_cast<DWORD>(Entropy.size()), reinterpret_cast<BYTE*>(const_cast<char*>(Entropy.data()))};
     DATA_BLOB Out{};
-    if (!CryptProtectData(&In, Description, &EntropyBlob, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &Out)) {
+    const std::wstring WideDescription = WideText(Description);
+    if (!CryptProtectData(&In, WideDescription.c_str(), &EntropyBlob, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &Out)) {
         return MakeError(ErrorCode::CryptoError, std::format("CryptProtectData failed ({})", GetLastError()));
     }
     std::vector<std::uint8_t> Dpapi(Out.pbData, Out.pbData + Out.cbData);
@@ -209,7 +227,7 @@ Result<std::vector<std::uint8_t>> SecretProtector::Protect(const std::span<const
     }
     NcryptHandle Provider;
     NcryptHandle Key;
-    if (Result<void> Opened = OpenTpmKey(Options.KeyName, true, Provider, Key); !Opened) {
+    if (Result<void> Opened = OpenTpmKey(WideKeyName(Options.KeyName), true, Provider, Key); !Opened) {
         return Dpapi; // no usable TPM: DPAPI-only, exactly as before ADR-0140
     }
     Result<std::vector<std::uint8_t>> DataKey = AesGcm::RandomBytes(AesGcm::KeyBytes);
@@ -242,9 +260,11 @@ Result<std::vector<std::uint8_t>> SecretProtector::Protect(const std::span<const
     std::vector<std::uint8_t> Envelope(std::begin(Magic), std::end(Magic));
     Envelope.push_back(EnvelopeVersion);
     Envelope.push_back(OaepId);
-    const std::size_t NameBytes = Options.KeyName.size() * sizeof(wchar_t);
+    // The name is stored as UTF-16 (the format since ADR-0140; wchar_t is UTF-16 on Windows).
+    const std::wstring WideName = WideKeyName(Options.KeyName);
+    const std::size_t NameBytes = WideName.size() * sizeof(wchar_t);
     PutU16(Envelope, NameBytes);
-    const auto* NameData = reinterpret_cast<const std::uint8_t*>(Options.KeyName.data());
+    const auto* NameData = reinterpret_cast<const std::uint8_t*>(WideName.data());
     Envelope.insert(Envelope.end(), NameData, NameData + NameBytes);
     PutU16(Envelope, Wrapped->size());
     Envelope.insert(Envelope.end(), Wrapped->begin(), Wrapped->end());
@@ -295,7 +315,11 @@ Result<SecretProtector::Unprotected> SecretProtector::Unprotect(const std::span<
             }
             std::wstring Name(NameBytes / sizeof(wchar_t), L'\0');
             std::memcpy(Name.data(), NameSpan.data(), NameBytes);
-            if (!IsValidKeyName(Name)) {
+            std::string Narrow;
+            for (const wchar_t C : Name) {
+                Narrow.push_back(C < 0x80 ? static_cast<char>(C) : '?'); // '?' fails the charset check below
+            }
+            if (!IsValidKeyName(Narrow)) {
                 return MakeError(ErrorCode::CryptoError, "protected secret names an invalid key");
             }
             NcryptHandle Provider;
@@ -337,13 +361,13 @@ Result<SecretProtector::Unprotected> SecretProtector::Unprotect(const std::span<
     return Result;
 }
 
-Result<void> SecretProtector::DeleteTpmKey(const std::wstring& Name) {
+Result<void> SecretProtector::DeleteTpmKey(const std::string& Name) {
     if (!IsValidKeyName(Name)) {
         return MakeError(ErrorCode::InvalidArgument, "invalid key name");
     }
     NcryptHandle Provider;
     NcryptHandle Key;
-    Result<void> Opened = OpenTpmKey(Name, false, Provider, Key);
+    Result<void> Opened = OpenTpmKey(WideKeyName(Name), false, Provider, Key);
     if (!Opened) {
         return Opened.error().Code == ErrorCode::CryptoError ? Result<void>{} : Opened; // already gone
     }
