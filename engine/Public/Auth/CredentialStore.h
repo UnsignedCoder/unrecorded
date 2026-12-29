@@ -21,7 +21,7 @@ namespace unsignedhx {
      * another machine. What it does NOT: malware running as this user on this PC (it can
      * call DPAPI and the TPM too). See the threat model in docs/SECURITY.md (M0-09).
      *
-     * @note Plaintext buffers are wiped with SecureZeroMemory after use.
+     * @note Plaintext buffers are wiped with SecureMemory::Zero after use.
      * @see docs/engine/AUTH.md
      */
     class CredentialStore {

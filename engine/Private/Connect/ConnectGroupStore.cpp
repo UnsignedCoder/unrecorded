@@ -5,12 +5,11 @@
 #include <iterator>
 #include <vector>
 
-#include <windows.h>
-
 #include "engine/Public/Core/AtomicFile.h"
 #include "engine/Public/Core/Json.h"
 #include "engine/Public/Core/Paths.h"
 #include "engine/Public/Crypto/SecretProtector.h"
+#include "engine/Public/Crypto/SecureMemory.h"
 #include "engine/Public/Jam/JamIdentity.h"
 
 namespace unsignedhx {
@@ -20,7 +19,7 @@ namespace {
     SecretProtector Protector() { return SecretProtector("unrecorded-connect-group-v1", SecretProtectorOptions{.bUseTpm = false, .KeyName = {}}); }
 } // namespace
 
-void ConnectGroupRecord::Wipe() { SecureZeroMemory(Secret.data(), Secret.size()); }
+void ConnectGroupRecord::Wipe() { SecureMemory::Zero(Secret.data(), Secret.size()); }
 
 namespace ConnectGroupStore {
 
@@ -41,10 +40,10 @@ Result<std::optional<ConnectGroupRecord>> Load(const std::filesystem::path& File
         return std::unexpected(Plain.error());
     }
     const std::string Text(Plain->Plain.begin(), Plain->Plain.end());
-    SecureZeroMemory(Plain->Plain.data(), Plain->Plain.size());
+    SecureMemory::Zero(Plain->Plain.data(), Plain->Plain.size());
     Result<nlohmann::json> Doc = ParseJson(Text, JsonLimits{.MaxDepth = 4, .MaxBytes = 8192});
     std::string Scratch = Text;
-    SecureZeroMemory(Scratch.data(), Scratch.size());
+    SecureMemory::Zero(Scratch.data(), Scratch.size());
     if (!Doc || !Doc->is_object() || Doc->value("v", 0) != 1 || !(*Doc)["secret"].is_string() || !(*Doc)["server"].is_string()) {
         return MakeError(ErrorCode::CryptoError, "Connect group file has an unknown format");
     }
@@ -54,7 +53,7 @@ Result<std::optional<ConnectGroupRecord>> Load(const std::filesystem::path& File
     }
     ConnectGroupRecord Out;
     std::copy_n(Secret->begin(), 32, Out.Secret.begin());
-    SecureZeroMemory(Secret->data(), Secret->size());
+    SecureMemory::Zero(Secret->data(), Secret->size());
     Out.ServerUrl = (*Doc)["server"].get<std::string>();
     return std::optional<ConnectGroupRecord>(std::move(Out));
 }
@@ -63,7 +62,7 @@ Result<void> Save(const std::filesystem::path& File, const ConnectGroupRecord& R
     std::string Text = nlohmann::json{{"v", 1}, {"secret", Base64UrlEncode(Record.Secret)}, {"server", Record.ServerUrl}}.dump();
     Result<std::vector<std::uint8_t>> Blob =
         Protector().Protect(std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(Text.data()), Text.size()), "Unrecorded Connect group");
-    SecureZeroMemory(Text.data(), Text.size());
+    SecureMemory::Zero(Text.data(), Text.size());
     if (!Blob) {
         return std::unexpected(Blob.error());
     }

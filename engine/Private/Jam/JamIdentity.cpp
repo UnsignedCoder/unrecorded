@@ -10,6 +10,7 @@
 
 #include "engine/Public/Core/AtomicFile.h"
 #include "engine/Public/Core/LogCategories.h"
+#include "engine/Public/Crypto/SecureMemory.h"
 
 namespace unsignedhx {
 
@@ -88,7 +89,7 @@ Result<std::vector<std::uint8_t>> Base64UrlDecode(const std::string_view Text) {
     return Out;
 }
 
-JamIdentity::~JamIdentity() { SecureZeroMemory(Secret.data(), Secret.size()); }
+JamIdentity::~JamIdentity() { SecureMemory::Zero(Secret.data(), Secret.size()); }
 
 JamIdentity JamIdentity::FromSeed(const Ed25519::Seed& Seed) {
     JamIdentity Out;
@@ -100,11 +101,11 @@ JamIdentity JamIdentity::FromSeed(const Ed25519::Seed& Seed) {
 
 Result<JamIdentity> JamIdentity::CreateEphemeral() {
     Ed25519::Seed Seed{};
-    if (!BCRYPT_SUCCESS(BCryptGenRandom(nullptr, Seed.data(), static_cast<ULONG>(Seed.size()), BCRYPT_USE_SYSTEM_PREFERRED_RNG))) {
-        return MakeError(ErrorCode::CryptoError, "BCryptGenRandom failed");
+    if (Result<void> Filled = SecureMemory::Random(Seed); !Filled) {
+        return std::unexpected(Filled.error());
     }
     JamIdentity Out = FromSeed(Seed);
-    SecureZeroMemory(Seed.data(), Seed.size());
+    SecureMemory::Zero(Seed.data(), Seed.size());
     return Out;
 }
 
@@ -127,13 +128,13 @@ Result<JamIdentity> JamIdentity::LoadOrCreate(const std::filesystem::path& File)
         if (bShapeOk) {
             std::memcpy(Seed.data(), Output.pbData + 1, Seed.size());
         }
-        SecureZeroMemory(Output.pbData, Output.cbData);
+        SecureMemory::Zero(Output.pbData, Output.cbData);
         LocalFree(Output.pbData);
         if (!bShapeOk) {
             return MakeError(ErrorCode::CryptoError, "Jam key file has an unknown format");
         }
         JamIdentity Out = FromSeed(Seed);
-        SecureZeroMemory(Seed.data(), Seed.size());
+        SecureMemory::Zero(Seed.data(), Seed.size());
         return Out;
     }
 
@@ -148,7 +149,7 @@ Result<JamIdentity> JamIdentity::LoadOrCreate(const std::filesystem::path& File)
     DATA_BLOB Entr = EntropyBlob();
     DATA_BLOB Output{};
     const BOOL bOk = CryptProtectData(&Input, L"Unrecorded Jam key", &Entr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &Output);
-    SecureZeroMemory(Plain, sizeof(Plain));
+    SecureMemory::Zero(Plain, sizeof(Plain));
     if (!bOk) {
         return MakeError(ErrorCode::CryptoError, std::format("CryptProtectData failed ({})", GetLastError()));
     }

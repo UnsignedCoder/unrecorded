@@ -16,14 +16,16 @@ set(YTM_ENGINE_SEAM_SOURCES_WIN
         Private/Platform/Win/Paths.cpp
         Private/Platform/Win/ProcessHardening.cpp
         Private/Platform/Win/SecretProtector.cpp
-        Private/Platform/Win/NetworkMonitor.cpp)
+        Private/Platform/Win/NetworkMonitor.cpp
+        Private/Platform/Win/SecureMemory.cpp)
 
 set(YTM_ENGINE_SEAM_SOURCES_POSIX
         Private/Platform/Posix/SafeFs.cpp
         Private/Platform/Posix/LogSink.cpp
         Private/Platform/Posix/Paths.cpp
         Private/Platform/Posix/ProcessHardening.cpp
-        Private/Platform/Posix/NetworkMonitor.cpp)
+        Private/Platform/Posix/NetworkMonitor.cpp
+        Private/Platform/Posix/SecureMemory.cpp)
 
 set(YTM_ENGINE_SEAM_SOURCES_ANDROID
         Private/Platform/Android/LogSink.cpp)

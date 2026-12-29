@@ -4,10 +4,8 @@
 #include <array>
 #include <vector>
 
-#include <windows.h>
-#include <bcrypt.h>
-
 #include "engine/Public/Crypto/Hash.h"
+#include "engine/Public/Crypto/SecureMemory.h"
 
 namespace unsignedhx::Pkce {
 
@@ -38,14 +36,7 @@ std::string Base64Url(const std::span<const std::uint8_t> Bytes) {
 }
 
 Result<void> RandomBytes(const std::span<std::uint8_t> Out) {
-    if (Out.empty()) {
-        return {};
-    }
-    const NTSTATUS Status = BCryptGenRandom(nullptr, Out.data(), static_cast<ULONG>(Out.size()), BCRYPT_USE_SYSTEM_PREFERRED_RNG);
-    if (!BCRYPT_SUCCESS(Status)) {
-        return MakeError(ErrorCode::CryptoError, "the system random number generator failed");
-    }
-    return {};
+    return SecureMemory::Random(Out);
 }
 
 Result<std::string> MakeVerifier() {
@@ -54,7 +45,7 @@ Result<std::string> MakeVerifier() {
         return std::unexpected(R.error());
     }
     std::string Verifier = Base64Url(Bytes);
-    SecureZeroMemory(Bytes.data(), Bytes.size());
+    SecureMemory::Zero(Bytes.data(), Bytes.size());
     return Verifier;
 }
 

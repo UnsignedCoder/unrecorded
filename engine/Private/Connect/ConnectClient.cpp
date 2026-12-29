@@ -7,8 +7,6 @@
 #include <random>
 #include <set>
 
-#include <windows.h>
-
 #include "engine/Public/Connect/ConnectCrypto.h"
 #include "engine/Public/Connect/ConnectDevices.h"
 #include "engine/Public/Connect/ConnectGroupStore.h"
@@ -16,6 +14,7 @@
 #include "engine/Public/Connect/ConnectProtocol.h"
 #include "engine/Public/Core/LogCategories.h"
 #include "engine/Public/Crypto/AesGcm.h"
+#include "engine/Public/Crypto/SecureMemory.h"
 #include "engine/Public/Jam/ClockSync.h"
 #include "engine/Public/Jam/JamIdentity.h"
 #include "engine/Public/Jam/JamLink.h"
@@ -897,14 +896,14 @@ void ConnectClient::Run(std::stop_token Token) {
         if (Kind == "rekey") {
             std::string SecretText = B["group_secret"].get<std::string>();
             Result<std::vector<std::uint8_t>> Secret = Base64UrlDecode(SecretText);
-            SecureZeroMemory(SecretText.data(), SecretText.size());
+            SecureMemory::Zero(SecretText.data(), SecretText.size());
             if (!Secret || Secret->size() != 32 || !St.Group) {
                 return;
             }
             SendBox("rekey_ack", nlohmann::json::object(), From);
             ConnectGroupRecord Next;
             std::copy_n(Secret->begin(), 32, Next.Secret.begin());
-            SecureZeroMemory(Secret->data(), Secret->size());
+            SecureMemory::Zero(Secret->data(), Secret->size());
             Next.ServerUrl = St.Group->ServerUrl;
             YTM_LOG(LogConnect, Info, "Moving to the group's new key (a device was removed)");
             Send("leave", nlohmann::json::object());
@@ -1048,7 +1047,7 @@ void ConnectClient::Run(std::stop_token Token) {
                 }
                 ConnectGroupRecord Record;
                 Record.Secret = G->Secret;
-                SecureZeroMemory(G->Secret.data(), G->Secret.size());
+                SecureMemory::Zero(G->Secret.data(), G->Secret.size());
                 Record.ServerUrl = St.Target.Url;
                 const std::string Inviter = G->InviterName;
                 St.Joiner.reset();
@@ -1131,7 +1130,7 @@ void ConnectClient::Run(std::stop_token Token) {
                 }
                 ConnectGroupRecord Next;
                 Next.Secret = *Secret;
-                SecureZeroMemory(Secret->data(), Secret->size());
+                SecureMemory::Zero(Secret->data(), Secret->size());
                 Next.ServerUrl = St.Group->ServerUrl;
                 const std::string SecretText = Base64UrlEncode(Next.Secret);
                 St.RekeyWaiting.clear();
@@ -1318,7 +1317,7 @@ void ConnectClient::Run(std::stop_token Token) {
         }
         ConnectGroupRecord Record;
         Record.Secret = *Secret;
-        SecureZeroMemory(Secret->data(), Secret->size());
+        SecureMemory::Zero(Secret->data(), Secret->size());
         Record.ServerUrl = Url;
         if (!AdoptGroup(std::move(Record))) {
             SetPairing(ConnectPairingStage::Failed, "That server address isn't usable for Connect.");

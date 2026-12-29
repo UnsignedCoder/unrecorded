@@ -55,7 +55,7 @@ namespace unsignedhx {
     public:
         /** @brief Result of Unprotect: the plaintext and the format it was stored in. */
         struct Unprotected {
-            /** The secret. Callers wipe it (SecureZeroMemory) when done. */
+            /** The secret. Callers wipe it (SecureMemory::Zero) when done. */
             std::vector<std::uint8_t> Plain;
             /** The stored format; DpapiOnly means the caller should migrate the blob. */
             SecretFormat Format = SecretFormat::Unknown;

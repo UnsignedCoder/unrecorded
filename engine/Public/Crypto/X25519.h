@@ -15,7 +15,7 @@ namespace unsignedhx {
      * conditional swaps, no secret-dependent branches or table lookups. Checked against the
      * RFC 7748 §5.2 and §6.1 vectors and against WebCrypto in the Connect integration tests.
      *
-     * @note Pure functions; thread-safe. Callers wipe private keys (SecureZeroMemory) after use.
+     * @note Pure functions; thread-safe. Callers wipe private keys (SecureMemory::Zero) after use.
      * @see ConnectCrypto, docs/jam/CONNECT.md "Pairing"
      */
     namespace X25519 {

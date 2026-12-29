@@ -49,7 +49,8 @@ set(PORTABLE
         Private/Core/Logger.cpp
         Private/Core/LogCategories.cpp
         Private/Core/Result.cpp
-        Private/Net/NetworkMonitor.cpp)
+        Private/Net/NetworkMonitor.cpp
+        Private/Migration/Pkce.cpp)
 
 # Header-only seams, checked as C++ translation units (paths relative to the repo).
 set(HEADERS

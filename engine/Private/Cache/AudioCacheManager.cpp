@@ -7,9 +7,6 @@
 #include <optional>
 #include <set>
 
-#include <windows.h>
-#include <dpapi.h>
-
 #include <nlohmann/json.hpp>
 
 #include "engine/Public/Cache/EncryptedFile.h"
@@ -20,6 +17,7 @@
 #include "engine/Public/Core/SafeFs.h"
 #include "engine/Public/Crypto/SecretProtector.h"
 #include "engine/Public/Crypto/Hash.h"
+#include "engine/Public/Crypto/SecureMemory.h"
 
 namespace unsignedhx {
 
@@ -87,7 +85,7 @@ namespace {
                 return std::move(Opened->Plain);
             }
             if (Opened) {
-                SecureZeroMemory(Opened->Plain.data(), Opened->Plain.size());
+                SecureMemory::Zero(Opened->Plain.data(), Opened->Plain.size());
             }
             YTM_LOG(LogCache, Warning, "Cache key unusable (different user/machine, or the TPM was cleared?); creating a new key and discarding the old cache");
         }
@@ -97,14 +95,14 @@ namespace {
         }
         Result<std::vector<std::uint8_t>> Blob = Protector.Protect(*Key, "ytm-desktop cache key");
         if (!Blob) {
-            SecureZeroMemory(Key->data(), Key->size());
+            SecureMemory::Zero(Key->data(), Key->size());
             return MakeError(ErrorCode::CryptoError, "could not protect the cache key");
         }
         std::filesystem::create_directories(KeyFile.parent_path(), Ec);
         // Atomic + flushed: a crash mid-write must never leave a torn key (that would wipe the cache).
         const Result<void> Written = WriteFileAtomic(KeyFile, *Blob);
         if (!Written) {
-            SecureZeroMemory(Key->data(), Key->size());
+            SecureMemory::Zero(Key->data(), Key->size());
             return std::unexpected(Written.error());
         }
         OutCreated = true;
@@ -152,7 +150,7 @@ namespace {
     bool IsValidVideoId(const std::string& VideoId) { return !VideoId.empty() && VideoId.size() <= EncryptedFile::MaxBoundIdBytes; }
 } // namespace
 
-AudioCacheManager::~AudioCacheManager() { SecureZeroMemory(NameKey.data(), NameKey.size()); }
+AudioCacheManager::~AudioCacheManager() { SecureMemory::Zero(NameKey.data(), NameKey.size()); }
 
 Result<std::unique_ptr<AudioCacheManager>> AudioCacheManager::Create(const std::filesystem::path& Directory, const std::filesystem::path& KeyFile,
                                                                      const std::uint64_t MaxBytes) {
@@ -172,7 +170,7 @@ Result<std::unique_ptr<AudioCacheManager>> AudioCacheManager::Create(const std::
     }
     Result<AesGcm> Cipher = AesGcm::Create(*Key);
     Result<std::array<std::uint8_t, 32>> NameKey = Hash::HmacSha256(*Key, AsBytes(NameKeyLabel));
-    SecureZeroMemory(Key->data(), Key->size());
+    SecureMemory::Zero(Key->data(), Key->size());
     if (!Cipher) {
         return std::unexpected(Cipher.error());
     }
@@ -184,7 +182,7 @@ Result<std::unique_ptr<AudioCacheManager>> AudioCacheManager::Create(const std::
     Manager->Directory = Directory;
     Manager->Cipher = std::make_shared<const AesGcm>(std::move(*Cipher));
     Manager->NameKey = *NameKey;
-    SecureZeroMemory(NameKey->data(), NameKey->size());
+    SecureMemory::Zero(NameKey->data(), NameKey->size());
     Manager->MaxBytes = MaxBytes;
     std::scoped_lock Lock(Manager->Mutex);
     if (bNewKey) {
@@ -242,7 +240,7 @@ void AudioCacheManager::LoadInventory() {
         return;
     }
     Result<nlohmann::json> Json = ParseJson(std::string_view(reinterpret_cast<const char*>(Plain->data()), Plain->size()));
-    SecureZeroMemory(Plain->data(), Plain->size());
+    SecureMemory::Zero(Plain->data(), Plain->size());
     if (!Json) {
         return;
     }
@@ -311,12 +309,12 @@ Result<void> AudioCacheManager::MigrateLegacyFile(const std::string& VideoId, co
     Result<std::size_t> Read = (*Source)->ReadAt(0, std::as_writable_bytes(std::span(Plain)));
     Source->reset();
     if (!Read || *Read != Plain.size()) {
-        SecureZeroMemory(Plain.data(), Plain.size());
+        SecureMemory::Zero(Plain.data(), Plain.size());
         return Read ? MakeError(ErrorCode::IoError, "legacy cache file short read") : Result<void>(std::unexpected(Read.error()));
     }
     const Result<std::filesystem::path> Target = FileFor(VideoId);
     Result<void> Written = Target ? EncryptedFile::Write(*Target, *Cipher, VideoId, Plain) : Result<void>(std::unexpected(Target.error()));
-    SecureZeroMemory(Plain.data(), Plain.size());
+    SecureMemory::Zero(Plain.data(), Plain.size());
     if (!Written) {
         return Written;
     }

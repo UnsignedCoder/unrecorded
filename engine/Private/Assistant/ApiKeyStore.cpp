@@ -6,6 +6,7 @@
 
 #include "engine/Public/Core/AtomicFile.h"
 #include "engine/Public/Core/LogCategories.h"
+#include "engine/Public/Crypto/SecureMemory.h"
 
 namespace unsignedhx {
 
@@ -14,13 +15,8 @@ namespace {
     // call CryptUnprotectData on our files from decrypting them.
     constexpr char Entropy[] = "unsignedhx.unrecorded.assistant-key.v1";
 
-    /** Overwrites bytes the optimiser can't drop (no windows.h here). */
-    void Wipe(void* Data, const std::size_t Size) {
-        volatile unsigned char* P = static_cast<volatile unsigned char*>(Data);
-        for (std::size_t I = 0; I < Size; ++I) {
-            P[I] = 0;
-        }
-    }
+    /** Overwrites bytes the optimiser can't drop. */
+    void Wipe(void* Data, const std::size_t Size) { SecureMemory::Zero(Data, Size); }
 } // namespace
 
 ApiKeyStore::ApiKeyStore(std::filesystem::path InDirectory, SecretProtectorOptions InProtection)

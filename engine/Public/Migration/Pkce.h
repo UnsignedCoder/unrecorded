@@ -11,7 +11,7 @@ namespace unsignedhx {
      * @brief OAuth 2.0 Authorization Code with PKCE helpers (RFC 7636), for the Spotify sign-in
      *        (ADR-0192).
      *
-     * Randomness comes from CNG (`BCryptGenRandom` with the system-preferred RNG), hashing from
+     * Randomness comes from `SecureMemory::Random` (the OS CSPRNG), hashing from
      * CNG SHA-256 (Hash::Sha256). No third-party crypto.
      *
      * @note Thread-safe (stateless).
@@ -21,7 +21,7 @@ namespace unsignedhx {
         std::string Base64Url(std::span<const std::uint8_t> Bytes);
 
         /**
-         * @brief Fills Out with cryptographically random bytes (BCryptGenRandom).
+         * @brief Fills Out with cryptographically random bytes (SecureMemory::Random).
          * @return CryptoError if CNG fails (never silently weak randomness).
          */
         Result<void> RandomBytes(std::span<std::uint8_t> Out);

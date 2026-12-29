@@ -2,10 +2,9 @@
 
 #include <algorithm>
 
-#include <windows.h>
-
 #include "engine/Public/Core/Json.h"
 #include "engine/Public/Crypto/AesGcm.h"
+#include "engine/Public/Crypto/SecureMemory.h"
 #include "engine/Public/Jam/JamIdentity.h"
 #include "engine/Public/Jam/JamProtocol.h"
 
@@ -38,8 +37,8 @@ Result<X25519::PublicKey> ParseX25519Key(const std::string_view Text) {
 // --- Inviter ---
 
 ConnectInviterPairing::~ConnectInviterPairing() {
-    SecureZeroMemory(Private.data(), Private.size());
-    SecureZeroMemory(Secrets.Key.data(), Secrets.Key.size());
+    SecureMemory::Zero(Private.data(), Private.size());
+    SecureMemory::Zero(Secrets.Key.data(), Secrets.Key.size());
 }
 
 Result<std::string> ConnectInviterPairing::OnRequest(const std::string_view Commitment) {
@@ -52,7 +51,7 @@ Result<std::string> ConnectInviterPairing::OnRequest(const std::string_view Comm
         return std::unexpected(Key.error());
     }
     Private = *Key;
-    SecureZeroMemory(Key->data(), Key->size());
+    SecureMemory::Zero(Key->data(), Key->size());
     Public = X25519::DerivePublicKey(Private);
     CommitmentB64 = std::string(Commitment);
     Current = Stage::KeySent;
@@ -78,12 +77,12 @@ Result<ConnectPeerInfo> ConnectInviterPairing::OnReveal(const std::string_view J
         return std::unexpected(Shared.error());
     }
     Result<ConnectPairSecrets> Derived = ConnectCrypto::PairSecrets(*Shared, PairId, Public, *Theirs, *Nonce);
-    SecureZeroMemory(Shared->data(), Shared->size());
+    SecureMemory::Zero(Shared->data(), Shared->size());
     if (!Derived) {
         return std::unexpected(Derived.error());
     }
     Secrets = *Derived;
-    SecureZeroMemory(Derived->Key.data(), Derived->Key.size());
+    SecureMemory::Zero(Derived->Key.data(), Derived->Key.size());
     Result<std::string> Plain = ConnectCrypto::Open(Secrets.Key, ConnectCrypto::PairInfoAad, InfoBox);
     if (!Plain) {
         return MakeError(ErrorCode::CryptoError, "the new device's info didn't open");
@@ -111,26 +110,26 @@ Result<nlohmann::json> ConnectInviterPairing::Grant(const std::span<const std::u
     // JSON object's own copy would otherwise go back to the heap intact (ADR-0238).
     std::string SecretText = Base64UrlEncode(GroupSecret);
     nlohmann::json Doc = {{"group_secret", SecretText}, {"name", Name}};
-    SecureZeroMemory(SecretText.data(), SecretText.size());
+    SecureMemory::Zero(SecretText.data(), SecretText.size());
     std::string Plain = Doc.dump();
     std::string& Held = Doc["group_secret"].get_ref<std::string&>();
-    SecureZeroMemory(Held.data(), Held.size());
+    SecureMemory::Zero(Held.data(), Held.size());
     Result<nlohmann::json> Box = ConnectCrypto::Seal(Secrets.Key, ConnectCrypto::PairGrantAad, Plain);
-    SecureZeroMemory(Plain.data(), Plain.size());
+    SecureMemory::Zero(Plain.data(), Plain.size());
     if (!Box) {
         Current = Stage::Failed;
         return std::unexpected(Box.error());
     }
     Current = Stage::Granted;
-    SecureZeroMemory(Secrets.Key.data(), Secrets.Key.size());
+    SecureMemory::Zero(Secrets.Key.data(), Secrets.Key.size());
     return Box;
 }
 
 // --- Joiner ---
 
 ConnectJoinerPairing::~ConnectJoinerPairing() {
-    SecureZeroMemory(Private.data(), Private.size());
-    SecureZeroMemory(Secrets.Key.data(), Secrets.Key.size());
+    SecureMemory::Zero(Private.data(), Private.size());
+    SecureMemory::Zero(Secrets.Key.data(), Secrets.Key.size());
 }
 
 Result<std::string> ConnectJoinerPairing::Begin() {
@@ -138,13 +137,13 @@ Result<std::string> ConnectJoinerPairing::Begin() {
     Result<std::vector<std::uint8_t>> Random = AesGcm::RandomBytes(Nonce.size());
     if (!Key || !Random) {
         if (Key) {
-            SecureZeroMemory(Key->data(), Key->size()); // generated but never used: still a private key (ADR-0238)
+            SecureMemory::Zero(Key->data(), Key->size()); // generated but never used: still a private key (ADR-0238)
         }
         Current = Stage::Failed;
         return MakeError(ErrorCode::CryptoError, "no randomness for pairing");
     }
     Private = *Key;
-    SecureZeroMemory(Key->data(), Key->size());
+    SecureMemory::Zero(Key->data(), Key->size());
     std::copy_n(Random->begin(), Nonce.size(), Nonce.begin());
     Public = X25519::DerivePublicKey(Private);
     Current = Stage::Committed;
@@ -166,12 +165,12 @@ Result<ConnectJoinerPairing::Reveal> ConnectJoinerPairing::OnKey(const std::stri
     }
     PairId = std::string(PairIdIn);
     Result<ConnectPairSecrets> Derived = ConnectCrypto::PairSecrets(*Shared, PairId, *Theirs, Public, Nonce);
-    SecureZeroMemory(Shared->data(), Shared->size());
+    SecureMemory::Zero(Shared->data(), Shared->size());
     if (!Derived) {
         return std::unexpected(Derived.error());
     }
     Secrets = *Derived;
-    SecureZeroMemory(Derived->Key.data(), Derived->Key.size());
+    SecureMemory::Zero(Derived->Key.data(), Derived->Key.size());
     std::string Name = Self.Name.substr(0, 64);
     if (Name.empty()) {
         Name = "Unrecorded";
@@ -190,12 +189,12 @@ Result<ConnectJoinerPairing::Grant> ConnectJoinerPairing::OnGranted(const nlohma
     }
     Current = Stage::Failed;
     Result<std::string> Plain = ConnectCrypto::Open(Secrets.Key, ConnectCrypto::PairGrantAad, GrantBox);
-    SecureZeroMemory(Secrets.Key.data(), Secrets.Key.size());
+    SecureMemory::Zero(Secrets.Key.data(), Secrets.Key.size());
     if (!Plain) {
         return MakeError(ErrorCode::CryptoError, "the grant didn't open");
     }
     Result<nlohmann::json> Doc = ParseJson(*Plain, JsonLimits{.MaxDepth = 4, .MaxBytes = 4096});
-    SecureZeroMemory(Plain->data(), Plain->size());
+    SecureMemory::Zero(Plain->data(), Plain->size());
     if (!Doc || !JamProtocol::Validate("connect_e2e", "PairGrant", *Doc)) {
         return MakeError(ErrorCode::SchemaViolation, "the grant is malformed");
     }
@@ -203,16 +202,16 @@ Result<ConnectJoinerPairing::Grant> ConnectJoinerPairing::OnGranted(const nlohma
     // free that buffer with the secret's text still in it (ADR-0238).
     std::string& SecretText = (*Doc)["group_secret"].get_ref<std::string&>();
     Result<std::vector<std::uint8_t>> Secret = Base64UrlDecode(SecretText);
-    SecureZeroMemory(SecretText.data(), SecretText.size());
+    SecureMemory::Zero(SecretText.data(), SecretText.size());
     if (!Secret || Secret->size() != ConnectCrypto::SecretBytes) {
         if (Secret) {
-            SecureZeroMemory(Secret->data(), Secret->size());
+            SecureMemory::Zero(Secret->data(), Secret->size());
         }
         return MakeError(ErrorCode::CryptoError, "the grant holds no group secret");
     }
     Grant Out;
     std::copy_n(Secret->begin(), Out.Secret.size(), Out.Secret.begin());
-    SecureZeroMemory(Secret->data(), Secret->size());
+    SecureMemory::Zero(Secret->data(), Secret->size());
     Out.InviterName = (*Doc)["name"].get<std::string>();
     Current = Stage::Granted;
     return Out;

@@ -12,6 +12,7 @@ add_executable(ytm_engine_tests
         engine/Core/SettingsTests.cpp
         engine/Core/PathsTests.cpp
         engine/Core/PathsRootsTests.cpp
+        engine/Core/SecureMemoryTests.cpp
         engine/Core/SafeFsTests.cpp
         engine/Core/SafeFsHandleTests.cpp
         engine/Core/VersionTests.cpp

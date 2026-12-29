@@ -3,13 +3,12 @@
 #include <fstream>
 #include <vector>
 
-#include <windows.h>
-
 #include <nlohmann/json.hpp>
 
 #include "engine/Public/Core/AtomicFile.h"
 #include "engine/Public/Core/Json.h"
 #include "engine/Public/Core/LogCategories.h"
+#include "engine/Public/Crypto/SecureMemory.h"
 
 namespace unsignedhx {
 
@@ -21,14 +20,14 @@ namespace {
 
     void Wipe(std::string& Text) {
         if (!Text.empty()) {
-            SecureZeroMemory(Text.data(), Text.size());
+            SecureMemory::Zero(Text.data(), Text.size());
         }
         Text.clear();
     }
 
     void Wipe(std::vector<std::uint8_t>& Bytes) {
         if (!Bytes.empty()) {
-            SecureZeroMemory(Bytes.data(), Bytes.size());
+            SecureMemory::Zero(Bytes.data(), Bytes.size());
         }
         Bytes.clear();
     }

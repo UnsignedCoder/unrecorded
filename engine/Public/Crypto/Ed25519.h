@@ -16,7 +16,7 @@ namespace unsignedhx {
      *
      * @note Signing is constant time with respect to the secret seed. Verify is not (it handles
      *       public data only) and rejects non-canonical S (S >= L) to avoid malleability.
-     * @warning Wipe seeds after use (SecureZeroMemory); this namespace never stores them.
+     * @warning Wipe seeds after use (SecureMemory::Zero); this namespace never stores them.
      * @see JamIdentity, docs/jam/JAM_PROTOCOL.md "Identity and security"
      */
     namespace Ed25519 {
