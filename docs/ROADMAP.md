@@ -713,7 +713,7 @@ Plan: `docs/ANDROID_PORTABILITY.md` (the audit), `docs/PLATFORM_ANDROID.md` (the
 
 **Android additions to the working rules:**
 
-- **DoD:** "builds clean at `/W4`" reads, for Android code, "no new warnings under the NDK r30 Clang set (`-Wall -Wextra -Wshadow -Wconversion -Wno-sign-conversion`) and Android Lint with `warningsAsErrors` for the Kotlin side". "Exercised in the running app" means on the x86_64 emulator (API 31 and API 37 images) and, for playback, focus, Bluetooth and battery items, on a real arm64 phone.
+- **DoD:** "builds clean at `/W4`" reads, for Android code, "no new warnings under the NDK r30 Clang set (`-Wall -Wextra -Wshadow -Wconversion -Wno-sign-conversion`) and Android Lint with `warningsAsErrors` for the Kotlin side". "Exercised in the running app" means on the x86_64 emulator (API 30 and API 37 images) and, for playback, focus, Bluetooth and battery items, on a real arm64 phone.
 - **Tests:**
   - The engine's ctest suites run on the emulator through `CMAKE_CROSSCOMPILING_EMULATOR` (`tools/android/adb-run.ps1`).
   - QML tests run through `androidtestrunner`.
