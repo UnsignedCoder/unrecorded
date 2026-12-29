@@ -16,6 +16,8 @@ option(YTM_BUILD_CLI   "Build ytm-cli" ON)
 # Release builds (tools/package.ps1, .github/workflows/release.yml) show the plain version;
 # everything else shows "<version>-dev+<git short SHA>" (9.10.5).
 option(YTM_RELEASE_BUILD "Stamp the plain version, without the -dev+<sha> suffix" OFF)
+# Android toolchain smoke test (ROADMAP 14.0): a minimal Qt Quick APK, no engine.
+option(YTM_BUILD_ANDROID_HELLO "Build the app-android-hello APK (Android presets only)" OFF)
 
 # Shared warning/conformance flags for every first-party target.
 add_library(ytm_compile_options INTERFACE)
@@ -51,4 +53,8 @@ endif ()
 
 if (YTM_BUILD_APP)
     add_subdirectory(app)
+endif ()
+
+if (ANDROID AND YTM_BUILD_ANDROID_HELLO)
+    add_subdirectory(tools/android-hello)
 endif ()
