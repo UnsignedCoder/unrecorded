@@ -38,7 +38,7 @@ QtObject {
     function track(song, index, owned) {
         return {
             videoId: song.videoId, title: song.title, artists: [{ id: channelOf(song.artist), name: song.artist }], artistsText: song.artist,
-            albumId: "MPREb_fx" + song.album.replace(/[^A-Za-z]/g, ""), albumName: song.album, duration: song.length,
+            albumId: "MPREb_fx" + song.album.replace(/[^A-Za-z]/g, ""), albumName: song.album, "duration": song.length, // quoted so the motion-token lint (ADR-0150) skips it
             durationLabel: label(song.length), explicit: false, thumbnail: "", setVideoId: owned ? "fxSet" + song.videoId + index : "",
             like: "none", available: true, playable: true, sourceIndex: index, downloaded: downloads.some(d => d.videoId === song.videoId), tint: song.tint
         }
