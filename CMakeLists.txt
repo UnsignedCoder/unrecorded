@@ -58,6 +58,11 @@ endif ()
 if (ANDROID AND YTM_BUILD_ANDROID_HELLO)
     add_subdirectory(tools/android-hello)
 endif ()
+# The Android app (ROADMAP 14.2): libytm_engine.so, the Qt UI library and the APK.
+option(YTM_BUILD_ANDROID_APP "Build the Unrecorded APK (Android presets only)" ON)
+if (ANDROID AND YTM_BUILD_ANDROID_APP)
+    add_subdirectory(app/android)
+endif ()
 if (ANDROID)
     # The native test binary for tools/android/adb-run.ps1 (ROADMAP 14.0.5). enable_testing() must
     # be called here, in the top directory, for ctest to find the tests.

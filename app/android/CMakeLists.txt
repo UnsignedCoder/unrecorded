@@ -1,0 +1,47 @@
+# Unrecorded for Android (ROADMAP 14.2, docs/PLATFORM_ANDROID.md). Two native libraries:
+#  - libytm_engine.so (target ytm_engine_shared): the static engine wrapped whole, plus EngineHost
+#    and the JNI glue. UnrecordedApplication loads it before Qt, so the engine outlives the
+#    activity (ADR-0253, ADR-0286).
+#  - libUnrecorded_<abi>.so (target Unrecorded): Qt's main() and the QML UI; it links to the first.
+# The APK: cmake --build --preset android-x64-debug --target Unrecorded_make_apk (or android-debug
+# for arm64). Kotlin glue, the manifest and the Gradle files are in package/ (Qt's
+# QT_ANDROID_PACKAGE_SOURCE_DIR, copied over Qt's template by androiddeployqt).
+
+if (NOT ANDROID_MIN_SDK_VERSION)
+    set(ANDROID_MIN_SDK_VERSION 30)   # Android 11 (ADR-0260); the presets set it
+endif ()
+
+find_package(Qt6 6.12 REQUIRED COMPONENTS Quick)
+qt_standard_project_setup(REQUIRES 6.12)
+
+add_library(ytm_engine_shared SHARED
+        native/EngineHost.cpp
+        native/JniOnLoad.cpp
+        native/AndroidHostJni.cpp)
+set_target_properties(ytm_engine_shared PROPERTIES OUTPUT_NAME ytm_engine)
+target_link_libraries(ytm_engine_shared
+        PUBLIC ytm_compile_options
+        PRIVATE "$<LINK_LIBRARY:WHOLE_ARCHIVE,ytm_engine>" aaudio log android)
+# Every symbol must resolve at link time (a missing platform function fails here, not at
+# System.loadLibrary), and the library is 16 KB page-aligned (ADR-0260, target 37).
+target_link_options(ytm_engine_shared PRIVATE "LINKER:--no-undefined" "LINKER:-z,max-page-size=16384")
+
+qt_add_executable(Unrecorded ui/main.cpp)
+qt_add_qml_module(Unrecorded
+        URI Unrecorded
+        VERSION 1.0
+        QML_FILES ui/Main.qml)
+
+set_target_properties(Unrecorded PROPERTIES
+        QT_ANDROID_PACKAGE_NAME "com.unsignedhub.unrecorded"
+        QT_ANDROID_APP_NAME "Unrecorded"
+        QT_ANDROID_MIN_SDK_VERSION ${ANDROID_MIN_SDK_VERSION}
+        QT_ANDROID_TARGET_SDK_VERSION 37
+        # The verified SDK platform (tools/dev-shell-android.ps1), as in tools/android-hello.
+        QT_ANDROID_COMPILE_SDK_VERSION "android-37.0"
+        QT_ANDROID_VERSION_NAME "${PROJECT_VERSION}"
+        QT_ANDROID_VERSION_CODE 1
+        QT_ANDROID_PACKAGE_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/package")
+
+target_link_libraries(Unrecorded PRIVATE ytm_compile_options Qt6::Quick ytm_engine_shared)
+target_link_options(Unrecorded PRIVATE "LINKER:-z,max-page-size=16384")
