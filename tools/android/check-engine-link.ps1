@@ -19,7 +19,7 @@ $curl = if (Test-Path (Join-Path $lib "libcurl-d.a")) { "-lcurl-d" } else { "-lc
 $clang = Get-ChildItem "$env:ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/*/bin/clang++.exe" | Select-Object -First 1
 $out = Join-Path ([IO.Path]::GetTempPath()) "ytm-engine-linkcheck.so"
 $log = & $clang.FullName --target=aarch64-linux-android30 -shared -o $out "-Wl,--whole-archive" $engine "-Wl,--no-whole-archive" "-L$lib" `
-    $curl -lnghttp2 -lssl -lcrypto -lbrotlidec -lbrotlicommon -lz -lsqlite3 -lqjs -llog -landroid -static-libstdc++ `
+    $curl -lnghttp2 -lssl -lcrypto -lbrotlidec -lbrotlicommon -lz -lsqlite3 -lqjs -lutf8proc -llog -landroid -static-libstdc++ `
     "-Wl,--no-undefined" "-Wl,--error-limit=0" 2>&1
 $code = $LASTEXITCODE
 Remove-Item $out -ErrorAction SilentlyContinue

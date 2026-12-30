@@ -215,6 +215,9 @@ if (NOT WIN32)
     # Hash and AesGcm on POSIX (Private/Platform/Posix); curl links the same libcrypto for TLS.
     find_package(OpenSSL REQUIRED)
     target_link_libraries(ytm_engine PRIVATE OpenSSL::Crypto)
+    # Search folding (Private/Library/Utf8procFold.cpp, 14.1.4): the NDK's ICU needs API 31.
+    find_package(utf8proc CONFIG REQUIRED)
+    target_link_libraries(ytm_engine PRIVATE utf8proc::utf8proc)
 endif ()
 find_package(unofficial-sqlite3 CONFIG REQUIRED)
 target_link_libraries(ytm_engine PRIVATE unofficial::sqlite3::sqlite3)
