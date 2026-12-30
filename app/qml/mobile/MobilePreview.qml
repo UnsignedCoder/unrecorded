@@ -28,6 +28,24 @@ Window {
         accountName: "Alex"
     }
 
+    /** The first item called `name` under `root` (breadth-first), or null. */
+    function findChild(root, name) {
+        const queue = [root]
+        while (queue.length > 0) {
+            const item = queue.shift()
+            if (!item)
+                continue
+            if (item.objectName === name)
+                return item
+            const kids = item.children || []
+            for (let i = 0; i < kids.length; ++i)
+                queue.push(kids[i])
+            if (item.contentItem && item.contentItem !== item && kids.indexOf(item.contentItem) < 0)
+                queue.push(item.contentItem)
+        }
+        return null
+    }
+
     // The scenario's steps run one per tick, each after the previous one's animations.
     property int stepIndex: 0
     property int extraTicks: 0
@@ -53,8 +71,24 @@ Window {
         case "charts": return [() => win.openSearch(), () => nav.go("charts", {}), wait]
         case "moods": return [() => win.openSearch(), () => nav.go("browse", { browseId: "FEmusic_moods_and_genres", title: qsTr("Moods & genres") }), wait]
         case "library": return [() => nav.selectTab(2, true)]
-        case "detail": return [() => nav.go("album", { title: "Harbour Lights", subtitle: "Album · Ivy Marlowe · 2026", tint: "#b0485a" })]
-        case "playlist": return [() => nav.selectTab(2, true), () => nav.go("playlist", { title: "Road trip 2026", subtitle: "Playlist · You · 52 songs", tint: "#9a5a2f", yours: true })]
+        case "detail":
+        case "album": return [() => nav.go("album", { browseId: "MPREb_fxHarbourLights", title: "Harbour Lights", subtitle: "Ivy Marlowe", tint: "#b0485a" })]
+        case "playlist": return [() => nav.selectTab(2, true), () => nav.go("playlist", { playlistId: "PLfxRoadTrip2026", title: "Road trip 2026", tint: "#9a5a2f" })]
+        // 14.6.3 / 14.6.4 (the pages' fixtures: MLibraryFixtures).
+        case "playlistedit": return [() => nav.selectTab(2, true), () => nav.go("playlist", { playlistId: "PLfxRoadTrip2026", title: "Road trip 2026", tint: "#9a5a2f" }),
+                                     () => findChild(shell.currentPage, "collectionEdit").clicked()]
+        case "playlistscrolled": return [() => nav.selectTab(2, true), () => nav.go("playlist", { playlistId: "PLfxRoadTrip2026", title: "Road trip 2026", tint: "#9a5a2f" }),
+                                         () => { const p = shell.currentPage; p.flickable.contentY = p.flickable.originY + 520 }]
+        case "librarygrid": return [() => nav.selectTab(2, true), () => shell.currentPage.layout = "grid"]
+        case "librarysongs": return [() => nav.selectTab(2, true), () => shell.currentPage.section = "songs"]
+        case "downloads": return [() => nav.selectTab(2, true), () => shell.currentPage.section = "downloads"]
+        case "librarysort": return [() => nav.selectTab(2, true), () => findChild(shell.currentPage, "librarySort").clicked()]
+        case "artist": return [() => nav.go("artist", { channelId: demoContent.library.channelOf("Ivy Marlowe"), title: "Ivy Marlowe", tint: "#8a3f6a" })]
+        case "artistscrolled": return [() => nav.go("artist", { channelId: demoContent.library.channelOf("Ivy Marlowe"), title: "Ivy Marlowe", tint: "#8a3f6a" }),
+                                       () => { const p = shell.currentPage; p.flickable.contentY = p.flickable.originY + p.heroHeight }]
+        case "seeall": return [() => nav.go("seeall", { browseId: demoContent.library.channelOf("Ivy Marlowe"), browseParams: "fxAlbums", title: "Albums" })]
+        case "addtoplaylist": return [() => shell.menuHost.openPlaylistPicker(["fxPaper0001"], "Paper Lanterns")]
+        case "newplaylist": return [() => nav.selectTab(2, true), () => findChild(shell.currentPage, "libraryNewPlaylist").clicked()]
         case "settings": return [() => nav.go("settings", { title: qsTr("Settings") })]
         case "account": return [() => shell.accountSheet.open(null)]
         case "themes": return [() => shell.themeSheet.open(null)]

@@ -58,6 +58,7 @@ qt_add_qml_module(ytm_ui
             Private/Models/ArtistPageModel.cpp     Public/Models/ArtistPageModel.h
             Private/Models/RelatedModel.cpp        Public/Models/RelatedModel.h
             Private/Models/PageCacheInfo.cpp       Public/Models/PageCacheInfo.h
+            Private/Models/MapListModel.cpp        Public/Models/MapListModel.h
             Private/Design/Theme.cpp               Public/Design/Theme.h
             Private/Design/ThemeManager.cpp        Public/Design/ThemeManager.h
             Private/Design/SkinManager.cpp         Public/Design/SkinManager.h
@@ -235,6 +236,18 @@ qt_add_qml_module(ytm_ui
             qml/mobile/MUpNextPeek.qml
             qml/mobile/MVelocity.qml
             qml/mobile/MobilePreview.qml
+            # 14.6.3 / 14.6.4: Library, playlist and album, artist, "See all", Add to playlist.
+            qml/mobile/MAddToPlaylistSheet.qml
+            qml/mobile/MArtistPage.qml
+            qml/mobile/MCollectionPage.qml
+            qml/mobile/MEmptyState.qml
+            qml/mobile/MLibraryFixtures.qml
+            qml/mobile/MOptionSheet.qml
+            qml/mobile/MPageSheet.qml
+            qml/mobile/MPlaylistEditSheet.qml
+            qml/mobile/MSeeAllPage.qml
+            qml/mobile/MSkeletonRows.qml
+            qml/mobile/MTextField.qml
         RESOURCES
             qml/design/icons/add.svg
             qml/design/icons/assistant.svg
@@ -304,6 +317,10 @@ qt_add_qml_module(ytm_ui
             qml/design/icons/window-maximize.svg
             qml/design/icons/window-minimize.svg
             qml/design/icons/window-restore.svg
+            qml/design/icons/edit.svg
+            qml/design/icons/grid-view.svg
+            qml/design/icons/list-view.svg
+            qml/design/icons/sort.svg
             resources/themes/amoled.json
             resources/themes/catppuccin_mocha.json
             resources/themes/nord.json

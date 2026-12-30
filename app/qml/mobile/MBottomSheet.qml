@@ -44,11 +44,15 @@ FocusScope {
     readonly property real restY: detent === "full" ? fullTop : halfY
     property real dragOffset: 0
     property bool dragging: false
+    /** False until the first open(): a sheet that is only being laid out (its parent or size
+     *  changing) must not slide, or its panel would sweep over the page and swallow taps. */
+    property bool everOpened: false
 
     signal closed()
 
     function open(origin) {
         returnFocusTo = origin || null
+        everOpened = true
         detent = startFull || height < MTokens.compactMaxHeight ? "full" : "half"
         dragOffset = 0
         state = "open"
@@ -141,7 +145,7 @@ FocusScope {
         Accessible.name: sheet.title
         Behavior on y {
             id: slideBehavior
-            enabled: !sheet.dragging
+            enabled: !sheet.dragging && sheet.everOpened
             NumberAnimation {
                 id: slide
                 duration: Theme.motion.panel

@@ -30,10 +30,15 @@ Item {
     Accessible.role: Accessible.ToolBar
     Accessible.name: title
 
+    /** Over an immersive page's artwork (ADR-0307): no fill until the page has scrolled. */
+    property bool overContent: false
+
     Rectangle {
         anchors.fill: parent
         color: bar.scrolled ? Theme.surface : Theme.background
+        opacity: bar.overContent && !bar.scrolled ? 0 : 1
         Behavior on color { ColorAnimation { duration: Theme.motion.normal } }
+        Behavior on opacity { NumberAnimation { duration: Theme.motion.normal } }
     }
     Item {
         id: row

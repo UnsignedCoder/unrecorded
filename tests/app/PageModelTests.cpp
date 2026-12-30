@@ -14,6 +14,7 @@
 #include "app/Public/Bridge/BridgeSupport.h"
 #include "app/Public/Models/ArtistPageModel.h"
 #include "app/Public/Models/CollectionPageModel.h"
+#include "app/Public/Models/MapListModel.h"
 #include "engine/Public/Api/Events.h"
 #include "engine/Public/Library/LibraryCache.h"
 
@@ -106,6 +107,46 @@ class PageModelTests : public QObject {
     Q_OBJECT
 
 private slots:
+    /** MapListModel (ADR-0305): the phone pages' stand-ins and the Downloads list edit rows in place. */
+    void MapListModelEditsRowsInPlace() {
+        MapListModel Model;
+        QAbstractItemModelTester Tester(&Model, QAbstractItemModelTester::FailureReportingMode::QtTest);
+        QSignalSpy Counts(&Model, &VariantListModel::countChanged);
+        Model.setRows({QVariantMap{{"videoId", "a"}, {"title", "A"}}, QVariantMap{{"videoId", "b"}, {"title", "B"}},
+                       QVariantMap{{"videoId", "c"}, {"title", "C"}}});
+        QCOMPARE(Model.rowCount(), 3);
+        const int TitleRole = Model.roleNames().key("title");
+        QVERIFY(TitleRole >= 0);
+        auto Titles = [&] {
+            QStringList Out;
+            for (int I = 0; I < Model.rowCount(); ++I) {
+                Out << Model.data(Model.index(I), TitleRole).toString();
+            }
+            return Out;
+        };
+
+        QVERIFY(Model.moveRow(0, 2));
+        QCOMPARE(Titles(), (QStringList{"B", "C", "A"}));
+        QVERIFY(Model.moveRow(2, 0));
+        QCOMPARE(Titles(), (QStringList{"A", "B", "C"}));
+        QVERIFY(!Model.moveRow(0, 3));
+        QVERIFY(!Model.moveRow(-1, 0));
+
+        QVERIFY(Model.removeRowAt(1));
+        QCOMPARE(Titles(), (QStringList{"A", "C"}));
+        QVERIFY(!Model.removeRowAt(5));
+        Model.insertRow(1, {{"videoId", "b"}, {"title", "B"}});
+        Model.insertRow(99, {{"videoId", "d"}, {"title", "D"}}); // clamped to the end
+        QCOMPARE(Titles(), (QStringList{"A", "B", "C", "D"}));
+
+        QSignalSpy Changed(&Model, &QAbstractItemModel::dataChanged);
+        QVERIFY(Model.replaceRow(0, {{"videoId", "a"}, {"title", "A2"}}));
+        QCOMPARE(Changed.count(), 1);
+        QCOMPARE(Model.get(0).value("title").toString(), QStringLiteral("A2"));
+        QVERIFY(!Model.replaceRow(4, {}));
+        QVERIFY(Counts.count() >= 3); // the remove and the two inserts (and the reset)
+    }
+
     void LocalFilterFoldsCaseAndDiacriticsAndNeedsEveryWord() {
         const std::vector<Track> Tracks = Playlist4();
         QCOMPARE(CollectionPageModel::Fold(QStringLiteral("Beyoncé ÉNERGIE")), QStringLiteral("beyonce energie"));

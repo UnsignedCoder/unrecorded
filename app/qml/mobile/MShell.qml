@@ -191,13 +191,16 @@ FocusScope {
         MTopAppBar {
             id: appBar
             objectName: "topAppBar"
+            z: 1 // over the pages: immersive ones draw under it (ADR-0307)
             width: parent.width
             topInset: shell.insetTop
             sideMargin: shell.sideMargin
             title: shell.currentPage ? shell.currentPage.title : ""
             showBack: nav.canGoBack
-            scrolled: shell.currentPage ? shell.currentPage.scrolled : false
-            titleShown: !shell.currentPage || !shell.currentPage.headerShowsTitle || shell.currentPage.scrolled
+            readonly property bool immersive: shell.currentPage ? shell.currentPage.immersive : false
+            overContent: immersive
+            scrolled: shell.currentPage ? (immersive ? shell.currentPage.headerCollapsed : shell.currentPage.scrolled) : false
+            titleShown: !shell.currentPage || !shell.currentPage.headerShowsTitle || shell.currentPage.headerCollapsed
             accountName: shell.accountName
             onBackClicked: shell.goBack()
             onAvatarClicked: account.open(appBar)
@@ -205,13 +208,14 @@ FocusScope {
         // Pages: centred and capped on wide windows.
         Item {
             id: pages
-            anchors.top: appBar.bottom
+            // Under the top app bar: each page starts below it unless it is immersive (MPageStack).
+            anchors.top: parent.top
             anchors.bottom: parent.bottom
             anchors.horizontalCenter: parent.horizontalCenter
             width: Math.min(parent.width, MTokens.contentMaxWidth)
-            MPageStack { id: homeStack; objectName: "stack_home"; anchors.fill: parent; visible: nav.currentTab === 0; router: nav.homeRouter; components: shell.pageComponents; fallback: detailPage; setup: page => shell.setupPage(page) }
-            MPageStack { id: searchStack; objectName: "stack_search"; anchors.fill: parent; visible: nav.currentTab === 1; router: nav.searchRouter; components: shell.pageComponents; fallback: detailPage; setup: page => shell.setupPage(page) }
-            MPageStack { id: libraryStack; objectName: "stack_library"; anchors.fill: parent; visible: nav.currentTab === 2; router: nav.libraryRouter; components: shell.pageComponents; fallback: detailPage; setup: page => shell.setupPage(page) }
+            MPageStack { id: homeStack; objectName: "stack_home"; anchors.fill: parent; visible: nav.currentTab === 0; router: nav.homeRouter; components: shell.pageComponents; fallback: detailPage; setup: page => shell.setupPage(page); topClearance: appBar.height }
+            MPageStack { id: searchStack; objectName: "stack_search"; anchors.fill: parent; visible: nav.currentTab === 1; router: nav.searchRouter; components: shell.pageComponents; fallback: detailPage; setup: page => shell.setupPage(page); topClearance: appBar.height }
+            MPageStack { id: libraryStack; objectName: "stack_library"; anchors.fill: parent; visible: nav.currentTab === 2; router: nav.libraryRouter; components: shell.pageComponents; fallback: detailPage; setup: page => shell.setupPage(page); topClearance: appBar.height }
         }
 
         // Behind the mini player: the page fades out instead of peeking through the gap between
@@ -287,13 +291,17 @@ FocusScope {
             showToast(qsTr("Playing %1").arg(tracks[Math.max(0, index)].title || ""), "", null)
     }
     readonly property var pageComponents: ({ home: homePage, search: searchPage, library: libraryPage, settings: settingsPage,
-                                             browse: browsePage, charts: browsePage })
+                                             browse: browsePage, charts: browsePage, seeall: seeAllPage,
+                                             album: collectionPage, playlist: collectionPage, artist: artistPage })
     Component { id: browsePage; MBrowsePage {} }
     Component { id: homePage; MHomePage {} }
     Component { id: searchPage; MSearchPage {} }
     Component { id: libraryPage; MLibraryPage {} }
     Component { id: settingsPage; MSettingsPage {} }
     Component { id: detailPage; MDetailPage {} }
+    Component { id: collectionPage; MCollectionPage {} }
+    Component { id: artistPage; MArtistPage {} }
+    Component { id: seeAllPage; MSeeAllPage {} }
 
 
     // --- Layers above the pages ---
@@ -360,5 +368,7 @@ FocusScope {
         router: nav
         topInset: shell.insetTop
         bottomInset: shell.insetBottom
+        fixtures: shell.demo ? shell.demo.library || null : null
+        onToast: (text, actionText, action) => shell.showToast(text, actionText, action)
     }
 }

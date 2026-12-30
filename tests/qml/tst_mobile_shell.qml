@@ -343,15 +343,22 @@ TestCase {
         const shell = makeShell()
         shell.navigator.go("playlist", { title: "Mine", yours: true })
         settled(shell)
-        const list = findChild(pageOf(shell), "detailList")
+        const page = pageOf(shell)
+        const list = findChild(page, "collectionList")
         const before = list.count
         verify(before > 0)
         const swipe = list.itemAtIndex(0)
         swipe.remove()
-        tryCompare(list, "count", before - 1)
+        // The row hides at once; the playlist itself waits for the Undo window (ADR-0306).
+        tryVerify(() => !swipe.visible)
+        compare(page.src.count, before)
         verify(shell.snackbar.shown)
+        compare(shell.snackbar.actionText, "Undo")
         shell.snackbar.act()
-        compare(list.count, before)
+        tryVerify(() => swipe.visible)
+        compare(swipe.offset, 0)
+        compare(page.src.count, before)
+        compare(page.src.lastAction, "")
     }
 
     // --- Big fonts ---
@@ -361,6 +368,9 @@ TestCase {
             { tag: "search", tab: 1 },
             { tag: "library", tab: 2 },
             { tag: "detail", go: ["album", { title: "A Slow Year (Live at the Old Mill)", subtitle: "Album · Benedikt Saar, Juno Reyes · 2026" }] },
+            { tag: "playlist", go: ["playlist", { playlistId: "PLfxRoadTrip2026", title: "Road trip 2026" }] },
+            { tag: "artist", go: ["artist", { channelId: "UCfxIvyMarlowe0000000000", title: "Ivy Marlowe" }] },
+            { tag: "seeAll", go: ["browse", { browseId: "UCfxIvyMarlowe0000000000", browseParams: "fxAlbums", title: "Albums" }] },
             { tag: "settings", go: ["settings", { title: "Settings" }] },
             { tag: "account", sheet: "account" }
         ]
