@@ -1,9 +1,10 @@
 import QtQuick
 import YtmDesktop
 
-// Every page a tab pushes (album, playlist, artist, browse, results, charts) until 14.6 builds
-// them: a header with the artwork, title and the Play / Shuffle buttons, then tracks. On a
-// playlist of yours a row swipes away (with Undo), the swipe-to-remove pattern of the queue.
+// The fallback for pushed pages that have no page of their own yet (results, charts, Jam,
+// devices): a header with the artwork, title and the Play / Shuffle buttons, then tracks.
+// Albums and playlists are MCollectionPage, artists MArtistPage and browse pages MSeeAllPage
+// (14.6.3, 14.6.4).
 MPage {
     id: page
     readonly property var props: route.props || {}

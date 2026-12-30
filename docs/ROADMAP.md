@@ -775,8 +775,8 @@ Plan: `docs/ANDROID_PORTABILITY.md` (the audit), `docs/PLATFORM_ANDROID.md` (the
 - [ ] 14.6 **Pages** (XL; one agent per row after 14.5.4, as in Phase 7). Every page gets TalkBack, 200 % font and landscape checks in its own task, not at the end.
   - [ ] 14.6.1 Home (shelves, carousels, Quick picks pages), pull to refresh, cached first.
   - [ ] 14.6.2 Search (field, suggestions, filter chips, results) with Explore, moods and charts as the empty state.
-  - [ ] 14.6.3 Library (chips, sort, grid/list, Downloads entry) and the playlist/album page (collapsing header, owned-playlist edit with drag handles).
-  - [ ] 14.6.4 Artist page.
+  - [x] 14.6.3 Library (chips, sort, grid/list, Downloads entry) and the playlist/album page (collapsing header, owned-playlist edit with drag handles).
+  - [x] 14.6.4 Artist page.
   - [ ] 14.6.5 Now Playing (full screen, swipe skip, collapse gesture, landscape side-by-side) and the queue sheet (drag reorder, swipe remove, TalkBack actions).
   - [ ] 14.6.6 Settings (grouped full-screen pages; desktop-only sections hidden; new Data and downloads, Haptics), Themes (import through the file picker), History and stats, Liner Notes (no AI narrative).
   - [ ] 14.6.7 Tablets and foldables: rail, list-detail Library, Now Playing supporting pane (queue, lyrics), large-screen player bar; state kept across fold/unfold and multi-window resizes. Tabletop posture is later.
