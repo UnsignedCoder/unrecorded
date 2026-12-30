@@ -325,7 +325,7 @@ Our tokens keep their names. Mobile sets the sizes in sp (text) and dp (everythi
 Kept:
 
 - The brand, wordmark, icon and colour roles. ADR-0019 holds: no YouTube logos.
-- The four built-in themes and user JSON themes, including their validation and the contrast check (THEMING_AND_SKINS.md).
+- The built-in themes (four dark ones and the light Daylight, ADR-0315) and user JSON themes, including their validation and the contrast check (THEMING_AND_SKINS.md). "Follow the system's dark theme" switches between a light and a dark choice with the phone (ADR-0316).
 - The palette tint from artwork, the same `PaletteExtractor` and `Theme` objects, and the token names.
 
 Changed on mobile:
@@ -529,6 +529,27 @@ The shell and components run today on the desktop (`ytm-mobile-preview`, ADR-028
 | Accessibility (14.5.6) | all | names and roles on every control; `a11yActions` (ADR-0283); 48 dp minimum hit area (tested at 100 % and 200 %); reduced motion from the animator scale; haptics through `MobilePlatform.haptic` |
 
 Placeholder pages until 14.6: `MHomePage`, `MSearchPage` (with `MSearchField`), `MLibraryPage`, `MDetailPage` (album, playlist, artist, browse, results), `MSettingsPage`, plus `MAccountSheet` and `MThemeSheet`.
+
+## As built (14.6.6 Settings, 14.6.8 error UX, 2026-12-30)
+
+Runs on the desktop in `ytm-mobile-preview` (scenarios `settings`, `settings-data`, `settings-appearance`, `settings-account`, `settings-playback`, `choice`, `confirm`, `themes-page`, `history`, `liner`, `about`, `offline`) and in `tst_mobile_settings.qml`. ADR-0315 to ADR-0319.
+
+| Area | Files | Notes |
+|---|---|---|
+| Settings root | `MSettingsPage` | Category rows with a summary of what is set: Account, Playback, Data and downloads, Appearance, Haptics, Jam; then History and stats, Liner Notes, About. Desktop-only sections (AI and MCP, visualizer, Windows, shortcuts, Discord, output device, codec, migration, logs, developer, sidebar, start page, sync interval) are not listed at all (ADR-0262: hidden, not disabled). |
+| Category pages | `MSettingsSectionPage` (`route.props.section`) | One full-screen page per category on the tab's stack. Switches apply at once; a choice is a two-line row with the current value that opens `MChoiceSheet` (radio rows: four long options fit at 200 %, which segmented buttons don't); sign out, clear the cache and remove all downloads ask through `MConfirmSheet`. Both sheets live in the shell; pages ask with `choiceRequested(request)` / `confirmRequested(request)`. |
+| Data and downloads | same | `playback.quality` (Wi-Fi), `network.mobile_quality` (low/normal/high/auto, default normal), `network.mobile_prefetch` (off), `downloads.wifi_only` (on), `downloads.quality` (normal/high), cache size and clear, remove all downloads. The phone keys are stored and validated now; the engine applies them with the network policy (14.7.1, Engine API v21). |
+| Appearance | same, `MThemesPage` | Themes page, "Follow the system's dark theme", animations and speed (off and greyed when the system's animator scale is 0). Text size follows the phone's font scale. |
+| Haptics | same | `mobile.haptics` (on), persisted and applied to `MobilePlatform.hapticsEnabled` at start and live. Silent under TalkBack, as before. |
+| Themes | `MThemesPage` | Preview cards (a mock of a page, a raised row and a filled button in the theme's own colours), 2 columns on a compact phone, more when wider; check badge on the current one; "Light mode" / "Dark mode" captions while following. Tapping calls `ThemeManager.choose`. Your own themes have a Delete button and long-press, both confirmed (and a TalkBack action). Import: `MobilePlatform.pickFile("theme", mime types)` opens the system picker (the backend copies the document into the app cache and answers with a local file, ADR-0318); where there is none (desktop preview) Qt's `FileDialog` stands in. The quick `MThemeSheet` from the account sheet stays. |
+| History and stats | `MHistoryPage` | The desktop's `HistoryModel`, grouped by day (section headers), with this year's numbers from `LinerNotesModel` (minutes, top artist, longest streak) and a way into Liner Notes. Swipe a row to remove it: the row hides and the delete runs only when the snackbar goes without Undo (`showToast(text, "Undo", { run, dismissed })`); leaving the page commits it. Clear all is confirmed. Skeleton rows while loading; `MErrorState` with Retry on a read failure; an empty state otherwise. The one-time YouTube Music import row shows when signed in. |
+| Liner Notes | `MLinerNotesPage` | The desktop's cards (`LinerNotesCard`, scaled to fit) in a snap pager with page dots, Previous / Next buttons (also TalkBack actions), the year switcher and Share (`ShareCardRenderer`). No AI paragraph; a `narrative` card is filtered out. The card is a fixed-format image (360 × 640 units), so its text doesn't follow the font scale; its accessible name carries the whole card. The groove animation stops when animations are off. |
+| About | `MAboutPage` | Version, engine API, the signing certificate's SHA-256 from `MobilePlatform.signingCertificateSha256` (grouped four pairs at a time, monospace; a placeholder note until a release key exists and off Android, ADR-0261), the daily update check (notify only) and Check now, the licence and the third-party list without the Windows-only entries. |
+| Banners (14.6.8) | `MBanner` in `MShell` | Under the top app bar, pushing the page down: offline ("You're offline. Downloaded music still plays.", from `EngineBridge.online` through `MShell.offline`), the fallback player, and "Unrecorded x is available" with View and Dismiss. Height grows with the text; status role, not an alert. |
+| Snackbars (14.6.8) | `MSnackbar`, `MShell` | `EngineBridge.toast` and `AppSettings.toast` now reach the snackbar too. The action label uses `Theme.inverseAccent` (ADR-0317), at least 4.5:1 on the plate in every theme and never grey. `show()` takes an optional `onDismissed`. |
+| Error and retry (14.6.8) | `MErrorState` | The desktop's ErrorState on the phone: icon, message, detail, the offline hint, and a tonal Retry (48 dp). One alert node for TalkBack. Used by History and Liner Notes; the other 14.6 pages can use it the same way. |
+
+Checked at 200 % font (no cut-off text, 48 dp targets) for the root, Data, Appearance, Account, Themes, About, History and the choice sheet; landscape uses the rail and the Themes grid widens.
 
 ## Later (not M14)
 

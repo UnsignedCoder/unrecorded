@@ -16,6 +16,7 @@ Window {
     title: qsTr("Unrecorded: phone preview (%1 × %2 dp, %3)").arg(width).arg(height).arg(shell.sizeClass)
 
     MDemoContent { id: demoContent }
+    MDemoListening { id: demoListening }
     MDemoPlayer {
         id: demoPlayer
         queue: demoContent.quickPicks
@@ -45,8 +46,38 @@ Window {
         case "context": return [() => shell.openMenuFor({ videoId: "dQw4w9WgXcQ", title: "Paper Lanterns", artistsText: "Ivy Marlowe", artists: [{ id: "UCabcdefghijklmnopqrstuv", name: "Ivy Marlowe" }], albumId: "MPREb_abc", albumName: "Harbour Lights" }, null)]
         case "nowplaying": return [() => shell.nowPlaying.open(null)]
         case "snackbar": return [() => shell.showToast(qsTr("Removed Paper Lanterns"), qsTr("Undo"), () => {})]
+        // 14.6.6 settings pages and 14.6.8 error UX.
+        case "settings-data": return [() => nav.go("settings", { title: qsTr("Settings") }), () => nav.go("settingsSection", { section: "data", title: qsTr("Data and downloads") })]
+        case "settings-appearance": return [() => nav.go("settings", { title: qsTr("Settings") }), () => nav.go("settingsSection", { section: "appearance", title: qsTr("Appearance") })]
+        case "settings-account": return [() => nav.go("settingsSection", { section: "account", title: qsTr("Account") })]
+        case "settings-playback": return [() => nav.go("settingsSection", { section: "playback", title: qsTr("Playback") })]
+        case "choice": return [() => nav.go("settingsSection", { section: "data", title: qsTr("Data and downloads") }),
+                               () => findByName(shell.currentPage, "set_mobileQuality").clicked()]
+        case "confirm": return [() => nav.go("settingsSection", { section: "data", title: qsTr("Data and downloads") }),
+                                () => shell.confirmSheet.ask({ title: qsTr("Clear the audio cache?"), body: qsTr("Songs you played are deleted from this phone. Your downloads are kept."), acceptText: qsTr("Clear"), destructive: true, onAccepted: () => {} })]
+        case "themes-page": return [() => nav.go("themes", { title: qsTr("Themes") })]
+        case "history": return [() => nav.go("history", { title: qsTr("History"), fixture: demoListening.history, stats: demoListening.stats })]
+        case "liner": return [() => nav.go("liner", { title: qsTr("Liner Notes"), fixture: demoListening.liner })]
+        case "about": return [() => nav.go("about", { title: qsTr("About") })]
+        case "offline": return [() => { shell.offline = true }, () => nav.go("history", { title: qsTr("History"), fixture: demoListening.history, stats: demoListening.stats }),
+                                () => { demoListening.history.error = qsTr("The listening history couldn't be read."); demoListening.history.clear() }]
         default: return []
         }
+    }
+    function findByName(item, name) {
+        if (!item)
+            return null
+        if (item.objectName === name)
+            return item
+        const kids = item.children || []
+        for (let i = 0; i < kids.length; ++i) {
+            const hit = findByName(kids[i], name)
+            if (hit)
+                return hit
+        }
+        if (item.contentItem && kids.indexOf(item.contentItem) < 0)
+            return findByName(item.contentItem, name)
+        return null
     }
     Timer {
         id: tick
