@@ -214,14 +214,17 @@ FocusScope {
         // Behind the mini player: the page fades out instead of peeking through the gap between
         // the mini player and the navigation bar.
         Rectangle {
+            id: scrim
             visible: mini.visible
             anchors.bottom: parent.bottom
             width: parent.width
-            height: MTokens.miniPlayerInset + mini.height * 0.75
+            // Opaque from just above the mini player's top edge, so nothing shows beside it.
+            readonly property real fade: MTokens.space.xl
+            height: fade + mini.height + MTokens.miniPlayerInset + MTokens.space.xs
             Accessible.ignored: true
             gradient: Gradient {
                 GradientStop { position: 0; color: Qt.alpha(Theme.background, 0) }
-                GradientStop { position: 0.45; color: Theme.background }
+                GradientStop { position: scrim.fade / Math.max(1, scrim.height); color: Theme.background }
             }
         }
         // The player dock: the Jam / Connect pill, the mini player, snackbars above them.

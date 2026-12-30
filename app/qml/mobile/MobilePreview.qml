@@ -30,6 +30,7 @@ Window {
 
     // The scenario's steps run one per tick, each after the previous one's animations.
     property int stepIndex: 0
+    property int extraTicks: 0
     function plan(name) {
         const nav = shell.navigator
         switch (name) {
@@ -54,6 +55,9 @@ Window {
         onTriggered: {
             const steps = win.plan(win.scenario)
             if (win.stepIndex >= steps.length) {
+                // A slow first frame (debug build) can leave a page transition running: wait it out.
+                if (shell.currentStack.animating && win.extraTicks++ < 10)
+                    return
                 tick.stop()
                 win.scenarioSettled()
                 return

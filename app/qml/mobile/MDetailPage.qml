@@ -79,12 +79,14 @@ MPage {
                     maximumLineCount: 2
                 }
             }
-            Flow {
+            // Side by side, or stacked when big fonts make them too wide for one line.
+            Grid {
                 anchors.horizontalCenter: parent.horizontalCenter
-                width: Math.min(implicitWidth, parent.width - 2 * page.sideMargin)
                 spacing: MTokens.space.s
-                MButton { objectName: "detailPlay"; iconName: "play"; text: qsTr("Play"); onClicked: page.toast(qsTr("Playing %1").arg(page.title), "", null) }
-                MButton { variant: "tonal"; iconName: "shuffle"; text: qsTr("Shuffle"); onClicked: page.toast(qsTr("Shuffling %1").arg(page.title), "", null) }
+                columns: playButton.implicitWidth + shuffleButton.implicitWidth + spacing <= parent.width - 2 * page.sideMargin ? 2 : 1
+                horizontalItemAlignment: Grid.AlignHCenter
+                MButton { id: playButton; objectName: "detailPlay"; iconName: "play"; text: qsTr("Play"); onClicked: page.toast(qsTr("Playing %1").arg(page.title), "", null) }
+                MButton { id: shuffleButton; variant: "tonal"; iconName: "shuffle"; text: qsTr("Shuffle"); onClicked: page.toast(qsTr("Shuffling %1").arg(page.title), "", null) }
             }
         }
         delegate: MSwipeRow {

@@ -37,7 +37,9 @@ Item {
         snap.restart()
     }
 
-    implicitHeight: MTokens.miniPlayerHeight
+    // 64 dp, taller only when big fonts need it (two lines at 200 % don't fit in 64).
+    readonly property real cardHeight: Math.max(MTokens.miniPlayerHeight, texts.implicitHeight + 2 * MTokens.space.s)
+    implicitHeight: cardHeight
     visible: player.hasTrack
     Accessible.role: Accessible.Button
     Accessible.name: qsTr("Now playing: %1 by %2").arg(player.title).arg(player.artistsText)
@@ -55,7 +57,7 @@ Item {
         id: card
         objectName: "miniPlayerCard"
         width: parent.width
-        height: MTokens.miniPlayerHeight
+        height: root.cardHeight
         y: Math.max(-MTokens.space.l, Math.min(vDrag.active && vDrag.translation.y > 0 ? vDrag.translation.y * (root.player.playing ? 0.15 : 1) : 0, height))
         radius: MTokens.miniPlayerRadius
         color: Qt.tint(Theme.background, Theme.surfaceRaised)
@@ -89,6 +91,7 @@ Item {
                 tint: root.player.tint !== undefined ? root.player.tint : Theme.surfaceRaised
             }
             Column {
+                id: texts
                 anchors.left: art.right
                 anchors.leftMargin: MTokens.space.m
                 anchors.right: parent.right

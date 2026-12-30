@@ -129,6 +129,9 @@ TestCase {
         settled(shell)
         compare(pageOf(shell).title, "Harbour Lights")
         compare(shell.currentStack.depth, 2)
+        verify(!home.visible, "the page underneath is hidden once the push has finished")
+        compare(pageOf(shell).opacity, 1)
+        compare(pageOf(shell).x, 0)
         verify(findChild(shell, "topBarBack").visible)
         // Another tab, and back: the album is still there, Home's page item lives underneath.
         mouseClick(findChild(shell, "navBar_library"))
