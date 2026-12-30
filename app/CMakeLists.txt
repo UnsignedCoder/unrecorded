@@ -51,6 +51,7 @@ qt_add_qml_module(ytm_ui
             Private/Models/VariantListModel.cpp    Public/Models/VariantListModel.h
             Private/Models/PageModels.cpp          Public/Models/PageModels.h
             Private/Models/SearchModels.cpp        Public/Models/SearchModels.h
+            Private/Models/PageFixtures.cpp        Public/Models/PageFixtures.h
 
             Private/Models/CollectionPageModel.cpp Public/Models/CollectionPageModel.h
             Private/Models/CollectionStore.cpp     Public/Models/CollectionStore.h
@@ -183,6 +184,7 @@ qt_add_qml_module(ytm_ui
             qml/mobile/MAccountSheet.qml
             qml/mobile/MArtwork.qml
             qml/mobile/MBottomSheet.qml
+            qml/mobile/MBrowsePage.qml
             qml/mobile/MButton.qml
             qml/mobile/MCard.qml
             qml/mobile/MChip.qml
@@ -206,6 +208,7 @@ qt_add_qml_module(ytm_ui
             qml/mobile/MPageStack.qml
             qml/mobile/MPlayerSource.qml
             qml/mobile/MPullToRefresh.qml
+            qml/mobile/MQuickPicks.qml
             qml/mobile/MSearchField.qml
             qml/mobile/MSearchPage.qml
             qml/mobile/MSegmented.qml
@@ -213,6 +216,8 @@ qt_add_qml_module(ytm_ui
             qml/mobile/MSettingsHeader.qml
             qml/mobile/MSettingsPage.qml
             qml/mobile/MShelf.qml
+            qml/mobile/MShelfRow.qml
+            qml/mobile/MShelvesView.qml
             qml/mobile/MShell.qml
             qml/mobile/MSnackbar.qml
             qml/mobile/MStateLayer.qml
@@ -446,6 +451,9 @@ add_custom_command(TARGET ytm-desktop POST_BUILD
 if (NOT YTM_RELEASE_BUILD)
     qt_add_executable(ytm-mobile-preview WIN32 Private/MobilePreviewMain.cpp)
     target_link_libraries(ytm-mobile-preview PRIVATE ytm_ui ytm_uiplugin)
+    # Its made-up pages (ADR-0300): the real page models read them because there is no engine.
+    qt_add_resources(ytm-mobile-preview "mobile_preview_fixtures" PREFIX "/mobile-preview"
+            BASE "${PROJECT_SOURCE_DIR}/tests/fixtures/mobile" FILES "${PROJECT_SOURCE_DIR}/tests/fixtures/mobile/pages.json")
     add_dependencies(ytm-mobile-preview ytm-desktop) # same folder, deployed by ytm-desktop's windeployqt
     if (MSVC)
         target_compile_options(ytm-mobile-preview PRIVATE /wd4702)
@@ -595,7 +603,8 @@ find_package(Qt6 6.12 QUIET COMPONENTS QuickTest)
 if (Qt6QuickTest_FOUND AND YTM_BUILD_TESTS)
     qt_add_executable(ytm_qml_tests ${PROJECT_SOURCE_DIR}/tests/qml/QuickTestMain.cpp)
     target_link_libraries(ytm_qml_tests PRIVATE ytm_ui ytm_uiplugin Qt6::QuickTest)
-    target_compile_definitions(ytm_qml_tests PRIVATE QUICK_TEST_SOURCE_DIR="${PROJECT_SOURCE_DIR}/tests/qml")
+    target_compile_definitions(ytm_qml_tests PRIVATE QUICK_TEST_SOURCE_DIR="${PROJECT_SOURCE_DIR}/tests/qml"
+            YTM_MOBILE_FIXTURES="${PROJECT_SOURCE_DIR}/tests/fixtures/mobile/pages.json") # ADR-0300
     add_dependencies(ytm_qml_tests ytm-desktop) # windeployqt into the same folder: one at a time
     if (MSVC)
         target_compile_options(ytm_qml_tests PRIVATE /wd4702)
@@ -606,7 +615,7 @@ if (Qt6QuickTest_FOUND AND YTM_BUILD_TESTS)
             VERBATIM)
     ytm_remove_banned_plugins(ytm_qml_tests)
     add_test(NAME ytm_qml_tests COMMAND ytm_qml_tests) # real windows platform (windeployqt ships only that one)
-    set_tests_properties(ytm_qml_tests PROPERTIES ENVIRONMENT "YTM_TEST_HOME_ROOT=${CMAKE_CURRENT_BINARY_DIR}/test-home" TIMEOUT 480) # 254 tests: about 5.5 min in a debug build
+    set_tests_properties(ytm_qml_tests PROPERTIES ENVIRONMENT "YTM_TEST_HOME_ROOT=${CMAKE_CURRENT_BINARY_DIR}/test-home" TIMEOUT 900) # about 290 tests: about 9 min in a debug build
 endif ()
 
 if (MSVC)

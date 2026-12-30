@@ -1,15 +1,33 @@
 import QtQuick
 import YtmDesktop
 
-// The search field (14.5.2 placeholder for 14.6.2): a 56 dp pill at the top of the Search tab,
-// in thumb-friendly reach of the keyboard. Plain text in, `accepted(text)` out; the clear button
-// is a 48 dp target.
+// The search field (14.5.2, 14.6.2): a 56 dp pill at the top of the Search tab, in thumb-friendly
+// reach of the keyboard. `accepted(text)` on Enter; `displayText` includes text the keyboard is
+// still composing (IME pre-edit), so live results follow what the user sees. The clear button is
+// a 48 dp target: it empties the field, keeps the keyboard up and says `cleared()`.
 FocusScope {
     id: root
     property alias text: input.text
+    /** The text as shown, including IME pre-edit. */
+    readonly property alias displayText: input.displayText
+    /** The field has the keyboard. */
+    readonly property bool editing: input.activeFocus
     property string placeholder: qsTr("Search songs, albums, artists")
     property string shortPlaceholder: qsTr("Search")
     signal accepted(string text)
+    signal cleared()
+
+    /** Puts the cursor in the field (the keyboard comes up). */
+    function edit() {
+        input.forceActiveFocus()
+        Qt.inputMethod.show()
+    }
+    /** Hides the keyboard: the results get the whole screen. */
+    function done() {
+        Qt.inputMethod.commit()
+        input.focus = false
+        Qt.inputMethod.hide()
+    }
 
     implicitHeight: Math.max(56, input.implicitHeight + 2 * MTokens.space.l)
     Accessible.role: Accessible.EditableText
@@ -47,13 +65,14 @@ FocusScope {
         font.pixelSize: MTokens.fontSize("titleSmall")
         clip: true
         inputMethodHints: Qt.ImhNoPredictiveText
+        EnterKey.type: Qt.EnterKeySearch // the keyboard's action key reads "Search"
         maximumLength: 200
         Accessible.ignored: true
         onAccepted: root.accepted(text)
         MText {
             id: hint
             anchors.fill: parent
-            visible: input.text === ""
+            visible: input.displayText === ""
             role: "titleSmall"
             font.weight: Font.Normal
             secondary: true
@@ -65,15 +84,17 @@ FocusScope {
     MIconButton {
         id: clear
         objectName: "searchClear"
-        visible: input.text !== ""
+        visible: input.displayText !== ""
         anchors.right: parent.right
         anchors.rightMargin: MTokens.space.xs
         anchors.verticalCenter: parent.verticalCenter
         iconName: "close"
         text: qsTr("Clear search")
         onClicked: {
+            Qt.inputMethod.reset() // drop any pre-edit too
             input.clear()
-            input.forceActiveFocus()
+            root.edit()
+            root.cleared()
         }
     }
 }

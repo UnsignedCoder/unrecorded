@@ -1,103 +1,83 @@
 import QtQuick
 import YtmDesktop
 
-// Home (14.5.2 placeholder; the real page is 14.6.1): mood chips, Quick picks as song rows and
-// shelves of cards, with pull to refresh. It shows the shell's structure with made-up content
-// (MDemoContent) until the engine-backed shelves arrive.
+// Home (14.6.1, ADR-0301): YouTube Music's home page through the same ShelfPageModel as the
+// desktop. Mood chips across the top filter the page in place (a second tap clears the filter),
+// then the shelves: Quick picks and other song shelves as paged columns of rows, everything else
+// as card carousels. Cached first: the last copy shows at once and a stale one refreshes in the
+// background as a diff; pull down (or TalkBack's Refresh action) fetches it again now. More
+// shelves load as you near the end.
 MPage {
     id: page
     title: qsTr("Home")
-    flickable: list
+    flickable: shelves.list
 
-    Flickable {
-        id: list
-        objectName: "homeList"
+    /** The selected mood chip's label ("" = none). */
+    property string selectedChip: ""
+    readonly property alias source: home
+    readonly property alias view: shelves
+    property var a11yActions: shelves.a11yActions
+
+    ShelfPageModel {
+        id: home
+        browseId: "FEmusic_home"
+    }
+    function selectChip(chip) {
+        const off = selectedChip === chip.label
+        selectedChip = off ? "" : chip.label
+        home.browseParams = off ? "" : chip.params
+        shelves.list.positionViewAtBeginning()
+    }
+
+    Accessible.role: Accessible.Pane
+    Accessible.name: title
+
+    MShelvesView {
+        id: shelves
+        objectName: "homeShelves"
         anchors.fill: parent
-        contentWidth: width
-        contentHeight: column.height + page.bottomClearance
-        Accessible.role: Accessible.List
-        Accessible.name: page.title
-        Column {
-            id: column
-            width: list.width
-            topPadding: MTokens.space.s
-            spacing: MTokens.space.xl
-
-            ListView {
-                id: moods
-                width: parent.width
-                height: MTokens.touchTarget * Math.max(1, Math.ceil(MTokens.fontScale))
-                orientation: ListView.Horizontal
-                leftMargin: page.sideMargin
-                rightMargin: page.sideMargin
-                spacing: MTokens.space.s
-                boundsBehavior: Flickable.StopAtBounds
-                model: page.demo ? page.demo.moods : []
-                Accessible.role: Accessible.List
-                Accessible.name: qsTr("Moods")
-                delegate: MChip {
-                    required property string modelData
-                    anchors.verticalCenter: parent ? parent.verticalCenter : undefined
-                    text: modelData
-                    onClicked: page.nav.go("browse", { title: modelData })
-                }
-            }
-            Column {
-                width: parent.width
-                MText {
-                    x: page.sideMargin
-                    width: parent.width - 2 * page.sideMargin
-                    height: Math.max(MTokens.touchTarget, implicitHeight)
-                    role: "title"
-                    text: qsTr("Quick picks")
-                    Accessible.role: Accessible.Heading
-                    Accessible.name: text
-                    Accessible.ignored: false
-                }
-                Repeater {
-                    model: page.demo ? page.demo.quickPicks : []
-                    delegate: MListRow {
-                        required property var modelData
-                        width: column.width
-                        size: "song"
-                        kindLabel: qsTr("Song")
-                        title: modelData.title
-                        subtitle: modelData.artistsText
-                        trailingText: modelData.durationLabel
-                        artworkTint: modelData.tint
-                        onClicked: page.toast(qsTr("Playing %1").arg(modelData.title), "", null)
-                        onMoreRequested: anchor => page.menuRequested(modelData, anchor)
-                    }
-                }
-            }
-            Repeater {
-                model: page.demo ? page.demo.shelves : []
-                delegate: MShelf {
-                    required property var modelData
-                    width: column.width
-                    sideMargin: page.sideMargin
-                    title: modelData.title
-                    items: modelData.items
-                    round: modelData.kind === "artist"
-                    onMoreClicked: page.nav.go("browse", { title: modelData.title })
-                    onCardClicked: card => page.nav.go(modelData.kind === "artist" ? "artist" : modelData.kind, { title: card.title, subtitle: card.subtitle, tint: card.tint })
-                    onCardMenu: (card, anchor) => page.menuRequested(Object.assign({ kind: modelData.kind }, card), anchor)
-                }
-            }
+        source: home
+        sideMargin: page.sideMargin
+        sizeClass: page.sizeClass
+        bottomClearance: page.bottomClearance
+        lead: home.chips.length > 0 ? chipRow : null
+        onOpenCard: card => page.openCard(card)
+        onPlayTracks: (tracks, index, context) => page.playRequested(tracks, index, context)
+        onMenu: (item, anchor) => page.menuRequested(item, anchor)
+        onMoreClicked: (id, params, title) => {
+            if (!page.nav.openMore(id, params, title))
+                page.toast(qsTr("Nothing to open here yet"), "", null)
         }
     }
-    MPullToRefresh {
-        id: refresher
-        target: list
-        onRefreshRequested: refreshDone.restart()
-    }
-    // The demo has nothing to fetch: the spinner shows briefly, then the page says so.
-    Timer {
-        id: refreshDone
-        interval: 900
-        onTriggered: {
-            refresher.refreshing = false
-            page.toast(qsTr("Home is up to date"), "", null)
+    Component {
+        id: chipRow
+        ListView {
+            id: chips
+            objectName: "homeChips"
+            /** The tallest chip so far (a binding to the content's height would loop). */
+            property real tallest: 0
+            height: tallest
+            orientation: ListView.Horizontal
+            leftMargin: page.sideMargin
+            rightMargin: page.sideMargin
+            spacing: MTokens.space.s
+            boundsBehavior: Flickable.StopAtBounds
+            model: home.chips
+            Accessible.role: Accessible.List
+            Accessible.name: qsTr("Moods")
+            delegate: MChip {
+                required property var modelData
+                onHeightChanged: chips.tallest = Math.max(chips.tallest, height)
+                Component.onCompleted: chips.tallest = Math.max(chips.tallest, height)
+                checkable: true
+                checked: page.selectedChip === modelData.label
+                text: modelData.label
+                Accessible.description: checked ? qsTr("Showing %1 on Home. Activate again to show everything.").arg(modelData.label) : ""
+                onClicked: {
+                    page.selectChip(modelData)
+                    checked = Qt.binding(() => page.selectedChip === modelData.label) // the click toggled it
+                }
+            }
         }
     }
 }

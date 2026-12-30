@@ -2386,7 +2386,12 @@ private slots:
         QCOMPARE(T.GetMotion().value(QStringLiteral("page")).toInt(), 300);
         QCOMPARE(T.GetMotion().value(QStringLiteral("panel")).toInt(), 350);
         QVERIFY(T.GetMotion().value(QStringLiteral("page")).toInt() != DesktopPage);
-        QVERIFY(T.GetFontFamily().isEmpty()); // the system font (Roboto / the OEM's) on phones
+        // The system font (Roboto / the OEM's) on phones: kept as "system", but QML always gets a
+        // real family name, never "" (Qt resolves "" to a bitmap font on Windows, ADR-0303).
+        QVERIFY(T.IsSystemFont());
+        QVERIFY(!T.GetFontFamily().isEmpty());
+        QCOMPARE(T.GetFontFamily(), Theme::SystemFontFamily());
+        QVERIFY(!T.ToJson().contains(QStringLiteral("fontFamily"))); // "system" isn't exported as a name
         // A theme's top-level motion is the desktop's; phones read mobile.motion.
         QJsonObject Doc{{"name", "T"},
                         {"motion", QJsonObject{{"page", 111}}},

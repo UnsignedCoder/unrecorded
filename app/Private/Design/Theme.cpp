@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cmath>
 
+#include <QFontDatabase>
+#include <QGuiApplication>
 #include <QJsonValue>
 #include <QQmlEngine>
 #include <QRegularExpression>
@@ -102,7 +104,8 @@ void Theme::Reset() {
         {"tooltip", QColor("#eb0b0b0d")},
     };
     // Windows 11's own variable UI font (ADR-0019); Segoe UI as the fallback on Windows 10. The
-    // phone keeps the system UI font (Roboto or the OEM's, MOBILE_UX.md): empty = the platform default.
+    // phone keeps the system UI font (Roboto or the OEM's, MOBILE_UX.md): empty here, resolved to
+    // the platform's family name by GetFontFamily() (ADR-0303).
     FontFamily = Form == FormFactor::Mobile ? QString() : QStringLiteral("Segoe UI Variable Text");
     Font = {{"caption", 12}, {"body", 14}, {"title", 16}, {"headline", 24}, {"display", 32}};
     Spacing = {{"xs", 4}, {"s", 8}, {"m", 12}, {"l", 16}, {"xl", 24}, {"xxl", 32}};
@@ -123,6 +126,22 @@ void Theme::Reset() {
     Material = {{"blur", 48}, {"saturation", 0.35}, {"elevation", 8}};
     Visualizer = {{"opacity", 1.0}, {"resolution", 0.25}};
     emit changed();
+}
+
+QString Theme::SystemFontFamily() {
+    if (qobject_cast<QGuiApplication*>(QCoreApplication::instance()) != nullptr) {
+        if (const QString Family = QFontDatabase::systemFont(QFontDatabase::GeneralFont).family(); !Family.isEmpty()) {
+            return Family;
+        }
+        if (const QString Family = QGuiApplication::font().family(); !Family.isEmpty()) {
+            return Family;
+        }
+    }
+#if defined(Q_OS_ANDROID)
+    return QStringLiteral("Roboto");
+#else
+    return QStringLiteral("Segoe UI");
+#endif
 }
 
 QStringList Theme::Load(const QJsonObject& Document) {

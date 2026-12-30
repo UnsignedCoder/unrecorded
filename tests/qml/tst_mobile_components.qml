@@ -103,6 +103,43 @@ TestCase {
         compare(MobilePlatform.fontScale, 3.0) // clamped
     }
 
+    // --- The phone's font (ADR-0303) ---
+    // An empty font.family is not "the default font": Qt picks the first family it finds (on
+    // Windows the bitmap MS Sans Serif, which drew "Add to playlist…" with a bar for the "…").
+    // The phone theme must always name a real family, and every text role must resolve to it.
+    Component {
+        id: fontProbeComp
+        Column {
+            MText { role: "body"; text: "Add to playlist\u2026" }
+            MText { role: "titleSmall"; text: "\u201cQuoted\u201d \u2013 it\u2019s \u2022 \u00b7" }
+            MText { role: "title"; text: "Quick picks" }
+            MText { role: "label"; text: "Undo" }
+            MText { role: "headline"; text: "Home" }
+            MSearchField { width: 300 }
+        }
+    }
+    function test_mobileFontIsARealFamily() {
+        ytmFixtures.setMobileTheme(true)
+        try {
+            verify(Theme.fontFamily !== "", "the phone theme names its font")
+            const probe = createTemporaryObject(fontProbeComp, tc)
+            let checked = 0
+            for (let i = 0; i < probe.children.length; ++i) {
+                const t = probe.children[i]
+                if (!(t instanceof Text))
+                    continue
+                compare(t.fontInfo.family, Theme.fontFamily, `role ${t.role} resolves to the theme's font`)
+                verify(t.fontInfo.family !== "MS Sans Serif")
+                checked += 1
+            }
+            compare(checked, 5)
+            const input = findChild(probe, "searchInput")
+            compare(input.font.family, Theme.fontFamily)
+        } finally {
+            ytmFixtures.setMobileTheme(false)
+        }
+    }
+
     // --- 48 dp everywhere ---
     Component {
         id: galleryComp

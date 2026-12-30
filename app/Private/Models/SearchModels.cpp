@@ -12,6 +12,7 @@
 #include <QTimeZone>
 
 #include "app/Public/Bridge/BridgeSupport.h"
+#include "app/Public/Models/PageFixtures.h"
 #include "app/Public/Models/PageModels.h"
 #include "engine/Public/Core/LogCategories.h"
 #include "engine/Public/Core/Paths.h"
@@ -52,6 +53,9 @@ SearchSuggestionsModel::SearchSuggestionsModel(QObject* Parent) : QObject(Parent
     if (Engine* E = AppContext::GetEngine()) {
         Fetch = [E](const QString& Prefix, std::function<void(Result<std::vector<std::string>>)> Done) { E->GetSearchSuggestions(S(Prefix), std::move(Done)); };
         LibrarySearch = [E](const std::string& Text) { return E->SearchLibrary(Text, {}, MaxLibraryMatches); };
+    } else if (PageFixtures::Active()) { // the phone preview and the QML tests (ADR-0300)
+        Fetch = [](const QString& Prefix, std::function<void(Result<std::vector<std::string>>)> Done) { PageFixtures::Suggest(Prefix, std::move(Done)); };
+        LibrarySearch = [](const std::string& Text) { return PageFixtures::LibraryMatches(Text); };
     }
     LoadRecent();
 }

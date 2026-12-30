@@ -13,6 +13,7 @@
 #include <QUrl>
 
 #include "app/Public/Bridge/BridgeSupport.h"
+#include "app/Public/Models/PageFixtures.h"
 #include "engine/Public/Cache/ArtworkIdentity.h"
 #include "engine/Public/Core/LogCategories.h"
 #include "engine/Public/Library/LibraryCache.h"
@@ -226,7 +227,7 @@ ShelfPageModel::ShelfPageModel(QObject* Parent)
     : VariantListModel({"title", "strapline", "moreBrowseId", "moreBrowseParams", "cards", "tracks", "items"}, Parent), Loader(DefaultLoader()) {
     CacheLookup = [](const QString& Id, const QString& Params) -> std::optional<CachedShelfPage> {
         Engine* E = AppContext::GetEngine();
-        return E ? E->GetCachedPage(S(Id), S(Params)) : std::nullopt;
+        return E ? E->GetCachedPage(S(Id), S(Params)) : PageFixtures::Cached(Id, Params); // fixtures: preview and tests only (ADR-0300)
     };
     Clock = [] { return QDateTime::currentMSecsSinceEpoch(); };
 }
@@ -434,6 +435,13 @@ void ShelfPageModel::Open() {
 ShelfPageModel::LoaderFn ShelfPageModel::DefaultLoader() {
     return [](const QString& Key, const QString& Chip, const QString& Continuation, bool bInSearch, std::function<void(Result<Loaded>)> Done) {
         Engine* E = AppContext::GetEngine();
+        if (!E && PageFixtures::Active()) {
+            // The phone preview and the QML tests (ADR-0300): made-up pages, never in the app.
+            PageFixtures::Browse(Key, Chip, Continuation, bInSearch, [Done](Result<ShelfPage> R, std::optional<Card> Top) {
+                Done(R ? Result<Loaded>(Loaded{std::move(*R), std::move(Top)}) : Result<Loaded>(std::unexpected(R.error())));
+            });
+            return;
+        }
         if (!E) {
             Done(MakeError(ErrorCode::InvalidState, "no engine"));
             return;

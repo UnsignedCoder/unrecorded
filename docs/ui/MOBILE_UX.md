@@ -528,7 +528,21 @@ The shell and components run today on the desktop (`ytm-mobile-preview`, ADR-028
 | Player (14.5.5) | `MMiniPlayer`, `MNowPlaying`, `MSessionPill`, `MPlayerSource` | 64 dp docked; tap or swipe up opens Now Playing, swipe left/right skips, swipe down dismisses with Undo; every gesture is also an `a11yActions` entry |
 | Accessibility (14.5.6) | all | names and roles on every control; `a11yActions` (ADR-0283); 48 dp minimum hit area (tested at 100 % and 200 %); reduced motion from the animator scale; haptics through `MobilePlatform.haptic` |
 
-Placeholder pages until 14.6: `MHomePage`, `MSearchPage` (with `MSearchField`), `MLibraryPage`, `MDetailPage` (album, playlist, artist, browse, results), `MSettingsPage`, plus `MAccountSheet` and `MThemeSheet`.
+Placeholder pages until 14.6: `MLibraryPage`, `MDetailPage` (album, playlist, artist, results), `MSettingsPage`, plus `MAccountSheet` and `MThemeSheet`. Home and Search are built (below).
+
+## As built (14.6.1 Home, 14.6.2 Search, 2026-12-30)
+
+The pages run on the real page models. In the preview and the QML tests made-up fixture pages answer them (`PageFixtures`, `tests/fixtures/mobile/pages.json`, ADR-0300); nothing reaches the network.
+
+| Page | Components | Notes |
+|---|---|---|
+| Shelf lists | `MShelvesView`, `MShelfRow`, `MQuickPicks` | one list for every shelf page (ADR-0301): cached first, a skeleton only for a page never seen, background refresh as a diff (fade and slide on `Theme.motion.list`, instant with reduced motion), pull to refresh plus a "Refresh" action, the next shelves load a screen before the end, a failed first load shows the message and Try again. Song shelves are paged columns of four rows (the next column peeks in; "Next page"/"Previous page" actions); mood shelves are tiles (2 columns compact, 3 medium, 4 wider); Explore's entry buttons are chips; everything else is a card carousel |
+| Home (14.6.1) | `MHomePage` | mood chips across the top filter the page in place (a second tap clears); shelves dim while a chip's page loads; tapping a song plays its shelf from that song |
+| Search (14.6.2) | `MSearchPage`, `MSearchField` | pinned field, keyboard action key "Search" (ADR-0302). Empty: recent searches (tap to search; X, swipe or the TalkBack action removes one, with Undo; Clear all with Undo), then Explore (New releases, Charts, Moods & genres, mood tiles, new albums, trending). Typing: matching recent searches, suggestions and library songs, with live results 600 ms after the last key (2+ characters, not recorded as recent). Enter, a suggestion or a recent search: search now, record it, hide the keyboard; scrolling also hides it. Results: chips (All + kinds), top result, four songs and "Show all" (picks the Songs chip), carousels; a filtered kind is a full list. No results says so. X empties the field and keeps the keyboard; Back clears the search before leaving the tab |
+| Browse and charts | `MBrowsePage` | moods, genres, New releases and shelf "More" targets; Charts with a country chip that opens a sheet of countries (ADR-0304) |
+| Font | `Theme.fontFamily` | never empty: the phone's "system font" resolves to the platform's UI family (ADR-0303); an empty family made Qt pick a bitmap font that drew "…" as a bar |
+
+Preview scenarios: `home`, `home-chip`, `scrolled`, `search`, `search-typing`, `search-results`, `search-filtered`, `search-none`, `charts`, `moods`.
 
 ## Later (not M14)
 

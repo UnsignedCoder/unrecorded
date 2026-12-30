@@ -31,11 +31,27 @@ Window {
     // The scenario's steps run one per tick, each after the previous one's animations.
     property int stepIndex: 0
     property int extraTicks: 0
+    /** Search with the same recent searches every time (the preview profile outlives a run). */
+    function openSearch() {
+        shell.navigator.selectTab(1, true)
+        const p = shell.currentPage
+        p.suggestions.clearRecent()
+        for (const q of ["lantern season", "the lowlights", "night bus home", "ivy marlowe"])
+            p.suggestions.addRecent(q)
+    }
     function plan(name) {
         const nav = shell.navigator
+        const wait = () => {}
         switch (name) {
         case "scrolled": return [() => { const p = shell.currentPage; p.flickable.contentY = 420 }]
-        case "search": return [() => nav.selectTab(1, true)]
+        case "home-chip": return [() => { const p = shell.currentPage; p.selectChip(p.source.chips[0]) }, wait]
+        case "search": return [() => win.openSearch()]
+        case "search-typing": return [() => win.openSearch(), () => { const p = shell.currentPage; p.field.edit(); p.field.text = "ivy" }, wait]
+        case "search-results": return [() => win.openSearch(), () => shell.currentPage.submit("ivy marlowe"), wait]
+        case "search-filtered": return [() => win.openSearch(), () => shell.currentPage.submit("ivy marlowe"), () => shell.currentPage.filterBy("Songs", "pvsearch-songs"), wait]
+        case "search-none": return [() => win.openSearch(), () => shell.currentPage.submit("qwxz"), wait]
+        case "charts": return [() => win.openSearch(), () => nav.go("charts", {}), wait]
+        case "moods": return [() => win.openSearch(), () => nav.go("browse", { browseId: "FEmusic_moods_and_genres", title: qsTr("Moods & genres") }), wait]
         case "library": return [() => nav.selectTab(2, true)]
         case "detail": return [() => nav.go("album", { title: "Harbour Lights", subtitle: "Album · Ivy Marlowe · 2026", tint: "#b0485a" })]
         case "playlist": return [() => nav.selectTab(2, true), () => nav.go("playlist", { title: "Road trip 2026", subtitle: "Playlist · You · 52 songs", tint: "#9a5a2f", yours: true })]

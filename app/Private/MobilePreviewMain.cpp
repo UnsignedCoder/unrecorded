@@ -1,7 +1,9 @@
 // The phone shell in a phone-sized desktop window (14.5, ADR-0285). A development tool for
 // trying the mobile UI and taking its screenshots before there is an Android build: it is not
-// built in release builds and never packaged. It runs on made-up content (MDemoContent,
-// MDemoPlayer), without the engine, in a throwaway profile under %TEMP% (never the user's).
+// built in release builds and never packaged. It runs on made-up content without the engine, in a
+// throwaway profile under %TEMP% (never the user's): MDemoContent and MDemoPlayer for the shell,
+// and tests/fixtures/mobile/pages.json (PageFixtures, ADR-0300) for the real page models of Home,
+// Search, Explore and Charts. Nothing goes to the network.
 //
 //   ytm-mobile-preview [--width 412] [--height 915] [--theme default] [--light] [--seed #6750a4]
 //                      [--font-scale 1.0] [--insets 24,48,0,0] [--api 34] [--screen-reader]
@@ -20,12 +22,15 @@
 #include <QtQml/QQmlExtensionPlugin>
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <memory>
 
 #include "app/Public/Bridge/Artwork.h"
 #include "app/Public/Design/SkinManager.h"
 #include "app/Public/Design/Theme.h"
 #include "app/Public/Design/ThemeManager.h"
+#include "app/Public/Models/PageFixtures.h"
+#include "app/Public/Models/SearchModels.h"
 #include "app/Public/Platform/MobilePlatform.h"
 #include "engine/Public/Core/Paths.h"
 #include "engine/Public/Core/ProcessHardening.h"
@@ -83,7 +88,13 @@ namespace {
             if (!bSaved) {
                 qWarning("Could not save %s", qPrintable(File));
             }
-            QCoreApplication::exit(bSaved ? 0 : 3);
+            // Leave without tearing the scene down: a shot can land while a shelf list is still
+            // incubating delegates (a background refresh arriving), and destroying the engine
+            // then crashes inside Qt. Pending settings writes (recent searches) finish first.
+            SearchSuggestionsModel::WaitForWrites();
+            std::fflush(stdout);
+            std::fflush(stderr);
+            std::_Exit(bSaved ? 0 : 3);
         }
     private:
         QQuickWindow* Window;
@@ -121,7 +132,7 @@ int main(int Argc, char* Argv[]) {
     const QCommandLineOption Insets({QStringLiteral("insets")}, QStringLiteral("System insets top,bottom,left,right in dp."), QStringLiteral("t,b,l,r"), QStringLiteral("24,24,0,0"));
     const QCommandLineOption Api({QStringLiteral("api")}, QStringLiteral("Android API level to simulate (30 hides System colours)."), QStringLiteral("level"), QStringLiteral("34"));
     const QCommandLineOption ScreenReader({QStringLiteral("screen-reader")}, QStringLiteral("Simulate TalkBack being on."));
-    const QCommandLineOption Scenario({QStringLiteral("scenario")}, QStringLiteral("What to show: home, scrolled, search, library, detail, settings, account, themes, context, nowplaying, snackbar."),
+    const QCommandLineOption Scenario({QStringLiteral("scenario")}, QStringLiteral("What to show: home, scrolled, home-chip, search, search-typing, search-results, search-filtered, search-none, charts, moods, library, detail, playlist, settings, account, themes, context, nowplaying, snackbar."),
                                       QStringLiteral("name"), QStringLiteral("home"));
     const QCommandLineOption Shot({QStringLiteral("shot")}, QStringLiteral("Save a PNG of the settled window and quit."), QStringLiteral("file"));
     Parser.addOptions({Width, Height, ThemeId, Light, Seed, FontScale, Insets, Api, ScreenReader, Scenario, Shot});
@@ -135,6 +146,11 @@ int main(int Argc, char* Argv[]) {
     System.insert(QStringLiteral("darkMode"), !Parser.isSet(Light));
     System.insert(QStringLiteral("seed"), Parser.value(Seed));
     System.insert(QStringLiteral("screenReader"), Parser.isSet(ScreenReader));
+
+    // No engine, no network: the real page models read made-up pages instead (ADR-0300).
+    if (!PageFixtures::InstallFile(QStringLiteral(":/mobile-preview/pages.json"))) {
+        qWarning("Could not read the preview's fixture pages");
+    }
 
     QQmlApplicationEngine Qml;
     SkinManager::HardenEngine(Qml, QCoreApplication::applicationDirPath());

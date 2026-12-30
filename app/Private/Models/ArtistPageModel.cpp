@@ -6,6 +6,7 @@
 #include <QDateTime>
 
 #include "app/Public/Bridge/BridgeSupport.h"
+#include "app/Public/Models/PageFixtures.h"
 #include "engine/Public/Core/LogCategories.h"
 
 namespace unsignedhx {
@@ -222,6 +223,11 @@ void ArtistPageModel::radio() {
 ChartsPageModel::ChartsPageModel(QObject* Parent) : ShelfPageModel(Parent) {
     Fetch = [](const QString& Code, std::function<void(Result<ShelfPage>)> Done) {
         Engine* E = AppContext::GetEngine();
+        if (!E && PageFixtures::Active()) { // the phone preview and the QML tests (ADR-0300)
+            PageFixtures::Browse(QStringLiteral("FEmusic_charts"), Code, {}, false,
+                                 [Done](Result<ShelfPage> R, std::optional<Card>) { Done(std::move(R)); });
+            return;
+        }
         if (!E) {
             Done(MakeError(ErrorCode::InvalidState, "no engine"));
             return;
@@ -242,6 +248,12 @@ void ChartsPageModel::SetChartsFetcher(ChartsFn InFetch) {
                                                      std::function<void(Result<Loaded>)> Done) {
         if (!Continuation.isEmpty()) {
             Engine* E = AppContext::GetEngine();
+            if (!E && PageFixtures::Active()) {
+                PageFixtures::Browse({}, {}, Continuation, false, [Done](Result<ShelfPage> R, std::optional<Card>) {
+                    Done(R ? Result<Loaded>(Loaded{std::move(*R), std::nullopt}) : Result<Loaded>(std::unexpected(R.error())));
+                });
+                return;
+            }
             if (!E) {
                 Done(MakeError(ErrorCode::InvalidState, "no engine"));
                 return;

@@ -5,8 +5,8 @@ import YtmDesktop
 
 // The phone shell (14.5.2, 14.5.3): per-tab back stacks, Back routing (overlays, then the tab's
 // stack, then Home, then leave), tab reselect, size class switching (bar vs rail), insets,
-// predictive back, and the font scale at 200 % with no clipped text. Made-up content (MDemoContent),
-// no engine, no network.
+// predictive back, and the font scale at 200 % with no clipped text. Made-up content (MDemoContent
+// and the fixture pages), no engine, no network.
 TestCase {
     id: tc
     name: "MobileShell"
@@ -27,6 +27,13 @@ TestCase {
     Component { id: spyComp; SignalSpy {} }
     function spyOn(target, signalName) { return createTemporaryObject(spyComp, tc, { target: target, signalName: signalName }) }
 
+    // Home and Search run on the real page models: made-up fixture pages answer them (ADR-0300).
+    function initTestCase() {
+        verify(ytmFixtures.install({}))
+    }
+    function cleanupTestCase() {
+        ytmFixtures.clear()
+    }
     function init() {
         AppSettings.setValue("ui.motion.enabled", true)
     }
@@ -38,7 +45,8 @@ TestCase {
         const shell = createTemporaryObject(shellComp, tc, props || {})
         verify(shell)
         tryVerify(() => shell.currentPage !== null)
-        waitForRendering(shell) // positioners lay the demo content out on the next frame
+        tryVerify(() => !shell.currentPage.source || shell.currentPage.source.count > 0) // Home's cached page
+        waitForRendering(shell) // positioners lay the content out on the next frame
         return shell
     }
     function pageOf(shell) { return shell.currentPage }

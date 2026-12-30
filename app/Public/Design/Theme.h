@@ -66,6 +66,7 @@ namespace unsignedhx {
         /** Hover time before a tooltip shows, in ms (Settings > Developer, `ui.tooltip_delay_ms`). */
         Q_PROPERTY(int tooltipDelay READ GetTooltipDelay NOTIFY changed)
         // --- Typography / spacing / radii / motion (maps of numbers, see Defaults()) ---
+        /** The UI font's family: always a real installed family, never empty (ADR-0303). */
         Q_PROPERTY(QString fontFamily READ GetFontFamily NOTIFY changed)
         Q_PROPERTY(QVariantMap font READ GetFont NOTIFY changed)
         Q_PROPERTY(QVariantMap spacing READ GetSpacing NOTIFY changed)
@@ -191,7 +192,21 @@ namespace unsignedhx {
          * @param Milliseconds Clamped to [0, 3000].
          */
         void SetTooltipDelay(int Milliseconds);
-        QString GetFontFamily() const { return FontFamily; }
+        /**
+         * @brief The family the UI draws with: the theme's, or the platform's UI font when the
+         *        theme keeps the system font (the phone). Never empty (ADR-0303).
+         */
+        QString GetFontFamily() const { return FontFamily.isEmpty() ? SystemFontFamily() : FontFamily; }
+        /** @brief The theme keeps the platform's UI font (nothing to export as `fontFamily`). */
+        bool IsSystemFont() const { return FontFamily.isEmpty(); }
+        /**
+         * @brief The platform's UI font family: Roboto or the OEM's on Android, Segoe UI on
+         *        Windows. Asked of the platform when a GUI application exists, else a safe name.
+         * @note An empty QML `font.family` is not "the default": Qt resolves it to the first
+         *       family it finds (on Windows the bitmap "MS Sans Serif", which draws "…" and curly
+         *       quotes as bars), so the UI must always be given a name (ADR-0303).
+         */
+        static QString SystemFontFamily();
         QVariantMap GetFont() const { return Font; }
         QVariantMap GetSpacing() const { return Spacing; }
         QVariantMap GetRadius() const { return Radius; }
@@ -229,6 +244,7 @@ namespace unsignedhx {
         QMap<QString, QColor> SystemColours;
         QString Name;
         QMap<QString, QColor> Colours;
+        /** The theme's font family; empty = the platform's UI font (see GetFontFamily()). */
         QString FontFamily;
         QVariantMap Font;
         QVariantMap Spacing;
