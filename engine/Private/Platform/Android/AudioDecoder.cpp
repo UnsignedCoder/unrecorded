@@ -144,9 +144,12 @@ namespace {
         Result<std::chrono::milliseconds> Seek(const std::chrono::milliseconds Position) override {
             const Mp4SampleTrack& Track = Reader->GetTrack();
             const std::chrono::milliseconds Clamped = std::max(Position, std::chrono::milliseconds{0});
-            const std::chrono::milliseconds Early = Clamped > SeekPreRoll ? Clamped - SeekPreRoll : std::chrono::milliseconds{0};
-            // Media time = presentation time + the priming the edit list hides.
-            const std::uint64_t Target = static_cast<std::uint64_t>(Early.count()) * Track.Timescale / 1000 + Track.EditMediaTime;
+            // Media time = presentation time + the priming the edit list hides. The pre-roll is
+            // taken from the media time, so a seek near 0 also starts at the first frame, like
+            // the start of the track (the priming frames are decoded, then dropped).
+            const std::uint64_t Wanted = static_cast<std::uint64_t>(Clamped.count()) * Track.Timescale / 1000 + Track.EditMediaTime;
+            const std::uint64_t PreRoll = static_cast<std::uint64_t>(SeekPreRoll.count()) * Track.Timescale / 1000;
+            const std::uint64_t Target = Wanted > PreRoll ? Wanted - PreRoll : 0;
             if (Result<std::uint64_t> Landed = Reader->Seek(Target); !Landed) {
                 return std::unexpected(Landed.error());
             }
@@ -291,10 +294,12 @@ namespace {
             const std::size_t Frames = static_cast<std::size_t>(Info.size) / (BytesPerSample * Format.Channels);
             std::size_t Skip = 0;
             if (SkipUntilUs >= 0) {
-                const std::int64_t Behind = SkipUntilUs - Info.presentationTimeUs;
+                // Both times to whole output frames first, then the difference: rounding the
+                // difference instead could land a seek one sample off (Player wants it exact).
+                const auto ToFrames = [this](const std::int64_t Us) { return std::llround(static_cast<double>(Us) * Format.SampleRate / 1e6); };
+                const long long Behind = ToFrames(SkipUntilUs) - ToFrames(Info.presentationTimeUs);
                 if (Behind > 0) {
-                    const auto SkipFrames = static_cast<std::uint64_t>(std::llround(static_cast<double>(Behind) * Format.SampleRate / 1e6));
-                    Skip = static_cast<std::size_t>(std::min<std::uint64_t>(Frames, SkipFrames));
+                    Skip = static_cast<std::size_t>(std::min<std::uint64_t>(Frames, static_cast<std::uint64_t>(Behind)));
                 }
                 if (Skip < Frames) {
                     SkipUntilUs = -1; // the target is inside this buffer
