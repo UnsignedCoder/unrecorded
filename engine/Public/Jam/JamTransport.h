@@ -86,6 +86,6 @@ namespace unsignedhx {
         virtual Result<std::unique_ptr<IJamWebSocket>> Connect(const std::string& Url, std::chrono::milliseconds Timeout) = 0;
     };
 
-    /** @brief The platform transport (WinHTTP on Windows). */
+    /** @brief The platform transport (WinHTTP on Windows, curl WebSockets elsewhere: CurlJamTransport.h). */
     std::unique_ptr<IJamTransport> CreateJamTransport();
 } // namespace unsignedhx

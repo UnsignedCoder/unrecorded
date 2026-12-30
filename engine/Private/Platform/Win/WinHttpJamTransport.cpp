@@ -11,10 +11,11 @@
 #include "engine/Public/Core/LogCategories.h"
 #include "engine/Public/Crypto/Hash.h"
 
-// WinHTTP transport for the Jam (ADR-0072). curl is built without WebSockets on purpose
-// (triplets/x64-windows-ytm.cmake), and WinHTTP's WebSocket API is part of Windows, so the Jam
-// adds no library. Its own sessions, with cookies, redirects and automatic logon off, keep it
-// apart from the YouTube HttpClient.
+// WinHTTP transport for the Jam (ADR-0072): the app's transport on Windows. WinHTTP's WebSocket
+// API is part of Windows and follows the system proxy. Its own sessions, with cookies, redirects
+// and automatic logon off, keep it apart from the YouTube HttpClient. Android uses the curl
+// transport (Private/Jam/CurlJamTransport.cpp, ADR-0275); both pass the same conformance suite
+// (tests/engine/Jam/JamTransportConformanceTests.cpp), so keep their behaviour in step.
 
 namespace unsignedhx {
 
