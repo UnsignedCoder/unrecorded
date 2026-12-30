@@ -544,6 +544,18 @@ The pages run on the real page models. In the preview and the QML tests made-up 
 
 Preview scenarios: `home`, `home-chip`, `scrolled`, `search`, `search-typing`, `search-results`, `search-filtered`, `search-none`, `charts`, `moods`.
 
+### As built: Now Playing, the queue sheet and lyrics (14.6.5, 2026-12-30)
+
+| Area | Components | Notes |
+|---|---|---|
+| Now Playing | `MNowPlaying`, `MSeekBar`, `MUpNextPeek`, `MLyricsCard` | portrait: pill, artwork (swipe left/right skips; slides out and back in), title with like / dislike, seek bar, shuffle / previous / play / next / repeat, a lyrics card, and the "Up next" strip at the foot; landscape (wider than tall, under 480 dp): artwork left, controls right, "Up next" and "Lyrics" buttons (ADR-0310); any downward swipe collapses unless the body has to scroll (200 % fonts), the top bar always; background wash from `PaletteExtractor`, else the track tint, else the accent; "Playing from …" in the top bar opens the context; the Jam / Connect pill opens the Jam or Devices page; a new track is announced to TalkBack while open |
+| Seek bar | `MSeekBar` | 48 dp touch strip, 4 dp track that thickens while held, a time bubble over the thumb, seeks on release, a tick haptic every 10 s; elapsed and "−remaining" under it; a Slider to TalkBack (±10 s) and keys (arrows ±5 s, Page Up/Down ±30 s) |
+| Queue sheet | `MQueueSheet`, `MQueueRow` | half / full bottom sheet over Now Playing or the mini player; "Up next" heading, Clear (with Undo), "Playing from …" link; rows: tap plays, long press opens the track sheet, 48 dp handle drags to reorder (others slide aside, the list scrolls at the edges), swipe left removes with Undo (not the playing row); row actions for TalkBack and Ctrl+Up / Ctrl+Down / Delete (ADR-0311) |
+| Lyrics | `MLyricsScreen`, `MLyricsCard` | full screen over Now Playing; headlineSmall lines that wrap; synced lyrics follow the playhead with the active line at 35 % height, tap (or TalkBack press, Enter) a line to seek, scrolling by hand shows "Back to current line"; plain lyrics as the same big text; loading skeleton, "No lyrics" and Retry; reduced motion jumps instead of scrolling; swipe down or Back closes it (ADR-0312) |
+| Snackbars | `MShell` | float above the dock, or above the gesture bar when a player layer or sheet is up, so Undo shows over the queue |
+
+Not yet: "Save queue as playlist" in the sheet, keep-screen-on while lyrics show (needs the Android backend), word-by-word fill on the phone, Connect remote-mode controls in the phone transport, and the lyrics share card (14.8).
+
 ## Later (not M14)
 
 - Home-screen widgets: a 4×1 mini player and a 2×2 artwork-plus-controls widget, through `RemoteViews` or Glance in Kotlin, reading the session.

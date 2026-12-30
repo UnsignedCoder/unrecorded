@@ -777,7 +777,7 @@ Plan: `docs/ANDROID_PORTABILITY.md` (the audit), `docs/PLATFORM_ANDROID.md` (the
   - [x] 14.6.2 Search (field, suggestions, filter chips, results) with Explore, moods and charts as the empty state. *(ADR-0302, ADR-0304)*
   - [ ] 14.6.3 Library (chips, sort, grid/list, Downloads entry) and the playlist/album page (collapsing header, owned-playlist edit with drag handles).
   - [ ] 14.6.4 Artist page.
-  - [ ] 14.6.5 Now Playing (full screen, swipe skip, collapse gesture, landscape side-by-side) and the queue sheet (drag reorder, swipe remove, TalkBack actions).
+  - [x] 14.6.5 Now Playing (full screen, swipe skip, collapse gesture, landscape side-by-side) and the queue sheet (drag reorder, swipe remove, TalkBack actions). Also the lyrics card, the "Up next" strip, Clear and remove with Undo, and full-screen lyrics (ADR-0310 to ADR-0312).
   - [ ] 14.6.6 Settings (grouped full-screen pages; desktop-only sections hidden; new Data and downloads, Haptics), Themes (import through the file picker), History and stats, Liner Notes (no AI narrative).
   - [ ] 14.6.7 Tablets and foldables: rail, list-detail Library, Now Playing supporting pane (queue, lyrics), large-screen player bar; state kept across fold/unfold and multi-window resizes. Tabletop posture is later.
   - [ ] 14.6.8 Banners, snackbars and the error UX (7.14) on mobile; offline banner.
@@ -786,7 +786,7 @@ Plan: `docs/ANDROID_PORTABILITY.md` (the audit), `docs/PLATFORM_ANDROID.md` (the
   - [ ] 14.7.2 Downloads as user-initiated data transfer jobs with a progress notification (`dataSync` FGS only for API 30–33), Wi-Fi only by default, resume after network loss, per-item state ring, Remove all; storage in `no_backup/cache/audio`.
   - [ ] 14.7.3 Offline mode: banner, Downloads first, unavailable items dimmed; airplane-mode test of browse and playback (the M5 test, Android edition).
 - [ ] 14.8 **Lyrics, sleep timer, Jam and Connect** (L; after 14.6.5; three agents).
-  - [ ] 14.8.1 Full-screen lyrics: tap a line to seek, auto-scroll pause and "Back to current line", keep-screen-on while playing, supporting pane on tablets.
+  - [ ] 14.8.1 Full-screen lyrics: tap a line to seek, auto-scroll pause and "Back to current line", keep-screen-on while playing, supporting pane on tablets. (Tap to seek, auto-scroll pause and "Back to current line" landed with 14.6.5; keep-screen-on and the tablet pane remain.)
   - [ ] 14.8.2 Share cards: line picker → `ShareCardRenderer` 9:16 → `FileProvider` → Android share sheet; `share/` cleaned after 1 hour.
   - [ ] 14.8.3 Sleep timer (new engine feature, Engine API v21; desktop gets it too): durations, end of track, 10 s fade, glyph and remaining time.
   - [ ] 14.8.4 Jam on the phone: host (link, QR, share), join from a link (prefilled, ADR-0076), guest plays in sync; the 10.8 drift meter run phone-to-desktop and phone-to-phone.
