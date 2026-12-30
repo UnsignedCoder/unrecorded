@@ -10,3 +10,5 @@ tests/fuzz/corpus/** -text
 # Overlay copied from vcpkg (LF): unix/configure runs under MSYS sh and the .patch files must match
 # byte for byte, so never convert line endings.
 ports/openssl/** -text
+# Overlay copied from vcpkg (LF): dependencies.patch must match curl's sources byte for byte.
+ports/curl/** -text
