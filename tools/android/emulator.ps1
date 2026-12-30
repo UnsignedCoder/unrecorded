@@ -121,8 +121,11 @@ function Invoke-Start {
     Write-Host "Started $($avd.Name) (pid $($process.Id)) as $serialToStart; log $log"
     Wait-Boot $serialToStart $process
     Assert-YtmEmulatorDevice $serialToStart
-    # Test-friendly state: screen awake and unlocked, no animations.
+    # Test-friendly state: screen awake and unlocked, no animations, and no crash/ANR dialogs
+    # (System UI on API 37 under software rendering often reports an ANR just after boot, and
+    # the dialog then covers the screen; app crashes still show in logcat).
     foreach ($cmd in @(
+            @('shell', 'settings', 'put', 'global', 'hide_error_dialogs', '1'),
             @('shell', 'input', 'keyevent', 'KEYCODE_WAKEUP'),
             @('shell', 'wm', 'dismiss-keyguard'),
             @('shell', 'settings', 'put', 'global', 'window_animation_scale', '0'),
