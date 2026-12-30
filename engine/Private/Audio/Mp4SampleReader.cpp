@@ -231,9 +231,10 @@ namespace {
         if (At > Limit || Limit - At < 8) {
             return Bad("trailing bytes too short for a box header");
         }
+        // 8 bytes first: the next 8 are payload unless the size is 64-bit, and a walk over the
+        // fragments (a seek) must not touch payload bytes.
         std::array<std::uint8_t, 16> Head{};
-        const std::size_t Want = Limit - At >= 16 ? 16 : 8;
-        if (Result<void> Read = ReadExact(Source, At, std::span(Head.data(), Want)); !Read) {
+        if (Result<void> Read = ReadExact(Source, At, std::span(Head.data(), 8)); !Read) {
             return std::unexpected(Read.error());
         }
         TopBox Out{Be32(Head.data() + 4), At, At + 8, 0};
@@ -242,11 +243,14 @@ namespace {
             return Bad("box size 0 (to end of file) is not accepted");
         }
         if (Size == 1) {
-            if (Want < 16) {
+            if (Limit - At < 16) {
                 return Bad("truncated 64-bit box size");
             }
             if (Out.Type != Fcc("mdat") && Out.Type != Fcc("free") && Out.Type != Fcc("skip")) {
                 return Bad(std::format("64-bit size on a '{}' box", FccText(Out.Type)));
+            }
+            if (Result<void> Read = ReadExact(Source, At + 8, std::span(Head.data() + 8, 8)); !Read) {
+                return std::unexpected(Read.error());
             }
             Size = Be64(Head.data() + 8);
             Out.Body = At + 16;

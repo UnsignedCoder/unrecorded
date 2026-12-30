@@ -114,6 +114,10 @@ namespace unsignedhx::Testing::Mp4 {
         std::uint32_t StszCountOverride = 0;
         /** Extra child boxes inside moov. */
         ByteVec MoovExtra;
+        /** Writes mvex/trex (a fragmented file); false for a file with its samples in moov. */
+        bool bWithMvex = true;
+        /** Replaces the empty stts/stsc/stsz/stco boxes inside stbl (non-fragmented files). */
+        ByteVec StblTables;
     };
 
     inline ByteVec AudioSpecificConfig(const Spec& S) {
@@ -193,8 +197,10 @@ namespace unsignedhx::Testing::Mp4 {
         ByteVec Stsz;
         Put32(Stsz, 0);
         Put32(Stsz, S.StszCountOverride);
-        const ByteVec Stbl = Box("stbl", Join({FullBox("stsd", 0, 0, Join({StsdBody, SampleEntry(S)})), FullBox("stts", 0, 0, Empty), FullBox("stsc", 0, 0, Empty),
-                                               FullBox("stsz", 0, 0, Stsz), FullBox("stco", 0, 0, Empty)}));
+        const ByteVec Tables = S.StblTables.empty()
+                                   ? Join({FullBox("stts", 0, 0, Empty), FullBox("stsc", 0, 0, Empty), FullBox("stsz", 0, 0, Stsz), FullBox("stco", 0, 0, Empty)})
+                                   : S.StblTables;
+        const ByteVec Stbl = Box("stbl", Join({FullBox("stsd", 0, 0, Join({StsdBody, SampleEntry(S)})), Tables}));
         const ByteVec Minf = Box("minf", Join({FullBox("smhd", 0, 0, Smhd), Dinf, Stbl}));
         const ByteVec Mdia = Box("mdia", Join({FullBox("mdhd", 0, 0, Mdhd), FullBox("hdlr", 0, 0, Hdlr), Minf}));
         ByteVec Edts;
@@ -233,7 +239,8 @@ namespace unsignedhx::Testing::Mp4 {
         Put32(Trex, 1024);
         Put32(Trex, 0);
         Put32(Trex, 0);
-        return Box("moov", Join({FullBox("mvhd", 0, 0, Mvhd), Traks, Box("mvex", FullBox("trex", 0, 0, Trex)), S.MoovExtra}));
+        const ByteVec Mvex = S.bWithMvex ? Box("mvex", FullBox("trex", 0, 0, Trex)) : ByteVec{};
+        return Box("moov", Join({FullBox("mvhd", 0, 0, Mvhd), Traks, Mvex, S.MoovExtra}));
     }
 
     inline ByteVec Fragment(const Spec& S, std::uint32_t Sequence, const std::vector<ByteVec>& Frames, std::uint64_t BaseTime) {
@@ -262,21 +269,29 @@ namespace unsignedhx::Testing::Mp4 {
         return Join({Build(static_cast<std::int32_t>(MoofSize + 8) + S.DataOffsetSkew), Box("mdat", Payload)});
     }
 
-    /** ftyp + moov + sidx + (moof + mdat) x N: the shape of a YouTube Music itag 140/141 stream. */
-    inline ByteVec MakeFragmented(const Spec& S) {
+    /** The frames MakeFragmented / MakeNonFragmented write: S.Frames, or synthetic 200-byte ones. */
+    inline std::vector<ByteVec> FramesOf(const Spec& S) {
         std::vector<ByteVec> Frames = S.Frames;
         if (Frames.empty()) {
             for (int I = 0; I < S.Fragments * S.FramesPerFragment; ++I) {
                 Frames.emplace_back(200, static_cast<std::uint8_t>(I));
             }
         }
+        return Frames;
+    }
+
+    /** ftyp + moov + sidx + (moof + mdat) x N: the shape of a YouTube Music itag 140/141 stream. */
+    inline ByteVec MakeFragmented(const Spec& S) {
+        const std::vector<ByteVec> Frames = FramesOf(S);
         const std::size_t PerFragment = (Frames.size() + static_cast<std::size_t>(S.Fragments) - 1) / static_cast<std::size_t>(S.Fragments);
         std::vector<ByteVec> Fragments;
+        std::vector<std::size_t> FrameCounts;
         std::uint64_t Time = 0;
         for (std::size_t Start = 0; Start < Frames.size(); Start += PerFragment) {
             const std::vector<ByteVec> Slice(Frames.begin() + static_cast<std::ptrdiff_t>(Start),
                                              Frames.begin() + static_cast<std::ptrdiff_t>(std::min(Frames.size(), Start + PerFragment)));
             Fragments.push_back(Fragment(S, static_cast<std::uint32_t>(Fragments.size() + 1), Slice, Time));
+            FrameCounts.push_back(Slice.size());
             Time += Slice.size() * 1024;
         }
         ByteVec Sidx;
@@ -288,9 +303,9 @@ namespace unsignedhx::Testing::Mp4 {
             Put32(Body, 0); // first_offset
             Put16(Body, 0);
             Put16(Body, static_cast<std::uint32_t>(Fragments.size()));
-            for (const ByteVec& F : Fragments) {
-                Put32(Body, static_cast<std::uint32_t>(F.size()));
-                Put32(Body, static_cast<std::uint32_t>(PerFragment * 1024));
+            for (std::size_t I = 0; I < Fragments.size(); ++I) {
+                Put32(Body, static_cast<std::uint32_t>(Fragments[I].size()));
+                Put32(Body, static_cast<std::uint32_t>(FrameCounts[I] * 1024)); // the last fragment may be short
                 Put32(Body, 0x90000000u);
             }
             Sidx = FullBox("sidx", 0, 0, Body);
@@ -317,5 +332,58 @@ namespace unsignedhx::Testing::Mp4 {
         for (int I = 0; I < 4; ++I) {
             Bytes[At + static_cast<std::size_t>(I)] = static_cast<std::uint8_t>(Size >> (24 - 8 * I));
         }
+    }
+
+    /**
+     * ftyp + moov (with stts/stsc/stsz/stco, no mvex) + one mdat: a classic progressive MP4,
+     * with S.FramesPerFragment frames per chunk.
+     */
+    inline ByteVec MakeNonFragmented(Spec S) {
+        const std::vector<ByteVec> Frames = FramesOf(S);
+        const ByteVec Ftyp = Box("ftyp", {'M', '4', 'A', ' ', 0, 0, 0, 0, 'M', '4', 'A', ' ', 'i', 's', 'o', 'm'});
+        const std::size_t PerChunk = static_cast<std::size_t>(std::max(1, S.FramesPerFragment));
+        const std::size_t Chunks = (Frames.size() + PerChunk - 1) / PerChunk;
+        auto Tables = [&](std::uint64_t PayloadStart) {
+            ByteVec Stts;
+            Put32(Stts, 1);
+            Put32(Stts, static_cast<std::uint32_t>(Frames.size()));
+            Put32(Stts, 1024);
+            ByteVec Stsc;
+            Put32(Stsc, 1);
+            Put32(Stsc, 1);
+            Put32(Stsc, static_cast<std::uint32_t>(std::min(PerChunk, Frames.size())));
+            Put32(Stsc, 1);
+            if (Chunks > 1 && Frames.size() % PerChunk != 0) { // a short last chunk needs its own entry
+                SetSize(Stsc, 0, 2);
+                Put32(Stsc, static_cast<std::uint32_t>(Chunks));
+                Put32(Stsc, static_cast<std::uint32_t>(Frames.size() % PerChunk));
+                Put32(Stsc, 1);
+            }
+            ByteVec Stsz;
+            Put32(Stsz, 0);
+            Put32(Stsz, static_cast<std::uint32_t>(Frames.size()));
+            for (const ByteVec& F : Frames) {
+                Put32(Stsz, static_cast<std::uint32_t>(F.size()));
+            }
+            ByteVec Stco;
+            Put32(Stco, static_cast<std::uint32_t>(Chunks));
+            std::uint64_t At = PayloadStart;
+            for (std::size_t I = 0; I < Frames.size(); ++I) {
+                if (I % PerChunk == 0) {
+                    Put32(Stco, static_cast<std::uint32_t>(At));
+                }
+                At += Frames[I].size();
+            }
+            return Join({FullBox("stts", 0, 0, Stts), FullBox("stsc", 0, 0, Stsc), FullBox("stsz", 0, 0, Stsz), FullBox("stco", 0, 0, Stco)});
+        };
+        S.bWithMvex = false;
+        S.StblTables = Tables(0);
+        const std::size_t MoovSize = Moov(S).size(); // offsets are fixed-width, so the size is final
+        S.StblTables = Tables(Ftyp.size() + MoovSize + 8);
+        ByteVec Payload;
+        for (const ByteVec& F : Frames) {
+            Payload.insert(Payload.end(), F.begin(), F.end());
+        }
+        return Join({Ftyp, Moov(S), Box("mdat", Payload)});
     }
 } // namespace unsignedhx::Testing::Mp4
