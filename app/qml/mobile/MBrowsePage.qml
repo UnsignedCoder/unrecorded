@@ -102,8 +102,8 @@ MPage {
                 Accessible.checkable: true
                 Accessible.checked: modelData.code === chartsModel.country
                 onClicked: {
+                    chartsModel.country = modelData.code // before dismiss(): closing destroys this row
                     countries.dismiss()
-                    chartsModel.country = modelData.code
                 }
             }
         }

@@ -306,6 +306,17 @@ MPage {
     Connections {
         target: explore.list
         function onMovementStarted() { if (field.editing) field.done() }
+        function onMovementEnded() { page.exploreAtTop = explore.list.atYBeginning }
+    }
+    // Recent searches sit above Explore: when one goes (or comes back with Undo) while the page
+    // is at its top, it stays at its top instead of sliding under the field.
+    property bool exploreAtTop: true
+    Connections {
+        target: suggest
+        function onRecentChanged() {
+            if (page.exploreAtTop && !page.showingResults)
+                Qt.callLater(() => explore.list.positionViewAtBeginning())
+        }
     }
 
     Component {

@@ -241,6 +241,9 @@ TestCase {
         first.a11yActions[0].run()
         tryCompare(page.suggestions, "recent", ["copper sun", "a slow year"])
         // Clear all, and Undo.
+        waitForRendering(page)
+        const list = page.exploreView.list
+        tryVerify(() => list.atYBeginning, 1000, "still at the top after a recent search went")
         mouseClick(findChild(page, "recentClearAll"))
         compare(page.suggestions.recent.length, 0)
         tryVerify(() => !findChild(page, "recentSearches").visible)
