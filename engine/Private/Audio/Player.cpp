@@ -53,8 +53,8 @@ namespace {
         return Hex;
     }
 
-    /** Finds a device by hex id; fills Out and returns true if present. */
-    bool FindDeviceId(ma_context& Context, const std::string& Hex, ma_device_id& Out) {
+    /** Finds a device by hex id; fills Out and returns true if present. Unused on Android (no picker). */
+    [[maybe_unused]] bool FindDeviceId(ma_context& Context, const std::string& Hex, ma_device_id& Out) {
         ma_device_info* Infos = nullptr;
         ma_uint32 Count = 0;
         if (ma_context_get_devices(&Context, &Infos, &Count, nullptr, nullptr) != MA_SUCCESS) {
@@ -72,6 +72,9 @@ namespace {
 
 std::vector<OutputDevice> ListOutputDevices() {
     std::vector<OutputDevice> Devices;
+    if constexpr (!bOutputDeviceChoice) {
+        return Devices; // Android: no device picker (ADR-0262); the system routes media audio
+    }
     ma_context Context;
     if (ma_context_init(nullptr, 0, nullptr, &Context) != MA_SUCCESS) {
         return Devices;
@@ -264,6 +267,19 @@ void Player::StartDevice(const PcmFormat& Format) {
     ma_result Result;
     if (Options.bNullOutput) {
         const ma_backend Backends[] = {ma_backend_null};
+        Result = ma_context_init(Backends, 1, nullptr, &Bundle->Context);
+        if (Result == MA_SUCCESS) {
+            Bundle->bHasContext = true;
+            Result = ma_device_init(&Bundle->Context, &Config, &Bundle->Device);
+        }
+    } else if constexpr (!bOutputDeviceChoice) {
+        // Android (ADR-0256, ADR-0262): AAudio only, the system default route, shared mode, and
+        // tagged as music so the system applies media volume, focus and routing. DeviceId and
+        // bExclusive are ignored: the system output switcher is the device picker there.
+        const ma_backend Backends[] = {ma_backend_aaudio};
+        Config.aaudio.usage = ma_aaudio_usage_media;
+        Config.aaudio.contentType = ma_aaudio_content_type_music;
+        bExclusiveActive = false;
         Result = ma_context_init(Backends, 1, nullptr, &Bundle->Context);
         if (Result == MA_SUCCESS) {
             Bundle->bHasContext = true;
