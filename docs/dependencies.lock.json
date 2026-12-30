@@ -1,12 +1,12 @@
 {
   "$comment": "Pins that tools/cve-check.ps1 sends to OSV.dev (docs/DEPENDENCIES.md, 'Automated CVE check'). Each 'osv' block is the query: a package (ecosystem + name, version from the entry) or the upstream commit of the release tag. 'check' makes the script fail when the file no longer contains the pinned string, so this list cannot silently drift from the build. Update the entry (version, tag, commit) in the same commit as the pin.",
   "schema": 1,
-  "reviewed": "2026-11-28",
+  "reviewed": "2026-12-30",
   "vcpkg": {
     "manifest": "vcpkg.json",
     "baselineFrom": "vcpkg.json builtin-baseline (read from VCPKG_ROOT's git: versions/baseline.json at that commit)",
     "ports": {
-      "curl":          { "version": "8.23.0",       "via": "direct", "repo": "https://github.com/curl/curl",               "tag": "curl-8_23_0",     "osv": { "commit": "3163ec065643ba20709f190111f42c3e1fe95273" } },
+      "curl":          { "version": "8.24.0",       "via": "direct", "overlay": "ports/curl/portfile.cmake", "pin": "SHA512 54c0058c610a200316afec2871524bec6ad4a27359c5544f8b3885ba94a99d4dd97e2ce9e3f3dd1c4f94f23c50dab8df0156b539c0f5a44600425d16d444cbe4", "repo": "https://github.com/curl/curl", "tag": "curl-8_24_0 (signed release tarball)", "osv": { "commit": "e84766b621302deca6061aa5687a24e73bfaabbe" } },
       "miniaudio":     { "version": "0.11.26",      "via": "direct", "repo": "https://github.com/mackron/miniaudio",       "tag": "0.11.26",         "osv": { "commit": "877ea4a7c2601c7b0f2a44e83dfac42e6470fea6" } },
       "nlohmann-json": { "version": "3.12.0",       "via": "direct", "repo": "https://github.com/nlohmann/json",           "tag": "v3.12.0",         "osv": { "commit": "55f93686c01528224f448c19128836e7df245f72" } },
       "quickjs-ng":    { "version": "0.18.0",       "via": "direct", "overlay": "ports/quickjs-ng/portfile.cmake", "repo": "https://github.com/quickjs-ng/quickjs", "tag": "master e74f897 (v0.18.0 + 49)", "osv": { "commit": "e74f897174b5326485a8365bba3a842797cbef5b" } },

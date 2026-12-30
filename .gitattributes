@@ -7,3 +7,5 @@
 third_party/** -text
 # Fuzz seeds are raw bytes: CR, CRLF and BOM are the point of them, so never convert.
 tests/fuzz/corpus/** -text
+# Overlay copied from vcpkg (LF): dependencies.patch must match curl's sources byte for byte.
+ports/curl/** -text
