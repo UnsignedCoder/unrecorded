@@ -64,6 +64,7 @@ add_library(ytm_engine STATIC
         Private/Audio/SpectrumAnalyzer.cpp
         Private/Audio/Mp4EditList.cpp
         Private/Audio/Mp4Validator.cpp
+        Private/Audio/Mp4SampleReader.cpp
         Private/Audio/MiniaudioImpl.cpp
         Private/Audio/Player.cpp
         Private/Audio/RangeFetcher.cpp
