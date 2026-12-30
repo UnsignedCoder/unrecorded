@@ -10,6 +10,11 @@ Flickable {
     contentHeight: column.implicitHeight + Theme.spacing.xxl
     boundsBehavior: Flickable.StopAtBounds
 
+    function nameOf(id) {
+        const t = ThemeManager.themes.find(x => x.id === id)
+        return t ? t.name : id
+    }
+
     FileDialog {
         id: importDialog
         title: qsTr("Import a theme")
@@ -33,6 +38,29 @@ Flickable {
                 iconName: "add"
                 text: qsTr("Import theme")
                 onClicked: importDialog.open()
+            }
+        }
+
+        // ADR-0316: two slots, a light and a dark theme, picked by Windows' app mode. A theme
+        // chosen while following goes into the slot of its own brightness.
+        Column {
+            width: parent.width
+            spacing: Theme.spacing.xs
+            Toggle {
+                objectName: "followSystemToggle"
+                width: parent.width
+                text: qsTr("Follow Windows' light or dark mode")
+                checked: ThemeManager.followSystem
+                onToggled: ThemeManager.followSystem = checked
+            }
+            Label {
+                visible: ThemeManager.followSystem
+                width: parent.width
+                wrapMode: Text.Wrap
+                role: "caption"
+                secondary: true
+                text: qsTr("Light mode: %1. Dark mode: %2. Pick a theme below to change the one for its mode.")
+                      .arg(page.nameOf(ThemeManager.lightThemeId)).arg(page.nameOf(ThemeManager.darkThemeId))
             }
         }
 
@@ -60,7 +88,7 @@ Flickable {
                     height: 150
                     focusPolicy: Qt.StrongFocus
                     Accessible.name: modelData.name + (current ? qsTr(", selected") : "")
-                    onClicked: ThemeManager.apply(modelData.id)
+                    onClicked: ThemeManager.choose(modelData.id)
                     background: Rectangle {
                         radius: Theme.radius.l
                         color: tile.modelData.colors.background

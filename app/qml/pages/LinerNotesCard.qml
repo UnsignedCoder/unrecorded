@@ -47,7 +47,7 @@ Rectangle {
             }
         }
         RotationAnimation on rotation {
-            running: card.shown && !A11y.reducedMotion
+            running: card.shown && !A11y.reducedMotion && Theme.motion.slow > 0 // animations off (the phone's too): still
             from: 0
             to: 360
             duration: Theme.motion.slow * 60

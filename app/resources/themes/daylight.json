@@ -1,0 +1,15 @@
+{
+  "name": "Daylight",
+  "author": "built-in (ADR-0315)",
+  "colors": {
+    "background": "#fafafa", "surface": "#f2f2f4", "surfaceRaised": "#e8e8ec", "overlay": "#66000000",
+    "textPrimary": "#18181b", "textSecondary": "#55555e", "textDisabled": "#a1a1aa",
+    "accent": "#c41e3a", "accentText": "#ffffff", "divider": "#1f18181b", "hover": "#0f18181b",
+    "pressed": "#1f18181b", "focus": "#2456d6", "danger": "#b3261e", "success": "#1a6e2e",
+    "acrylic": "#d9fafafa", "acrylicRaised": "#f2ffffff", "hairline": "#1a000000", "shadow": "#2e000000", "visualizerAcrylic": "#c7fafafa",
+    "tooltip": "#f2ffffff", "inverseAccent": "#ff8a9b"
+  },
+  "motion": { "fast": 120, "normal": 200, "slow": 320, "page": 220, "panel": 260, "list": 180, "shimmer": 1300, "spinner": 900, "ambient": 48000, "splash": 1200 },
+  "material": { "blur": 48, "saturation": 0.35, "elevation": 8 },
+  "visualizer": { "opacity": 1, "resolution": 0.25 }
+}

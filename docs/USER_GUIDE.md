@@ -305,7 +305,7 @@ Details: [ai/AI_AND_MCP.md](ai/AI_AND_MCP.md).
 |---|---|
 | **Settings > Developer > Tooltip delay** | How long you hover before a tooltip appears (0 to 2 seconds). The little "i" buttons next to settings explain them. |
 | **Settings > General > Library opens on** | Which Library tab opens first. **Start on** picks the page the app opens on (Home, Explore or Library). |
-| **Settings > General > Themes and skins**, or **Appearance** in the sidebar | Built-in themes (Default Dark, AMOLED, Nord, Catppuccin Mocha), a live colour editor to make your own, and importing a `.ytmtheme` file someone shared. **Skins** change the layout itself; because a skin is code, the app asks before using one for the first time. |
+| **Settings > General > Themes and skins**, or **Appearance** in the sidebar | Built-in themes (Default Dark, AMOLED, Nord, Catppuccin Mocha and the light Daylight), an option to follow Windows' light or dark mode, a live colour editor to make your own, and importing a `.ytmtheme` file someone shared. **Skins** change the layout itself; because a skin is code, the app asks before using one for the first time. |
 | **Settings > Motion and layout** | Turn animations off or change their speed. The app also follows Windows' "Animation effects" setting. |
 | **Settings > Playback** | Quality, crossfade, loudness levelling, output device, LRCLIB lyrics. |
 | **Settings > Storage** | How much space the music cache may use, **Clear cache** (downloads are kept), and your downloads. |

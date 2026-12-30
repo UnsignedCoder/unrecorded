@@ -12,6 +12,7 @@
 
 #include "app/Public/Bridge/BridgeSupport.h"
 #include "app/Public/Design/Theme.h"
+#include "app/Public/Platform/MobilePlatform.h"
 #include "app/Public/Platform/DiscordFrame.h"
 #include "app/Public/Platform/HotkeyChord.h"
 #include "engine/Public/Audio/Player.h"
@@ -150,6 +151,16 @@ const std::vector<SettingsBridge::Spec>& SettingsBridge::Specs() {
         {"visualizer.intensity", K::Int, 70, 0, 100},
         // What full-screen surfaces (Now Playing, full-screen lyrics) draw behind themselves.
         {"visualizer.fullscreen_background", K::String, QStringLiteral("visualizer"), 0, 0, {QStringLiteral("visualizer"), QStringLiteral("cover")}},
+        // The phone (14.6.6, MOBILE_UX.md "Network-aware quality", ADR-0263, ADR-0318). Stored now;
+        // the engine's network policy (14.7.1, Engine API v21) and the download jobs (14.7.2) read
+        // them. `playback.quality` above is the Wi-Fi (unmetered) quality on the phone.
+        {"network.mobile_quality", K::String, QStringLiteral("normal"), 0, 0,
+         {QStringLiteral("low"), QStringLiteral("normal"), QStringLiteral("high"), QStringLiteral("auto")}},
+        {"network.mobile_prefetch", K::Bool, false},
+        {"downloads.wifi_only", K::Bool, true},
+        {"downloads.quality", K::String, QStringLiteral("normal"), 0, 0, {QStringLiteral("normal"), QStringLiteral("high")}},
+        // Settings > Haptics (MOBILE_UX.md "Haptics"): applied live to MobilePlatform.
+        {"mobile.haptics", K::Bool, true},
     };
     return All;
 }
@@ -245,6 +256,8 @@ SettingsBridge::SettingsBridge(std::filesystem::path InSettingsFile, Engine* InE
     for (const Spec& S : Specs()) {
         Values.insert(QLatin1String(S.Key), Sanitised(S, ReadSpec(Store, S)));
     }
+    // The saved haptics switch reaches the platform at once (the phone reads only MobilePlatform).
+    MobilePlatform::Instance().SetHapticsEnabled(Values.value(QStringLiteral("mobile.haptics")).toBool());
     // The periodic library sync is the engine's (LibrarySyncScheduler, ADR-0170): it gets the
     // interval from EngineOptions at startup and from ApplyLive when it changes.
     refreshCache();
@@ -412,6 +425,10 @@ void SettingsBridge::ApplyLive(const QString& Key, const QVariant& Value) {
     }
     if (Key == QLatin1String("ui.tooltip_delay_ms")) {
         Theme::Instance().SetTooltipDelay(Value.toInt());
+        return;
+    }
+    if (Key == QLatin1String("mobile.haptics")) {
+        MobilePlatform::Instance().SetHapticsEnabled(Value.toBool());
         return;
     }
     if (!EngineRef) {

@@ -1,9 +1,11 @@
 import QtQuick
 import YtmDesktop
 
-// Themes (14.5.4, ADR-0263): the four built-in themes, "System colours" when the phone offers
-// dynamic colour (Android 12+; hidden on Android 11) and the user's own, as one-line rows with
-// three swatches. Choosing one applies it at once (the sheet stays, so themes can be compared).
+// Themes (14.5.4, ADR-0263): the five built-in themes (Daylight is the light one, ADR-0315),
+// "System colours" when the phone offers dynamic colour (Android 12+; hidden on Android 11) and
+// the user's own, as one-line rows with three swatches. Choosing one applies it at once (the
+// sheet stays, so themes can be compared); while following the system it fills that slot
+// (ThemeManager.choose, ADR-0316). The full page with previews and import is MThemesPage.
 MBottomSheet {
     id: sheet
     title: qsTr("Theme")
@@ -37,7 +39,7 @@ MBottomSheet {
         leftPadding: MTokens.space.xl
         rightPadding: MTokens.space.l
         onClicked: {
-            if (ThemeManager.apply(modelData.id))
+            if (ThemeManager.choose(modelData.id))
                 MobilePlatform.haptic("confirm")
         }
         trailing: Row {

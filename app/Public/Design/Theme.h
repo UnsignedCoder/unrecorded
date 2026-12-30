@@ -47,6 +47,12 @@ namespace unsignedhx {
         Q_PROPERTY(QColor focus READ GetFocus NOTIFY changed)
         Q_PROPERTY(QColor danger READ GetDanger NOTIFY changed)
         Q_PROPERTY(QColor success READ GetSuccess NOTIFY changed)
+        /**
+         * The accent on an inverse surface (ADR-0317): text actions on snackbars, which invert the
+         * page (`textPrimary` fill, `background` text). Always at least 4.5:1 on `textPrimary`: a
+         * theme value that fails is replaced by the accent stepped lighter or darker until it passes.
+         */
+        Q_PROPERTY(QColor inverseAccent READ GetInverseAccent NOTIFY changed)
         // --- Layered surfaces (ADR-0151): translucent "acrylic" layers, hairlines and shadows ---
         /** The translucent layer over a moving backdrop (visualizer, art): sidebar, player bar, panels. */
         Q_PROPERTY(QColor acrylic READ GetAcrylic NOTIFY changed)
@@ -179,6 +185,19 @@ namespace unsignedhx {
         QColor GetFocus() const { return Colour("focus"); }
         QColor GetDanger() const { return Colour("danger"); }
         QColor GetSuccess() const { return Colour("success"); }
+        /** @brief The inverse accent, checked against `textPrimary` (see the property; ADR-0317). */
+        QColor GetInverseAccent() const;
+        /**
+         * @brief `Colour` itself if it reaches `Ratio` against `Against`, else `Colour` made lighter
+         *        or darker (whichever side `Against` leaves room on) until it does. Black or white as
+         *        the last resort.
+         * @param Colour The wanted colour (an accent).
+         * @param Against The opaque surface it is drawn on.
+         * @param Ratio The WCAG contrast to reach (4.5 for text).
+         */
+        static QColor ReadableOn(const QColor& Colour, const QColor& Against, double Ratio = 4.5);
+        /** @brief True when a theme's background is dark (light text): picks the light or dark slot (ADR-0316). */
+        bool IsDark() const;
         QColor GetAcrylic() const { return Colour("acrylic"); }
         QColor GetAcrylicRaised() const { return Colour("acrylicRaised"); }
         QColor GetHairline() const { return Colour("hairline"); }

@@ -1040,7 +1040,7 @@ private slots:
         QCOMPARE(T.ToJson().value("material").toObject().value("blur").toInt(), 20);
         // Every built-in theme defines the new tokens (and loads without a single problem).
         for (const char* File : {":/qt/qml/YtmDesktop/resources/themes/amoled.json", ":/qt/qml/YtmDesktop/resources/themes/nord.json",
-                                 ":/qt/qml/YtmDesktop/resources/themes/catppuccin_mocha.json"}) {
+                                 ":/qt/qml/YtmDesktop/resources/themes/catppuccin_mocha.json", ":/qt/qml/YtmDesktop/resources/themes/daylight.json"}) {
             QFile F(QString::fromLatin1(File));
             QVERIFY2(F.open(QIODevice::ReadOnly), File);
             const QJsonObject Doc = QJsonDocument::fromJson(F.readAll()).object();
@@ -1070,13 +1070,189 @@ private slots:
         };
         Check(*Theme::MakeStandalone(), QStringLiteral("Default Dark"));
         for (const char* File : {":/qt/qml/YtmDesktop/resources/themes/amoled.json", ":/qt/qml/YtmDesktop/resources/themes/nord.json",
-                                 ":/qt/qml/YtmDesktop/resources/themes/catppuccin_mocha.json"}) {
+                                 ":/qt/qml/YtmDesktop/resources/themes/catppuccin_mocha.json", ":/qt/qml/YtmDesktop/resources/themes/daylight.json"}) {
             QFile F(QString::fromLatin1(File));
             QVERIFY2(F.open(QIODevice::ReadOnly), File);
             const auto Built = Theme::MakeStandalone();
             QCOMPARE(Built->Load(QJsonDocument::fromJson(F.readAll()).object()), QStringList());
             Check(*Built, QString::fromLatin1(File));
         }
+    }
+
+    // ADR-0315 / ADR-0317: every built-in keeps its body text readable on the page and on raised
+    // surfaces, and the snackbar action (inverseAccent on the inverse plate) at AA. Daylight is light.
+    void EveryBuiltInThemeKeepsTextAndSnackbarActionAtWcagAa() {
+        const auto Contrast = [](const QColor& A, const QColor& B) {
+            const double La = RelativeLuminance(A), Lb = RelativeLuminance(B);
+            return (std::max(La, Lb) + 0.05) / (std::min(La, Lb) + 0.05);
+        };
+        const auto Opaque = [](QColor C) {
+            C.setAlpha(255);
+            return C;
+        };
+        const auto Check = [&](const Theme& T, const QString& Name) {
+            const auto Need = [&](const QColor& Fg, const QColor& Bg, const char* What) {
+                const double Ratio = Contrast(Fg, Bg);
+                QVERIFY2(Ratio >= 4.5, qPrintable(Name + QStringLiteral(": ") + QLatin1String(What) + QStringLiteral(" ") + QString::number(Ratio)));
+            };
+            Need(T.GetTextPrimary(), T.GetBackground(), "textPrimary on background");
+            Need(T.GetTextPrimary(), T.GetSurfaceRaised(), "textPrimary on surfaceRaised");
+            Need(T.GetTextSecondary(), T.GetBackground(), "textSecondary on background");
+            Need(T.GetTextSecondary(), T.GetSurfaceRaised(), "textSecondary on surfaceRaised");
+            // The snackbar plate is textPrimary; its label is the background colour.
+            Need(T.GetBackground(), Opaque(T.GetTextPrimary()), "snackbar label");
+            Need(T.GetInverseAccent(), Opaque(T.GetTextPrimary()), "inverseAccent on the snackbar");
+            // Not grey: the action keeps a hue, unlike the label beside it.
+            QVERIFY2(T.GetInverseAccent().hslSaturationF() > 0.2, qPrintable(Name + QStringLiteral(": inverseAccent is grey")));
+        };
+        Check(*Theme::MakeStandalone(), QStringLiteral("Default Dark"));
+        for (const char* File : {":/qt/qml/YtmDesktop/resources/themes/amoled.json", ":/qt/qml/YtmDesktop/resources/themes/nord.json",
+                                 ":/qt/qml/YtmDesktop/resources/themes/catppuccin_mocha.json", ":/qt/qml/YtmDesktop/resources/themes/daylight.json"}) {
+            QFile F(QString::fromLatin1(File));
+            QVERIFY2(F.open(QIODevice::ReadOnly), File);
+            const auto Built = Theme::MakeStandalone();
+            QCOMPARE(Built->Load(QJsonDocument::fromJson(F.readAll()).object()), QStringList());
+            QVERIFY2(Built->ToJson().value("colors").toObject().contains("inverseAccent"), File);
+            Check(*Built, QString::fromLatin1(File));
+            QCOMPARE(Built->IsDark(), !QString::fromLatin1(File).contains("daylight"));
+        }
+    }
+
+    // ADR-0317: a theme that doesn't define inverseAccent, or defines an unreadable one, still gets
+    // a readable action: its own hue, moved in lightness until it reaches 4.5:1.
+    void InverseAccentIsMadeReadableWhenAThemeGetsItWrong() {
+        const auto T = Theme::MakeStandalone();
+        QCOMPARE(T->Load(QJsonDocument::fromJson(QByteArray("{\"colors\": {\"textPrimary\": \"#eceff4\", \"inverseAccent\": \"#88c0d0\"}}")).object()),
+                 QStringList());
+        const QColor Action = T->GetInverseAccent();
+        const double La = RelativeLuminance(Action), Lb = RelativeLuminance(QColor("#eceff4"));
+        QVERIFY((std::max(La, Lb) + 0.05) / (std::min(La, Lb) + 0.05) >= 4.5);
+        QVERIFY(Action.lightnessF() < QColor("#88c0d0").lightnessF()); // darker on a light plate
+        QVERIFY(std::abs(Action.hslHueF() - QColor("#88c0d0").hslHueF()) < 0.05); // same hue
+        // A theme without the token at all (an old import) still gets the readable default.
+        const auto Old = Theme::MakeStandalone();
+        QCOMPARE(Old->Load(QJsonDocument::fromJson(QByteArray("{\"colors\": {\"textPrimary\": \"#ffffff\"}}")).object()), QStringList());
+        const double Lo = RelativeLuminance(Old->GetInverseAccent());
+        QVERIFY((1.05) / (Lo + 0.05) >= 4.5);
+    }
+
+    // ADR-0316: "follow the system" keeps a light and a dark choice and applies the one for the mode.
+    void ThemeFollowsSystemLightAndDark() {
+        QTemporaryDir Dir;
+        const std::filesystem::path Themes = Dir.filePath("themes").toStdWString();
+        const std::filesystem::path SettingsFile = Dir.filePath("settings.json").toStdWString();
+        const auto Owner = Theme::MakeStandalone();
+        {
+            ThemeManager M(*Owner, Themes, SettingsFile);
+            QVERIFY(M.isDark(QStringLiteral("builtin:nord")));
+            QVERIFY(!M.isDark(QStringLiteral("builtin:daylight")));
+            QVERIFY(M.apply(QStringLiteral("builtin:nord")));
+            QSignalSpy Follow(&M, &ThemeManager::followChanged);
+            M.setFollowSystem(true);
+            QVERIFY(Follow.count() >= 1);
+            QCOMPARE(M.GetDarkThemeId(), QStringLiteral("builtin:nord")); // the theme in use keeps its place
+            QCOMPARE(M.GetLightThemeId(), QStringLiteral("builtin:daylight")); // no System colours here
+            QCOMPARE(M.GetCurrentId(), QStringLiteral("builtin:nord"));        // the system is dark
+            M.SetSystemDark(false);
+            QCOMPARE(M.GetCurrentId(), QStringLiteral("builtin:daylight"));
+            QCOMPARE(Owner->GetName(), QStringLiteral("Daylight"));
+            // Choosing a dark theme while the system is light fills the dark slot, and keeps the light one.
+            QVERIFY(M.choose(QStringLiteral("builtin:amoled")));
+            QCOMPARE(M.GetDarkThemeId(), QStringLiteral("builtin:amoled"));
+            QCOMPARE(M.GetCurrentId(), QStringLiteral("builtin:daylight"));
+            M.SetSystemDark(true);
+            QCOMPARE(M.GetCurrentId(), QStringLiteral("builtin:amoled"));
+            QVERIFY(!M.choose(QStringLiteral("builtin:../nope")));
+            // Android 12+: System colours become the light default.
+            M.SetSystemColours(DynamicColourTheme::Build(DynamicColourTheme::TonesFromSeed(QColor("#3b6ea5")), false));
+            QCOMPARE(M.GetLightThemeId(), QStringLiteral("builtin:system"));
+            M.SetSystemDark(false);
+            QCOMPARE(M.GetCurrentId(), QStringLiteral("builtin:system"));
+            M.SetSystemColours({}); // gone again: Daylight
+            QCOMPARE(M.GetCurrentId(), QStringLiteral("builtin:daylight"));
+            M.SetSystemDark(true);
+        }
+        // Persisted: a restart follows again, with the same slots.
+        const auto FreshOwner = Theme::MakeStandalone();
+        ThemeManager Restarted(*FreshOwner, Themes, SettingsFile);
+        Restarted.RestoreSaved();
+        QVERIFY(Restarted.IsFollowingSystem());
+        QCOMPARE(Restarted.GetDarkThemeId(), QStringLiteral("builtin:amoled"));
+        QCOMPARE(Restarted.GetCurrentId(), QStringLiteral("builtin:amoled")); // a new manager assumes dark
+        // Off again: choose() is a plain apply, and the slots stay for next time.
+        Restarted.setFollowSystem(false);
+        QVERIFY(Restarted.choose(QStringLiteral("builtin:daylight")));
+        QCOMPARE(Restarted.GetCurrentId(), QStringLiteral("builtin:daylight"));
+        Restarted.SetSystemDark(false);
+        Restarted.SetSystemDark(true);
+        QCOMPARE(Restarted.GetCurrentId(), QStringLiteral("builtin:daylight")); // not following: no change
+        // A slot naming a deleted theme falls back to the slot's default.
+        const QString Edited = Restarted.saveAs(QStringLiteral("Mine"));
+        QVERIFY(!Edited.isEmpty());
+        Restarted.setFollowSystem(true);
+        QVERIFY(Restarted.choose(Edited)); // light (a copy of Daylight)
+        QCOMPARE(Restarted.GetLightThemeId(), Edited);
+        QVERIFY(Restarted.remove(Edited));
+        QCOMPARE(Restarted.GetLightThemeId(), QStringLiteral("builtin:daylight"));
+    }
+
+    // ADR-0318: the phone's file picker goes through MobilePlatform; off Android a simulated pick
+    // answers, and without one the caller falls back to Qt's dialog.
+    void MobilePlatformPicksFilesAndReportsTheCertificate() {
+        MobilePlatform& P = MobilePlatform::Instance();
+        QVERIFY(P.simulate({{"reset", true}}));
+        QVERIFY(!P.pickFile(QStringLiteral("theme"), {QStringLiteral("application/json")})); // no native picker on the desktop
+        QVERIFY(!P.IsPickingFile());
+        QSignalSpy Picked(&P, &MobilePlatform::filePicked);
+        QTemporaryDir Dir;
+        const QString Local = QUrl::fromLocalFile(Dir.filePath("mine.ytmtheme")).toString();
+        QVERIFY(P.simulate({{"pickedFile", Local}}));
+        QVERIFY(P.pickFile(QStringLiteral("theme"), {QStringLiteral("application/json")}));
+        QVERIFY(P.IsPickingFile());
+        QVERIFY(Picked.wait(1000));
+        QCOMPARE(Picked.at(0).at(0).toString(), QStringLiteral("theme"));
+        QCOMPARE(Picked.at(0).at(1).toUrl(), QUrl(Local));
+        QVERIFY(!P.IsPickingFile());
+        // Only local files come through; a cancelled pick answers with an empty URL.
+        QVERIFY(P.simulate({{"pickedFile", "https://example.invalid/x.json"}}));
+        QVERIFY(P.pickFile(QStringLiteral("theme"), {}));
+        QVERIFY(Picked.wait(1000));
+        QVERIFY(Picked.at(1).at(1).toUrl().isEmpty());
+        P.DeliverPickedFile(QUrl::fromLocalFile(Local)); // nobody waiting: ignored
+        QCOMPARE(Picked.count(), 2);
+        // The signing certificate (ADR-0261): empty on the desktop until simulated.
+        QVERIFY(P.GetSigningCertificateSha256().isEmpty());
+        QVERIFY(P.simulate({{"signingCertificate", "AB:CD"}}));
+        QCOMPARE(P.GetSigningCertificateSha256(), QStringLiteral("AB:CD"));
+        QVERIFY(P.simulate({{"reset", true}}));
+        QVERIFY(P.GetSigningCertificateSha256().isEmpty());
+    }
+
+    // ADR-0318: the phone's data and haptics settings are allowlisted, validated and applied live.
+    void PhoneDataAndHapticsSettingsValidateAndApply() {
+        QTemporaryDir Dir;
+        SettingsBridge Bridge(Dir.filePath("settings.json").toStdWString(), nullptr);
+        QCOMPARE(Bridge.value("downloads.wifi_only").toBool(), true);
+        QCOMPARE(Bridge.value("network.mobile_quality").toString(), QStringLiteral("normal"));
+        QCOMPARE(Bridge.value("network.mobile_prefetch").toBool(), false);
+        QCOMPARE(Bridge.value("downloads.quality").toString(), QStringLiteral("normal"));
+        QVERIFY(!Bridge.setValue("network.mobile_quality", QStringLiteral("lossless")).isEmpty());
+        QVERIFY(!Bridge.setValue("downloads.quality", QStringLiteral("low")).isEmpty());
+        QVERIFY(!Bridge.setValue("downloads.wifi_only", QStringLiteral("yes")).isEmpty());
+        QCOMPARE(Bridge.setValue("network.mobile_quality", QStringLiteral("low")), QString());
+        QCOMPARE(Bridge.setValue("downloads.wifi_only", false), QString());
+        QCOMPARE(Bridge.value("network.mobile_quality").toString(), QStringLiteral("low"));
+        MobilePlatform& P = MobilePlatform::Instance();
+        QVERIFY(P.simulate({{"reset", true}}));
+        QCOMPARE(Bridge.setValue("mobile.haptics", false), QString());
+        QVERIFY(!P.IsHapticsEnabled());
+        QVERIFY(!P.haptic(QStringLiteral("confirm")));
+        QCOMPARE(Bridge.setValue("mobile.haptics", true), QString());
+        QVERIFY(P.IsHapticsEnabled());
+        Settings Store;
+        QVERIFY(Store.Load(Dir.filePath("settings.json").toStdWString()));
+        QCOMPARE(Store.Get<bool>("downloads.wifi_only", true), false);
+        QCOMPARE(Store.Get<std::string>("network.mobile_quality", ""), std::string("low"));
     }
 
     // ADR-0150 / ADR-0152: the motion and sidebar keys are allowlisted, validated and applied live.
@@ -1114,7 +1290,7 @@ private slots:
         Theme& T = *TOwner;
         {
             ThemeManager M(T, Themes, SettingsFile);
-            QCOMPARE(M.GetThemes().size(), 4); // Default Dark, AMOLED, Nord, Catppuccin Mocha
+            QCOMPARE(M.GetThemes().size(), 5); // Default Dark, AMOLED, Nord, Catppuccin Mocha, Daylight
             QVERIFY(M.apply(QStringLiteral("builtin:nord")));
             QCOMPARE(T.GetAccent(), QColor("#88c0d0"));
             QCOMPARE(T.GetName(), QStringLiteral("Nord"));
@@ -1155,9 +1331,9 @@ private slots:
         QVERIFY(!Saved.contains("bad.ttf"));
         Stored.close(); // Windows won't delete an open file
         QVERIFY(QDir(QString::fromStdWString(Themes.wstring())).entryList(QDir::Files).size() == 1); // nothing escaped the folder
-        QCOMPARE(M.GetThemes().size(), 5);
+        QCOMPARE(M.GetThemes().size(), 6);
         QVERIFY(M.remove(Id));
-        QCOMPARE(M.GetThemes().size(), 4);
+        QCOMPARE(M.GetThemes().size(), 5);
         QCOMPARE(M.GetCurrentId(), QStringLiteral("builtin:default")); // deleting the current theme falls back
     }
 
@@ -2445,12 +2621,12 @@ private slots:
         QTemporaryDir Dir;
         const auto Owner = Theme::MakeStandalone();
         ThemeManager M(*Owner, Dir.filePath("themes").toStdWString(), Dir.filePath("settings.json").toStdWString());
-        QCOMPARE(M.GetThemes().size(), 4);
+        QCOMPARE(M.GetThemes().size(), 5);
         QVERIFY(!M.apply(QStringLiteral("builtin:system")));
         const QJsonObject Doc = DynamicColourTheme::Build(DynamicColourTheme::TonesFromSeed(QColor("#3b6ea5")), true);
         M.SetSystemColours(Doc);
         const QVariantList Themes = M.GetThemes();
-        QCOMPARE(Themes.size(), 5);
+        QCOMPARE(Themes.size(), 6);
         QCOMPARE(Themes[1].toMap().value("id").toString(), QStringLiteral("builtin:system")); // second, after the default
         QVERIFY(M.apply(QStringLiteral("builtin:system")));
         QCOMPARE(Owner->GetName(), QStringLiteral("System colours"));
@@ -2459,7 +2635,7 @@ private slots:
         QCOMPARE(M.GetCurrentId(), QStringLiteral("builtin:system"));
         // Dynamic colour goes away (Android 11, a restore elsewhere): back to the default theme.
         M.SetSystemColours({});
-        QCOMPARE(M.GetThemes().size(), 4);
+        QCOMPARE(M.GetThemes().size(), 5);
         QCOMPARE(M.GetCurrentId(), QStringLiteral("builtin:default"));
     }
 

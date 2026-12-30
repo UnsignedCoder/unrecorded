@@ -295,6 +295,7 @@ qt_add_qml_module(ytm_ui
             qml/design/icons/window-restore.svg
             resources/themes/amoled.json
             resources/themes/catppuccin_mocha.json
+            resources/themes/daylight.json
             resources/themes/nord.json
 )
 # Fragment shaders: the lyrics background and "mesh still" share card (meshgradient, 8.4.1,

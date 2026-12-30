@@ -7,6 +7,7 @@
 #include <QQmlEngine>
 #include <QRegularExpression>
 
+#include "app/Public/Design/DynamicColourTheme.h"
 #include "engine/Public/Core/LogCategories.h"
 
 namespace unsignedhx {
@@ -75,7 +76,8 @@ Theme* Theme::create(QQmlEngine*, QJSEngine*) {
 const QStringList& Theme::ColourTokens() {
     static const QStringList Tokens = {"background", "surface", "surfaceRaised", "overlay", "textPrimary", "textSecondary", "textDisabled", "accent",
                                        "accentText", "divider",    "hover",         "pressed", "focus",       "danger",        "success",
-                                       "acrylic",    "acrylicRaised", "hairline", "shadow",        "visualizerAcrylic", "tooltip"};
+                                       "acrylic",    "acrylicRaised", "hairline", "shadow",        "visualizerAcrylic", "tooltip",
+                                       "inverseAccent"};
     return Tokens;
 }
 
@@ -100,6 +102,9 @@ void Theme::Reset() {
         // Tooltips: near-black acrylic at 92 % with the hairline edge and shadow, so they read
         // over artwork and white controls alike (UI polish 2026-11-27).
         {"tooltip", QColor("#eb0b0b0d")},
+        // ADR-0317: snackbar actions sit on the inverse surface (textPrimary): the brand red,
+        // deepened to 5.5:1 on #f4f4f5 (the accent itself is 3.5:1 there).
+        {"inverseAccent", QColor("#c2183a")},
     };
     // Windows 11's own variable UI font (ADR-0019); Segoe UI as the fallback on Windows 10. The
     // phone keeps the system UI font (Roboto or the OEM's, MOBILE_UX.md): empty = the platform default.
@@ -232,6 +237,39 @@ double Theme::SpeedScale(const QString& Speed) {
         return 1.5;
     }
     return 1.0;
+}
+
+QColor Theme::ReadableOn(const QColor& Colour, const QColor& Against, const double Ratio) {
+    const QColor Opaque = Colour.alpha() == 255 ? Colour : QColor(Colour.red(), Colour.green(), Colour.blue());
+    if (DynamicColourTheme::Contrast(Opaque, Against) >= Ratio) {
+        return Opaque;
+    }
+    // Step the lightness away from the surface, keeping hue and saturation (the colour stays
+    // recognisably the accent): down on a light surface, up on a dark one.
+    const bool bDarker = DynamicColourTheme::Contrast(Against, QColor(Qt::black)) >= DynamicColourTheme::Contrast(Against, QColor(Qt::white));
+    float Hue = 0, Saturation = 0, Lightness = 0, Alpha = 0;
+    Opaque.getHslF(&Hue, &Saturation, &Lightness, &Alpha);
+    for (int Step = 1; Step <= 100; ++Step) {
+        const float L = std::clamp(Lightness + (bDarker ? -0.01f : 0.01f) * static_cast<float>(Step), 0.0f, 1.0f);
+        const QColor Candidate = QColor::fromHslF(Hue, Saturation, L);
+        if (DynamicColourTheme::Contrast(Candidate, Against) >= Ratio) {
+            return Candidate;
+        }
+    }
+    return bDarker ? QColor(Qt::black) : QColor(Qt::white);
+}
+
+QColor Theme::GetInverseAccent() const {
+    // Snackbars fill with textPrimary: that is the surface the action is read on.
+    QColor Surface = GetTextPrimary();
+    Surface.setAlpha(255);
+    return ReadableOn(Colour("inverseAccent"), Surface);
+}
+
+bool Theme::IsDark() const {
+    QColor Background = GetBackground();
+    Background.setAlpha(255);
+    return DynamicColourTheme::Contrast(Background, QColor(Qt::white)) > DynamicColourTheme::Contrast(Background, QColor(Qt::black));
 }
 
 QVariantMap Theme::GetMotion() const {

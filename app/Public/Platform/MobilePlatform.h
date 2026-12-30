@@ -3,6 +3,8 @@
 
 #include <QObject>
 #include <QString>
+#include <QStringList>
+#include <QUrl>
 #include <QVariantMap>
 #include <QtQml/qqmlregistration.h>
 
@@ -27,6 +29,22 @@ namespace unsignedhx {
         virtual void PerformHaptic(int Constant) = 0;
         /** @brief `Activity.moveTaskToBack(true)`: leaving the app keeps playback (MOBILE_UX.md "Back"). */
         virtual void MoveTaskToBack() = 0;
+        /**
+         * @brief Opens the system file picker (`ACTION_OPEN_DOCUMENT`, ADR-0318). The answer comes
+         *        later through MobilePlatform::DeliverPickedFile on the GUI thread: a copy of the
+         *        picked document (at most `MaxBytes`) in the app's cache as a file URL, or an empty
+         *        URL when the user cancelled. The document's content URI never reaches QML.
+         * @param MimeTypes The types to offer ("application/json").
+         * @param MaxBytes Larger documents are refused (delivered as an empty URL).
+         * @return False when this platform has no native picker (the desktop): QML uses its own dialog.
+         */
+        virtual bool PickFile(const QStringList& MimeTypes, qint64 MaxBytes) = 0;
+        /**
+         * @brief SHA-256 of the APK's signing certificate as upper-case hex pairs separated by
+         *        colons (PackageManager `GET_SIGNING_CERTIFICATES`), shown in About (ADR-0261).
+         * @return Empty off Android.
+         */
+        virtual QString SigningCertificateSha256() const = 0;
     };
 
     /** @brief The backend for this build's platform (defined in the platform's implementation file). */
@@ -81,6 +99,10 @@ namespace unsignedhx {
         Q_PROPERTY(QString lastHaptic READ GetLastHaptic NOTIFY hapticPerformed)
         /** How many haptics were performed (tests). */
         Q_PROPERTY(int hapticCount READ GetHapticCount NOTIFY hapticPerformed)
+        /** The SHA-256 of the app's signing certificate ("AB:CD:..."), empty when unknown (desktop, unsigned build). */
+        Q_PROPERTY(QString signingCertificateSha256 READ GetSigningCertificateSha256 NOTIFY changed)
+        /** A pickFile() is waiting for its answer. */
+        Q_PROPERTY(bool pickingFile READ IsPickingFile NOTIFY pickingFileChanged)
 
     public:
         /** @brief The system's state as the platform reports it. */
@@ -130,10 +152,23 @@ namespace unsignedhx {
         /** @brief Leaves the app without stopping it (the last Back on the Home tab). */
         Q_INVOKABLE void moveTaskToBack();
         /**
+         * @brief Opens the system file picker (theme import, ADR-0318). filePicked(purpose, url)
+         *        follows with a local file URL, or an empty URL when cancelled.
+         * @param Purpose Handed back with the answer, so several pages can share the picker ("theme").
+         * @param MimeTypes Types to offer.
+         * @return False when there is no native picker (the desktop, unless simulated): use FileDialog.
+         */
+        Q_INVOKABLE bool pickFile(const QString& Purpose, const QStringList& MimeTypes);
+        /** @brief The backend's answer to pickFile (GUI thread). @param File Local file URL, or empty (cancelled). */
+        void DeliverPickedFile(const QUrl& File);
+        /** @brief The largest document pickFile hands over (theme files are capped at 64 KB, ThemeManager). */
+        static constexpr qint64 MaxPickedBytes = 64 * 1024;
+        /**
          * @brief Desktop preview and tests: overrides parts of the system state. Keys: insetTop,
          *        insetBottom, insetLeft, insetRight, fontScale, animatorScale, screenReader,
          *        apiLevel, darkMode, seed (a #RRGGBB colour → an approximate palette; "" clears it),
-         *        reset (true → back to the defaults first).
+         *        signingCertificate (text for About), pickedFile (the next pickFile() answers with
+         *        this file URL; "" answers "cancelled"), reset (true → back to the defaults first).
          * @param Values The keys to change; others keep their value.
          * @return False on Android (the system is the only source there).
          */
@@ -153,6 +188,8 @@ namespace unsignedhx {
         bool IsHapticsEnabled() const { return bHapticsEnabled; }
         void SetHapticsEnabled(bool bEnabled);
         QString GetLastHaptic() const { return LastHaptic; }
+        QString GetSigningCertificateSha256() const;
+        bool IsPickingFile() const { return !PickPurpose.isEmpty(); }
         int GetHapticCount() const { return HapticCount; }
 
     signals:
@@ -172,6 +209,14 @@ namespace unsignedhx {
         void backGestureProgressed(qreal progress);
         /** The user let go without committing: the preview animates back. */
         void backGestureCancelled();
+        /**
+         * The answer to pickFile().
+         * @param purpose As passed to pickFile.
+         * @param file A local file URL, or an empty URL when the user cancelled.
+         */
+        void filePicked(const QString& purpose, const QUrl& file);
+        /** pickingFile changed. */
+        void pickingFileChanged();
 
     private:
         explicit MobilePlatform(QObject* Parent = nullptr);
@@ -182,5 +227,12 @@ namespace unsignedhx {
         bool bHapticsEnabled = true;
         QString LastHaptic;
         int HapticCount = 0;
+        /** The waiting pickFile's purpose; empty when none waits. */
+        QString PickPurpose;
+        /** simulate(): the certificate text About shows (desktop preview and tests). */
+        QString SimulatedCertificate;
+        /** simulate(): the next pickFile answers with this (a file URL, or "" = cancelled). */
+        bool bSimulatedPick = false;
+        QString SimulatedPick;
     };
 } // namespace unsignedhx

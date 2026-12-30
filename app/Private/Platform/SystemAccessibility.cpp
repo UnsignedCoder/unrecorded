@@ -34,6 +34,8 @@ QMap<QString, QColor> HighContrastPalette() {
         {QStringLiteral("acrylic"), Sys(COLOR_WINDOW)},             {QStringLiteral("acrylicRaised"), Sys(COLOR_BTNFACE)},
         {QStringLiteral("hairline"), Sys(COLOR_WINDOWTEXT)},        {QStringLiteral("shadow"), Sys(COLOR_WINDOW, 0)},
         {QStringLiteral("tooltip"), Sys(COLOR_BTNFACE)},
+        // Snackbar actions on the inverse surface (window text as the fill): the window colour, like the label.
+        {QStringLiteral("inverseAccent"), Sys(COLOR_WINDOW)},
         // The tint over blurred artwork behind Now Playing's text: opaque, so the text sits on
         // the system window colour and not on the cover (it was missing, so the theme's
         // translucent tint stayed under system-coloured text).
