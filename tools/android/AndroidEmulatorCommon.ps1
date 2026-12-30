@@ -83,9 +83,16 @@ function Get-YtmAdbOutput([string]$Serial, [string[]]$AdbArgs) {
 
 <# Second check, once the device answers: the system says it is an emulator (qemu). #>
 function Assert-YtmEmulatorDevice([string]$Serial) {
-    $qemu = Get-YtmAdbOutput $Serial @('shell', 'getprop', 'ro.boot.qemu')
-    if ($qemu -ne '1') { $qemu = Get-YtmAdbOutput $Serial @('shell', 'getprop', 'ro.kernel.qemu') }
-    if ($qemu -ne '1') { throw "$Serial does not report ro.boot.qemu=1 or ro.kernel.qemu=1: not an emulator, refusing." }
+    # An empty answer is adb failing (it happens under load or while the adb server reconnects),
+    # not a "no": ask again a few times. Any other answer than 1 still refuses at once.
+    for ($attempt = 1; $attempt -le 4; $attempt++) {
+        $qemu = Get-YtmAdbOutput $Serial @('shell', 'getprop', 'ro.boot.qemu')
+        if ($qemu -ne '1') { $qemu = Get-YtmAdbOutput $Serial @('shell', 'getprop', 'ro.kernel.qemu') }
+        if ($qemu -eq '1') { return }
+        if ($qemu -ne '') { break }
+        Start-Sleep -Seconds $attempt
+    }
+    throw "$Serial does not report ro.boot.qemu=1 or ro.kernel.qemu=1: not an emulator, refusing."
 }
 
 <# The serial to use: the one given, else YTM_ANDROID_SERIAL, else the only running emulator. #>

@@ -125,8 +125,14 @@ try {
     $upToDate = (-not $fresh) -and ((Get-YtmAdbOutput $serial @('shell', 'cat', "$homeDir/.ytm-stamp")) -eq $stamp)
     if (-not $upToDate) {
         $ErrorActionPreference = 'Continue'   # adb writes progress to stderr; judge by its exit code
-        $pushOut = Invoke-YtmAdb $serial (@('push', '--sync') + $files + @("$homeDir/")) 2>&1
-        $pushCode = $LASTEXITCODE
+        # adb's sync protocol sometimes drops mid-push under load ("protocol fault", "failed to
+        # read copy response"); --sync makes a retry cheap, it skips what already arrived.
+        for ($attempt = 1; $attempt -le 3; $attempt++) {
+            $pushOut = Invoke-YtmAdb $serial (@('push', '--sync') + $files + @("$homeDir/")) 2>&1
+            $pushCode = $LASTEXITCODE
+            if (-not $pushCode) { break }
+            Start-Sleep -Seconds (2 * $attempt)
+        }
         $ErrorActionPreference = 'Stop'
         if ($pushCode) { throw "adb push failed: $($pushOut | Out-String)" }
         if (-not $fresh) { $null = Get-YtmAdbOutput $serial @('shell', "echo $stamp > $(ConvertTo-ShQuoted "$homeDir/.ytm-stamp")") }
