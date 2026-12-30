@@ -33,6 +33,7 @@ FocusScope {
     readonly property alias snackbar: snack
     readonly property alias menuHost: menus
     readonly property alias nowPlaying: nowPlaying
+    readonly property alias queueSheet: queue
     readonly property alias accountSheet: account
     readonly property alias themeSheet: themes
     readonly property alias miniPlayer: mini
@@ -227,7 +228,7 @@ FocusScope {
                 GradientStop { position: scrim.fade / Math.max(1, scrim.height); color: Theme.background }
             }
         }
-        // The player dock: the Jam / Connect pill, the mini player, snackbars above them.
+        // The player dock: the Jam / Connect pill and the mini player (snackbars float above it).
         Column {
             id: dock
             anchors.bottom: parent.bottom
@@ -235,10 +236,6 @@ FocusScope {
             x: pages.x + MTokens.miniPlayerInset
             width: pages.width - 2 * MTokens.miniPlayerInset
             spacing: MTokens.space.xs
-            MSnackbar {
-                id: snack
-                width: parent.width
-            }
             MSessionPill {
                 id: pill
                 objectName: "sessionPill"
@@ -251,7 +248,7 @@ FocusScope {
                 width: parent.width
                 player: shell.player
                 onExpandRequested: nowPlaying.open(mini)
-                onQueueRequested: nowPlaying.open(mini)
+                onQueueRequested: queue.openAt(mini)
                 onMenuRequested: anchor => shell.openMenuFor(shell.player.track, anchor)
                 onDismissRequested: {
                     const p = shell.player
@@ -294,8 +291,39 @@ FocusScope {
         bottomInset: shell.insetBottom
         sideMargin: shell.sideMargin
         pull: mini.expandDrag
-        onQueueRequested: shell.showToast(qsTr("The queue sheet arrives with Now Playing (14.6.4)"), "", null)
+        onQueueRequested: origin => queue.openAt(origin)
         onMenuRequested: anchor => shell.openMenuFor(shell.player.track, anchor)
+        onContextRequested: shell.openPlayingFrom()
+        onSessionRequested: kind => {
+            nowPlaying.dismiss()
+            nav.go(kind === "jam" ? "jam" : "devices", { title: kind === "jam" ? qsTr("Jam") : qsTr("Devices") })
+        }
+    }
+    MQueueSheet {
+        id: queue
+        objectName: "queueSheet"
+        player: shell.player
+        topInset: shell.insetTop
+        bottomInset: shell.insetBottom
+        onToast: (text, actionText, action) => shell.showToast(text, actionText, action)
+        onContextRequested: shell.openPlayingFrom()
+        onMenuRequested: (track, anchor) => shell.openMenuFor(track, anchor)
+    }
+    /** "Playing from …": the player and the queue step aside for the album / playlist page. */
+    function openPlayingFrom() {
+        queue.dismiss()
+        nowPlaying.dismiss()
+        shell.player.openContext()
+    }
+    // Snackbars float above the dock, or above everything when a player layer or sheet is up
+    // (an Undo from the queue sheet has to show over it).
+    MSnackbar {
+        id: snack
+        z: 105
+        readonly property bool overLayer: MOverlays.top !== null
+        x: overLayer ? (parent.width - width) / 2 : content.x + dock.x
+        width: overLayer ? Math.min(parent.width - 2 * shell.sideMargin, MTokens.sheetMaxWidth) : dock.width
+        y: (overLayer ? parent.height - shell.insetBottom - MTokens.space.l : content.y + dock.y - MTokens.space.xs) - height
     }
     MAccountSheet {
         id: account

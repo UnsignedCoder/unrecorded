@@ -194,6 +194,8 @@ qt_add_qml_module(ytm_ui
             qml/mobile/MIconButton.qml
             qml/mobile/MLibraryPage.qml
             qml/mobile/MListRow.qml
+            qml/mobile/MLyricsCard.qml
+            qml/mobile/MLyricsScreen.qml
             qml/mobile/MMenuHost.qml
             qml/mobile/MMiniPlayer.qml
             qml/mobile/MMoodTile.qml
@@ -206,8 +208,11 @@ qt_add_qml_module(ytm_ui
             qml/mobile/MPageStack.qml
             qml/mobile/MPlayerSource.qml
             qml/mobile/MPullToRefresh.qml
+            qml/mobile/MQueueRow.qml
+            qml/mobile/MQueueSheet.qml
             qml/mobile/MSearchField.qml
             qml/mobile/MSearchPage.qml
+            qml/mobile/MSeekBar.qml
             qml/mobile/MSegmented.qml
             qml/mobile/MSessionPill.qml
             qml/mobile/MSettingsHeader.qml
@@ -222,6 +227,7 @@ qt_add_qml_module(ytm_ui
             qml/mobile/MThemeSheet.qml
             qml/mobile/MTokens.qml
             qml/mobile/MTopAppBar.qml
+            qml/mobile/MUpNextPeek.qml
             qml/mobile/MVelocity.qml
             qml/mobile/MobilePreview.qml
         RESOURCES

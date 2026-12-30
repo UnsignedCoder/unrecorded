@@ -44,6 +44,11 @@ Window {
         case "themes": return [() => shell.themeSheet.open(null)]
         case "context": return [() => shell.openMenuFor({ videoId: "dQw4w9WgXcQ", title: "Paper Lanterns", artistsText: "Ivy Marlowe", artists: [{ id: "UCabcdefghijklmnopqrstuv", name: "Ivy Marlowe" }], albumId: "MPREb_abc", albumName: "Harbour Lights" }, null)]
         case "nowplaying": return [() => shell.nowPlaying.open(null)]
+        case "nowplaying-plain": return [() => { demoPlayer.index = 2; demoPlayer.like = "like"; demoPlayer.repeat = "one" }, () => shell.nowPlaying.open(null)]
+        case "queue": return [() => shell.nowPlaying.open(null), () => shell.queueSheet.openAt(null)]
+        case "queue-undo": return [() => shell.nowPlaying.open(null), () => shell.queueSheet.openAt(null), () => shell.queueSheet.removeAt(2)]
+        case "lyrics": return [() => shell.nowPlaying.open(null), () => shell.nowPlaying.openLyrics()]
+        case "lyrics-plain": return [() => { demoPlayer.index = 2 }, () => shell.nowPlaying.open(null), () => shell.nowPlaying.openLyrics()]
         case "snackbar": return [() => shell.showToast(qsTr("Removed Paper Lanterns"), qsTr("Undo"), () => {})]
         default: return []
         }
