@@ -203,7 +203,7 @@ TEST(RangeFetcher, DecoderStreamsAacThroughIt) {
     std::ifstream File(Path, std::ios::binary);
     FakeServer Server{std::string((std::istreambuf_iterator<char>(File)), std::istreambuf_iterator<char>())};
     auto Fetcher = std::make_shared<RangeFetcher>("https://new", Server.Blob.size(), Server.Fn(), RangeFetcher::Options{.ChunkBytes = 16 * 1024});
-    auto Decoder = CreateMediaFoundationDecoder(Fetcher);
+    auto Decoder = CreatePlatformDecoder(Fetcher);
     ASSERT_TRUE(Decoder) << Decoder.error().ToString();
     std::vector<float> Pcm;
     std::size_t Frames = 0;

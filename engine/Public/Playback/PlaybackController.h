@@ -304,7 +304,7 @@ namespace unsignedhx {
             /** Don't start output. */
             bool bStartPaused = false;
         };
-        void BeginLoad(std::optional<QueueItem> Item, int SkipsLeft, LoadOptions Options = {});
+        void BeginLoad(std::optional<QueueItem> Item, int SkipsLeft, LoadOptions Options); // no `= {}`: Clang rejects it for a nested struct with initialisers
         /**
          * Any thread: new load generation; the snapshot shows Item as Loading (or idle without
          * one) and the change callback runs on the calling thread.
@@ -315,7 +315,7 @@ namespace unsignedhx {
          * Worker: loads Item (with fallbacks) and plays it; skips unplayable items. Gives up
          * quietly once Generation is no longer the newest request.
          */
-        void LoadAndPlay(std::optional<QueueItem> Item, int SkipsLeft, std::uint64_t Generation, LoadOptions Options = {});
+        void LoadAndPlay(std::optional<QueueItem> Item, int SkipsLeft, std::uint64_t Generation, LoadOptions Options);
         /** Worker: called when the active backend reports Ended. */
         void OnTrackEnded();
         /** Worker: refresh the snapshot and notify. */

@@ -23,7 +23,7 @@ Result<void> NativeBackend::Load(const std::string& VideoId) {
     }
     // The decoder holds the byte source, which holds the URL lifecycle. We keep a second
     // reference only to read its fetched ranges for the seek bar.
-    Result<std::unique_ptr<IAudioDecoder>> Decoder = CreateMediaFoundationDecoder(Opened->Source);
+    Result<std::unique_ptr<IAudioDecoder>> Decoder = CreatePlatformDecoder(Opened->Source);
     if (!Decoder) {
         return std::unexpected(Decoder.error());
     }
@@ -40,7 +40,7 @@ Result<void> NativeBackend::Load(const std::string& VideoId) {
 }
 
 Result<void> NativeBackend::LoadSource(std::shared_ptr<IByteSource> Source, const std::optional<double> LoudnessDb) {
-    Result<std::unique_ptr<IAudioDecoder>> Decoder = CreateMediaFoundationDecoder(std::move(Source));
+    Result<std::unique_ptr<IAudioDecoder>> Decoder = CreatePlatformDecoder(std::move(Source));
     if (!Decoder) {
         return std::unexpected(Decoder.error());
     }
@@ -80,7 +80,7 @@ Result<std::unique_ptr<PreparedTrack>> NativeBackend::PrepareNext(const std::str
     if (!Opened) {
         return std::unexpected(Opened.error());
     }
-    Result<std::unique_ptr<IAudioDecoder>> Decoder = CreateMediaFoundationDecoder(Opened->Source);
+    Result<std::unique_ptr<IAudioDecoder>> Decoder = CreatePlatformDecoder(Opened->Source);
     if (!Decoder) {
         return std::unexpected(Decoder.error());
     }
@@ -97,7 +97,7 @@ Result<std::unique_ptr<PreparedTrack>> NativeBackend::PrepareNext(const std::str
 
 Result<std::unique_ptr<PreparedTrack>> NativeBackend::PrepareNextSource(const std::string& VideoId, std::shared_ptr<IByteSource> Source,
                                                                         const std::optional<double> LoudnessDb) {
-    Result<std::unique_ptr<IAudioDecoder>> Decoder = CreateMediaFoundationDecoder(std::move(Source));
+    Result<std::unique_ptr<IAudioDecoder>> Decoder = CreatePlatformDecoder(std::move(Source));
     if (!Decoder) {
         return std::unexpected(Decoder.error());
     }

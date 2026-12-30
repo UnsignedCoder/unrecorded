@@ -6,8 +6,10 @@
 
 // C4324 "structure was padded": intended. The counters sit on their own cache lines so the audio
 // callback and the reader don't false-share.
+#ifdef _MSC_VER
 #pragma warning(push)
 #pragma warning(disable : 4324)
+#endif
 
 namespace unsignedhx {
     /**
@@ -121,4 +123,6 @@ namespace unsignedhx {
     };
 } // namespace unsignedhx
 
+#ifdef _MSC_VER
 #pragma warning(pop)
+#endif

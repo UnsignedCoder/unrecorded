@@ -7,8 +7,7 @@
 #                                  explicit "not on this platform" errors.
 # YTM_ENGINE_SEAM_SOURCES_ANDROID  Android-only halves; each replaces the POSIX file of the same name.
 #
-# A class with only a Windows file so far (SecretProtector: Keystore through IAndroidHost in
-# 14.1.2) has no POSIX entry yet; ANDROID_PORTABILITY.md tracks which.
+# A POSIX file that is a stub says so at its top; ANDROID_PORTABILITY.md "Port status" tracks which.
 
 set(YTM_ENGINE_SEAM_SOURCES_WIN
         Private/Platform/Win/SafeFs.cpp
@@ -17,7 +16,27 @@ set(YTM_ENGINE_SEAM_SOURCES_WIN
         Private/Platform/Win/ProcessHardening.cpp
         Private/Platform/Win/SecretProtector.cpp
         Private/Platform/Win/NetworkMonitor.cpp
-        Private/Platform/Win/SecureMemory.cpp)
+        Private/Platform/Win/SecureMemory.cpp
+        Private/Platform/Win/LocalTime.cpp
+        Private/Platform/Win/SearchNormalise.cpp
+        Private/Platform/Win/Hash.cpp
+        Private/Platform/Win/AesGcm.cpp
+        Private/Platform/Win/LoginWindow.cpp
+        Private/Platform/Win/JsSandbox.cpp
+        Private/Platform/Win/FallbackBackend.cpp
+        Private/Platform/Win/WinHttpJamTransport.cpp
+        Private/Platform/Win/OAuthLoopback.cpp
+        Private/Platform/Win/MfDecoder.cpp)
+
+# POSIX halves whose headers need vcpkg packages: Hash and AesGcm use OpenSSL libcrypto
+# (ADR-0248; the target links OpenSSL::Crypto), the others reach nlohmann-json through their
+# public headers. The NDK quick check compiles them only when given the Android vcpkg headers.
+set(YTM_ENGINE_SEAM_SOURCES_POSIX_DEPS
+        Private/Platform/Posix/Hash.cpp
+        Private/Platform/Posix/AesGcm.cpp
+        Private/Platform/Posix/SearchNormalise.cpp
+        Private/Platform/Posix/LoginWindow.cpp
+        Private/Platform/Posix/FallbackBackend.cpp)
 
 set(YTM_ENGINE_SEAM_SOURCES_POSIX
         Private/Platform/Posix/SafeFs.cpp
@@ -25,7 +44,14 @@ set(YTM_ENGINE_SEAM_SOURCES_POSIX
         Private/Platform/Posix/Paths.cpp
         Private/Platform/Posix/ProcessHardening.cpp
         Private/Platform/Posix/NetworkMonitor.cpp
-        Private/Platform/Posix/SecureMemory.cpp)
+        Private/Platform/Posix/SecureMemory.cpp
+        Private/Platform/Posix/LocalTime.cpp
+        Private/Platform/Posix/SecretProtector.cpp
+        Private/Platform/Posix/JsSandbox.cpp
+        Private/Platform/Posix/JamTransport.cpp
+        Private/Platform/Posix/OAuthLoopback.cpp
+        Private/Platform/Posix/AudioDecoder.cpp
+        ${YTM_ENGINE_SEAM_SOURCES_POSIX_DEPS})
 
 set(YTM_ENGINE_SEAM_SOURCES_ANDROID
         Private/Platform/Android/LogSink.cpp)

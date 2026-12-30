@@ -394,7 +394,7 @@ namespace {
     };
 } // namespace
 
-Result<std::unique_ptr<IAudioDecoder>> CreateMediaFoundationDecoder(std::shared_ptr<IByteSource> Source) {
+Result<std::unique_ptr<IAudioDecoder>> CreatePlatformDecoder(std::shared_ptr<IByteSource> Source) {
     // Media Foundation objects are free-threaded; ensure this thread has COM (MTA). If the thread
     // is already STA this returns RPC_E_CHANGED_MODE, which is fine for MF.
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);

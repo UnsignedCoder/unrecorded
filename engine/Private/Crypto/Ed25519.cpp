@@ -2,9 +2,8 @@
 
 #include <vector>
 
-#include <windows.h>
-
 #include "engine/Public/Crypto/Hash.h"
+#include "engine/Public/Crypto/SecureMemory.h"
 
 // Ed25519 over GF(2^255 - 19), TweetNaCl-style: a field element is 16 limbs of 16 bits held in
 // int64 (headroom for lazy carries). Every operation on secret data runs the same instruction
@@ -337,7 +336,7 @@ PublicKey DerivePublicKey(const Seed& Secret) {
     ScalarBase(P, D.data());
     PublicKey Out{};
     PointPack(Out.data(), P);
-    SecureZeroMemory(D.data(), D.size());
+    SecureMemory::Zero(D.data(), D.size());
     return Out;
 }
 
@@ -351,7 +350,7 @@ Signature Sign(const Seed& Secret, const std::span<const std::uint8_t> Message) 
     Buffer.insert(Buffer.end(), D.begin() + 32, D.end());
     Buffer.insert(Buffer.end(), Message.begin(), Message.end());
     std::array<std::uint8_t, 64> Rh = Sha512Of(Buffer);
-    SecureZeroMemory(Buffer.data(), Buffer.size());
+    SecureMemory::Zero(Buffer.data(), Buffer.size());
     Reduce(Rh.data());
 
     Signature Sig{};
@@ -379,9 +378,9 @@ Signature Sign(const Seed& Secret, const std::span<const std::uint8_t> Message) 
     }
     ModL(Sig.data() + 32, X);
 
-    SecureZeroMemory(D.data(), D.size());
-    SecureZeroMemory(Rh.data(), Rh.size());
-    SecureZeroMemory(X, sizeof(X));
+    SecureMemory::Zero(D.data(), D.size());
+    SecureMemory::Zero(Rh.data(), Rh.size());
+    SecureMemory::Zero(X, sizeof(X));
     return Sig;
 }
 

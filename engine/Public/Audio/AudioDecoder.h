@@ -19,7 +19,7 @@ namespace unsignedhx {
      *
      * One instance per track. Not thread-safe: owned and driven by the player's decode thread.
      *
-     * @see CreateMediaFoundationDecoder (ADR-0014)
+     * @see CreatePlatformDecoder (ADR-0014)
      */
     class IAudioDecoder {
     public:
@@ -47,11 +47,13 @@ namespace unsignedhx {
     };
 
     /**
-     * @brief Creates a Media Foundation decoder for MP4/AAC (YouTube Music itags 140/141).
+     * @brief Creates the platform's MP4/AAC decoder (YouTube Music itags 140/141), ADR-0251.
      *
-     * Reads compressed bytes from Source through an IStream adapter, so the same decoder
-     * works over files, HTTP ranges and the encrypted cache.
+     * Windows: Media Foundation, reading compressed bytes from Source through an IStream
+     * adapter, so the same decoder works over files, HTTP ranges and the encrypted cache
+     * (Private/Platform/Win/MfDecoder.cpp). Android: AMediaCodec over our MP4 parser (ADR-0256,
+     * not written yet; the POSIX file fails with DecodeError).
      * @param Source Bytes of an MP4/M4A container (shared; the decoder keeps it alive).
      */
-    Result<std::unique_ptr<IAudioDecoder>> CreateMediaFoundationDecoder(std::shared_ptr<IByteSource> Source);
+    Result<std::unique_ptr<IAudioDecoder>> CreatePlatformDecoder(std::shared_ptr<IByteSource> Source);
 } // namespace unsignedhx

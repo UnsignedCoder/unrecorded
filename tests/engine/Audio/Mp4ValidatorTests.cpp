@@ -478,7 +478,7 @@ TEST(Mp4Validator, AcceptsTheMediaFoundationEncodedFileAndItStillDecodes) {
     EXPECT_EQ((*Gate)->GetTrack().AudioObjectType, 2);
     EXPECT_EQ((*Gate)->GetTrack().Channels, 2u);
 
-    auto Decoder = CreateMediaFoundationDecoder(std::make_shared<FileByteSource>(EncodedSine()));
+    auto Decoder = CreatePlatformDecoder(std::make_shared<FileByteSource>(EncodedSine()));
     ASSERT_TRUE(Decoder) << Decoder.error().ToString();
     std::vector<float> Pcm;
     std::size_t Frames = 0;
@@ -501,7 +501,7 @@ TEST(Mp4Validator, RepackagedYouTubeShapedStreamDecodesAndSeeksThroughTheGate) {
     S.bWithEdts = true;
     S.EditMediaTime = 1024;
     const auto Path = WriteTemp("gate_fragmented.m4a", MakeFragmented(S));
-    auto Decoder = CreateMediaFoundationDecoder(std::make_shared<FileByteSource>(Path));
+    auto Decoder = CreatePlatformDecoder(std::make_shared<FileByteSource>(Path));
     ASSERT_TRUE(Decoder) << Decoder.error().ToString();
     EXPECT_EQ((*Decoder)->GetFormat().SampleRate, 44100u);
     std::vector<float> Pcm;
@@ -726,7 +726,7 @@ TEST(Mp4Validator, TheDecoderRefusesRejectedFilesBeforeMediaFoundation) {
     Spec Two;
     Two.Tracks = 2;
     const auto Path = WriteTemp("gate_two_tracks.m4a", MakeFragmented(Two));
-    auto Decoder = CreateMediaFoundationDecoder(std::make_shared<FileByteSource>(Path));
+    auto Decoder = CreatePlatformDecoder(std::make_shared<FileByteSource>(Path));
     ASSERT_FALSE(Decoder);
     EXPECT_EQ(Decoder.error().Code, ErrorCode::DecodeError);
     EXPECT_NE(Decoder.error().Message.find("MP4 rejected"), std::string::npos) << Decoder.error().Message;

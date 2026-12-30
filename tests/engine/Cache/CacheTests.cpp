@@ -172,7 +172,7 @@ TEST(AudioCacheManager, StoreOpenDecodeAndEncryptedInventory) {
     // Decrypt-on-read straight into the decoder.
     auto Source = (*Cache)->Open("dQw4w9WgXcQ");
     ASSERT_TRUE(Source);
-    auto Decoder = CreateMediaFoundationDecoder(*Source);
+    auto Decoder = CreatePlatformDecoder(*Source);
     ASSERT_TRUE(Decoder) << Decoder.error().ToString();
     std::vector<float> Pcm;
     while ((*Decoder)->DecodeNext(Pcm).value_or(0) > 0) {}

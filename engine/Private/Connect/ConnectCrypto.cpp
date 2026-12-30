@@ -4,10 +4,9 @@
 #include <cstdlib>
 #include <format>
 
-#include <windows.h>
-
 #include "engine/Public/Crypto/AesGcm.h"
 #include "engine/Public/Crypto/Hash.h"
+#include "engine/Public/Crypto/SecureMemory.h"
 #include "engine/Public/Jam/JamIdentity.h"
 
 namespace unsignedhx {
@@ -26,7 +25,7 @@ namespace {
 } // namespace
 
 void ConnectGroupKeys::Wipe() {
-    SecureZeroMemory(BoxKey.data(), BoxKey.size());
+    SecureMemory::Zero(BoxKey.data(), BoxKey.size());
     std::fill(Token.begin(), Token.end(), '\0');
     Token.clear();
 }
@@ -40,7 +39,7 @@ Result<std::array<std::uint8_t, 32>> NewGroupSecret() {
     }
     std::array<std::uint8_t, 32> Out{};
     std::copy_n(Random->begin(), Out.size(), Out.begin());
-    SecureZeroMemory(Random->data(), Random->size());
+    SecureMemory::Zero(Random->data(), Random->size());
     return Out;
 }
 
@@ -57,8 +56,8 @@ Result<ConnectGroupKeys> DeriveGroup(const std::span<const std::uint8_t> Secret)
     Out.Token = Base64UrlEncode(*Token);
     std::copy_n(Box->begin(), Out.BoxKey.size(), Out.BoxKey.begin());
     Out.GroupId = Id16("unrecorded-connect-gid\n" + Out.Token);
-    SecureZeroMemory(Token->data(), Token->size());
-    SecureZeroMemory(Box->data(), Box->size());
+    SecureMemory::Zero(Token->data(), Token->size());
+    SecureMemory::Zero(Box->data(), Box->size());
     return Out;
 }
 
@@ -131,7 +130,7 @@ Result<ConnectPairSecrets> PairSecrets(const X25519::PublicKey& Shared, const st
     }
     ConnectPairSecrets Out;
     std::copy_n(Key->begin(), Out.Key.size(), Out.Key.begin());
-    SecureZeroMemory(Key->data(), Key->size());
+    SecureMemory::Zero(Key->data(), Key->size());
     const std::uint32_t N = (std::uint32_t{(*Sas)[0]} << 24) | (std::uint32_t{(*Sas)[1]} << 16) | (std::uint32_t{(*Sas)[2]} << 8) | std::uint32_t{(*Sas)[3]};
     Out.Sas = std::format("{:06}", N % 1'000'000u);
     return Out;

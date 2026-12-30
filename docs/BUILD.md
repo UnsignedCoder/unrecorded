@@ -62,7 +62,22 @@ cmake -P tools/android/check-posix.cmake                      # newest NDK under
 cmake -DNDK=C:/path/to/ndk -P tools/android/check-posix.cmake  # or $env:ANDROID_NDK_ROOT
 ```
 
-Run it after touching any file under `engine/Private/Platform/Posix` or `Android`, or a portable file it lists. The full Android build (Qt, vcpkg's Android triplet) is Phase 14.0.
+Files whose headers need vcpkg packages (OpenSSL, nlohmann-json; `YTM_ENGINE_SEAM_SOURCES_POSIX_DEPS`) are checked only with the Android vcpkg headers: it uses `build/android-debug/vcpkg_installed/arm64-android-ytm/include` when that exists, or `-DDEPS_INCLUDE=<dir>`; otherwise it lists them as skipped.
+
+Run it after touching any file under `engine/Private/Platform/Posix` or `Android`, or a portable file it lists.
+
+### Android engine build and link check (Phase 14.1)
+
+The whole engine library builds for Android with the `android-debug` preset (toolchain in "Android" above), and a link check proves no portable file calls a platform function that has no Android or POSIX implementation:
+
+```powershell
+. .\tools\dev-shell-android.ps1
+cmake --preset android-debug -DCMAKE_CXX_SCAN_FOR_MODULES=OFF
+cmake --build build/android-debug --target ytm_engine
+powershell -File tools\android\check-engine-link.ps1   # links libytm_engine.a into a throwaway .so with --no-undefined
+```
+
+In a worktree, reuse an existing Android vcpkg tree instead of rebuilding OpenSSL and friends: `-DVCPKG_MANIFEST_INSTALL=OFF -DVCPKG_INSTALLED_DIR=<copy of build/android-debug/vcpkg_installed>` on the configure line and `-VcpkgInstalled <same dir>` on the link check. Several POSIX files are still fail-closed stubs (ANDROID_PORTABILITY.md "Port status"), so linking proves completeness, not behaviour.
 
 ### Where the builds are
 

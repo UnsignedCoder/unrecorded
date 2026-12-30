@@ -5,6 +5,7 @@
 
 #include "engine/Public/Auth/SapisidHash.h"
 #include "engine/Public/Core/Json.h"
+#include "engine/Public/Core/LocalTime.h"
 #include "engine/Public/Core/LogCategories.h"
 #include "engine/Public/Net/HttpClient.h"
 
@@ -18,9 +19,7 @@ namespace {
     }
 
     int LocalUtcOffsetMinutes() {
-        const auto Now = std::chrono::system_clock::now();
-        const auto* Zone = std::chrono::current_zone();
-        return static_cast<int>(std::chrono::duration_cast<std::chrono::minutes>(Zone->get_info(Now).offset).count());
+        return LocalTime::UtcOffsetMinutes();
     }
 } // namespace
 

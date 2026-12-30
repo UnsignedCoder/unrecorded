@@ -241,7 +241,7 @@ int main(int ArgCount, char** Args) {
         return 0;
     }
     if (Command == "play-file" && Argv.size() >= 3) {
-        auto Decoder = CreateMediaFoundationDecoder(std::make_shared<FileByteSource>(std::string(Argv[2])));
+        auto Decoder = CreatePlatformDecoder(std::make_shared<FileByteSource>(std::string(Argv[2])));
         if (!Decoder) {
             return Fail(Decoder.error());
         }

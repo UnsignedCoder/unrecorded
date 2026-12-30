@@ -19,7 +19,6 @@ add_library(ytm_engine STATIC
         Private/Core/Version.cpp
         # --- Crypto ---
         Private/Crypto/Hash.cpp
-        Private/Crypto/AesGcm.cpp
         # --- Cache ---
         Private/Cache/EncryptedFile.cpp
         Private/Cache/AudioCacheManager.cpp
@@ -113,6 +112,7 @@ add_library(ytm_engine STATIC
         Private/Migration/MigrationTypes.cpp
         Private/Migration/TrackMatcher.cpp
         Private/Migration/Pkce.cpp
+        Private/Migration/OAuthLoopbackParse.cpp
         Private/Migration/SpotifyClient.cpp
         Private/Migration/SpotifyExport.cpp
         Private/Migration/MatchCache.cpp
@@ -165,12 +165,11 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/PlatformSources.cmake)
 target_sources(ytm_engine PRIVATE ${YTM_ENGINE_SEAM_SOURCES})
 
 if (WIN32)
-    target_sources(ytm_engine PRIVATE Private/Platform/Win/LoginWindow.cpp Private/Platform/Win/MfDecoder.cpp Private/Platform/Win/JsSandbox.cpp Private/Platform/Win/FallbackBackend.cpp Private/Platform/Win/WebView2Runtime.cpp Private/Platform/Win/CrashReporter.cpp
+    target_sources(ytm_engine PRIVATE Private/Platform/Win/WebView2Runtime.cpp Private/Platform/Win/CrashReporter.cpp
             Private/Platform/Win/ProcessIdentity.cpp Private/Platform/Win/McpPipeServer.cpp)
     # McpService checks pipe clients with ProcessIdentity (SIDs, image paths): the MCP transport
     # is Windows-only and compiled out on Android (ADR-0262, ADR-0265).
     target_sources(ytm_engine PRIVATE Private/Mcp/McpService.cpp)
-    target_sources(ytm_engine PRIVATE Private/Platform/Win/WinHttpJamTransport.cpp Private/Platform/Win/OAuthLoopback.cpp)
     target_link_libraries(ytm_engine PRIVATE mfplat mfreadwrite mfuuid propsys)
     find_package(unofficial-webview2 CONFIG REQUIRED)
     target_link_libraries(ytm_engine PRIVATE unofficial::webview2::webview2)
@@ -212,6 +211,11 @@ configure_file(${PROJECT_BINARY_DIR}/generated/generated/JamSchemas.h.tmp ${PROJ
 find_package(nlohmann_json CONFIG REQUIRED)
 find_package(valijson CONFIG REQUIRED)
 find_package(CURL REQUIRED)
+if (NOT WIN32)
+    # Hash and AesGcm on POSIX (Private/Platform/Posix); curl links the same libcrypto for TLS.
+    find_package(OpenSSL REQUIRED)
+    target_link_libraries(ytm_engine PRIVATE OpenSSL::Crypto)
+endif ()
 find_package(unofficial-sqlite3 CONFIG REQUIRED)
 target_link_libraries(ytm_engine PRIVATE unofficial::sqlite3::sqlite3)
 find_path(MINIAUDIO_INCLUDE_DIR miniaudio.h REQUIRED)

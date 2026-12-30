@@ -281,6 +281,18 @@ Each scenario prints its checks and writes `chaos/results/<name>.json`. `gateway
 - **QML:** `tests/qml/tst_connect.qml` (6): the button and panel with no group, the device list with "Play here", the player bar in remote mode with a live position, the pairing code with a real QR and the check code, the full-screen player's button. Screenshots in `D:\ytm-builds\phase-10-connect\shots` when the folder exists.
 - **Two processes by hand:** start the server (`node src/main.ts` with `JAM_PORT=0`, read the port from its `server.listening` line), then in two shells with different temp `YTM_DESKTOP_HOME`s: `ytm-cli connect-client --server http://127.0.0.1:<port> --name Desk --pair --approve --play dQw4w9WgXcQ` and, with the code it prints, `ytm-cli connect-client --server http://127.0.0.1:<port> --name Laptop --join <code> --transfer-to here --transfer-after 10`. Logs of a run: `D:\ytm-builds\phase-10-connect\shots\cli-e2e-*.log`.
 
+## Platform seams and Windows-only suites (Phase 14.1, ADR-0251)
+
+The engine's platform classes have one portable header and a `.cpp` per platform (`engine/PlatformSources.cmake`). Host-side tests for the seams:
+
+- `PortableHeaders.PublicEngineHeadersHaveNoWindowsTypes` reads every header under `engine/Public` outside `Platform/Win` and fails on `wchar_t`, `std::wstring`, wide literals, `<windows.h>` and Win32 types (ADR-0265).
+- `AndroidHost.*` and `NetworkMonitor.HostDrivenReportsOnlyChanges` drive the engine through `tests/engine/Api/FakeAndroidHost.h`, the in-memory `IAndroidHost` (its "Keystore" is a test double, not cryptography). Later Android ports (Keystore 14.1.2, CA roots 14.1.3) test against it.
+- `PathsRoots.*`, `SafeFsHandle.*`, `SecureMemory.*`: the portable APIs of Paths, SafeFs and SecureMemory, written so they also run on POSIX.
+
+Android compile checks, both on the Windows desktop (docs/BUILD.md "Android compile check"): `tools/android/check-posix.cmake` (seconds, NDK only) and the `android-debug` preset's `ytm_engine` plus `tools/android/check-engine-link.ps1` (no undefined symbols).
+
+**Windows-only suites** (they exercise a Windows implementation or Windows APIs directly; 14.1.9 runs everything else on the emulator): `SafeFsTests`, `FsNoThrowTests`, `PathsTests` (known folders), `ProcessHardeningTests`, `CrashReporterTests`, `SecretProtectorTests` (DPAPI, TPM), `LoginProfileTests`, `WebView2RuntimeTests`, `FallbackBackendTests` (the WebView2 host half), `JsSandboxTests` and `CipherSolverTests` (AppContainer child), `McpTransportTests`, `AssistantServiceTests` (DPAPI key store), and the Media Foundation decoder users `DecoderTests`, `Mp4ValidatorTests`, `PlayerTests`, `RangeFetcherTests`, `VisualizerTapTests`, `CacheTests`, `StreamSourceTests`, `StreamResolverTests` (until the AMediaCodec decoder, 14.1.5, gives them an Android path).
+
 ## Concurrency tests
 
 Any test touching threads (TaskPool, EventBus, RangeFetcher, Player, ring buffers) must pass **100 consecutive repeats** before commit:

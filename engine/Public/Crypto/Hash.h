@@ -10,7 +10,8 @@
 
 namespace unsignedhx {
     /**
-     * @brief Hashes through Windows CNG (BCrypt), so no third-party crypto library is needed.
+     * @brief Hashes: Windows CNG (BCrypt) on the desktop, OpenSSL libcrypto on POSIX/Android
+     *        (ADR-0248, ADR-0251). HKDF, hex and the string overloads are portable.
      *
      * @note SHA-1 exists only because Google's SAPISIDHASH header format requires it. It is
      *       never used for anything security-bearing of our own. Use SHA-256 for that.
@@ -30,10 +31,10 @@ namespace unsignedhx {
         std::array<std::uint8_t, 32> Sha256(std::string_view Text);
 
         /**
-         * @brief HMAC-SHA256 (RFC 2104) through CNG.
-         * @param Key MAC key (CNG hashes keys longer than the block size, per the RFC).
+         * @brief HMAC-SHA256 (RFC 2104), CNG or libcrypto.
+         * @param Key MAC key (keys longer than the block size are hashed first, per the RFC).
          * @param Data Message.
-         * @return The 32-byte MAC, or CryptoError if CNG fails.
+         * @return The 32-byte MAC, or CryptoError if the platform call fails.
          */
         Result<std::array<std::uint8_t, 32>> HmacSha256(std::span<const std::uint8_t> Key, std::span<const std::uint8_t> Data);
 

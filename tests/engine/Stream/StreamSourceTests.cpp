@@ -103,7 +103,7 @@ TEST(StreamSource, LIVE_PlaysAResolvedTrackAndSeeks) {
     const auto Started = std::chrono::steady_clock::now();
     auto Opened = OpenStream(Resolver, Http, "dQw4w9WgXcQ");
     ASSERT_TRUE(Opened) << Opened.error().ToString();
-    auto Decoder = CreateMediaFoundationDecoder(Opened->Source);
+    auto Decoder = CreatePlatformDecoder(Opened->Source);
     ASSERT_TRUE(Decoder) << Decoder.error().ToString();
     EXPECT_GT((*Decoder)->GetDuration().count(), 200'000);
 

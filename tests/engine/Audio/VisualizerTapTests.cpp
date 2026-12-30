@@ -376,7 +376,7 @@ namespace {
             std::filesystem::create_directories(Path.parent_path());
             Testing::WriteSineM4a(Path, 3.0, 440.0, 660.0);
         }
-        auto D = CreateMediaFoundationDecoder(std::make_shared<FileByteSource>(Path));
+        auto D = CreatePlatformDecoder(std::make_shared<FileByteSource>(Path));
         return D ? std::move(*D) : nullptr;
     }
 } // namespace

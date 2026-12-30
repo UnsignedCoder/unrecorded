@@ -32,7 +32,7 @@ namespace {
 
     std::unique_ptr<IAudioDecoder> Open(const std::filesystem::path& Path = TestFile()) {
         auto Source = std::make_shared<FileByteSource>(Path);
-        auto Decoder = CreateMediaFoundationDecoder(Source);
+        auto Decoder = CreatePlatformDecoder(Source);
         EXPECT_TRUE(Decoder) << (Decoder ? "" : Decoder.error().ToString());
         return Decoder ? std::move(*Decoder) : nullptr;
     }
@@ -97,7 +97,7 @@ TEST(MfDecoder, GarbageInputIsAnErrorNotACrash) {
         std::ofstream File(Path, std::ios::binary);
         for (int I = 0; I < 4096; ++I) { File.put(static_cast<char>(I * 37)); }
     }
-    auto Decoder = CreateMediaFoundationDecoder(std::make_shared<FileByteSource>(Path));
+    auto Decoder = CreatePlatformDecoder(std::make_shared<FileByteSource>(Path));
     if (Decoder) {
         // MF may accept the container but must fail cleanly while decoding.
         std::vector<float> Pcm;

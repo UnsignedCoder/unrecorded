@@ -28,7 +28,7 @@ namespace {
     }
 
     std::unique_ptr<IAudioDecoder> Decoder(const double Seconds) {
-        auto D = CreateMediaFoundationDecoder(std::make_shared<FileByteSource>(Tone(Seconds)));
+        auto D = CreatePlatformDecoder(std::make_shared<FileByteSource>(Tone(Seconds)));
         return D ? std::move(*D) : nullptr;
     }
 

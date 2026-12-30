@@ -47,6 +47,8 @@ namespace {
     }
 } // namespace
 
+LibrarySyncScheduler::LibrarySyncScheduler(SyncService& InSync, Hooks InHooks) : LibrarySyncScheduler(InSync, std::move(InHooks), Timing{}) {}
+
 LibrarySyncScheduler::LibrarySyncScheduler(SyncService& InSync, Hooks InHooks, const Timing InTiming)
     : Sync(InSync), Callbacks(std::move(InHooks)), Delays(InTiming) {
     NextPeriodicAt = Now() + PeriodicInterval;

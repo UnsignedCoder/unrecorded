@@ -11,6 +11,7 @@
 #include <sqlite3.h>
 
 #include "engine/Public/Core/LogCategories.h"
+#include "engine/Public/Core/LocalTime.h"
 
 namespace unsignedhx {
 
@@ -77,9 +78,7 @@ Result<std::unique_ptr<StatsService>> StatsService::Open(const std::filesystem::
 }
 
 std::int64_t StatsService::TodayLocalDay() {
-    const auto Now = std::chrono::system_clock::now();
-    const auto Local = std::chrono::current_zone()->to_local(Now);
-    return std::chrono::floor<std::chrono::days>(Local).time_since_epoch().count();
+    return LocalTime::LocalDay(std::chrono::system_clock::now()).time_since_epoch().count();
 }
 
 StatsRange StatsService::RangeFor(const StatsPeriod Period, const std::int64_t Today) {

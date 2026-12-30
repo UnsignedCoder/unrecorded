@@ -7,8 +7,10 @@
 
 // C4324 "structure was padded": intended. The indexes sit on separate cache lines so the decode
 // thread and the audio callback don't false-share.
+#ifdef _MSC_VER
 #pragma warning(push)
 #pragma warning(disable : 4324)
+#endif
 
 namespace unsignedhx {
     /**
@@ -80,4 +82,6 @@ namespace unsignedhx {
     };
 } // namespace unsignedhx
 
+#ifdef _MSC_VER
 #pragma warning(pop)
+#endif

@@ -4,12 +4,9 @@
 #include <format>
 #include <fstream>
 
-#include <windows.h>
-#include <bcrypt.h>
-#include <dpapi.h>
-
 #include "engine/Public/Core/AtomicFile.h"
 #include "engine/Public/Core/LogCategories.h"
+#include "engine/Public/Crypto/SecretProtector.h"
 #include "engine/Public/Crypto/SecureMemory.h"
 
 namespace unsignedhx {
@@ -20,7 +17,12 @@ namespace {
     constexpr char Entropy[] = "unsignedhx.unrecorded.jam-key.v1";
     constexpr std::uint8_t FileVersion = 1;
 
-    DATA_BLOB EntropyBlob() { return DATA_BLOB{static_cast<DWORD>(sizeof(Entropy) - 1), reinterpret_cast<BYTE*>(const_cast<char*>(Entropy))}; }
+    /**
+     * The key file's protection: SecretProtector without the TPM layer, which on Windows writes
+     * and reads exactly the bare DPAPI blob (same entropy) this file always held, so existing
+     * keys keep working. On Android it becomes the Keystore (14.1.2, ADR-0251).
+     */
+    SecretProtector KeyFileProtector() { return SecretProtector(Entropy, SecretProtectorOptions{.bUseTpm = false, .KeyName = {}}); }
 
     int DecodeChar(const char C) {
         if (C >= 'A' && C <= 'Z') {
@@ -117,19 +119,17 @@ Result<JamIdentity> JamIdentity::LoadOrCreate(const std::filesystem::path& File)
         if (Blob.empty() || Blob.size() > 64 * 1024) {
             return MakeError(ErrorCode::CryptoError, "Jam key file is empty or implausibly large");
         }
-        DATA_BLOB Input{static_cast<DWORD>(Blob.size()), reinterpret_cast<BYTE*>(Blob.data())};
-        DATA_BLOB Entr = EntropyBlob();
-        DATA_BLOB Output{};
-        if (!CryptUnprotectData(&Input, nullptr, &Entr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &Output)) {
-            return MakeError(ErrorCode::CryptoError, std::format("cannot decrypt the Jam key ({}): another Windows user, or the file was tampered with", GetLastError()));
+        const std::span<const std::uint8_t> Sealed(reinterpret_cast<const std::uint8_t*>(Blob.data()), Blob.size());
+        Result<SecretProtector::Unprotected> Opened = KeyFileProtector().Unprotect(Sealed);
+        if (!Opened) {
+            return MakeError(ErrorCode::CryptoError, std::format("cannot decrypt the Jam key ({}): another user, or the file was tampered with", Opened.error().Message));
         }
-        const bool bShapeOk = Output.cbData == 33 && Output.pbData[0] == FileVersion;
+        const bool bShapeOk = Opened->Plain.size() == 33 && Opened->Plain[0] == FileVersion;
         Ed25519::Seed Seed{};
         if (bShapeOk) {
-            std::memcpy(Seed.data(), Output.pbData + 1, Seed.size());
+            std::memcpy(Seed.data(), Opened->Plain.data() + 1, Seed.size());
         }
-        SecureMemory::Zero(Output.pbData, Output.cbData);
-        LocalFree(Output.pbData);
+        SecureMemory::Zero(Opened->Plain.data(), Opened->Plain.size());
         if (!bShapeOk) {
             return MakeError(ErrorCode::CryptoError, "Jam key file has an unknown format");
         }
@@ -145,21 +145,17 @@ Result<JamIdentity> JamIdentity::LoadOrCreate(const std::filesystem::path& File)
     std::uint8_t Plain[33];
     Plain[0] = FileVersion;
     std::memcpy(Plain + 1, Fresh->Secret.data(), Fresh->Secret.size());
-    DATA_BLOB Input{sizeof(Plain), Plain};
-    DATA_BLOB Entr = EntropyBlob();
-    DATA_BLOB Output{};
-    const BOOL bOk = CryptProtectData(&Input, L"Unrecorded Jam key", &Entr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &Output);
+    Result<std::vector<std::uint8_t>> Sealed = KeyFileProtector().Protect(std::span<const std::uint8_t>(Plain, sizeof(Plain)), "Unrecorded Jam key");
     SecureMemory::Zero(Plain, sizeof(Plain));
-    if (!bOk) {
-        return MakeError(ErrorCode::CryptoError, std::format("CryptProtectData failed ({})", GetLastError()));
+    if (!Sealed) {
+        return std::unexpected(Sealed.error());
     }
     std::filesystem::create_directories(File.parent_path(), Ec);
-    Result<void> Written = WriteFileAtomic(File, std::span<const std::uint8_t>(Output.pbData, Output.cbData));
-    LocalFree(Output.pbData);
+    Result<void> Written = WriteFileAtomic(File, std::span<const std::uint8_t>(*Sealed));
     if (!Written) {
         return std::unexpected(Written.error());
     }
-    YTM_LOG(LogJam, Info, "Created a new Jam key (DPAPI-protected)");
+    YTM_LOG(LogJam, Info, "Created a new Jam key (protected by SecretProtector)");
     return Fresh;
 }
 

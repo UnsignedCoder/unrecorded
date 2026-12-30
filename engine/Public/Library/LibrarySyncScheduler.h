@@ -96,7 +96,10 @@ namespace unsignedhx {
             std::function<void(const LibraryTarget&, const Result<RefreshOutcome>&)> OnRefreshed;
         };
 
-        LibrarySyncScheduler(SyncService& InSync, Hooks InHooks, Timing InTiming = {});
+        // Two constructors, not a `Timing InTiming = {}` default: Clang rejects a nested struct
+        // with default member initialisers as a default argument inside its enclosing class.
+        LibrarySyncScheduler(SyncService& InSync, Hooks InHooks);
+        LibrarySyncScheduler(SyncService& InSync, Hooks InHooks, Timing InTiming);
         /** @brief Stops the worker (a running sync is cancelled at its next request). */
         ~LibrarySyncScheduler();
 

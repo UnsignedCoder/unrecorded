@@ -115,17 +115,17 @@ std::uint64_t PlaybackController::PublishPending(const std::optional<QueueItem>&
 }
 
 void PlaybackController::PlayCurrent() {
-    BeginLoad(Queue.GetCurrent(), static_cast<int>(Queue.GetItems().size()));
+    BeginLoad(Queue.GetCurrent(), static_cast<int>(Queue.GetItems().size()), LoadOptions{});
 }
 
 void PlaybackController::PlayIndex(const std::size_t Index) {
     if (Queue.JumpTo(Index)) {
-        BeginLoad(Queue.GetCurrent(), static_cast<int>(Queue.GetItems().size()));
+        BeginLoad(Queue.GetCurrent(), static_cast<int>(Queue.GetItems().size()), LoadOptions{});
     }
 }
 
 void PlaybackController::Next() {
-    BeginLoad(Queue.Next(), static_cast<int>(Queue.GetItems().size()));
+    BeginLoad(Queue.Next(), static_cast<int>(Queue.GetItems().size()), LoadOptions{});
 }
 
 void PlaybackController::Previous() {
@@ -154,7 +154,7 @@ void PlaybackController::Previous() {
         });
         return;
     }
-    BeginLoad(Queue.Previous(), 0);
+    BeginLoad(Queue.Previous(), 0, LoadOptions{});
 }
 
 void PlaybackController::LoadCurrent(const std::chrono::milliseconds StartPosition, const bool bStartPaused) {
@@ -577,7 +577,7 @@ void PlaybackController::LoadAndPlay(std::optional<QueueItem> Item, int SkipsLef
         }
         // Skip to the next playable track, but never loop forever over an unplayable queue.
         if (SkipsLeft > 0) {
-            LoadAndPlay(Queue.Next(), SkipsLeft - 1, Generation);
+            LoadAndPlay(Queue.Next(), SkipsLeft - 1, Generation, LoadOptions{});
         } else {
             Publish();
         }
@@ -663,7 +663,7 @@ void PlaybackController::OnTrackEnded() {
     }
     std::optional<QueueItem> Item = Queue.Next();
     const std::uint64_t Generation = PublishPending(Item);
-    LoadAndPlay(std::move(Item), static_cast<int>(Queue.GetItems().size()), Generation);
+    LoadAndPlay(std::move(Item), static_cast<int>(Queue.GetItems().size()), Generation, LoadOptions{});
 }
 
 void PlaybackController::EmitInstance(PlaybackInstanceEvent Event) {
@@ -985,7 +985,7 @@ void PlaybackController::OnTrackChanged() {
         PendingCloseReason = InstanceEndReason::Replaced;
         std::optional<QueueItem> Next = Queue.Next();
         const std::uint64_t Generation = PublishPending(Next);
-        LoadAndPlay(std::move(Next), static_cast<int>(Queue.GetItems().size()), Generation);
+        LoadAndPlay(std::move(Next), static_cast<int>(Queue.GetItems().size()), Generation, LoadOptions{});
         return;
     }
 

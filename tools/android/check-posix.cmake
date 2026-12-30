@@ -59,11 +59,25 @@ set(HEADERS
 
 set(FILES ${PORTABLE} ${YTM_ENGINE_SEAM_SOURCES_POSIX} ${YTM_ENGINE_SEAM_SOURCES_ANDROID})
 list(REMOVE_DUPLICATES FILES)
+# Files that need vcpkg headers (OpenSSL, nlohmann-json) are checked only with the Android
+# vcpkg include folder: -DDEPS_INCLUDE=<dir>, else build/android-debug's own tree if present.
+if (NOT DEPS_INCLUDE AND EXISTS ${REPO}/build/android-debug/vcpkg_installed/arm64-android-ytm/include)
+    set(DEPS_INCLUDE ${REPO}/build/android-debug/vcpkg_installed/arm64-android-ytm/include)
+endif ()
+if (NOT DEPS_INCLUDE)
+    foreach (_skip IN LISTS YTM_ENGINE_SEAM_SOURCES_POSIX_DEPS)
+        list(REMOVE_ITEM FILES ${_skip})
+        message(STATUS "skip  engine/${_skip} (no Android vcpkg headers; pass -DDEPS_INCLUDE)")
+    endforeach ()
+endif ()
 list(TRANSFORM FILES PREPEND engine/)
 list(APPEND FILES ${HEADERS})
 
 set(FLAGS --target=aarch64-linux-android${API} -std=c++23 -fsyntax-only -I${REPO}
         -Wall -Wextra -Wshadow -Wconversion -Wno-sign-conversion -Werror)
+if (DEPS_INCLUDE)
+    list(APPEND FLAGS -isystem ${DEPS_INCLUDE})
+endif ()
 
 set(FAILED 0)
 foreach (_file IN LISTS FILES)

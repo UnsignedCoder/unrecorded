@@ -1,8 +1,6 @@
 #include "engine/Public/Crypto/X25519.h"
 
-#include <windows.h>
-
-#include <bcrypt.h>
+#include "engine/Public/Crypto/SecureMemory.h"
 
 // X25519 over GF(2^255 - 19), TweetNaCl-style (the same field arithmetic as Ed25519.cpp): a field
 // element is 16 limbs of 16 bits in int64. The ladder runs the same instructions whatever the
@@ -165,7 +163,7 @@ PublicKey ScalarMult(const PrivateKey& Scalar, const PublicKey& U) {
     Mul(A, A, C);
     PublicKey Out{};
     Pack(Out.data(), A);
-    SecureZeroMemory(Z, sizeof(Z));
+    SecureMemory::Zero(Z, sizeof(Z));
     return Out;
 }
 
@@ -177,8 +175,8 @@ PublicKey DerivePublicKey(const PrivateKey& Scalar) {
 
 Result<PrivateKey> GeneratePrivateKey() {
     PrivateKey Out{};
-    if (!BCRYPT_SUCCESS(BCryptGenRandom(nullptr, Out.data(), static_cast<ULONG>(Out.size()), BCRYPT_USE_SYSTEM_PREFERRED_RNG))) {
-        return MakeError(ErrorCode::CryptoError, "BCryptGenRandom failed");
+    if (Result<void> Filled = SecureMemory::Random(Out); !Filled) {
+        return std::unexpected(Filled.error());
     }
     return Out;
 }

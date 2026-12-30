@@ -9,6 +9,7 @@
 
 #include "engine/Public/Core/AtomicFile.h"
 #include "engine/Public/Core/FsNoThrow.h"
+#include "engine/Public/Core/LocalTime.h"
 #include "engine/Public/Core/LogCategories.h"
 #include "engine/Public/Core/SafeFs.h"
 
@@ -22,8 +23,7 @@ namespace {
     }
 
     int LocalOffsetMinutes() {
-        return static_cast<int>(std::chrono::duration_cast<std::chrono::minutes>(
-            std::chrono::current_zone()->get_info(std::chrono::system_clock::now()).offset).count());
+        return LocalTime::UtcOffsetMinutes();
     }
 
     /** RAII prepared statement. */

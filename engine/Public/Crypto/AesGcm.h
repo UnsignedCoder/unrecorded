@@ -9,7 +9,8 @@
 
 namespace unsignedhx {
     /**
-     * @brief AES-256-GCM through Windows CNG (no third-party crypto).
+     * @brief AES-256-GCM: Windows CNG on the desktop, OpenSSL libcrypto EVP on POSIX/Android
+     *        (ADR-0248, ADR-0251).
      *
      * Seal returns ciphertext||tag(16). Open verifies the tag before returning any
      * plaintext, and fails with CryptoError on any modification of the ciphertext, nonce,
@@ -17,7 +18,8 @@ namespace unsignedhx {
      *
      * @warning Never reuse a (key, nonce) pair. Callers derive unique nonces (EncryptedFile:
      *          per-file random prefix + chunk index).
-     * @note Thread-safe: each call uses the shared key handle, which CNG allows concurrently.
+     * @note Thread-safe: CNG shares one key handle (it allows concurrent use); libcrypto makes a
+     *       context per call.
      */
     class AesGcm {
     public:
@@ -38,7 +40,7 @@ namespace unsignedhx {
                                                std::span<const std::uint8_t> SealedData) const;
 
         /**
-         * @brief Cryptographically random bytes (BCryptGenRandom, system-preferred RNG).
+         * @brief Cryptographically random bytes (the OS CSPRNG: BCryptGenRandom, getrandom).
          * @param Count Number of bytes.
          * @return The bytes, or CryptoError if the RNG fails. Callers must not fall back to
          *         zeroed or predictable bytes: a key or nonce from a failed RNG is worse than none.
