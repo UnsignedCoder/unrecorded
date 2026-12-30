@@ -14,9 +14,11 @@ T.AbstractButton {
     /** Spoken before the title ("Song", "Album", "Playlist"); empty = nothing. */
     property string kindLabel: ""
     property string size: "song"
-    /** "none", "icon", "artwork" or "avatar" (round artwork). */
+    /** "none", "icon", "artwork", "avatar" (round artwork) or "text" (an album's track number). */
     property string leading: size === "oneLine" ? "icon" : "artwork"
     property string iconName: ""
+    /** What `leading: "text"` shows. */
+    property string leadingText: ""
     property string artworkUrl: ""
     property color artworkTint: Theme.surfaceRaised
     /** Short text at the end (a duration). */
@@ -62,7 +64,7 @@ T.AbstractButton {
         opacity: control.dimmed ? 0.5 : 1
         Item {
             id: lead
-            width: control.leading === "none" ? 0 : control.leading === "icon" ? MTokens.icon : control.artSize
+            width: control.leading === "none" ? 0 : control.leading === "icon" ? MTokens.icon : control.leading === "text" ? Math.max(MTokens.icon, number.implicitWidth) : control.artSize
             height: width
             anchors.verticalCenter: parent.verticalCenter
             Icon {
@@ -71,6 +73,14 @@ T.AbstractButton {
                 name: control.iconName
                 size: MTokens.icon
                 color: control.destructive ? Theme.danger : Theme.textSecondary
+            }
+            MText {
+                id: number
+                anchors.centerIn: parent
+                visible: control.leading === "text"
+                role: "body"
+                secondary: true
+                text: control.leadingText
             }
             MArtwork {
                 anchors.fill: parent

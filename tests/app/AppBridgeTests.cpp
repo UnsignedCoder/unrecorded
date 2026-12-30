@@ -1782,6 +1782,18 @@ private slots:
         QCOMPARE(Bridge.choices("library.default_tab").size(), 5);
     }
 
+    /** The phone Library's rows / grid choice (14.6.3, ADR-0308). */
+    void LibraryLayoutIsListOrGrid() {
+        QTemporaryDir Dir;
+        SettingsBridge Bridge(Dir.filePath("settings.json").toStdWString(), nullptr);
+        QCOMPARE(Bridge.value("library.layout").toString(), QStringLiteral("list"));
+        QVERIFY(!Bridge.setValue("library.layout", "tiles").isEmpty());
+        QVERIFY(!Bridge.setValue("library.layout", true).isEmpty()); // wrong type
+        QVERIFY(Bridge.setValue("library.layout", "grid").isEmpty());
+        QCOMPARE(Bridge.value("library.layout").toString(), QStringLiteral("grid"));
+        QCOMPARE(Bridge.choices("library.layout").size(), 2);
+    }
+
     void SettingsValidateEveryKeyBeforeSaving() {
         QTemporaryDir Dir;
         const std::filesystem::path File = Dir.filePath("settings.json").toStdWString();

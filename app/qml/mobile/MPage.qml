@@ -17,6 +17,17 @@ FocusScope {
     /** The page's own header shows the title: the top app bar shows it only once scrolled. */
     property bool headerShowsTitle: false
     property Flickable flickable: null
+    /**
+     * The page draws under the top app bar and the status bar (an edge-to-edge artwork header,
+     * ADR-0307): the bar stays clear until `headerCollapsed`, then turns solid with the title.
+     */
+    property bool immersive: false
+    /** An immersive page's header has scrolled away under the bar. */
+    property bool headerCollapsed: scrolled
+    /** Height of the status bar plus the top app bar (what an immersive page draws under). */
+    property real topClearance: 0
+    /** The shell has set the page up (nav, demo, sizes): models may start loading. */
+    property bool ready: false
     property real bottomClearance: 0
     property real sideMargin: 16
     property string sizeClass: "compact"

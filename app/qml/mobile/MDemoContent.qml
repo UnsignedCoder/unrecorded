@@ -4,6 +4,8 @@ import QtQuick
 // components can be seen and exercised before the real pages (14.6) and without an engine or an
 // account. Our own invented names; tints stand in for artwork (no YouTube assets).
 QtObject {
+    /** Library, playlist, album and artist fixtures (14.6.3, 14.6.4; ADR-0305). */
+    readonly property MLibraryFixtures library: MLibraryFixtures {}
     readonly property var moods: ["Relax", "Energise", "Focus", "Workout", "Commute", "Sleep", "Party", "Romance", "Sad", "Feel good"]
     readonly property var quickPicks: [
         { videoId: "demo1", title: "Paper Lanterns", artistsText: "Ivy Marlowe", durationLabel: "3:41", tint: "#7a4b9e" },

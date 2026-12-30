@@ -12,6 +12,8 @@ Column {
     property bool round: false
     property real sideMargin: 16
     property bool showMore: true
+    /** The header button's label ("See all" on an artist's shelves). */
+    property string moreText: qsTr("More")
     signal moreClicked()
     signal cardClicked(var card)
     signal cardMenu(var card, Item anchor)
@@ -44,8 +46,8 @@ Column {
             anchors.rightMargin: shelf.sideMargin - MTokens.space.m
             anchors.verticalCenter: parent.verticalCenter
             variant: "text"
-            text: qsTr("More")
-            Accessible.name: qsTr("More: %1").arg(shelf.title)
+            text: shelf.moreText
+            Accessible.name: qsTr("%1: %2").arg(shelf.moreText).arg(shelf.title)
             onClicked: shelf.moreClicked()
         }
     }

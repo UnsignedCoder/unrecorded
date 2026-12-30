@@ -121,7 +121,7 @@ int main(int Argc, char* Argv[]) {
     const QCommandLineOption Insets({QStringLiteral("insets")}, QStringLiteral("System insets top,bottom,left,right in dp."), QStringLiteral("t,b,l,r"), QStringLiteral("24,24,0,0"));
     const QCommandLineOption Api({QStringLiteral("api")}, QStringLiteral("Android API level to simulate (30 hides System colours)."), QStringLiteral("level"), QStringLiteral("34"));
     const QCommandLineOption ScreenReader({QStringLiteral("screen-reader")}, QStringLiteral("Simulate TalkBack being on."));
-    const QCommandLineOption Scenario({QStringLiteral("scenario")}, QStringLiteral("What to show: home, scrolled, search, library, detail, settings, account, themes, context, nowplaying, snackbar."),
+    const QCommandLineOption Scenario({QStringLiteral("scenario")}, QStringLiteral("What to show: home, scrolled, search, library, librarygrid, librarysongs, librarysort, downloads, newplaylist, album, playlist, playlistedit, playlistscrolled, artist, artistscrolled, seeall, addtoplaylist, settings, account, themes, context, nowplaying, snackbar."),
                                       QStringLiteral("name"), QStringLiteral("home"));
     const QCommandLineOption Shot({QStringLiteral("shot")}, QStringLiteral("Save a PNG of the settled window and quit."), QStringLiteral("file"));
     Parser.addOptions({Width, Height, ThemeId, Light, Seed, FontScale, Insets, Api, ScreenReader, Scenario, Shot});

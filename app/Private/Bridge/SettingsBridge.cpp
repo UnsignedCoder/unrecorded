@@ -94,6 +94,8 @@ const std::vector<SettingsBridge::Spec>& SettingsBridge::Specs() {
         // The tab the Library page opens on, every time it opens.
         {"library.default_tab", K::String, QStringLiteral("playlists"), 0, 0,
          {QStringLiteral("playlists"), QStringLiteral("songs"), QStringLiteral("albums"), QStringLiteral("artists"), QStringLiteral("subscriptions")}},
+        // The phone Library's card layout (14.6.3, ADR-0308): rows or a grid of cards.
+        {"library.layout", K::String, QStringLiteral("list"), 0, 0, {QStringLiteral("list"), QStringLiteral("grid")}},
         // Share card choices remembered between sessions (2026-11-28): the mark and the story frame.
         {"share.mark", K::String, QStringLiteral("text"), 0, 0, {QStringLiteral("off"), QStringLiteral("text"), QStringLiteral("icon"), QStringLiteral("both")}},
         {"share.story", K::Bool, true},

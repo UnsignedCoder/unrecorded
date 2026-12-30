@@ -14,6 +14,8 @@ Item {
     property Component fallback: null
     /** Called with each new page (the shell sets its props and wires its signals). */
     property var setup: null
+    /** The top app bar's height (with the status bar) over the stack (ADR-0307). */
+    property real topClearance: 0
     property var items: []
     readonly property MPage topPage: items.length > 0 ? items[items.length - 1] : null
     readonly property MPage belowPage: items.length > 1 ? items[items.length - 2] : null
@@ -39,9 +41,13 @@ Item {
             return null
         }
         page.width = Qt.binding(() => stack.width)
-        page.height = Qt.binding(() => stack.height)
+        // The stack runs under the top app bar: pages start below it, immersive ones at the top.
+        page.y = Qt.binding(() => page.immersive ? 0 : stack.topClearance)
+        page.height = Qt.binding(() => stack.height - page.y)
+        page.topClearance = Qt.binding(() => stack.topClearance)
         if (setup)
             setup(page)
+        page.ready = true
         return page
     }
     function clear() {
