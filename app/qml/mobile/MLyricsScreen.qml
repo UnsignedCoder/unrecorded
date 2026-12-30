@@ -316,7 +316,7 @@ FocusScope {
             anchors.top: list.top
             width: parent.width
             height: MTokens.space.xl
-            readonly property color wash: Qt.tint(Theme.background, Qt.alpha(root.washColor, 0.5 * Math.max(0, 1 - y / (panel.height * 0.7))))
+            readonly property color wash: Qt.tint(Theme.background, Qt.alpha(root.washColor, 0.5 * Math.max(0, 1 - y / Math.max(1, panel.height * 0.7))))
             gradient: Gradient {
                 GradientStop { position: 0; color: topFade.wash }
                 GradientStop { position: 1; color: Qt.alpha(topFade.wash, 0) }

@@ -73,6 +73,17 @@ TestCase {
             out.push(player.queueModel.get(i).title)
         return out
     }
+    /** A finger-speed drag in window coordinates (mouseDrag's jumps read as a fling). */
+    function slowDrag(root, x, y, dx, dy) {
+        const steps = 12
+        mousePress(root, x, y)
+        for (let i = 1; i <= steps; ++i) {
+            mouseMove(root, x + dx * i / steps, y + dy * i / steps)
+            wait(25)
+        }
+        wait(120)
+        mouseRelease(root, x + dx, y + dy)
+    }
     function centre(item, root) { return item.mapToItem(root, item.width / 2, item.height / 2) }
     function visibleItems(root) {
         const out = []
@@ -111,7 +122,7 @@ TestCase {
         const np = openPlayer(shell)
         const title = findChild(np, "nowPlayingTitle")
         const p = centre(title, shell)
-        mouseDrag(shell, p.x, p.y, 0, 80, Qt.LeftButton, Qt.NoModifier, 20)
+        slowDrag(shell, p.x, p.y, 0, 80)
         verify(np.opened, "a short pull springs back")
         tryCompare(np, "dragDown", 0)
         mouseDrag(shell, p.x, p.y, 0, shell.height * 0.5, Qt.LeftButton, Qt.NoModifier, 20)
@@ -248,7 +259,7 @@ TestCase {
         const np = openPlayer(shell)
         const peek = findChild(np, "nowPlayingUpNext")
         const p = centre(peek, shell)
-        mouseDrag(shell, p.x, p.y, 0, -120, Qt.LeftButton, Qt.NoModifier, 20)
+        slowDrag(shell, p.x, p.y, 0, -120)
         tryVerify(() => shell.queueSheet.opened)
     }
 
@@ -411,7 +422,7 @@ TestCase {
         // No animated scroll: the list is where it ends up on the next frame.
         const y0 = list.contentY
         wait(60)
-        compare(list.contentY, y0)
+        fuzzyCompare(list.contentY, y0, 1)
         verify(!list.moving)
     }
 

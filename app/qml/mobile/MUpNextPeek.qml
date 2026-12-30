@@ -95,12 +95,14 @@ T.AbstractButton {
         target: null
         xAxis.enabled: false
         dragThreshold: MTokens.dragThreshold
+        // The button holds the press: the drag has to be able to take it over.
+        grabPermissions: PointerHandler.CanTakeOverFromAnything
         property real lastDy: 0
         // Measured from the press (the button holds the press until the drag takes over).
         onCentroidChanged: if (active) { lastDy = centroid.scenePosition.y - centroid.scenePressPosition.y; speed.sample(lastDy) }
         onActiveChanged: {
             if (active) {
-                lastDy = 0
+                lastDy = centroid.scenePosition.y - centroid.scenePressPosition.y
                 return
             }
             if (-lastDy > 48 || speed.velocity() < -MTokens.flingVelocity)
