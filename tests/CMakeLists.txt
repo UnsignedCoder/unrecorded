@@ -49,6 +49,8 @@ add_executable(ytm_engine_tests
         engine/Audio/VisualizerTapTests.cpp
         engine/Library/SearchEngineTests.cpp
         engine/Cache/CacheTests.cpp
+        engine/Crypto/CryptoVectors.cpp
+        engine/Crypto/CryptoVectorTests.cpp
         engine/Queue/QueueModelTests.cpp
         engine/Library/LibrarySyncTests.cpp
         engine/Library/LibraryAutoSyncTests.cpp

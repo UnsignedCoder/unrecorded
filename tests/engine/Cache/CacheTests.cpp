@@ -52,18 +52,7 @@ namespace {
     }
 } // namespace
 
-TEST(AesGcm, NistTestVector256) {
-    // GCM spec test case 14: K = 0^256, IV = 0^96, P = 0^128.
-    auto Cipher = AesGcm::Create(std::vector<std::uint8_t>(32, 0));
-    ASSERT_TRUE(Cipher);
-    const std::vector<std::uint8_t> Nonce(12, 0), Plain(16, 0);
-    auto Sealed = Cipher->Seal(Nonce, {}, Plain);
-    ASSERT_TRUE(Sealed);
-    EXPECT_EQ(Hash::ToHex(*Sealed), "cea7403d4d606b6e074ec5d3baf39d18d0d1c8a799996bf0265b98b5d48ab919");
-    auto Opened = Cipher->Open(Nonce, {}, *Sealed);
-    ASSERT_TRUE(Opened);
-    EXPECT_EQ(*Opened, Plain);
-}
+// The GCM specification vectors live in tests/engine/Crypto/CryptoVectors.cpp (run on both backends).
 
 TEST(AesGcm, AnyModificationFailsAuthentication) {
     const AesGcm Cipher = TestCipher();
