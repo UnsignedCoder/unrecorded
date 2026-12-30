@@ -212,10 +212,6 @@ namespace unsignedhx {
 
         /** User-Agent header value. */
         std::string UserAgent;
-        /** System proxy from the Windows settings ("" = direct). Read once at construction. */
-        std::string Proxy;
-        /** Hosts that skip Proxy (CURLOPT_NOPROXY form), from the Windows bypass list. */
-        std::string NoProxy;
         /** Guards HandlePool. */
         std::mutex PoolMutex;
         /** Idle curl easy handles (CURL*), kept for keep-alive and HTTP/2 reuse. */

@@ -50,6 +50,7 @@
 #include "engine/Public/Lyrics/YtmTimedProvider.h"
 #include "engine/Public/Net/HttpClient.h"
 #include "engine/Public/Api/IAndroidHost.h"
+#include "engine/Public/Net/SystemProxy.h"
 #include "engine/Public/Net/NetworkMonitor.h"
 #include "engine/Public/Playback/FallbackBackend.h"
 #include "engine/Public/Playback/NativeBackend.h"
@@ -214,7 +215,9 @@ struct Engine::Impl {
     /** Offline downloads (null without an audio cache). Joined before the cache goes away. */
     std::unique_ptr<OfflineDownloader> Downloads;
     /** The built-in assistant (13.7): its own pool and HttpClient; `<DataDir>/assistant`. */
-    AssistantService AssistantSvc{Paths::GetDataDir() / "assistant"};
+    // The assistant folder holds the sealed API keys (keys/): never backed up on Android
+    // (`no_backup/`, ADR-0259); the same folder as before on desktop, where both roots are one.
+    AssistantService AssistantSvc{Paths::GetNoBackupDir() / "assistant"};
     /** Liner Notes stats: StatsService's read-only connection, reopened when the identity's database changes. */
     std::mutex StatsMutex;
     std::unique_ptr<StatsService> LinerStats;
@@ -871,7 +874,12 @@ Result<std::unique_ptr<Engine>> Engine::Create(const EngineOptions& Options, std
     if (Host) {
         I.Network = std::make_unique<NetworkMonitor>(NetworkMonitor::HostDriven{}, Host->CurrentNetwork().bOnline);
         I.Host = std::move(Host);
-        I.Host->SetNetworkListener([Net = I.Network.get()](const HostNetworkState& State) { Net->SetOnline(State.bOnline); });
+        // The network's proxy (SystemProxy.h), again on every network change: each has its own.
+        SystemProxy::SetHost(I.Host->DefaultProxy());
+        I.Host->SetNetworkListener([Net = I.Network.get(), Platform = I.Host.get()](const HostNetworkState& State) {
+            SystemProxy::SetHost(Platform->DefaultProxy());
+            Net->SetOnline(State.bOnline);
+        });
     } else {
         I.Network = std::make_unique<NetworkMonitor>();
     }

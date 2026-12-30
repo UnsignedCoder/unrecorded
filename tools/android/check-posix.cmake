@@ -72,6 +72,11 @@ if (NOT DEPS_INCLUDE)
 endif ()
 list(TRANSFORM FILES PREPEND engine/)
 list(APPEND FILES ${HEADERS})
+# The shared crypto known-answer suite and its framework-free runner (14.1.2): they include
+# OpenSSL headers, so they need the vcpkg include folder too.
+if (DEPS_INCLUDE)
+    list(APPEND FILES tests/engine/Crypto/CryptoVectors.cpp tests/engine/Crypto/CryptoVectorsMain.cpp)
+endif ()
 
 set(FLAGS --target=aarch64-linux-android${API} -std=c++23 -fsyntax-only -I${REPO}
         -Wall -Wextra -Wshadow -Wconversion -Wno-sign-conversion -Werror)

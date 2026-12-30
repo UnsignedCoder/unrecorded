@@ -50,6 +50,8 @@ add_executable(ytm_engine_tests
         engine/Audio/VisualizerTapTests.cpp
         engine/Library/SearchEngineTests.cpp
         engine/Cache/CacheTests.cpp
+        engine/Crypto/CryptoVectors.cpp
+        engine/Crypto/CryptoVectorTests.cpp
         engine/Queue/QueueModelTests.cpp
         engine/Library/LibrarySyncTests.cpp
         engine/Library/LibraryAutoSyncTests.cpp
@@ -104,6 +106,23 @@ target_link_libraries(ytm_engine_tests PRIVATE ytm_engine GTest::gtest GTest::gt
 target_sources(ytm_engine_tests PRIVATE common/TestHomeGuard.cpp)
 if (WIN32)
     target_link_libraries(ytm_engine_tests PRIVATE mfplat mfreadwrite mfuuid ws2_32)
+    # Search folding parity (14.1.4): Android's utf8proc fold against this build's Windows fold.
+    # utf8proc is a tests-feature dependency on Windows: a DLL next to the test programs, never shipped.
+    find_package(utf8proc CONFIG REQUIRED)
+    find_package(nlohmann_json CONFIG REQUIRED)
+    target_sources(ytm_engine_tests PRIVATE engine/Library/SearchFoldParityTests.cpp ${PROJECT_SOURCE_DIR}/engine/Private/Library/Utf8procFold.cpp)
+    target_link_libraries(ytm_engine_tests PRIVATE utf8proc::utf8proc)
+
+    # The search tests (corpus, ranking, the 50k-track benchmark) once more, with the Android
+    # Normalise (Platform/Posix/SearchNormalise.cpp over utf8proc) in place of the Windows one.
+    add_executable(ytm_search_utf8proc_tests
+            engine/Library/SearchEngineTests.cpp
+            ${PROJECT_SOURCE_DIR}/engine/Private/Library/SearchEngine.cpp
+            ${PROJECT_SOURCE_DIR}/engine/Private/Platform/Posix/SearchNormalise.cpp
+            ${PROJECT_SOURCE_DIR}/engine/Private/Library/Utf8procFold.cpp)
+    target_link_libraries(ytm_search_utf8proc_tests PRIVATE ytm_compile_options nlohmann_json::nlohmann_json utf8proc::utf8proc
+            GTest::gtest GTest::gtest_main)
+    gtest_discover_tests(ytm_search_utf8proc_tests TEST_PREFIX "Utf8proc." PROPERTIES ENVIRONMENT "YTM_TEST_HOME_ROOT=${CMAKE_CURRENT_BINARY_DIR}/test-home")
 endif ()
 add_dependencies(ytm_engine_tests ytm-jsbox)
 # The Engine facade finds the sandbox next to the executable (installed layout), as ytm-cli does.

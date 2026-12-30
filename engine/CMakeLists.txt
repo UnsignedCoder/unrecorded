@@ -41,6 +41,7 @@ add_library(ytm_engine STATIC
         Private/Api/Engine.cpp
         # --- Net ---
         Private/Net/HttpClient.cpp
+        Private/Net/SystemProxy.cpp
         Private/Net/NetworkMonitor.cpp
         # --- Auth ---
         Private/Auth/AccountIdentity.cpp
@@ -73,16 +74,10 @@ add_library(ytm_engine STATIC
         Private/History/HistoryBackfill.cpp
         # --- Stats (13.1) ---
         Private/Stats/StatsService.cpp
-        # --- MCP (13.2-13.5) ---
+        # --- MCP (13.2-13.5): the portable core the assistant uses too; the server is below ---
         Private/Mcp/ToolRegistry.cpp
         Private/Mcp/ConsentGate.cpp
         Private/Mcp/OutputSanitizer.cpp
-        Private/Mcp/McpServer.cpp
-        Private/Mcp/AiActivityLog.cpp
-        Private/Mcp/MusicTools.cpp
-        Private/Mcp/EngineToolHost.cpp
-        Private/Mcp/McpPairingStore.cpp
-        Private/Mcp/McpClientConfig.cpp
         # --- Queue ---
         Private/Queue/QueueModel.cpp
         # --- Library ---
@@ -109,17 +104,10 @@ add_library(ytm_engine STATIC
         Private/Assistant/SafeMarkdown.cpp
         Private/Assistant/SpendLedger.cpp
         Private/Assistant/AssistantSession.cpp
-        # --- Migration and two-way sync (ADR-0191 to ADR-0195) ---
+        # --- Migration and two-way sync (ADR-0191 to ADR-0195): the types and the title
+        # normalisation their match keys use; the rest is below ---
         Private/Migration/MigrationTypes.cpp
         Private/Migration/TrackMatcher.cpp
-        Private/Migration/Pkce.cpp
-        Private/Migration/OAuthLoopbackParse.cpp
-        Private/Migration/SpotifyClient.cpp
-        Private/Migration/SpotifyExport.cpp
-        Private/Migration/MatchCache.cpp
-        Private/Migration/MigrationJob.cpp
-        Private/Migration/SyncPlanner.cpp
-        Private/Migration/MigrationService.cpp
         # --- Liner Notes (13.8) ---
         Private/LinerNotes/LinerNotes.cpp
         # --- Update ---
@@ -164,6 +152,32 @@ add_library(ytm_engine STATIC
 # The platform halves of the portable classes (ADR-0251).
 include(${CMAKE_CURRENT_SOURCE_DIR}/PlatformSources.cmake)
 target_sources(ytm_engine PRIVATE ${YTM_ENGINE_SEAM_SOURCES})
+
+# Desktop-only modules, compiled out on Android (ADR-0262, ROADMAP 14.1.8): the MCP server, its
+# tools and pairing (the pipe transport and McpService are Windows-only below), and the Spotify
+# migration with two-way sync. On Android, Engine::Migration() returns a service that refuses
+# every command (Platform/Android/MigrationService.cpp), so the engine API stays the same. Their
+# tests run on the desktop.
+set(YTM_ENGINE_DESKTOP_ONLY_SOURCES
+        Private/Mcp/McpServer.cpp
+        Private/Mcp/AiActivityLog.cpp
+        Private/Mcp/MusicTools.cpp
+        Private/Mcp/EngineToolHost.cpp
+        Private/Mcp/McpPairingStore.cpp
+        Private/Mcp/McpClientConfig.cpp
+        Private/Migration/Pkce.cpp
+        Private/Migration/OAuthLoopbackParse.cpp
+        Private/Migration/SpotifyClient.cpp
+        Private/Migration/SpotifyExport.cpp
+        Private/Migration/MatchCache.cpp
+        Private/Migration/MigrationJob.cpp
+        Private/Migration/SyncPlanner.cpp
+        Private/Migration/MigrationService.cpp)
+if (ANDROID)
+    target_sources(ytm_engine PRIVATE Private/Platform/Android/MigrationService.cpp)
+else ()
+    target_sources(ytm_engine PRIVATE ${YTM_ENGINE_DESKTOP_ONLY_SOURCES})
+endif ()
 
 if (WIN32)
     target_sources(ytm_engine PRIVATE Private/Platform/Win/WebView2Runtime.cpp Private/Platform/Win/CrashReporter.cpp
@@ -216,6 +230,9 @@ if (NOT WIN32)
     # Hash and AesGcm on POSIX (Private/Platform/Posix); curl links the same libcrypto for TLS.
     find_package(OpenSSL REQUIRED)
     target_link_libraries(ytm_engine PRIVATE OpenSSL::Crypto)
+    # Search folding (Private/Library/Utf8procFold.cpp, 14.1.4): the NDK's ICU needs API 31.
+    find_package(utf8proc CONFIG REQUIRED)
+    target_link_libraries(ytm_engine PRIVATE utf8proc::utf8proc)
 endif ()
 if (ANDROID)
     # AndroidAacDecoder (Platform/Android/AudioDecoder.cpp, ADR-0256): AMediaCodec, API 21+.

@@ -56,3 +56,21 @@ TEST(EngineLayout, TheTaskPoolIsTheLastDataMemberOfEngineImpl) {
     }
     EXPECT_GT(LineNo, 0);
 }
+
+// ADR-0259: every file that holds a secret lives under the no-backup root, which on Android is
+// `noBackupFilesDir` (never in a cloud or device-to-device backup) and on desktop the data folder.
+TEST(EngineLayout, SecretFilesLiveUnderTheNoBackupRoot) {
+    const std::string Source = ReadEngineSource();
+    for (const char* Secret : {"\"cookies.bin\"", "\"jam-key.bin\"", "\"audio_cache_key.bin\"", "\"assistant\""}) {
+        std::size_t At = Source.find(Secret);
+        ASSERT_NE(At, std::string::npos) << Secret << " not found in Engine.cpp; update this test";
+        for (; At != std::string::npos; At = Source.find(Secret, At + 1)) {
+            const std::size_t LineStart = Source.rfind('\n', At) + 1;
+            const std::string Line = Source.substr(LineStart, Source.find('\n', At) - LineStart);
+            if (Line.find("Paths::") == std::string::npos) {
+                continue; // a log line or comment naming the file
+            }
+            EXPECT_NE(Line.find("GetNoBackupDir()"), std::string::npos) << Secret << " outside the no-backup root: " << Line;
+        }
+    }
+}
