@@ -182,20 +182,28 @@ qt_add_qml_module(ytm_ui
             qml/visualizer/CoverBackdrop.qml
             qml/visualizer/FullScreenBackground.qml
             # The phone UI (14.5, docs/ui/MOBILE_UX.md): its own components over the same Theme.
+            qml/mobile/MAboutPage.qml
             qml/mobile/MAccountSheet.qml
             qml/mobile/MArtwork.qml
+            qml/mobile/MBanner.qml
             qml/mobile/MBottomSheet.qml
             qml/mobile/MBrowsePage.qml
             qml/mobile/MButton.qml
             qml/mobile/MCard.qml
             qml/mobile/MChip.qml
+            qml/mobile/MChoiceSheet.qml
+            qml/mobile/MConfirmSheet.qml
             qml/mobile/MContextSheet.qml
             qml/mobile/MDemoContent.qml
+            qml/mobile/MDemoListening.qml
             qml/mobile/MDemoPlayer.qml
             qml/mobile/MDetailPage.qml
+            qml/mobile/MErrorState.qml
+            qml/mobile/MHistoryPage.qml
             qml/mobile/MHomePage.qml
             qml/mobile/MIconButton.qml
             qml/mobile/MLibraryPage.qml
+            qml/mobile/MLinerNotesPage.qml
             qml/mobile/MListRow.qml
             qml/mobile/MLyricsCard.qml
             qml/mobile/MLyricsScreen.qml
@@ -221,6 +229,7 @@ qt_add_qml_module(ytm_ui
             qml/mobile/MSessionPill.qml
             qml/mobile/MSettingsHeader.qml
             qml/mobile/MSettingsPage.qml
+            qml/mobile/MSettingsSectionPage.qml
             qml/mobile/MShelf.qml
             qml/mobile/MShelfRow.qml
             qml/mobile/MShelvesView.qml
@@ -231,6 +240,7 @@ qt_add_qml_module(ytm_ui
             qml/mobile/MSwitch.qml
             qml/mobile/MText.qml
             qml/mobile/MThemeSheet.qml
+            qml/mobile/MThemesPage.qml
             qml/mobile/MTokens.qml
             qml/mobile/MTopAppBar.qml
             qml/mobile/MUpNextPeek.qml
@@ -323,6 +333,7 @@ qt_add_qml_module(ytm_ui
             qml/design/icons/sort.svg
             resources/themes/amoled.json
             resources/themes/catppuccin_mocha.json
+            resources/themes/daylight.json
             resources/themes/nord.json
 )
 # Fragment shaders: the lyrics background and "mesh still" share card (meshgradient, 8.4.1,

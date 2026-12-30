@@ -1,6 +1,7 @@
 #include "app/Public/Platform/MobilePlatform.h"
 
 #include <algorithm>
+#include <utility>
 
 #include <QColor>
 #include <QQmlEngine>
@@ -95,7 +96,13 @@ void MobilePlatform::UpdateSystemState(const SystemState& NewState) {
         Document = DynamicColourTheme::Build(State.Palette, State.bDarkMode);
     }
     bDynamicColour = !Document.isEmpty();
-    ThemeManager::create(nullptr, nullptr)->SetSystemColours(Document);
+    ThemeManager* Themes = ThemeManager::create(nullptr, nullptr);
+    Themes->SetSystemColours(Document);
+    // The phone's light or dark mode picks the theme while "follow the system" is on (ADR-0316).
+    // The desktop's comes from Qt's colour scheme, so only the phone UI reports it here.
+    if (Theme::Instance().IsMobile()) {
+        Themes->SetSystemDark(State.bDarkMode);
+    }
     emit changed();
 }
 
@@ -119,11 +126,60 @@ void MobilePlatform::moveTaskToBack() {
     emit taskMovedToBack();
 }
 
+bool MobilePlatform::pickFile(const QString& Purpose, const QStringList& MimeTypes) {
+    if (!PickPurpose.isEmpty()) {
+        return true; // one picker at a time: the waiting one answers
+    }
+    PickPurpose = Purpose.isEmpty() ? QStringLiteral("file") : Purpose.left(40);
+    if (bSimulatedPick) {
+        bSimulatedPick = false;
+        const QUrl File = SimulatedPick.isEmpty() ? QUrl() : QUrl(SimulatedPick);
+        emit pickingFileChanged();
+        QMetaObject::invokeMethod(this, [this, File] { DeliverPickedFile(File); }, Qt::QueuedConnection);
+        return true;
+    }
+    if (!Backend->PickFile(MimeTypes, MaxPickedBytes)) {
+        PickPurpose.clear();
+        return false;
+    }
+    emit pickingFileChanged();
+    return true;
+}
+
+void MobilePlatform::DeliverPickedFile(const QUrl& File) {
+    if (PickPurpose.isEmpty()) {
+        return; // nobody asked (a stale answer)
+    }
+    const QString Purpose = std::exchange(PickPurpose, QString());
+    emit pickingFileChanged();
+    // Only local files: the backend copies the document into the app's cache first (ADR-0318).
+    emit filePicked(Purpose, File.isLocalFile() ? File : QUrl());
+}
+
+QString MobilePlatform::GetSigningCertificateSha256() const {
+    if (!IsAndroid() && !SimulatedCertificate.isEmpty()) {
+        return SimulatedCertificate;
+    }
+    return Backend->SigningCertificateSha256();
+}
+
 bool MobilePlatform::simulate(const QVariantMap& Values) {
     if (IsAndroid()) {
         return false;
     }
     SystemState Next = Values.value("reset").toBool() ? SystemState{} : State;
+    if (Values.value("reset").toBool()) {
+        SimulatedCertificate.clear();
+        bSimulatedPick = false;
+        SimulatedPick.clear();
+    }
+    if (Values.contains("signingCertificate")) {
+        SimulatedCertificate = Values.value("signingCertificate").toString().left(200);
+    }
+    if (Values.contains("pickedFile")) {
+        bSimulatedPick = true;
+        SimulatedPick = Values.value("pickedFile").toString();
+    }
     const auto Real = [&Values](const char* Key, qreal& Out) {
         if (Values.contains(QLatin1String(Key))) {
             Out = Values.value(QLatin1String(Key)).toReal();
@@ -149,6 +205,11 @@ bool MobilePlatform::simulate(const QVariantMap& Values) {
         Next.Palette = Seed.isValid() ? DynamicColourTheme::TonesFromSeed(Seed) : DynamicColourTheme::Palette{};
     }
     UpdateSystemState(Next);
+    // A simulated phone (the preview, QML tests on the desktop form factor) drives "follow the
+    // system" too; a real desktop's mode comes from Qt's colour scheme (ADR-0316).
+    if (!Theme::Instance().IsMobile() && (Values.contains("darkMode") || Values.value("reset").toBool())) {
+        ThemeManager::create(nullptr, nullptr)->SetSystemDark(Next.bDarkMode);
+    }
     return true;
 }
 

@@ -17,6 +17,8 @@ FocusScope {
     /** Made-up page content (the preview); the real pages arrive with 14.6. */
     property var demo: MDemoContent {}
     property string accountName: ""
+    /** Offline (EngineBridge.online); the preview and tests can set it. Drives the banner (14.6.8). */
+    property bool offline: !EngineBridge.online
 
     readonly property string sizeClass: MTokens.sizeClass(width)
     readonly property bool compact: sizeClass === "compact"
@@ -36,6 +38,9 @@ FocusScope {
     readonly property alias queueSheet: queue
     readonly property alias accountSheet: account
     readonly property alias themeSheet: themes
+    readonly property alias confirmSheet: confirm
+    readonly property alias choiceSheet: choice
+    readonly property alias offlineBanner: offlineBanner
     readonly property alias miniPlayer: mini
     readonly property MPageStack currentStack: stacks[nav.currentTab]
     readonly property var stacks: [homeStack, searchStack, libraryStack]
@@ -57,9 +62,14 @@ FocusScope {
             return "page"
         return nav.back()
     }
-    /** A snackbar (with an optional action, e.g. Undo). */
+    /** A snackbar (with an optional action, e.g. Undo). `action` is a function, or
+     *  { run, dismissed } when the page needs to know the snackbar went without it (a deferred
+     *  delete commits then, 14.6.6). */
     function showToast(text, actionText, action) {
-        snack.show(text, actionText || "", action || null)
+        if (action && typeof action === "object")
+            snack.show(text, actionText || "", action.run || null, 0, action.dismissed || null)
+        else
+            snack.show(text, actionText || "", action || null)
     }
     function openMenuFor(item, anchor) {
         if (item && item.kind)
@@ -135,6 +145,8 @@ FocusScope {
     Connections { target: Actions; function onToast(message) { snack.show(message, "", null) } }
     Connections { target: Jam; function onToast(message) { snack.show(message, "", null) } }
     Connections { target: Connect; function onToast(message) { snack.show(message, "", null) } }
+    Connections { target: EngineBridge; function onToast(message) { snack.show(message, "", null) } }
+    Connections { target: AppSettings; function onToast(message) { snack.show(message, "", null) } }
     Connections {
         target: PlayerBridge
         function onToast(message) { snack.show(message, "", null) }
@@ -205,17 +217,51 @@ FocusScope {
             onBackClicked: shell.goBack()
             onAvatarClicked: account.open(appBar)
         }
+        // Status banners (14.6.8, the desktop's 7.14): under the top app bar, pushing the page
+        // down rather than covering it. Offline, the fallback player, an update.
+        Column {
+            id: banners
+            z: 1 // above immersive pages, which start at the top
+            anchors.top: appBar.bottom
+            width: parent.width
+            MBanner {
+                id: offlineBanner
+                objectName: "offlineBanner"
+                shown: shell.offline
+                sideMargin: shell.sideMargin
+                iconName: "offline"
+                text: qsTr("You're offline. Downloaded music still plays.")
+            }
+            MBanner {
+                objectName: "fallbackBanner"
+                shown: EngineBridge.showFallbackBanner && !shell.offline
+                sideMargin: shell.sideMargin
+                iconName: "radio"
+                text: qsTr("Playing through YouTube's own player: native streaming is unavailable right now.")
+            }
+            MBanner {
+                objectName: "updateBanner"
+                shown: Updates.available
+                sideMargin: shell.sideMargin
+                iconName: "download"
+                text: qsTr("Unrecorded %1 is available.").arg(Updates.latestVersion)
+                actionText: qsTr("View")
+                dismissible: true
+                onActionClicked: Updates.openReleasePage()
+                onDismissed: Updates.dismiss()
+            }
+        }
         // Pages: centred and capped on wide windows.
         Item {
             id: pages
-            // Under the top app bar: each page starts below it unless it is immersive (MPageStack).
+            // Under the top app bar and the banners: each page starts below them unless it is immersive (MPageStack).
             anchors.top: parent.top
             anchors.bottom: parent.bottom
             anchors.horizontalCenter: parent.horizontalCenter
             width: Math.min(parent.width, MTokens.contentMaxWidth)
-            MPageStack { id: homeStack; objectName: "stack_home"; anchors.fill: parent; visible: nav.currentTab === 0; router: nav.homeRouter; components: shell.pageComponents; fallback: detailPage; setup: page => shell.setupPage(page); topClearance: appBar.height }
-            MPageStack { id: searchStack; objectName: "stack_search"; anchors.fill: parent; visible: nav.currentTab === 1; router: nav.searchRouter; components: shell.pageComponents; fallback: detailPage; setup: page => shell.setupPage(page); topClearance: appBar.height }
-            MPageStack { id: libraryStack; objectName: "stack_library"; anchors.fill: parent; visible: nav.currentTab === 2; router: nav.libraryRouter; components: shell.pageComponents; fallback: detailPage; setup: page => shell.setupPage(page); topClearance: appBar.height }
+            MPageStack { id: homeStack; objectName: "stack_home"; anchors.fill: parent; visible: nav.currentTab === 0; router: nav.homeRouter; components: shell.pageComponents; fallback: detailPage; setup: page => shell.setupPage(page); topClearance: appBar.height + banners.height }
+            MPageStack { id: searchStack; objectName: "stack_search"; anchors.fill: parent; visible: nav.currentTab === 1; router: nav.searchRouter; components: shell.pageComponents; fallback: detailPage; setup: page => shell.setupPage(page); topClearance: appBar.height + banners.height }
+            MPageStack { id: libraryStack; objectName: "stack_library"; anchors.fill: parent; visible: nav.currentTab === 2; router: nav.libraryRouter; components: shell.pageComponents; fallback: detailPage; setup: page => shell.setupPage(page); topClearance: appBar.height + banners.height }
         }
 
         // Behind the mini player: the page fades out instead of peeking through the gap between
@@ -280,6 +326,10 @@ FocusScope {
         page.playRequested.connect(shell.playTracks)
         if (page.themesRequested)
             page.themesRequested.connect(() => themes.open(null))
+        if (page.confirmRequested)
+            page.confirmRequested.connect(request => confirm.ask(request, null))
+        if (page.choiceRequested)
+            page.choiceRequested.connect(request => choice.ask(request, null))
     }
     /** Plays a list of track maps from `index` (a shelf, a search result). */
     function playTracks(tracks, index, context) {
@@ -292,12 +342,19 @@ FocusScope {
     }
     readonly property var pageComponents: ({ home: homePage, search: searchPage, library: libraryPage, settings: settingsPage,
                                              browse: browsePage, charts: browsePage, seeall: seeAllPage,
-                                             album: collectionPage, playlist: collectionPage, artist: artistPage })
+                                             album: collectionPage, playlist: collectionPage, artist: artistPage,
+                                             settingsSection: settingsSectionPage, themes: themesPage, history: historyPage,
+                                             liner: linerNotesPage, about: aboutPage })
     Component { id: browsePage; MBrowsePage {} }
     Component { id: homePage; MHomePage {} }
     Component { id: searchPage; MSearchPage {} }
     Component { id: libraryPage; MLibraryPage {} }
     Component { id: settingsPage; MSettingsPage {} }
+    Component { id: settingsSectionPage; MSettingsSectionPage {} }
+    Component { id: themesPage; MThemesPage {} }
+    Component { id: historyPage; MHistoryPage {} }
+    Component { id: linerNotesPage; MLinerNotesPage {} }
+    Component { id: aboutPage; MAboutPage {} }
     Component { id: detailPage; MDetailPage {} }
     Component { id: collectionPage; MCollectionPage {} }
     Component { id: artistPage; MArtistPage {} }
@@ -358,6 +415,16 @@ FocusScope {
     MThemeSheet {
         id: themes
         objectName: "themeSheet"
+        topInset: shell.insetTop
+        bottomInset: shell.insetBottom
+    }
+    MConfirmSheet {
+        id: confirm
+        topInset: shell.insetTop
+        bottomInset: shell.insetBottom
+    }
+    MChoiceSheet {
+        id: choice
         topInset: shell.insetTop
         bottomInset: shell.insetBottom
     }

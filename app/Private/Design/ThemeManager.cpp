@@ -2,6 +2,8 @@
 
 #include <QDir>
 #include <QFile>
+#include <QGuiApplication>
+#include <QStyleHints>
 #include <QJsonDocument>
 #include <QQmlEngine>
 #include <QRegularExpression>
@@ -26,6 +28,8 @@ namespace {
             {QStringLiteral("amoled"), QStringLiteral(":/qt/qml/YtmDesktop/resources/themes/amoled.json")},
             {QStringLiteral("nord"), QStringLiteral(":/qt/qml/YtmDesktop/resources/themes/nord.json")},
             {QStringLiteral("catppuccin_mocha"), QStringLiteral(":/qt/qml/YtmDesktop/resources/themes/catppuccin_mocha.json")},
+            // ADR-0315: the light built-in, so Android 11 (no System colours) and the desktop have one.
+            {QStringLiteral("daylight"), QStringLiteral(":/qt/qml/YtmDesktop/resources/themes/daylight.json")},
         };
         return List;
     }
@@ -49,6 +53,10 @@ namespace {
         Out = Doc.object();
         return true;
     }
+
+    const QString SystemThemeId = QStringLiteral("builtin:system");
+    const QString DaylightId = QStringLiteral("builtin:daylight");
+    const QString DefaultId = QStringLiteral("builtin:default");
 } // namespace
 
 ThemeManager::ThemeManager(Theme& InTheme, std::filesystem::path InThemesDir, std::filesystem::path InSettingsFile, QObject* Parent)
@@ -57,6 +65,19 @@ ThemeManager::ThemeManager(Theme& InTheme, std::filesystem::path InThemesDir, st
 ThemeManager* ThemeManager::create(QQmlEngine*, QJSEngine*) {
     static ThemeManager* Shared = [] {
         auto* M = new ThemeManager(Theme::Instance(), Paths::GetThemesDir(), Paths::GetSettingsFile());
+        // The desktop follows Qt's colour scheme (Windows' app mode); the phone's mode comes from
+        // MobilePlatform instead (ADR-0316). Unknown counts as dark, our default.
+        if (auto* App = qobject_cast<QGuiApplication*>(QCoreApplication::instance())) {
+            const auto IsDarkScheme = [](const Qt::ColorScheme Scheme) { return Scheme != Qt::ColorScheme::Light; };
+            if (!Theme::Instance().IsMobile()) {
+                M->bSystemDark = IsDarkScheme(App->styleHints()->colorScheme());
+            }
+            QObject::connect(App->styleHints(), &QStyleHints::colorSchemeChanged, M, [M, IsDarkScheme](const Qt::ColorScheme Scheme) {
+                if (!Theme::Instance().IsMobile()) {
+                    M->SetSystemDark(IsDarkScheme(Scheme));
+                }
+            });
+        }
         M->RestoreSaved();
         return M;
     }();
@@ -107,13 +128,19 @@ QVariantList ThemeManager::GetThemes() const {
     const auto Describe = [](const QString& Id, const QJsonObject& Doc, bool bBuiltin) {
         const std::unique_ptr<Theme> Preview = Theme::MakeStandalone();
         Preview->Load(Doc);
+        // `surface` is the raised surface (the swatch pickers draw); the preview cards (mobile
+        // Themes page) also read the page surface, secondary text and the label on the accent.
         return QVariantMap{{"id", Id},
                            {"name", Preview->GetName()},
                            {"builtin", bBuiltin},
+                           {"dark", Preview->IsDark()},
                            {"colors", QVariantMap{{"background", Preview->GetBackground()},
                                                   {"surface", Preview->GetSurfaceRaised()},
+                                                  {"pageSurface", Preview->GetSurface()},
                                                   {"accent", Preview->GetAccent()},
-                                                  {"textPrimary", Preview->GetTextPrimary()}}}};
+                                                  {"accentText", Preview->GetAccentText()},
+                                                  {"textPrimary", Preview->GetTextPrimary()},
+                                                  {"textSecondary", Preview->GetTextSecondary()}}}};
     };
     for (const auto& [BuiltinId, Path] : Builtins()) {
         QJsonObject Doc;
@@ -241,20 +268,109 @@ QString ThemeManager::colorOf(const QString& Token) const {
     return Target.ToJson().value("colors").toObject().value(Token).toString();
 }
 
+bool ThemeManager::isDark(const QString& Id) const {
+    QJsonObject Doc;
+    if (!Document(Id, Doc)) {
+        return false;
+    }
+    const std::unique_ptr<Theme> Preview = Theme::MakeStandalone();
+    Preview->Load(Doc);
+    return Preview->IsDark();
+}
+
+bool ThemeManager::choose(const QString& Id) {
+    if (!bFollowSystem) {
+        return apply(Id);
+    }
+    QJsonObject Doc;
+    if (!Document(Id, Doc)) {
+        SetProblems({QStringLiteral("unknown theme")});
+        return false;
+    }
+    // System colours follow the mode themselves: they take the slot of the mode in use now.
+    const bool bDarkSlot = Id == SystemThemeId ? bSystemDark : isDark(Id);
+    (bDarkSlot ? DarkId : LightId) = Id;
+    PersistFollow();
+    emit followChanged();
+    ApplyFollowed();
+    return true;
+}
+
+QString ThemeManager::Existing(const QString& Id) const {
+    QJsonObject Doc;
+    return !Id.isEmpty() && Document(Id, Doc) ? Id : QString();
+}
+
+QString ThemeManager::GetLightThemeId() const {
+    if (const QString Chosen = Existing(LightId); !Chosen.isEmpty()) {
+        return Chosen;
+    }
+    return SystemDocument.isEmpty() ? DaylightId : SystemThemeId; // Android 12+: the wallpaper's light scheme
+}
+
+QString ThemeManager::GetDarkThemeId() const {
+    const QString Chosen = Existing(DarkId);
+    return Chosen.isEmpty() ? DefaultId : Chosen;
+}
+
+void ThemeManager::setFollowSystem(const bool bFollow) {
+    if (bFollow == bFollowSystem) {
+        return;
+    }
+    bFollowSystem = bFollow;
+    if (bFollow && CurrentId != QLatin1String("edited")) {
+        // The theme in use keeps its place: it becomes the slot it belongs to.
+        const bool bDarkSlot = CurrentId == SystemThemeId ? bSystemDark : isDark(CurrentId);
+        (bDarkSlot ? DarkId : LightId) = CurrentId;
+    }
+    PersistFollow();
+    emit followChanged();
+    if (bFollow) {
+        ApplyFollowed();
+    }
+}
+
+void ThemeManager::SetSystemDark(const bool bDark) {
+    if (bDark == bSystemDark) {
+        return;
+    }
+    bSystemDark = bDark;
+    emit followChanged();
+    if (bFollowSystem) {
+        ApplyFollowed();
+    }
+}
+
+void ThemeManager::ApplyFollowed() {
+    const QString Wanted = bSystemDark ? GetDarkThemeId() : GetLightThemeId();
+    if (Wanted == CurrentId) {
+        return;
+    }
+    if (!apply(Wanted)) {
+        apply(DefaultId);
+    }
+}
+
 void ThemeManager::SetSystemColours(const QJsonObject& Document) {
     if (Document == SystemDocument) {
         return;
     }
     SystemDocument = Document;
     emit themesChanged();
-    const QString SystemId = BuiltinPrefix + QStringLiteral("system");
-    if (CurrentId == SystemId) {
-        if (!apply(SystemId)) {
-            apply(QStringLiteral("builtin:default")); // offered no more (the system turned it off)
+    emit followChanged(); // the default light slot depends on it
+    if (CurrentId == SystemThemeId) {
+        if (!apply(SystemThemeId)) {
+            apply(DefaultId); // offered no more (the system turned it off)
+        }
+        if (bFollowSystem) {
+            ApplyFollowed();
         }
         return;
     }
     RestoreSaved(); // started before the palette was known: the saved choice may be this theme
+    if (bFollowSystem) {
+        ApplyFollowed(); // System colours may now be the light slot's default
+    }
 }
 
 void ThemeManager::RestoreSaved() {
@@ -263,6 +379,14 @@ void ThemeManager::RestoreSaved() {
     }
     Settings Store;
     if (!Store.Load(SettingsFile)) {
+        return;
+    }
+    bFollowSystem = Store.Get<bool>("ui.theme_follow_system", false);
+    LightId = QString::fromStdString(Store.Get<std::string>("ui.theme_light", "")).left(80);
+    DarkId = QString::fromStdString(Store.Get<std::string>("ui.theme_dark", "")).left(80);
+    emit followChanged();
+    if (bFollowSystem) {
+        ApplyFollowed(); // a slot naming a theme that is gone falls back to the slot's default
         return;
     }
     const QString Saved = QString::fromStdString(Store.Get<std::string>("ui.theme", "builtin:default"));
@@ -281,6 +405,20 @@ void ThemeManager::Persist() const {
     Settings Store;
     (void)Store.Load(SettingsFile); // missing file = defaults
     Store.Set<std::string>("ui.theme", CurrentId.toStdString());
+    if (Result<void> Saved = Store.Save(); !Saved) {
+        YTM_LOG(LogUI, Warning, "Couldn't save the theme choice: {}", Saved.error().ToString());
+    }
+}
+
+void ThemeManager::PersistFollow() const {
+    if (SettingsFile.empty()) {
+        return;
+    }
+    Settings Store;
+    (void)Store.Load(SettingsFile);
+    Store.Set<bool>("ui.theme_follow_system", bFollowSystem);
+    Store.Set<std::string>("ui.theme_light", LightId.toStdString());
+    Store.Set<std::string>("ui.theme_dark", DarkId.toStdString());
     if (Result<void> Saved = Store.Save(); !Saved) {
         YTM_LOG(LogUI, Warning, "Couldn't save the theme choice: {}", Saved.error().ToString());
     }

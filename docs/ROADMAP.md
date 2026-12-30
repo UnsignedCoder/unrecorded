@@ -778,9 +778,11 @@ Plan: `docs/ANDROID_PORTABILITY.md` (the audit), `docs/PLATFORM_ANDROID.md` (the
   - [x] 14.6.3 Library (chips, sort, grid/list, Downloads entry) and the playlist/album page (collapsing header, owned-playlist edit with drag handles).
   - [x] 14.6.4 Artist page.
   - [x] 14.6.5 Now Playing (full screen, swipe skip, collapse gesture, landscape side-by-side) and the queue sheet (drag reorder, swipe remove, TalkBack actions). Also the lyrics card, the "Up next" strip, Clear and remove with Undo, and full-screen lyrics (ADR-0310 to ADR-0312).
-  - [ ] 14.6.6 Settings (grouped full-screen pages; desktop-only sections hidden; new Data and downloads, Haptics), Themes (import through the file picker), History and stats, Liner Notes (no AI narrative).
+  - [x] 14.6.6 Settings (grouped full-screen pages; desktop-only sections hidden; new Data and downloads, Haptics), Themes (import through the file picker), History and stats, Liner Notes (no AI narrative).
+  - As built (2026-12-30, `phase/14-pages-settings`): category pages with choice and confirm sheets, the phone keys (`network.mobile_quality`, `network.mobile_prefetch`, `downloads.wifi_only`, `downloads.quality`, `mobile.haptics`), Themes with previews and import through `MobilePlatform.pickFile`, History with deferred delete and Undo, Liner Notes pager, About with the signing certificate (ADR-0318). Also the light built-in Daylight (ADR-0315), follow the system's light or dark mode on the phone and the desktop (ADR-0316) and the snackbar's `inverseAccent` (ADR-0317). The engine applies the network keys with 14.7.1; the Android backend owes the picker and the certificate.
   - [ ] 14.6.7 Tablets and foldables: rail, list-detail Library, Now Playing supporting pane (queue, lyrics), large-screen player bar; state kept across fold/unfold and multi-window resizes. Tabletop posture is later.
-  - [ ] 14.6.8 Banners, snackbars and the error UX (7.14) on mobile; offline banner.
+  - [x] 14.6.8 Banners, snackbars and the error UX (7.14) on mobile; offline banner.
+  - As built (2026-12-30): `MBanner` (offline, fallback player, update) under the top app bar, engine and settings notices as snackbars, `MErrorState` as the retry pattern, deletes that wait for Undo (ADR-0319).
 - [ ] 14.7 **Offline and downloads** (M; after 14.2.2 and 14.6.3).
   - [ ] 14.7.1 Engine network policy (Engine API v21): quality per network kind, prefetch per network kind, Data Saver handling; defaults per MOBILE_UX.md. Desktop keeps its behaviour (unmetered).
   - [ ] 14.7.2 Downloads as user-initiated data transfer jobs with a progress notification (`dataSync` FGS only for API 30–33), Wi-Fi only by default, resume after network loss, per-item state ring, Remove all; storage in `no_backup/cache/audio`.

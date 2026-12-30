@@ -5,7 +5,10 @@ import YtmDesktop
 // action ("Undo"). show(text, actionText, onAction, timeoutMs): a newer one replaces the shown
 // one (its action is dropped, not run). It stays 4 s, 5 s with an action (enough to reach Undo
 // with a thumb); TalkBack users get 10 s. Announced as an alert. Inverse colours so it reads
-// over any page.
+// over any page; the action uses Theme.inverseAccent, the accent made readable on the inverse
+// plate (ADR-0317), so it keeps the theme's hue instead of turning grey.
+// onDismissed (optional) runs when the snackbar goes without its action: timed out, replaced or
+// hidden. Deferred deletes commit there and Undo cancels them (14.6.6 history).
 Item {
     id: root
     /** The message shown, empty when none. */
@@ -16,19 +19,26 @@ Item {
     /** How long the shown one stays (ms). */
     readonly property int timeout: timer.interval
 
-    function show(text, actionText, onAction, timeoutMs) {
-        current = { text: String(text || ""), actionText: actionText || "", action: onAction || null }
+    function show(text, actionText, onAction, timeoutMs, onDismissed) {
+        const previous = current
+        current = { text: String(text || ""), actionText: actionText || "", action: onAction || null, dismissed: onDismissed || null }
+        if (previous && previous.dismissed)
+            previous.dismissed()
         timer.interval = timeoutMs > 0 ? timeoutMs : (MobilePlatform.screenReaderActive ? 10000 : (onAction ? 5000 : 4000))
         timer.restart()
     }
     function hide() {
         timer.stop()
+        const gone = current
         current = null
+        if (gone && gone.dismissed)
+            gone.dismissed()
     }
-    /** The action button: runs the action once and hides. */
+    /** The action button: runs the action once and hides (onDismissed doesn't run). */
     function act() {
         const run = current ? current.action : null
-        hide()
+        timer.stop()
+        current = null
         if (run)
             run()
     }
@@ -76,7 +86,7 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             variant: "text"
             text: root.actionText
-            contentColor: Theme.background
+            contentColor: Theme.inverseAccent
             onClicked: root.act()
         }
     }
