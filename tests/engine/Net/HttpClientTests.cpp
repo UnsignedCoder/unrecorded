@@ -151,7 +151,12 @@ TEST(HttpClient, CurlBuildIsHttpOnlyWithoutRiskyAuthOrCookieEngine) {
     EXPECT_TRUE(Info->features & CURL_VERSION_SSL);
     EXPECT_TRUE(Info->features & CURL_VERSION_HTTP2);
     EXPECT_TRUE(Info->features & CURL_VERSION_BROTLI);
+#if defined(_WIN32)
     EXPECT_NE(std::string(Info->ssl_version).find("Schannel"), std::string::npos) << Info->ssl_version;
+#else
+    // Android has no system TLS for NDK code: curl uses the pinned OpenSSL 3.5 LTS (ADR-0248).
+    EXPECT_NE(std::string(Info->ssl_version).find("OpenSSL/3.5."), std::string::npos) << Info->ssl_version;
+#endif
 }
 
 TEST(HttpClient, LIVE_FetchesMusicYoutubeHomeOverHttp2) {

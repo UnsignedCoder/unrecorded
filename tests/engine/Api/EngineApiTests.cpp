@@ -17,6 +17,7 @@
 #include "engine/Public/Lyrics/LrcParser.h"
 #include "engine/Public/Lyrics/LyricsCache.h"
 #include "engine/Public/Lyrics/LyricsOffsetStore.h"
+#include "tests/common/SecretStorage.h"
 
 using namespace unsignedhx;
 using namespace std::chrono_literals;
@@ -195,6 +196,7 @@ TEST(EngineApi, SyncedLyricsComeFromTheCacheWithTheStoredNudge) {
     EXPECT_EQ(B.error().Code, ErrorCode::InvalidArgument);
 }
 
+#if defined(_WIN32) // Android has no engine-owned WebView profile (LoginActivity, 14.2; Posix/LoginWindow.cpp)
 // M6: sign-out must not leave the Google session in the WebView2 profile on disk.
 TEST(EngineApi, SignOutDeletesTheWebView2Profile) {
     auto Created = Engine::Create(Headless());
@@ -212,6 +214,7 @@ TEST(EngineApi, SignOutDeletesTheWebView2Profile) {
     EXPECT_FALSE(std::filesystem::exists(Profile));
     EXPECT_FALSE((*Created)->IsSignedIn());
 }
+#endif
 
 TEST(EngineApi, QueueSurvivesARestart) {
     const std::vector<Track> Tracks = {Track{.VideoId = "dQw4w9WgXcQ", .Title = "A"}, Track{.VideoId = "kJQP7kiw5Fk", .Title = "B"}};
@@ -480,6 +483,7 @@ TEST(EngineApi, LIVE_BrowsesAndPlaysThroughTheFacade) {
 
 // v3 (7.12.3): the settings page's view of the audio cache and the download commands, signed out.
 TEST(EngineApi, AudioCacheInfoAndDownloadsSignedOut) {
+    YTM_SKIP_WITHOUT_SECRET_STORAGE(); // the cache key is sealed with SecretProtector
     auto Created = Engine::Create(Headless());
     ASSERT_TRUE(Created) << Created.error().ToString();
     Engine& E = **Created;

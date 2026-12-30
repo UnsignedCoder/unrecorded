@@ -282,7 +282,7 @@ TEST(DiagnosticBundle, CollectsRedactedLogsAndCrashReports) {
     DiagnosticBundle::Request Request;
     Request.LogsDir = Root / "logs";
     Request.OutputFolder = Root / "out";
-    Request.About = {{"App", "1.2.3"}, {"Qt", "6.12.1"}, {"Windows", DiagnosticBundle::OperatingSystem()}};
+    Request.About = {{"App", "1.2.3"}, {"Qt", "6.12.1"}, {"Operating system", DiagnosticBundle::OperatingSystem()}};
     Request.SettingsSummary = "audio.quality = high\ndiscord.client_id = <set>";
     Request.Redaction = {{"Ada Lovelace", "@adalove42"}, "C:\\Users\\Ada L"};
     Result<std::filesystem::path> Written = DiagnosticBundle::Write(Request);
@@ -293,7 +293,14 @@ TEST(DiagnosticBundle, CollectsRedactedLogsAndCrashReports) {
     ASSERT_TRUE(Files.contains("README.txt"));
     ASSERT_TRUE(Files.contains("about.txt"));
     EXPECT_NE(Files.at("about.txt").find("Qt: 6.12.1"), std::string::npos);
-    EXPECT_NE(Files.at("about.txt").find("Windows 10."), std::string::npos) << Files.at("about.txt");
+#if defined(_WIN32)
+    constexpr const char* OsPrefix = "Operating system: Windows 10.";
+#elif defined(__ANDROID__)
+    constexpr const char* OsPrefix = "Operating system: Android ";
+#else
+    constexpr const char* OsPrefix = "Operating system: ";
+#endif
+    EXPECT_NE(Files.at("about.txt").find(OsPrefix), std::string::npos) << Files.at("about.txt");
     EXPECT_NE(Files.at("about.txt").find("audio.quality = high"), std::string::npos);
     ASSERT_TRUE(Files.contains("logs/ytm.log"));
     ASSERT_TRUE(Files.contains("logs/ytm.1.log"));

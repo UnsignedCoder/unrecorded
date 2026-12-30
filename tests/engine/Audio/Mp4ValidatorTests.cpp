@@ -183,7 +183,11 @@ TEST(Mp4Validator, AcceptsUnindexedFragmentsAndValidatesThemUpFront) {
 TEST(Mp4Validator, AcceptsTheMediaFoundationEncodedFileAndItStillDecodes) {
     auto Gate = Mp4ValidatingSource::Open(std::make_shared<FileByteSource>(EncodedSine()));
     ASSERT_TRUE(Gate) << Gate.error().ToString();
-    EXPECT_FALSE((*Gate)->GetTrack().bFragmented);
+#if defined(_WIN32)
+    EXPECT_FALSE((*Gate)->GetTrack().bFragmented) << "Media Foundation's sink writes a plain moov file";
+#else
+    EXPECT_TRUE((*Gate)->GetTrack().bFragmented) << "Android's WriteSineM4a wraps the frames in a fragmented file (AacTestFile.h)";
+#endif
     EXPECT_EQ((*Gate)->GetTrack().AudioObjectType, 2);
     EXPECT_EQ((*Gate)->GetTrack().Channels, 2u);
 
