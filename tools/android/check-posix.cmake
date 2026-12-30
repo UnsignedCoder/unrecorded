@@ -51,6 +51,10 @@ set(PORTABLE
         Private/Core/Result.cpp
         Private/Net/NetworkMonitor.cpp
         Private/Migration/Pkce.cpp)
+# Portable files that need vcpkg headers (curl): checked like YTM_ENGINE_SEAM_SOURCES_POSIX_DEPS.
+set(PORTABLE_DEPS
+        Private/Jam/CurlJamTransport.cpp)
+list(APPEND PORTABLE ${PORTABLE_DEPS})
 
 # Header-only seams, checked as C++ translation units (paths relative to the repo).
 set(HEADERS
@@ -65,7 +69,7 @@ if (NOT DEPS_INCLUDE AND EXISTS ${REPO}/build/android-debug/vcpkg_installed/arm6
     set(DEPS_INCLUDE ${REPO}/build/android-debug/vcpkg_installed/arm64-android-ytm/include)
 endif ()
 if (NOT DEPS_INCLUDE)
-    foreach (_skip IN LISTS YTM_ENGINE_SEAM_SOURCES_POSIX_DEPS)
+    foreach (_skip IN LISTS YTM_ENGINE_SEAM_SOURCES_POSIX_DEPS PORTABLE_DEPS)
         list(REMOVE_ITEM FILES ${_skip})
         message(STATUS "skip  engine/${_skip} (no Android vcpkg headers; pass -DDEPS_INCLUDE)")
     endforeach ()

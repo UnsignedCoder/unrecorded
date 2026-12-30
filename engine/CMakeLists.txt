@@ -142,6 +142,9 @@ add_library(ytm_engine STATIC
         Private/Jam/JamServerAuth.cpp
         Private/Jam/EngineJamPlayer.cpp
         Private/Jam/SimulatedJamPlayer.cpp
+        # curl WebSocket transport (ADR-0275): CreateJamTransport() on POSIX/Android; on Windows
+        # only the conformance tests reference it, so the static library keeps it out of the app.
+        Private/Jam/CurlJamTransport.cpp
         # --- Unrecorded Connect (plan 10.10) ---
         Private/Crypto/X25519.cpp
         Private/Connect/ConnectCrypto.cpp
