@@ -60,7 +60,8 @@ MPage {
     }
     onSectionChanged: {
         commitRemoval()
-        if (sortOptions && !sortOptions.some(o => o.key === sort))
+        // Not sortOptions: that binding may not have caught up with the new section yet.
+        if (!sortOptionsFor(section).some(o => o.key === sort))
             sort = "default"
     }
     Component.onDestruction: commitRemoval()
@@ -75,7 +76,9 @@ MPage {
         layout = value
         AppSettings.setValue("library.layout", value)
     }
-    readonly property var sortOptions: {
+    readonly property var sortOptions: sortOptionsFor(section)
+    /** The orders a section offers: albums add year, songs add album; all have the basic three. */
+    function sortOptionsFor(section) {
         const base = [{ key: "default", label: qsTr("Recent activity") }, { key: "title", label: qsTr("A to Z") }, { key: "titleDesc", label: qsTr("Z to A") }]
         if (section === "songs")
             return base.concat([{ key: "artist", label: qsTr("Artist") }, { key: "album", label: qsTr("Album") }])

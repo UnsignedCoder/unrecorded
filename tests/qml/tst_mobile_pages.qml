@@ -56,6 +56,7 @@ TestCase {
         const page = shell.currentPage
         compare(page.title, "Library")
         tryVerify(() => page.fake !== null)
+        waitForRendering(shell)
         return page
     }
     function sheetSettled(sheet) {
@@ -115,6 +116,7 @@ TestCase {
 
         mouseClick(chip(page, "songs"))
         tryCompare(page.src, "count", 14)
+        waitForRendering(page)
         verify(findChild(page, "libraryPlay").visible)
         verify(!findChild(page, "libraryLayout").visible, "songs are always rows")
         mouseClick(findChild(page, "libraryShuffle"))
@@ -181,6 +183,7 @@ TestCase {
         compare(page.section, "downloads")
         const list = findChild(page, "libraryList")
         tryCompare(list, "count", 6)
+        waitForRendering(page)
         verify(findChild(page, "libraryCount").text.startsWith("6 songs"))
         verify(findChild(page, "libraryPlay").visible)
         mouseClick(findChild(page, "libraryPlay"))
@@ -200,6 +203,7 @@ TestCase {
 
         // Remove again and let it go through.
         runAction(findChild(list.itemAtIndex(0), "libraryRow_0"), "Remove download")
+        tryVerify(() => page.pendingKey !== "", 3000, "the row slides away first")
         page.commitRemoval()
         tryCompare(list, "count", 5)
         compare(fx.downloads.length, 5)
@@ -213,6 +217,7 @@ TestCase {
         mouseClick(findChild(page, "libraryNewPlaylist"))
         const sheet = shell.menuHost.playlistSheet
         verify(sheet.opened)
+        sheetSettled(sheet)
         compare(sheet.mode, "create")
         const create = findChild(sheet, "newPlaylistCreate")
         verify(!create.enabled, "no name yet")
@@ -282,6 +287,7 @@ TestCase {
         const second = page.src.get(1).title
 
         // Every edit is a row action as well as a gesture.
+        tryVerify(() => list.itemAtIndex(1) !== null, 5000, "rows in view")
         const row0 = findChild(list.itemAtIndex(0), "collectionRow_0")
         compare(actionNames(row0), ["Move down", "Remove from playlist", "More options"])
         const row1 = findChild(list.itemAtIndex(1), "collectionRow_1")
@@ -293,7 +299,9 @@ TestCase {
         verify(shell.snackbar.text.indexOf("position 2") >= 0, shell.snackbar.text)
 
         // Remove: hidden at once, sent when the Undo window has passed.
+        waitForRendering(list)
         const swipe = list.itemAtIndex(0)
+        tryVerify(() => findChild(swipe, "collectionRow_0") !== null, 3000, "row 0 after the move")
         runAction(findChild(swipe, "collectionRow_0"), "Remove from playlist")
         tryVerify(() => !swipe.visible)
         compare(page.src.count, 12)
@@ -336,9 +344,11 @@ TestCase {
         const shell = makeShell()
         const page = go(shell, "playlist", { playlistId: "PLfxRoadTrip2026", title: "Road trip 2026" })
         mouseClick(findChild(page, "collectionEdit"))
+        waitForRendering(page)
         mouseClick(findChild(page, "collectionRename"))
         const sheet = findChild(page, "playlistEditSheet")
         verify(sheet.opened)
+        sheetSettled(sheet)
         const field = findChild(sheet, "playlistNameField")
         compare(field.text, "Road trip 2026")
         verify(findChild(sheet, "privacy_PRIVATE").checked)
@@ -435,6 +445,7 @@ TestCase {
         verify(ItemMenus.addToPlaylist(["fxPaper0001"], "Paper Lanterns"))
         const sheet = shell.menuHost.playlistSheet
         verify(sheet.opened)
+        sheetSettled(sheet)
         compare(sheet.mode, "list")
         verify(findChild(sheet, "newPlaylistRow").visible)
         const list = findChild(sheet, "addToPlaylistList")
@@ -460,12 +471,14 @@ TestCase {
         // Of these three, "Late night" already has Glasshouse.
         shell.menuHost.openPlaylistPicker(["fxPaper0001", "fxGlass0003", "fxSlowY0004"], "Three songs")
         const sheet = shell.menuHost.playlistSheet
+        sheetSettled(sheet)
         const list = findChild(sheet, "addToPlaylistList")
         tryVerify(() => list.itemAtIndex(1) !== null)
         compare(list.itemAtIndex(1).title, "Late night")
         mouseClick(list.itemAtIndex(1)) // Late night has Glasshouse only
         compare(sheet.mode, "duplicates")
         verify(sheet.opened)
+        waitForRendering(sheet)
         compare(sheet.duplicates, ["fxGlass0003"])
         verify(findChild(sheet, "duplicatesPanel").visible)
         verify(findChild(sheet, "duplicatesAddNew").visible)
@@ -477,6 +490,7 @@ TestCase {
         // Cancel adds nothing.
         fx.lastAdd = null
         shell.menuHost.openPlaylistPicker(["fxGlass0003"], "Glasshouse")
+        sheetSettled(sheet)
         tryVerify(() => list.itemAtIndex(1) !== null)
         mouseClick(list.itemAtIndex(1))
         compare(sheet.mode, "duplicates")
@@ -491,10 +505,13 @@ TestCase {
         const fx = shell.demo.library
         shell.menuHost.openPlaylistPicker(["fxPaper0001"], "Paper Lanterns")
         const sheet = shell.menuHost.playlistSheet
+        sheetSettled(sheet)
         mouseClick(findChild(sheet, "newPlaylistRow"))
+        waitForRendering(sheet)
         compare(sheet.mode, "create")
         verify(findChild(sheet, "newPlaylistForm").visible)
         findChild(sheet, "newPlaylistName").text = "Lanterns"
+        sheetSettled(sheet)
         mouseClick(findChild(sheet, "newPlaylistCreate"))
         verify(!sheet.opened)
         compare(fx.lastAdd.create, "Lanterns")
