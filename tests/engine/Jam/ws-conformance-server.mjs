@@ -199,6 +199,7 @@ function onUpgrade(req, socket) {
     let buffer = Buffer.alloc(0);
     let message = null; // { opcode, parts: [] } while a fragmented message is open
     let closed = false;
+    let probe = false; // a socket that asked for lastclose; its own close isn't recorded
     const send = (opcode, payload, fin = true) => {
         if (!closed) socket.write(frame(opcode, payload, fin));
     };
@@ -235,6 +236,7 @@ function onUpgrade(req, socket) {
             case 'ping':
                 return send(9, Buffer.from('p1'));
             case 'lastclose':
+                probe = true;
                 return sendText(`lastclose:${state.lastClose}`);
             case 'headers':
                 return sendText(JSON.stringify(headers));
@@ -275,7 +277,7 @@ function onUpgrade(req, socket) {
             buffer = buffer.subarray(offset + 4 + len);
 
             if (opcode === 8) {
-                state.lastClose = payload.length >= 2 ? payload.readUInt16BE(0) : 1005;
+                if (!probe) state.lastClose = payload.length >= 2 ? payload.readUInt16BE(0) : 1005;
                 if (!closed) {
                     socket.write(frame(8, payload.subarray(0, 2)));
                     closed = true;

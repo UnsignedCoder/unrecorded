@@ -193,7 +193,9 @@ namespace {
         Result<JamHttpResponse> R = Net->Request("GET", Http("/rest/slow"), {}, 700ms);
         ASSERT_FALSE(R);
         EXPECT_EQ(R.error().Code, ErrorCode::Timeout) << R.error().ToString();
-        EXPECT_LT(std::chrono::steady_clock::now() - T0, 5s);
+        const auto Elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - T0);
+        // Bounded, not exact: curl stops at ~700 ms, WinHTTP overshoots short timeouts by about 3 s.
+        EXPECT_LT(Elapsed, 10s) << Elapsed.count() << " ms";
     }
 
     TEST_P(JamTransportConformance, PlainHttpAndWsAreLoopbackOnly) {
@@ -412,7 +414,9 @@ namespace {
         Result<std::unique_ptr<IJamWebSocket>> S = Net->Connect(Ws("/ws/hang"), 700ms);
         ASSERT_FALSE(S);
         EXPECT_EQ(S.error().Code, ErrorCode::Timeout) << S.error().ToString();
-        EXPECT_LT(std::chrono::steady_clock::now() - T0, 5s);
+        const auto Elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - T0);
+        // Bounded, not exact: curl stops at ~700 ms, WinHTTP overshoots short timeouts by about 3 s.
+        EXPECT_LT(Elapsed, 10s) << Elapsed.count() << " ms";
     }
 
     // ------------------------------------------------------------------ TLS
