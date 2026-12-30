@@ -99,6 +99,18 @@ flowchart LR
 
 **Verified in the build (2026-12-30).** vcpkg built `curl[brotli,core,http2,ssl,sspi]:x64-windows-ytm@8.24.0` from the overlay ("Applying patch dependencies.patch", installed `curlver.h` = 8.24.0). `HttpClient.CurlBuildIsHttpOnlyWithoutRiskyAuthOrCookieEngine` reads `curl_version_info()` at run time: only `http`/`https`, no NTLM/SPNEGO/Kerberos, SSL + HTTP/2 + brotli on, backend Schannel. A loopback-only Schannel smoke (throwaway program and `openssl s_server` on 127.0.0.1 with a self-signed certificate, outside the repo, no external traffic) completed a handshake and an HTTP 200 with the certificate as `CAINFO`, and was refused without it (`SEC_E_UNTRUSTED_ROOT`) and for the wrong host name. `win-debug` builds clean (no warnings) and `win-release` configures with the same curl package (ABI `fd0e99dd…`). `ctest --preset win-debug` (live and Jam labels excluded): 844 tests, 838 passed in the parallel run; the 6 failures were timing budgets on a machine saturated by parallel Android builds (Player underrun counts, TaskPool shutdown, SearchEngine 20 ms debug bound, PageCache cold start). Run alone, all but `PageCache.AColdStartReadsAFullCacheQuickly` passed, and that one's time followed the CPU load (516 ms at 51 %, 1.4 s at 100 %, budget 500 ms). None of the six touch the HTTP stack. `ytm_qml_tests` passed (236 s).
 
+## Audit 2026-12-30: curl[websockets] (feature change, ADR-0275, ROADMAP 14.1.7)
+
+Not a new library: the same signed curl 8.24.0 tarball and overlay, with the port's `websockets` feature turned on and `-DCURL_DISABLE_WEBSOCKETS=ON` removed from all three triplets (a triplet's `VCPKG_CMAKE_CONFIGURE_OPTIONS` come after the port's feature options, so the triplet line would have won). Android needs it for the Jam and Connect sockets (no WinHTTP there); Windows gets it so the same curl transport runs in the conformance tests next to WinHTTP.
+
+| Check | Result |
+|---|---|
+| Version | 8.24.0, unchanged (overlay SHA-512 unchanged) |
+| Advisories | 0 records in `vuln.json` and on OSV affect 8.24.0 (Audit above). WebSocket history: CURL-CVE-2025-10148 (predictable mask, 8.11.0 to 8.15.0) is fixed since 8.16.0 |
+| Exposure | `ws`/`wss` appear in `curl_version_info()->protocols`. `HttpClient` sets `CURLOPT_PROTOCOLS_STR` to `https` (`http` for loopback) and redirects to `https` only, so no YouTube, update or Spotify request can become a WebSocket. Only `CurlJamTransport` opens `ws`/`wss`, with its own protocol list |
+| Lock | `docs/dependencies.lock.json` curl entry lists `features`; `tools/cve-check.ps1` now fails when the manifest's feature list differs from it |
+| Tests | `HttpClient.CurlBuildIsHttpOnlyWithoutRiskyAuthOrCookieEngine` allows `ws`/`wss` and requires `wss` |
+
 ## Re-check 2026-11-28: every pin (nothing upgraded)
 
 **Result: no pinned component is affected by a known, unmitigated vulnerability.** One advisory matches a pinned version and is reviewed as not affecting us (SQLite CLI, below). One fix isn't released for our Redis line yet: we're exposed only in theory (mitigated, below). The table is the CVE result for every row in the older sections below, as of today; their own CVE columns record what was known at their audit date.
@@ -209,7 +221,7 @@ flowchart LR
 ## Phase 10 Jam client (2026-11-27): nothing new installed
 
 The gate question was whether the C++ Jam client needed a WebSocket library or an Ed25519 library. It needed neither (ADR-0071, ADR-0072).
-- **libcurl 8.23.0:** has WebSocket support, but our triplet builds it with `CURL_DISABLE_WEBSOCKETS=ON` and only the HTTP and HTTPS protocols (`curl_version_info` reports `HTTP HTTPS`). It stays that way: re-enabling WebSockets would widen curl's surface for the whole app.
+- **libcurl 8.23.0:** has WebSocket support, but our triplet builds it with `CURL_DISABLE_WEBSOCKETS=ON` and only the HTTP and HTTPS protocols (`curl_version_info` reports `HTTP HTTPS`). It stays that way: re-enabling WebSockets would widen curl's surface for the whole app. *(Superseded 2026-12-30 by ADR-0275: Android has no WinHTTP, so `curl[websockets]` is on; see "Audit 2026-12-30: curl[websockets]".)*
 - **WinHTTP's WebSocket API** (`WinHttpWebSocketCompleteUpgrade`) ships with Windows, and the engine already linked `winhttp`. It is used for the Jam's WebSocket and REST calls, on its own sessions with cookies, redirects and automatic logon off.
 - **Ed25519:** CNG has none (`BCRYPT_ECC_CURVE_25519` is X25519 only). We use our own RFC 8032 implementation on CNG's SHA-512, tested against the RFC vectors and Node's `crypto`. No vendored code.
 - **valijson** (already pinned) validates the Jam frames against the embedded `protocol/jam/schemas`.

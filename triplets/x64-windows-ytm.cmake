@@ -23,12 +23,12 @@ if (PORT STREQUAL "webview2")
 endif ()
 
 if (PORT STREQUAL "curl")
-    # HTTP(S) client only. Strips every protocol and auth scheme we never use, which removes
+    # HTTP(S) client only (plus ws/wss, below). Strips every protocol and auth scheme we never use, which removes
     # most of curl's 2026 CVE surface (NTLM/Negotiate/Digest, connection-reuse auth bugs,
     # non-HTTP protocols). Cookies come from our own CredentialStore and go out as an
     # explicit header, so curl's cookie, HSTS, alt-svc and netrc file engines are off too.
     set(VCPKG_CMAKE_CONFIGURE_OPTIONS
-        # --- protocols: http/https only ---
+        # --- protocols: http/https (and ws/wss) only ---
         -DCURL_DISABLE_DICT=ON
         -DCURL_DISABLE_FILE=ON
         -DCURL_DISABLE_FTP=ON
@@ -43,7 +43,9 @@ if (PORT STREQUAL "curl")
         -DCURL_DISABLE_SMTP=ON
         -DCURL_DISABLE_TELNET=ON
         -DCURL_DISABLE_TFTP=ON
-        -DCURL_DISABLE_WEBSOCKETS=ON
+        # ws/wss stay: curl[websockets] carries the Jam transport on Android, and on Windows the
+        # same transport runs in the conformance tests (ADR-0275). HttpClient limits itself to
+        # http/https (CURLOPT_PROTOCOLS_STR), so YouTube traffic can't reach them.
         -DCURL_DISABLE_DOH=ON
         # --- auth schemes (we set Authorization ourselves; Basic kept for proxies) ---
         -DCURL_ENABLE_NTLM=OFF

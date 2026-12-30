@@ -59,7 +59,8 @@ if (PORT STREQUAL "curl")
         -DCURL_DISABLE_SMTP=ON
         -DCURL_DISABLE_TELNET=ON
         -DCURL_DISABLE_TFTP=ON
-        -DCURL_DISABLE_WEBSOCKETS=ON
+        # ws/wss stay: the Jam transport needs curl[websockets] (ADR-0275). HttpClient limits
+        # itself to http/https (CURLOPT_PROTOCOLS_STR), so YouTube traffic can't reach them.
         -DCURL_DISABLE_DOH=ON
         # --- auth schemes ---
         -DCURL_ENABLE_NTLM=OFF
