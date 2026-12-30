@@ -312,6 +312,11 @@ cmake --build build\android-x64-debug --target Unrecorded_make_apk
 # 10.0.2.2, and undoes all three afterwards.
 .\tools\android\host-selftest.ps1 -Serial emulator-5570 -Apk <apk>
 # -> build\selftest\selftest-report.txt (PASS/FAIL lines, RESULT ok) and selftest-logcat.txt
+
+# The backup check (14.2.3): marker files in every app dir, a control backup, then `bmgr backupnow` for
+# the app through the local transport; the store must hold nothing of the app.
+.\tools\android\backup-check.ps1 -Serial emulator-5570 [-Apk <apk>]
+# -> build\backup-check\backup-check.txt
 ```
 
 - **Gradle dependency verification (ADR-0289):** `app/android/package/gradle/verification-metadata.xml` is copied into the build by androiddeployqt, and Gradle then rejects any artifact whose SHA-256 isn't listed. After changing a dependency in `build.gradle`, delete the copy in `android-build/gradle/`, build once (online), then regenerate and copy it back:

@@ -224,6 +224,7 @@ sequenceDiagram
 - **Lost key:** a key invalidated or missing (factory reset, restore to a new device, OEM bug) makes the blob unreadable. The engine treats that as signed out and an empty cache, deletes the blobs, and logs the reason without data.
 - **Prompts and limits:** no user-auth or unlocked-device requirement. One key per purpose keeps us far under target 37's 50,000-key cap.
 - **Bridge (ADR-0293):** Kotlin's `AndroidHost.seal`/`open`/`deleteKey` behind `IAndroidHost`; `KeyPermanentlyInvalidatedException` and `UnrecoverableKeyException` come back as NotFound, which the envelope reports as `KeyLost`. The key level is `KeyInfo.securityLevel` on API 31+ and `isInsideSecureHardware` on API 30.
+- **Tested on the API 30 emulator:** `tools/android/host-selftest.ps1` (seal, open, wrong AAD, tampering, another purpose, delete then `KeyLost`); `tools/android/backup-check.ps1` puts marker files in `files/`, `no_backup/`, `cache/`, `databases/` and `shared_prefs/`, backs up a control package and then the app through the local transport: bmgr answers "Backup is not allowed" and the store holds nothing of the app. Device-to-device transfer (API 31+, `dataExtractionRules`) isn't exercised by `bmgr` on API 30.
 
 **Who can read what:**
 
