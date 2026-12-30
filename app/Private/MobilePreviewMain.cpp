@@ -22,6 +22,7 @@
 #include <QtQml/QQmlExtensionPlugin>
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <memory>
 
 #include "app/Public/Bridge/Artwork.h"
@@ -29,6 +30,7 @@
 #include "app/Public/Design/Theme.h"
 #include "app/Public/Design/ThemeManager.h"
 #include "app/Public/Models/PageFixtures.h"
+#include "app/Public/Models/SearchModels.h"
 #include "app/Public/Platform/MobilePlatform.h"
 #include "engine/Public/Core/Paths.h"
 #include "engine/Public/Core/ProcessHardening.h"
@@ -86,7 +88,13 @@ namespace {
             if (!bSaved) {
                 qWarning("Could not save %s", qPrintable(File));
             }
-            QCoreApplication::exit(bSaved ? 0 : 3);
+            // Leave without tearing the scene down: a shot can land while a shelf list is still
+            // incubating delegates (a background refresh arriving), and destroying the engine
+            // then crashes inside Qt. Pending settings writes (recent searches) finish first.
+            SearchSuggestionsModel::WaitForWrites();
+            std::fflush(stdout);
+            std::fflush(stderr);
+            std::_Exit(bSaved ? 0 : 3);
         }
     private:
         QQuickWindow* Window;
