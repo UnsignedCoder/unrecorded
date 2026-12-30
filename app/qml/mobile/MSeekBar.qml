@@ -11,7 +11,7 @@ FocusScope {
     id: root
     /** Playhead and length, ms. */
     property real position: 0
-    property real duration: 0
+    property real duration  // ms (0: unknown)
     property bool seekable: duration > 0
     /** True while the finger is on the bar. */
     readonly property bool dragging: press.pressed

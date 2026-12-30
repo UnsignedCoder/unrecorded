@@ -4,7 +4,7 @@ import QtQuick
 // Playing, the queue sheet and the lyrics read from MPlayerSource, over MDemoContent's made-up
 // queue. No engine, no audio: the playhead only moves when something seeks (or `running` is set).
 QtObject {
-    id: player
+    id: root
     property var queue: []
     property int index: 0
     property bool hasTrack: queue.length > 0
@@ -17,7 +17,9 @@ QtObject {
     readonly property string artistsText: track.artistsText || ""
     readonly property string thumbnail: ""
     readonly property color tint: track.tint || "#444444"
-    property real duration: 221000
+    /** The made-up track length (a track property, not an animation). */
+    readonly property real trackLengthMs: 221000
+    property real duration: root.trackLengthMs
     property real position: 0.35 * duration
     readonly property real progress: duration > 0 ? position / duration : 0
     readonly property bool seekable: hasTrack && duration > 0

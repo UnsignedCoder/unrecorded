@@ -6,7 +6,7 @@ import YtmDesktop
 // object with the same members (MDemoPlayer), so everything can be seen and exercised without an
 // engine. Now Playing, the queue sheet and the lyrics screen read only these members.
 QtObject {
-    id: source
+    id: root
     readonly property bool hasTrack: PlayerBridge.hasTrack
     readonly property string videoId: PlayerBridge.videoId
     readonly property string title: PlayerBridge.track.title || ""
@@ -18,7 +18,8 @@ QtObject {
     readonly property var track: PlayerBridge.track
     /** Playhead and length, ms. */
     readonly property real position: PlayerBridge.position
-    readonly property real duration: PlayerBridge.duration
+    readonly property real duration: root.bridgeDuration
+    readonly property real bridgeDuration: PlayerBridge.duration
     /** Seeking makes sense (a known length, not an ad). */
     readonly property bool seekable: PlayerBridge.hasTrack && PlayerBridge.duration > 0 && !PlayerBridge.ad
     /** "like", "dislike" or "none". */
@@ -36,7 +37,7 @@ QtObject {
     // --- The queue (the sheet's list and its edits) ---
     /** Rows for the queue list (track roles; `current` marks the playing one). */
     readonly property QueueListModel queueModel: QueueListModel {
-        onRefreshed: source.upNext = source.queueTrack(currentIndex + 1)
+        onRefreshed: root.upNext = root.queueTrack(currentIndex + 1)
     }
     readonly property int queueCurrent: queueModel.currentIndex
     readonly property int queueCount: queueModel.count
