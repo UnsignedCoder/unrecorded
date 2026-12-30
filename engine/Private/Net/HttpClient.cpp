@@ -12,11 +12,7 @@
 
 #include "engine/Public/Core/LogCategories.h"
 #include "engine/Public/Net/PlatformNetConfig.h"
-
-#ifdef _WIN32
-#include <windows.h>
-#include <winhttp.h>
-#endif
+#include "engine/Public/Net/SystemProxy.h"
 
 namespace unsignedhx {
 
@@ -144,54 +140,6 @@ namespace {
         return (Context->Token && Context->Token->stop_requested()) ? 1 : 0; // non-zero aborts
     }
 
-    /** Keeps the ASCII characters of a wide string (proxy settings are host names and ports). */
-    std::string AsciiOnly(const wchar_t* Text) {
-        std::string Out;
-        for (; Text && *Text; ++Text) {
-            if (*Text < 0x80) {
-                Out += static_cast<char>(*Text);
-            }
-        }
-        return Out;
-    }
-
-    /** The system proxy and the hosts that skip it. */
-    struct SystemProxy {
-        std::string Proxy;
-        std::string Bypass;
-    };
-
-    /**
-     * Reads the user's WinINet/IE proxy setting (what Windows Settings > Proxy writes) and its
-     * bypass list. A PAC script (lpszAutoConfigUrl) is not evaluated: see ADR-0238.
-     */
-    SystemProxy ReadSystemProxy() {
-#ifdef _WIN32
-        WINHTTP_CURRENT_USER_IE_PROXY_CONFIG Config{};
-        SystemProxy Result;
-        if (WinHttpGetIEProxyConfigForCurrentUser(&Config)) {
-            if (Config.lpszProxy) {
-                // Format is "host:port" or "http=host:port;https=host:port".
-                std::wstring Proxy(Config.lpszProxy);
-                if (const size_t Https = Proxy.find(L"https="); Https != std::wstring::npos) {
-                    Proxy = Proxy.substr(Https + 6);
-                    Proxy = Proxy.substr(0, Proxy.find(L';'));
-                } else if (Proxy.find(L'=') != std::wstring::npos) {
-                    Proxy.clear(); // only per-scheme entries for schemes we don't use
-                }
-                Result.Proxy = AsciiOnly(Proxy.c_str());
-            }
-            Result.Bypass = AsciiOnly(Config.lpszProxyBypass);
-            if (Config.lpszAutoConfigUrl) { GlobalFree(Config.lpszAutoConfigUrl); }
-            if (Config.lpszProxy) { GlobalFree(Config.lpszProxy); }
-            if (Config.lpszProxyBypass) { GlobalFree(Config.lpszProxyBypass); }
-        }
-        return Result;
-#else
-        return {};
-#endif
-    }
-
     std::string_view MethodName(const HttpMethod Method) {
         switch (Method) {
             case HttpMethod::Get:  return "GET";
@@ -293,12 +241,6 @@ std::string HttpClient::ProxyBypassToNoProxy(const std::string_view Bypass) {
 
 HttpClient::HttpClient(std::string InUserAgent) : UserAgent(std::move(InUserAgent)) {
     EnsureCurlGlobalInit();
-    SystemProxy System = ReadSystemProxy();
-    Proxy = std::move(System.Proxy);
-    if (!Proxy.empty()) {
-        NoProxy = ProxyBypassToNoProxy(System.Bypass);
-        YTM_LOG(LogNet, Info, "Using system proxy {} (bypass: {})", Proxy, NoProxy.empty() ? "none" : NoProxy);
-    }
 }
 
 HttpClient::~HttpClient() {
@@ -554,17 +496,19 @@ Result<HttpResponse> HttpClient::PerformOnce(const HttpRequest& Request, const s
     curl_easy_setopt(Curl, CURLOPT_XFERINFOFUNCTION, &OnProgress);
     curl_easy_setopt(Curl, CURLOPT_XFERINFODATA, &Context);
     curl_easy_setopt(Curl, CURLOPT_NOPROGRESS, 0L);
-    const std::optional<PlatformProxy> PlatformOverride = bLoopbackHttp ? std::nullopt : PlatformNetConfig::GetProxy();
+    // Per transfer: on Android the network's proxy changes with the network (SystemProxy.h).
+    const SystemProxy::Setting Proxy = SystemProxy::Current();
     if (bLoopbackHttp) {
         curl_easy_setopt(Curl, CURLOPT_NOPROXY, "*"); // a local model server never goes through a proxy
-    } else if (PlatformOverride && !PlatformOverride->Proxy.empty()) {
-        // Android's default proxy (ConnectivityManager, ADR-0288), current at this request.
-        curl_easy_setopt(Curl, CURLOPT_PROXY, PlatformOverride->Proxy.c_str());
-        curl_easy_setopt(Curl, CURLOPT_NOPROXY, PlatformOverride->NoProxy.c_str());
-    } else if (!Proxy.empty()) {
-        curl_easy_setopt(Curl, CURLOPT_PROXY, Proxy.c_str());
+    } else if (!Proxy.Proxy.empty()) {
+        curl_easy_setopt(Curl, CURLOPT_PROXY, Proxy.Proxy.c_str());
         // Set even when empty: a pooled handle must not keep an old list, and "" means none.
-        curl_easy_setopt(Curl, CURLOPT_NOPROXY, NoProxy.c_str());
+        curl_easy_setopt(Curl, CURLOPT_NOPROXY, Proxy.NoProxy.c_str());
+    } else {
+        // No system proxy: back to curl's defaults, so a pooled handle drops the proxy of an
+        // earlier network (null restores the default, as before this setting existed).
+        curl_easy_setopt(Curl, CURLOPT_PROXY, nullptr);
+        curl_easy_setopt(Curl, CURLOPT_NOPROXY, nullptr);
     }
     // Handles are reused: clear a custom verb a previous PUT/DELETE left behind.
     curl_easy_setopt(Curl, CURLOPT_CUSTOMREQUEST, nullptr);

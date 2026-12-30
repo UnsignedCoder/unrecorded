@@ -42,6 +42,7 @@ add_executable(ytm_engine_tests
         engine/Audio/DecoderTests.cpp
         engine/Audio/Mp4EditListTests.cpp
         engine/Audio/Mp4ValidatorTests.cpp
+        engine/Audio/Mp4SampleReaderTests.cpp
         engine/Audio/PeakLimiterTests.cpp
         engine/Audio/PlayerTests.cpp
         engine/Audio/RangeFetcherTests.cpp
@@ -49,6 +50,8 @@ add_executable(ytm_engine_tests
         engine/Audio/VisualizerTapTests.cpp
         engine/Library/SearchEngineTests.cpp
         engine/Cache/CacheTests.cpp
+        engine/Crypto/CryptoVectors.cpp
+        engine/Crypto/CryptoVectorTests.cpp
         engine/Queue/QueueModelTests.cpp
         engine/Library/LibrarySyncTests.cpp
         engine/Library/LibraryAutoSyncTests.cpp
@@ -93,6 +96,9 @@ add_executable(ytm_engine_tests
         engine/Jam/JamServerAuthTests.cpp
         engine/Jam/JamSyncTests.cpp
         engine/Jam/JamFollowerTests.cpp
+        # Both Jam transports against a local Node server on 127.0.0.1 (ADR-0275); skipped without node.
+        engine/Jam/JamTransportConformanceTests.cpp
+        engine/Jam/NodeScriptProcess.cpp
         engine/Connect/ConnectTests.cpp
         engine/Update/UpdateCheckerTests.cpp
         engine/Migration/PkceLoopbackTests.cpp
@@ -105,6 +111,23 @@ target_link_libraries(ytm_engine_tests PRIVATE ytm_engine GTest::gtest GTest::gt
 target_sources(ytm_engine_tests PRIVATE common/TestHomeGuard.cpp)
 if (WIN32)
     target_link_libraries(ytm_engine_tests PRIVATE mfplat mfreadwrite mfuuid ws2_32)
+    # Search folding parity (14.1.4): Android's utf8proc fold against this build's Windows fold.
+    # utf8proc is a tests-feature dependency on Windows: a DLL next to the test programs, never shipped.
+    find_package(utf8proc CONFIG REQUIRED)
+    find_package(nlohmann_json CONFIG REQUIRED)
+    target_sources(ytm_engine_tests PRIVATE engine/Library/SearchFoldParityTests.cpp ${PROJECT_SOURCE_DIR}/engine/Private/Library/Utf8procFold.cpp)
+    target_link_libraries(ytm_engine_tests PRIVATE utf8proc::utf8proc)
+
+    # The search tests (corpus, ranking, the 50k-track benchmark) once more, with the Android
+    # Normalise (Platform/Posix/SearchNormalise.cpp over utf8proc) in place of the Windows one.
+    add_executable(ytm_search_utf8proc_tests
+            engine/Library/SearchEngineTests.cpp
+            ${PROJECT_SOURCE_DIR}/engine/Private/Library/SearchEngine.cpp
+            ${PROJECT_SOURCE_DIR}/engine/Private/Platform/Posix/SearchNormalise.cpp
+            ${PROJECT_SOURCE_DIR}/engine/Private/Library/Utf8procFold.cpp)
+    target_link_libraries(ytm_search_utf8proc_tests PRIVATE ytm_compile_options nlohmann_json::nlohmann_json utf8proc::utf8proc
+            GTest::gtest GTest::gtest_main)
+    gtest_discover_tests(ytm_search_utf8proc_tests TEST_PREFIX "Utf8proc." PROPERTIES ENVIRONMENT "YTM_TEST_HOME_ROOT=${CMAKE_CURRENT_BINARY_DIR}/test-home")
 endif ()
 add_dependencies(ytm_engine_tests ytm-jsbox)
 # The Engine facade finds the sandbox next to the executable (installed layout), as ytm-cli does.
@@ -116,6 +139,8 @@ target_compile_definitions(ytm_engine_tests PRIVATE YTM_TEST_FIXTURES_DIR="${CMA
         # Gitignored: third-party captures (e.g. player base.js) that must not be committed.
         YTM_LOCAL_FIXTURES_DIR="${CMAKE_SOURCE_DIR}/local/fixtures"
         YTM_JAM_PROTOCOL_DIR="${CMAKE_SOURCE_DIR}/protocol/jam"
+        # Test helpers that live next to the tests (ws-conformance-server.mjs).
+        YTM_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
         # Structural checks that read engine sources (EngineLayoutTests, PortableHeadersTests).
         YTM_ENGINE_SOURCE_DIR="${CMAKE_SOURCE_DIR}/engine")
 
@@ -137,6 +162,13 @@ if (YTM_BUILD_FUZZERS AND MSVC)
     target_compile_options(ytm_fuzz_sse PRIVATE /fsanitize=fuzzer /fsanitize=address /Zi /utf-8 /permissive-)
     target_compile_definitions(ytm_fuzz_sse PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
     set_target_properties(ytm_fuzz_sse PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/fuzz)
+
+    # The MP4 sample reader in front of AMediaCodec (14.1.5): untrusted stream bytes.
+    add_executable(ytm_fuzz_mp4 fuzz/Mp4SampleReaderFuzz.cpp ${PROJECT_SOURCE_DIR}/engine/Private/Audio/Mp4SampleReader.cpp ${PROJECT_SOURCE_DIR}/engine/Private/Core/Result.cpp)
+    target_include_directories(ytm_fuzz_mp4 PRIVATE ${PROJECT_SOURCE_DIR})
+    target_compile_options(ytm_fuzz_mp4 PRIVATE /fsanitize=fuzzer /fsanitize=address /Zi /utf-8 /permissive-)
+    target_compile_definitions(ytm_fuzz_mp4 PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+    set_target_properties(ytm_fuzz_mp4 PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/fuzz)
 endif ()
 
 # MCP transport tests start the real shim (13.3).

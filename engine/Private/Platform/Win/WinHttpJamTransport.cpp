@@ -11,10 +11,11 @@
 #include "engine/Public/Core/LogCategories.h"
 #include "engine/Public/Crypto/Hash.h"
 
-// WinHTTP transport for the Jam (ADR-0072). curl is built without WebSockets on purpose
-// (triplets/x64-windows-ytm.cmake), and WinHTTP's WebSocket API is part of Windows, so the Jam
-// adds no library. Its own sessions, with cookies, redirects and automatic logon off, keep it
-// apart from the YouTube HttpClient.
+// WinHTTP transport for the Jam (ADR-0072): the app's transport on Windows. WinHTTP's WebSocket
+// API is part of Windows and follows the system proxy. Its own sessions, with cookies, redirects
+// and automatic logon off, keep it apart from the YouTube HttpClient. Android uses the curl
+// transport (Private/Jam/CurlJamTransport.cpp, ADR-0275); both pass the same conformance suite
+// (tests/engine/Jam/JamTransportConformanceTests.cpp), so keep their behaviour in step.
 
 namespace unsignedhx {
 
@@ -302,8 +303,9 @@ namespace {
             }
             Harden(Req.Handle);
             const int Ms = static_cast<int>(Timeout.count());
-            // Receive has no timeout once upgraded: liveness is the client's ping/pong watchdog.
-            WinHttpSetTimeouts(Req.Handle, Ms, Ms, Ms, 0);
+            // The upgrade response is bounded by Timeout too (a silent server must not hang Connect;
+            // the conformance suite caught this). The receive timeout goes to 0 after the upgrade.
+            WinHttpSetTimeouts(Req.Handle, Ms, Ms, Ms, Ms);
             if (!WinHttpSetOption(Req.Handle, WINHTTP_OPTION_UPGRADE_TO_WEB_SOCKET, nullptr, 0)) {
                 return MakeError(ErrorCode::NetworkUnavailable, "WebSocket upgrade unsupported");
             }
@@ -319,10 +321,14 @@ namespace {
             }
             // Read before the upgrade: the request handle is what knows the TLS session.
             std::string CertSha256 = PeerCertSha256(Req.Handle, T->bSecure);
+            // Receive has no timeout once upgraded: liveness is the client's ping/pong watchdog.
+            DWORD NoTimeout = 0;
+            WinHttpSetOption(Req.Handle, WINHTTP_OPTION_RECEIVE_TIMEOUT, &NoTimeout, sizeof(NoTimeout));
             HINTERNET Socket = WinHttpWebSocketCompleteUpgrade(Req.Handle, 0);
             if (!Socket) {
                 return MakeError(ErrorCode::NetworkUnavailable, "WebSocket upgrade failed");
             }
+            WinHttpSetOption(Socket, WINHTTP_OPTION_RECEIVE_TIMEOUT, &NoTimeout, sizeof(NoTimeout));
             return std::unique_ptr<IJamWebSocket>(std::make_unique<WinHttpJamWebSocket>(Socket, std::move(CertSha256)));
         }
 

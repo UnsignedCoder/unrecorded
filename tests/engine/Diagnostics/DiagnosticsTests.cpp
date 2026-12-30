@@ -10,6 +10,7 @@
 #include <sstream>
 #include <string>
 
+#include "engine/Public/Core/LocalTime.h"
 #include "engine/Public/Diagnostics/BundleRedactor.h"
 #include "engine/Public/Diagnostics/DiagnosticBundle.h"
 #include "engine/Public/Diagnostics/ZipWriter.h"
@@ -160,6 +161,19 @@ TEST(BundleRedactor, ProfilePathsInEverySpelling) {
     EXPECT_NE(Out.find("C:\\Program Files\\Unrecorded"), std::string::npos) << Out;
 }
 
+TEST(BundleRedactor, AndroidUserFoldersAreMasked) {
+    const BundleRedactor Redactor({{}, ""});
+    const std::string Out = Redactor.Redact(
+        "db at /data/user/10/com.unsignedhx.unrecorded/no_backup/cookies.bin\n"
+        "legacy /data/data/com.unsignedhx.unrecorded/files and /storage/emulated/0/Music/track.flac\n"
+        "not ours: /data/local/tmp and /storage/self\n");
+    ExpectGone(Out, {"/data/user/10", "com.unsignedhx.unrecorded", "/storage/emulated/0"});
+    EXPECT_NE(Out.find("<app-data>/no_backup/cookies.bin"), std::string::npos) << Out;
+    EXPECT_NE(Out.find("legacy <app-data>/files"), std::string::npos) << Out;
+    EXPECT_NE(Out.find("<shared-storage>/Music/track.flac"), std::string::npos) << Out;
+    EXPECT_NE(Out.find("not ours: /data/local/tmp and /storage/self"), std::string::npos) << Out;
+}
+
 TEST(BundleRedactor, HostileInputStaysLinearAndSafe) {
     const BundleRedactor Redactor = MakeRedactor();
     // Long runs that trip naive scanners: '=' floods, '@' floods, unterminated quotes, keys
@@ -297,6 +311,21 @@ TEST(DiagnosticBundle, CollectsRedactedLogsAndCrashReports) {
     EXPECT_EQ(Crashes, static_cast<int>(DiagnosticBundle::MaxCrashReports));
     EXPECT_TRUE(Files.contains("crashes/crash-20261112-120000.txt")) << "newest first";
     EXPECT_FALSE(Files.contains("crashes/crash-20261101-120000.txt")) << "oldest dropped";
+
+    // The name carries the local wall-clock time of Now (through the LocalTime seam).
+    std::filesystem::remove_all(Root / "out", Ec);
+    std::filesystem::create_directories(Root / "out");
+    Request.Now = std::chrono::sys_days{std::chrono::year{2026} / 12 / 30} + std::chrono::hours{12} + std::chrono::minutes{34} + std::chrono::seconds{56};
+    const auto Local = std::chrono::floor<std::chrono::seconds>(Request.Now) + std::chrono::minutes{LocalTime::UtcOffsetMinutes(Request.Now)};
+    const auto LocalDay = std::chrono::floor<std::chrono::days>(Local);
+    const std::chrono::year_month_day Date{LocalDay};
+    const std::chrono::hh_mm_ss Clock{Local - LocalDay};
+    const std::string Expected = std::format("unrecorded-diagnostics-{:04}{:02}{:02}-{:02}{:02}{:02}.zip", static_cast<int>(Date.year()),
+                                             static_cast<unsigned>(Date.month()), static_cast<unsigned>(Date.day()), Clock.hours().count(),
+                                             Clock.minutes().count(), Clock.seconds().count());
+    Result<std::filesystem::path> Stamped = DiagnosticBundle::Write(Request);
+    ASSERT_TRUE(Stamped) << Stamped.error().ToString();
+    EXPECT_EQ(Stamped->filename().string(), Expected);
 
     Request.OutputFolder = Root / "missing";
     EXPECT_FALSE(DiagnosticBundle::Write(Request));

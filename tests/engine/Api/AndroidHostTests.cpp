@@ -9,6 +9,7 @@
 
 #include "engine/Public/Api/EngineApi.h"
 #include "engine/Public/Net/NetworkMonitor.h"
+#include "engine/Public/Net/SystemProxy.h"
 #include "tests/engine/Api/FakeAndroidHost.h"
 
 // The injected platform host (ADR-0251): the network seam through NetworkMonitor and the
@@ -107,4 +108,46 @@ TEST(AndroidHost, EngineFollowsTheHostNetworkAndClearsItsListener) {
     }
     EXPECT_FALSE(Host->HasListener()) << "the engine clears its listener before it goes away";
     Host->PushNetwork(HostNetworkState{.bOnline = true}); // safe after destruction
+}
+
+TEST(SystemProxy, HostProxyBecomesCurlsProxyAndBypassList) {
+    using SystemProxy::FromHost;
+    EXPECT_EQ(FromHost(HostProxy{.Host = "proxy.corp.example", .Port = 3128, .Exclusions = {"*.corp.example", "localhost", "10.*"}}),
+              (SystemProxy::Setting{.Proxy = "proxy.corp.example:3128", .NoProxy = ".corp.example,localhost,10.0.0.0/8"}));
+    EXPECT_EQ(FromHost(HostProxy{.Host = "fd00::1", .Port = 8080}).Proxy, "[fd00::1]:8080");
+    EXPECT_EQ(FromHost(HostProxy{.Host = "[fd00::1]", .Port = 8080}).Proxy, "[fd00::1]:8080");
+    EXPECT_EQ(FromHost(HostProxy{.Host = "10.0.2.2", .Port = 8888, .Exclusions = {"host:8080", "a*b.example"}}),
+              (SystemProxy::Setting{.Proxy = "10.0.2.2:8888", .NoProxy = ""})) << "patterns curl can't express keep the proxy";
+    // Direct: PAC only, no host, bad port, anything that is not a bare host name.
+    EXPECT_EQ(FromHost(HostProxy{.Host = "proxy.example", .Port = 3128, .bPacOnly = true}), SystemProxy::Setting{});
+    EXPECT_EQ(FromHost(HostProxy{.Host = "", .Port = 3128}), SystemProxy::Setting{});
+    EXPECT_EQ(FromHost(HostProxy{.Host = "proxy.example", .Port = 0}), SystemProxy::Setting{});
+    EXPECT_EQ(FromHost(HostProxy{.Host = "proxy.example", .Port = 65536}), SystemProxy::Setting{});
+    EXPECT_EQ(FromHost(HostProxy{.Host = "user:pw@evil.example", .Port = 80}), SystemProxy::Setting{});
+    EXPECT_EQ(FromHost(HostProxy{.Host = "http://proxy.example", .Port = 80}), SystemProxy::Setting{});
+    EXPECT_EQ(FromHost(HostProxy{.Host = "proxy.example/path", .Port = 80}), SystemProxy::Setting{});
+}
+
+TEST(SystemProxy, EngineTakesTheHostProxyAtStartAndOnEveryNetworkChange) {
+    auto Host = std::make_shared<FakeAndroidHost>();
+    Host->Proxy = HostProxy{.Host = "proxy.example", .Port = 3128};
+    Host->PushNetwork(HostNetworkState{.bOnline = true});
+    {
+        auto Created = Engine::Create(Headless(), Host);
+        ASSERT_TRUE(Created) << Created.error().ToString();
+        EXPECT_EQ(SystemProxy::Detail::HostSetting().Proxy, "proxy.example:3128");
+
+        Host->Proxy = HostProxy{.Host = "other.example", .Port = 8080, .Exclusions = {"*.lan"}};
+        Host->PushNetwork(HostNetworkState{.bOnline = true, .bUnmetered = true});
+        EXPECT_EQ(SystemProxy::Detail::HostSetting(), (SystemProxy::Setting{.Proxy = "other.example:8080", .NoProxy = ".lan"}));
+
+        Host->Proxy = HostProxy{.bPacOnly = true};
+        Host->PushNetwork(HostNetworkState{.bOnline = true});
+        EXPECT_EQ(SystemProxy::Detail::HostSetting(), SystemProxy::Setting{}) << "a PAC script is never evaluated: direct";
+
+        Host->Proxy.reset();
+        Host->PushNetwork(HostNetworkState{.bOnline = true});
+        EXPECT_EQ(SystemProxy::Detail::HostSetting(), SystemProxy::Setting{});
+    }
+    SystemProxy::SetHost(std::nullopt);
 }

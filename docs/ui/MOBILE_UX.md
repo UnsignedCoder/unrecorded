@@ -146,7 +146,7 @@ Every context menu on mobile is a bottom sheet, not a popup menu. Long-press a r
 
 Play next · Add to queue · Add to playlist · Download / Remove download · Go to album · Go to artist · Start radio · Share · Like/Unlike · Remove from playlist (when owned) · Liner Notes.
 
-The action list is the same `ContextMenuModel` the desktop uses (QT_UI.md "Context menus (7.11)"). Only the presentation differs. Destructive actions are last and coloured with `danger`, and the sheet closes on selection.
+The action list is the same one the desktop uses: the entries of `TrackMenu` and `CardMenu` (QT_UI.md "Context menus (7.11)"), read through `MenuItem.shown` and `destructive` (ADR-0283). Only the presentation differs. Destructive actions are last and coloured with `danger`, and the sheet closes on selection.
 
 ### Home, Search and Library
 
@@ -514,6 +514,21 @@ flowchart LR
 | Sleep timer | all three (links above) | new engine feature |
 
 We don't copy their look, icons or wording.
+
+## As built (14.5, 2026-12-30)
+
+The shell and components run today on the desktop (`ytm-mobile-preview`, ADR-0285) with made-up content. The Android backend of `MobilePlatform` and the real pages (14.6) come later. Files are in `app/qml/mobile/`.
+
+| Area | Components | Notes |
+|---|---|---|
+| Tokens (14.5.1) | `MTokens`, `MText` | sp type scale with a non-linear curve above 100 % (26 sp for body 14 at 200 %); size classes compact < 600 ≤ medium < 840 ≤ expanded < 1200 ≤ large < 1600 ≤ extra large; `Theme.motion` mobile defaults (ADR-0280) |
+| Shell (14.5.2) | `MShell`, `MNavigator`, `MPageStack`, `MTopAppBar`, `MNavBar`, `MNavRail`, `MPage` | bar on compact; rail on medium and up, and on any window under 480 dp tall (landscape phones); insets = max(`MobilePlatform`, `SafeArea`); pages capped at 1040 dp and centred; the top bar tints when the page scrolls; detail pages show their title in the bar only once scrolled |
+| Back (14.5.3) | `MShell.goBack`, `MOverlays` | Back and Esc: overlay, tab stack, Home, `moveTaskToBack` (ADR-0284); predictive back drives sheets, Now Playing and the page preview |
+| Components (14.5.4) | `MBottomSheet`, `MContextSheet`, `MMenuHost`, `MListRow` (56/64/72), `MCard`, `MChip`, `MSnackbar`, `MPullToRefresh`, `MSwipeRow`, `MSegmented`, `MSwitch`, `MButton`, `MIconButton`, `MArtwork`, `MStateLayer` | sheets: half and full detents, drag by handle or content edge, fling, scrim, 640 dp max, focus in and back out; snackbar 4 s, 5 s with an action, 10 s with TalkBack on, one at a time; swipe to remove only on lists the user owns |
+| Player (14.5.5) | `MMiniPlayer`, `MNowPlaying`, `MSessionPill`, `MPlayerSource` | 64 dp docked; tap or swipe up opens Now Playing, swipe left/right skips, swipe down dismisses with Undo; every gesture is also an `a11yActions` entry |
+| Accessibility (14.5.6) | all | names and roles on every control; `a11yActions` (ADR-0283); 48 dp minimum hit area (tested at 100 % and 200 %); reduced motion from the animator scale; haptics through `MobilePlatform.haptic` |
+
+Placeholder pages until 14.6: `MHomePage`, `MSearchPage` (with `MSearchField`), `MLibraryPage`, `MDetailPage` (album, playlist, artist, browse, results), `MSettingsPage`, plus `MAccountSheet` and `MThemeSheet`.
 
 ## Later (not M14)
 

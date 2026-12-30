@@ -51,6 +51,7 @@
 #include "engine/Public/Net/HttpClient.h"
 #include "engine/Public/Api/IAndroidHost.h"
 #include "engine/Public/Crypto/KeystoreEnvelope.h"
+#include "engine/Public/Net/SystemProxy.h"
 #include "engine/Public/Net/NetworkMonitor.h"
 #include "engine/Public/Net/PlatformNetConfig.h"
 #include "engine/Public/Playback/FallbackBackend.h"
@@ -74,30 +75,7 @@ namespace {
         return PlayEndReason::Stopped;
     }
 
-    /** The platform's default proxy into PlatformNetConfig (ADR-0288). A PAC-only proxy goes direct. */
-    void ApplyHostProxy(IAndroidHost& Host) {
-        const std::optional<HostProxy> Proxy = Host.DefaultProxy();
-        if (!Proxy || Proxy->bPacOnly || Proxy->Host.empty()) {
-            if (Proxy && Proxy->bPacOnly) {
-                YTM_LOG(LogNet, Info, "The network's proxy is a PAC script; PAC isn't evaluated, so requests go direct");
-            }
-            PlatformNetConfig::SetProxy(std::nullopt);
-            return;
-        }
-        PlatformProxy Out{.Proxy = PlatformNetConfig::FormatProxy(Proxy->Host, Proxy->Port),
-                          .NoProxy = PlatformNetConfig::AndroidExclusionsToNoProxy(Proxy->Exclusions)};
-        if (Out.Proxy.empty()) {
-            YTM_LOG(LogNet, Warning, "The network's proxy setting is not usable; going direct");
-            PlatformNetConfig::SetProxy(std::nullopt);
-            return;
-        }
-        if (PlatformNetConfig::GetProxy() != Out) {
-            YTM_LOG(LogNet, Info, "Using the network's proxy {}", Out.Proxy);
-        }
-        PlatformNetConfig::SetProxy(std::move(Out));
-    }
-
-    /** System trust anchors and the proxy from the host (ADR-0288). User CAs never come through here. */
+    /** System trust anchors (ADR-0288) and the network's proxy (SystemProxy.h) from the host. User CAs never come through here. */
     void ApplyHostNetConfig(IAndroidHost& Host) {
         if (Result<std::vector<std::vector<std::uint8_t>>> Roots = Host.SystemCaRoots(); Roots && !Roots->empty()) {
             int Skipped = 0;
@@ -110,7 +88,7 @@ namespace {
             YTM_LOG(LogNet, Error, "No system CA roots from the platform ({}); TLS will fail", Roots ? std::string("empty list") : Roots.error().ToString());
             PlatformNetConfig::SetCaBundlePem({});
         }
-        ApplyHostProxy(Host);
+        SystemProxy::SetHost(Host.DefaultProxy());
     }
 } // namespace
 
@@ -255,7 +233,9 @@ struct Engine::Impl {
     /** Offline downloads (null without an audio cache). Joined before the cache goes away. */
     std::unique_ptr<OfflineDownloader> Downloads;
     /** The built-in assistant (13.7): its own pool and HttpClient; `<DataDir>/assistant`. */
-    AssistantService AssistantSvc{Paths::GetDataDir() / "assistant"};
+    // The assistant folder holds the sealed API keys (keys/): never backed up on Android
+    // (`no_backup/`, ADR-0259); the same folder as before on desktop, where both roots are one.
+    AssistantService AssistantSvc{Paths::GetNoBackupDir() / "assistant"};
     /** Liner Notes stats: StatsService's read-only connection, reopened when the identity's database changes. */
     std::mutex StatsMutex;
     std::unique_ptr<StatsService> LinerStats;
@@ -880,6 +860,7 @@ Engine::~Engine() {
             if (Host && KeystoreEnvelope::GetProcessHost() == Host) {
                 KeystoreEnvelope::SetProcessHost(nullptr);
                 PlatformNetConfig::Reset();
+                SystemProxy::SetHost(std::nullopt);
             }
         }
     } ClearAtEnd{Pimpl->Host};
@@ -923,17 +904,15 @@ Result<std::unique_ptr<Engine>> Engine::Create(const EngineOptions& Options, std
         // Secrets first (ADR-0287): CredentialStore and the cache key below open UNRA envelopes
         // through this host's Keystore.
         KeystoreEnvelope::SetProcessHost(Host);
-        // Trust anchors and proxy (ADR-0288) before the first request.
+        // Trust anchors (ADR-0288) and the proxy before the first request.
         ApplyHostNetConfig(*Host);
         const HostNetworkState Now = Host->CurrentNetwork();
         I.Network = std::make_unique<NetworkMonitor>(NetworkMonitor::HostDriven{}, Now.bOnline);
         I.Network->SetHostState(Now.bOnline, Now.bUnmetered, Now.bDataSaver);
         I.Host = std::move(Host);
-        I.Host->SetNetworkListener([Net = I.Network.get(), HostRef = std::weak_ptr<IAndroidHost>(I.Host)](const HostNetworkState& State) {
-            // A network change can bring a new per-network proxy (ADR-0288).
-            if (const std::shared_ptr<IAndroidHost> Live = HostRef.lock()) {
-                ApplyHostProxy(*Live);
-            }
+        I.Host->SetNetworkListener([Net = I.Network.get(), Platform = I.Host.get()](const HostNetworkState& State) {
+            // A network change can bring a new per-network proxy (SystemProxy.h).
+            SystemProxy::SetHost(Platform->DefaultProxy());
             Net->SetHostState(State.bOnline, State.bUnmetered, State.bDataSaver);
         });
     } else {

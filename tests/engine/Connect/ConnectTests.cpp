@@ -184,24 +184,7 @@ TEST(ConnectCrypto, X25519TimeDoesNotDependOnTheScalar) {
     EXPECT_LT(Ratio, 1.25) << "sparse " << TSparse[30] << " us, dense " << TDense[30] << " us";
 }
 
-TEST(ConnectCrypto, HkdfMatchesRfc5869) {
-    const std::vector<std::uint8_t> Ikm(22, 0x0b);
-    const std::vector<std::uint8_t> Salt = FromHex("000102030405060708090a0b0c");
-    const std::vector<std::uint8_t> InfoBytes = FromHex("f0f1f2f3f4f5f6f7f8f9");
-    const std::string Info(InfoBytes.begin(), InfoBytes.end());
-    Result<std::vector<std::uint8_t>> Okm = Hash::HkdfSha256(Ikm, Salt, Info, 42);
-    ASSERT_TRUE(Okm);
-    EXPECT_EQ(Hash::ToHex(*Okm), "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865");
-    EXPECT_FALSE(Hash::HkdfSha256(Ikm, Salt, Info, 0));
-    // Test case 3: no salt and no info, the path DeriveGroup takes (an empty salt means HashLen
-    // zero bytes, RFC 5869 §2.2).
-    Result<std::vector<std::uint8_t>> Okm3 = Hash::HkdfSha256(Ikm, {}, "", 42);
-    ASSERT_TRUE(Okm3);
-    EXPECT_EQ(Hash::ToHex(*Okm3), "8da4e775a563c18f715f802a063c5a31b8a11f5c5ee1879ec3454e5f3c738d2d9d201395faa4b61a96c8");
-    // The output length limit (255 blocks) holds at the edge.
-    EXPECT_TRUE(Hash::HkdfSha256(Ikm, {}, "", 255 * 32));
-    EXPECT_FALSE(Hash::HkdfSha256(Ikm, {}, "", 255 * 32 + 1));
-}
+// HKDF's RFC 5869 vectors and length limits: tests/engine/Crypto/CryptoVectors.cpp (run on both backends).
 
 TEST(ConnectCrypto, AgreesWithThePhoneRemotesCrypto) {
     const std::array<std::uint8_t, 32> Secret = CountingSecret();

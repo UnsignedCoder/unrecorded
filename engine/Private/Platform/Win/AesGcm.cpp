@@ -1,5 +1,6 @@
 #include "engine/Public/Crypto/AesGcm.h"
 
+#include <algorithm>
 #include <format>
 
 #include <windows.h>
@@ -78,7 +79,9 @@ Result<std::vector<std::uint8_t>> AesGcm::Open(const std::span<const std::uint8_
         return MakeError(ErrorCode::InvalidArgument, "AES-GCM input over 4 GiB");
     }
     const std::size_t CipherBytes = SealedData.size() - TagBytes;
-    std::vector<std::uint8_t> Out(CipherBytes);
+    // Never a null output buffer: with pbOutput == nullptr BCryptDecrypt only reports the size
+    // and returns success without checking the tag, which let a tampered empty message open.
+    std::vector<std::uint8_t> Out(std::max<std::size_t>(CipherBytes, 1));
     BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO Info;
     BCRYPT_INIT_AUTH_MODE_INFO(Info);
     Info.pbNonce = const_cast<PUCHAR>(Nonce.data());
@@ -89,11 +92,12 @@ Result<std::vector<std::uint8_t>> AesGcm::Open(const std::span<const std::uint8_
     Info.cbTag = TagBytes;
     ULONG Written = 0;
     const NTSTATUS Status = BCryptDecrypt(Pimpl->Key, const_cast<PUCHAR>(SealedData.data()), static_cast<ULONG>(CipherBytes), &Info, nullptr,
-                                          0, Out.data(), static_cast<ULONG>(CipherBytes), &Written, 0);
-    if (!BCRYPT_SUCCESS(Status)) {
+                                          0, Out.data(), static_cast<ULONG>(Out.size()), &Written, 0);
+    if (!BCRYPT_SUCCESS(Status) || Written != CipherBytes) {
         SecureZeroMemory(Out.data(), Out.size());
         return MakeError(ErrorCode::CryptoError, "authentication failed (tampered or wrong key)");
     }
+    Out.resize(CipherBytes);
     return Out;
 }
 

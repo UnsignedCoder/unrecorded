@@ -42,9 +42,11 @@ vcpkg_list(SET CONFIGURE_OPTIONS
 # ytm-desktop (ADR-0248): curl only needs a TLS 1.2/1.3 client. Compile out protocol code it never
 # reaches: DTLS (CVE-2026-95690 class), RFC 3779 IP/AS certificate extensions (CVE-2026-120664
 # class), SRP, legacy SSL3 and compression, and the engine interface (GOST and other engines).
+# The engine's own libcrypto use (SHA-1/256/512, HMAC, AES-256-GCM; 14.1.2) is all in the
+# default provider, so the legacy provider (MD4, RC4, DES, ...) is left out too.
 if(VCPKG_TARGET_IS_ANDROID)
     vcpkg_list(SET CONFIGURE_OPTIONS no-tests no-docs
-        no-dtls no-rfc3779 no-srp no-ssl3 no-comp no-engine no-dynamic-engine)
+        no-dtls no-rfc3779 no-srp no-ssl3 no-comp no-engine no-dynamic-engine no-legacy)
 endif()
 
 # https://github.com/openssl/openssl/blob/master/INSTALL.md#enable-ec_nistp_64_gcc_128

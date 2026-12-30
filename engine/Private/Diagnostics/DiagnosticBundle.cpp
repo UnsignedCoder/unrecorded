@@ -1,7 +1,7 @@
 #include "engine/Public/Diagnostics/DiagnosticBundle.h"
 
 #include <algorithm>
-#include <ctime>
+#include <chrono>
 #include <format>
 #include <fstream>
 #include <span>
@@ -9,18 +9,9 @@
 
 #include "engine/Public/Core/AtomicFile.h"
 #include "engine/Public/Core/FsNoThrow.h"
+#include "engine/Public/Core/LocalTime.h"
 #include "engine/Public/Core/LogCategories.h"
 #include "engine/Public/Diagnostics/ZipWriter.h"
-
-#ifdef _WIN32
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#endif
 
 namespace unsignedhx {
 
@@ -91,39 +82,25 @@ std::string DiagnosticBundle::Tail(const std::string_view Text, const std::size_
     return std::format("[... {} earlier bytes not included ...]\n", Begin) + std::string(Text.substr(Begin));
 }
 
-std::string DiagnosticBundle::OperatingSystem() {
-#ifdef _WIN32
-    // GetVersionEx reports 6.2 to unmanifested callers; RtlGetVersion always tells the truth.
-    using RtlGetVersionFn = LONG(WINAPI*)(OSVERSIONINFOW*);
-    OSVERSIONINFOW Info{sizeof(OSVERSIONINFOW)};
-    if (const HMODULE Ntdll = GetModuleHandleW(L"ntdll.dll"); Ntdll) {
-        if (const auto RtlGetVersion = reinterpret_cast<RtlGetVersionFn>(reinterpret_cast<void*>(GetProcAddress(Ntdll, "RtlGetVersion")));
-            RtlGetVersion && RtlGetVersion(&Info) == 0) {
-            return std::format("Windows {}.{}.{}", Info.dwMajorVersion, Info.dwMinorVersion, Info.dwBuildNumber);
-        }
-    }
-    return "Windows (version unknown)";
-#else
-    return "non-Windows";
-#endif
-}
-
 Result<std::filesystem::path> DiagnosticBundle::Write(const Request& In) {
     std::error_code Ec;
     if (In.OutputFolder.empty() || !std::filesystem::is_directory(In.OutputFolder, Ec)) {
         return MakeError(ErrorCode::InvalidArgument, "the chosen folder doesn't exist");
     }
-    const std::time_t Seconds = std::chrono::system_clock::to_time_t(In.Now);
-    std::tm Local{};
-#ifdef _WIN32
-    localtime_s(&Local, &Seconds);
-#else
-    localtime_r(&Seconds, &Local);
-#endif
-    const auto DosTime = static_cast<std::uint16_t>((Local.tm_hour << 11) | (Local.tm_min << 5) | (Local.tm_sec / 2));
-    const auto DosDate = static_cast<std::uint16_t>(((std::max(Local.tm_year, 80) - 80) << 9) | ((Local.tm_mon + 1) << 5) | Local.tm_mday);
-    const std::string Stamp = std::format("{:04}{:02}{:02}-{:02}{:02}{:02}", Local.tm_year + 1900, Local.tm_mon + 1, Local.tm_mday, Local.tm_hour,
-                                          Local.tm_min, Local.tm_sec);
+    // Local wall-clock time through the LocalTime seam (no localtime_s / localtime_r here).
+    const auto LocalNow = std::chrono::floor<std::chrono::seconds>(In.Now) + std::chrono::minutes{LocalTime::UtcOffsetMinutes(In.Now)};
+    const auto LocalDay = std::chrono::floor<std::chrono::days>(LocalNow);
+    const std::chrono::year_month_day Date{LocalDay};
+    const std::chrono::hh_mm_ss Clock{LocalNow - LocalDay};
+    const int Year = static_cast<int>(Date.year());
+    const auto Month = static_cast<int>(static_cast<unsigned>(Date.month()));
+    const auto Day = static_cast<int>(static_cast<unsigned>(Date.day()));
+    const auto Hour = static_cast<int>(Clock.hours().count());
+    const auto Minute = static_cast<int>(Clock.minutes().count());
+    const auto Second = static_cast<int>(Clock.seconds().count());
+    const auto DosTime = static_cast<std::uint16_t>((Hour << 11) | (Minute << 5) | (Second / 2));
+    const auto DosDate = static_cast<std::uint16_t>(((std::max(Year, 1980) - 1980) << 9) | (Month << 5) | Day);
+    const std::string Stamp = std::format("{:04}{:02}{:02}-{:02}{:02}{:02}", Year, Month, Day, Hour, Minute, Second);
 
     const BundleRedactor Redactor(In.Redaction);
     ZipWriter Zip(DosTime, DosDate);
@@ -158,7 +135,8 @@ Result<std::filesystem::path> DiagnosticBundle::Write(const Request& In) {
                          "This archive was made on your computer when you pressed \"Save diagnostic bundle\". Nothing was uploaded:\n"
                          "attach it to a bug report yourself if you want to.\n\n"
                          "Every file was redacted again on the way out: cookies, tokens, Authorization and visitor headers, e-mail\n"
-                         "addresses, your account name and handle, and folders under your user profile (shown as %USERPROFILE%).\n"
+                         "addresses, your account name and handle, and folders under your user profile (shown as %USERPROFILE%, or <app-data> and <shared-storage>\n"
+                         "on Android).\n"
                          "Not included: settings.json itself (a summary is in about.txt), cookies, caches, your library and history,\n"
                          "and any memory dump (Unrecorded never writes one).\n\nFiles:\n";
     for (const std::string& Name : Included) {

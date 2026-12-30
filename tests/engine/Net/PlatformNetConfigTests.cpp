@@ -8,9 +8,10 @@
 #include "engine/Public/Crypto/KeystoreEnvelope.h"
 #include "engine/Public/Net/NetworkMonitor.h"
 #include "engine/Public/Net/PlatformNetConfig.h"
+#include "engine/Public/Net/SystemProxy.h"
 #include "tests/engine/Api/FakeAndroidHost.h"
 
-// Platform trust anchors and proxy (ADR-0288) and the network kind (ADR-0291).
+// Platform trust anchors (ADR-0288), the host proxy through SystemProxy, and the network kind (ADR-0291).
 
 using namespace unsignedhx;
 using unsignedhx::test::FakeAndroidHost;
@@ -57,23 +58,6 @@ TEST(PlatformNetConfig, Base64PaddingIsStandard) {
     EXPECT_NE(Pem2.find("AA==\n"), std::string::npos) << Pem2;
 }
 
-TEST(PlatformNetConfig, AndroidExclusions) {
-    const std::vector<std::string> List{"*.corp.example", " localhost ", "10.0.0.1", "intranet:8080", "*", "a*b.example", "", "::1", "LOCALHOST", "bad host"};
-    EXPECT_EQ(PlatformNetConfig::AndroidExclusionsToNoProxy(List), ".corp.example,localhost,10.0.0.1,::1");
-    EXPECT_EQ(PlatformNetConfig::AndroidExclusionsToNoProxy({}), "");
-}
-
-TEST(PlatformNetConfig, FormatProxy) {
-    EXPECT_EQ(PlatformNetConfig::FormatProxy("proxy.example", 3128), "proxy.example:3128");
-    EXPECT_EQ(PlatformNetConfig::FormatProxy("fd00::1", 8080), "[fd00::1]:8080");
-    EXPECT_EQ(PlatformNetConfig::FormatProxy("", 80), "");
-    EXPECT_EQ(PlatformNetConfig::FormatProxy("proxy", 0), "");
-    EXPECT_EQ(PlatformNetConfig::FormatProxy("proxy", 70000), "");
-    EXPECT_EQ(PlatformNetConfig::FormatProxy("proxy:80", 80), "");
-    EXPECT_EQ(PlatformNetConfig::FormatProxy("user@proxy", 80), "") << "no user info smuggled into the proxy URL";
-    EXPECT_EQ(PlatformNetConfig::FormatProxy("http://proxy", 80), "");
-}
-
 TEST(PlatformNetConfig, SetAndReset) {
     PlatformNetConfig::Reset();
     EXPECT_EQ(PlatformNetConfig::GetCaBundlePem(), nullptr);
@@ -82,10 +66,9 @@ TEST(PlatformNetConfig, SetAndReset) {
     EXPECT_EQ(*PlatformNetConfig::GetCaBundlePem(), "pem");
     PlatformNetConfig::SetCaBundlePem("");
     EXPECT_EQ(PlatformNetConfig::GetCaBundlePem(), nullptr);
-    PlatformNetConfig::SetProxy(PlatformProxy{.Proxy = "p:1", .NoProxy = ""});
-    EXPECT_TRUE(PlatformNetConfig::GetProxy());
+    PlatformNetConfig::SetCaBundlePem("pem");
     PlatformNetConfig::Reset();
-    EXPECT_FALSE(PlatformNetConfig::GetProxy());
+    EXPECT_EQ(PlatformNetConfig::GetCaBundlePem(), nullptr);
 }
 
 TEST(NetworkMonitor, HostStateGivesTheKindAndDataSaver) {
@@ -111,16 +94,15 @@ TEST(PlatformNetConfig, EngineTakesRootsProxyAndKeystoreFromTheHostAndClearsThem
         ASSERT_TRUE(Created) << Created.error().ToString();
         ASSERT_NE(PlatformNetConfig::GetCaBundlePem(), nullptr);
         EXPECT_EQ(PlatformNetConfig::GetCaBundlePem()->find("-----BEGIN CERTIFICATE-----"), 0u);
-        ASSERT_TRUE(PlatformNetConfig::GetProxy());
-        EXPECT_EQ(PlatformNetConfig::GetProxy()->Proxy, "proxy.lan:3128");
-        EXPECT_EQ(PlatformNetConfig::GetProxy()->NoProxy, ".lan");
+        EXPECT_EQ(SystemProxy::Detail::HostSetting(), (SystemProxy::Setting{.Proxy = "proxy.lan:3128", .NoProxy = ".lan"}));
         EXPECT_EQ(KeystoreEnvelope::GetProcessHost(), Host);
 
         // A new network without a proxy: the listener re-reads it.
         Host->Proxy = HostProxy{.Host = "", .Port = 0, .Exclusions = {}, .bPacOnly = true};
         Host->PushNetwork(HostNetworkState{.bOnline = true, .bUnmetered = false});
-        EXPECT_FALSE(PlatformNetConfig::GetProxy()) << "PAC-only goes direct";
+        EXPECT_EQ(SystemProxy::Detail::HostSetting(), SystemProxy::Setting{}) << "PAC-only goes direct";
     }
     EXPECT_EQ(KeystoreEnvelope::GetProcessHost(), nullptr);
     EXPECT_EQ(PlatformNetConfig::GetCaBundlePem(), nullptr);
+    EXPECT_EQ(SystemProxy::Detail::HostSetting(), SystemProxy::Setting{});
 }

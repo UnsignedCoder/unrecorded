@@ -8,7 +8,7 @@
     {
       "name": "curl",
       "default-features": false,
-      "features": [ "ssl", "http2", "brotli" ]
+      "features": [ "ssl", "http2", "brotli", "websockets" ]
     },
     "miniaudio",
     "nlohmann-json",
@@ -18,13 +18,17 @@
       "default-features": false,
       "features": [ "omit-load-extension" ]
     },
+    { "name": "utf8proc", "platform": "!windows" },
     "valijson",
     { "name": "webview2", "platform": "windows" }
   ],
   "features": {
     "tests": {
       "description": "Unit tests",
-      "dependencies": [ "gtest" ]
+      "dependencies": [
+        "gtest",
+        { "name": "utf8proc", "platform": "windows" }
+      ]
     }
   },
   "default-features": [ "tests" ]

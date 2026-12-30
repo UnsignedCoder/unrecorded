@@ -337,6 +337,65 @@ namespace {
         Out.append(Text.substr(Written));
         return Out;
     }
+
+    /**
+     * Android's per-user folders: `/data/user/<n>/<package>` and `/data/data/<package>` (app
+     * data, which names the user and the package) → `<app-data>`, `/storage/emulated/<n>` (the
+     * user's shared storage) → `<shared-storage>`. Whatever follows stays: it is our own layout.
+     */
+    std::string ReplaceAndroidUserPaths(const std::string_view Text) {
+        struct Prefix {
+            std::string_view Text;
+            /** Path segments after the prefix that belong to the masked part. */
+            int Segments;
+            std::string_view Replacement;
+        };
+        static constexpr Prefix Prefixes[] = {
+            {"/data/user/", 2, "<app-data>"},
+            {"/data/data/", 1, "<app-data>"},
+            {"/storage/emulated/", 1, "<shared-storage>"},
+        };
+        const auto IsSegmentChar = [](const char C) { return IsAlnum(C) || C == '.' || C == '_' || C == '-'; };
+        std::string Out;
+        Out.reserve(Text.size());
+        std::size_t Position = 0;
+        while (Position < Text.size()) {
+            bool bMasked = false;
+            for (const Prefix& Candidate : Prefixes) {
+                if (!Text.substr(Position).starts_with(Candidate.Text)) {
+                    continue;
+                }
+                std::size_t End = Position + Candidate.Text.size();
+                int Segments = 0;
+                while (Segments < Candidate.Segments) {
+                    const std::size_t Begin = End;
+                    while (End < Text.size() && IsSegmentChar(Text[End])) {
+                        ++End;
+                    }
+                    if (End == Begin) {
+                        break;
+                    }
+                    if (++Segments < Candidate.Segments) {
+                        if (End >= Text.size() || Text[End] != '/') {
+                            break;
+                        }
+                        ++End;
+                    }
+                }
+                if (Segments == 0) {
+                    continue;
+                }
+                Out.append(Candidate.Replacement);
+                Position = End;
+                bMasked = true;
+                break;
+            }
+            if (!bMasked) {
+                Out.push_back(Text[Position++]);
+            }
+        }
+        return Out;
+    }
 } // namespace
 
 BundleRedactor::BundleRedactor(Context InContext) {
@@ -385,6 +444,7 @@ std::string BundleRedactor::Redact(const std::string_view Text) const {
         Out = ReplaceNoCase(Out, Spelling, "%USERPROFILE%", false);
     }
     Out = ReplaceGenericProfiles(Out);
+    Out = ReplaceAndroidUserPaths(Out);
     for (const std::string& Identifier : Identifiers) {
         Out = ReplaceNoCase(Out, Identifier, "<account>", true);
     }

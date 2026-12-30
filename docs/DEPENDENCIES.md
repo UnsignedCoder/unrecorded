@@ -34,6 +34,27 @@ flowchart LR
 
 **Watch items:** drop the forces when an AGP release ships the fixed libraries; Kotlin moves with security releases only, re-checked with this table.
 
+## Audit 2026-12-30: Android emulator, x86_64 Qt and vcpkg (Phase 14.0, ADR-0249)
+
+**Result: three new SDK packages, each verified byte for byte against Google's archive; no advisory for the Android Emulator itself; upstream QEMU advisories reviewed (test-only tool, our own guest).** Nothing was installed on a phone, and no adb command ran without `-s emulator-NNNN`.
+
+The method is the one used for the NDK below. sdkmanager installed the packages from `channel-0` (stable). Each archive was then downloaded again from `dl.google.com` into a scratch folder (`C:\dev\android-verify\emu`), its SHA-1 checked against Google's repository manifests fetched over HTTPS on 2026-12-30 (`repository2-3.xml` for the emulator, `sys-img/google_apis/sys-img2-3.xml` for the images), and unpacked and compared file by file with the installed tree (`C:\dev\android-verify\scripts\compare.py`). Each installed tree has exactly one extra file, sdkmanager's `package.xml`. All three use `android-sdk-license`, which was already accepted. The newer emulator 37.4.5 is on the `dev` channel under the preview license, so it wasn't taken.
+
+| Component | Pin | Provenance | CVE check |
+|---|---|---|---|
+| Android Emulator | **37.3.10** (build 16970787, stable) | `emulator-windows_x64-16970787.zip` SHA-1 `7599293267e61ce67423f87848ff8219da09258b` = manifest; **386 of 386 files identical**; `emulator.exe` and `qemu-system-x86_64.exe` Authenticode valid, signer `CN=Google LLC` | NVD keyword "android emulator": 5 records, all for other vendors' products (MEmu, Andy, Lenovo, a Tapflow npm package); none for Google's emulator. Upstream QEMU: reviewed below |
+| System image API 30 | `system-images;android-30;google_apis;x86_64` **r16** | `x86_64-30_r16.zip` SHA-1 `6ae21030eaadc041078444d3798e4b399f3e787d` = manifest; 17 of 17 identical | Android 11 gets no more security patches from Google; it's a test target only, with no account and no network use beyond the host |
+| System image API 37 | `system-images;android-37.0;google_apis;x86_64` **r8** | `x86_64-37.0_r08.zip` SHA-1 `a266cfbcf4d6c769b166c0af4d68eff0e4f4a5e3` = manifest; 32 of 32 identical. The zip's own `source.properties` says `Pkg.Revision=7`; sdkmanager's `package.xml` records 8, so `dev-shell-android.ps1` reads `package.xml` | test target only |
+| Qt for Android x86_64 | 6.12.1, `C:\dev\Qt\6.12.1\android_x86_64` | the same SHA-256-pinned archives as the desktop and arm64 builds (`tools/qt-6.12.1.sha256`); same configure; `llvm-readelf` on `libQt6Core`/`libQt6Quick`: 16 KB `LOAD` alignment, `BIND_NOW`, stack protector | as the Qt rows below |
+| vcpkg for `x64-android-ytm` | the baseline's ports, unchanged | the same ten ports and versions as `arm64-android-ytm` (OpenSSL 3.5.10 overlay) | as the arm64 rows below |
+| Gradle cache after the x86_64 Qt build | `C:\dev\gradle` | `tools/verify-gradle-cache.py`: **389 of 389 files OK** (nothing new was resolved) | covered by AGP row |
+
+**Google APIs, not Play Store images.** The Google APIs images are `userdebug` builds (adb root is available for tests), and need no Google account. The app doesn't use Play services. The 16 KB-page variant (`google_apis_ps16k`, also r8) exists for API 37.0 and is the natural next image when the engine's own `.so` files need a 16 KB runtime check.
+
+**Upstream QEMU (the emulator is a QEMU fork).** NVD lists QEMU guest-to-host advisories in 2026 (for example CVE-2026-81627, i386 VAPIC). Google doesn't publish which of them its fork carries. They need a malicious guest. Ours runs Google's own signed image and our test binaries, the console and adb ports listen on localhost only, and the emulator is never shipped. Reviewed, accepted for a test tool. Re-check at every milestone, and keep the emulator on the latest stable.
+
+**vcpkg `x64-android-ytm`.** All ten ports built and installed at API 30 with the same flags as arm64: openssl 3.5.10 (26 min, under load), nghttp2, zlib, brotli, curl 8.23.0 `[brotli,http2,openssl,ssl]`, miniaudio, nlohmann-json, quickjs-ng (6.7 min), sqlite3, valijson. The curl 8.24.0 watch item below applies here too.
+
 ## Audit 2026-12-29: Android toolchain (Phase 14.0, ADR-0248)
 
 **Result: every new pin is verified and no advisory is open for what we build.** Three findings changed the plan, and each is reviewed below: **OpenSSL 3.6 is out of support**, so Android uses an overlay of **3.5.10 LTS**. **Gradle 9.5.1**, which Qt's template wraps, has **12 advisories**, so our APKs build with **9.9.4**. And **Qt 6.12.1 has two FreeType CVEs** that matter on Android, where FreeType draws every glyph, so the 6.12.2 bump is a watch item. Nothing is installed on a phone.
@@ -88,6 +109,26 @@ Our own APKs use 9.9.4 (`tools/android-hello/android/gradle/wrapper/gradle-wrapp
 **vcpkg for `arm64-android-ytm`** (triplet `triplets/arm64-android-ytm.cmake`, mirrors `x64-windows-ytm`): static libraries, `-fstack-protector-strong -fstack-clash-protection -fPIC -ftrivial-auto-var-init=pattern`, `-D_FORTIFY_SOURCE=2` (release), `-z relro -z now -z noexecstack -z max-page-size=16384` (Android 15+ 16 KB pages), and the same per-port settings as Windows for sqlite3 and curl. Ports and versions are the baseline's (no change to `vcpkg.json` pins); `webview2` and `wil` are already Windows-only by the manifest's `platform` field. All ten target ports built and installed at API 30 (the arm64 compile at API 28 had also passed before the minSdk decision): openssl 3.5.10 (8.2 min), nghttp2 1.71.0, zlib 1.4, brotli 1.2.1, curl 8.23.0 `[brotli,http2,openssl,ssl]`, miniaudio 0.11.26, nlohmann-json 3.12.0#2, quickjs-ng 0.18.0#1, sqlite3 3.54.1 `[omit-load-extension]`, valijson 1.1.4. gtest (tests feature) is not built for Android.
 
 **curl 8.23.0: 19 new advisories (all platforms, not just Android).** `tools/cve-check.ps1` now reports CURL-CVE-2026-111480 to -125701. curl's `vuln.json` dates them 2026-12-09, all fixed in **curl 8.24.0** (same day). Six are Medium. They include Schannel advisories (our Windows TLS: refcount UAF, TLS 1.3 setting, automatic session resumption), OpenSSL-provider use-after-frees (our Android TLS), and core UAFs (pause from a callback, `duphandle` header list, failed-redirect upload reader). They are **not allowlisted**: the fix is a vcpkg baseline with curl 8.24.0, which changes the Windows build too and is outside this toolchain step. The local vcpkg clone (2026-11-25) doesn't have it yet. Nothing on Android ships curl yet, because the engine doesn't compile there.
+## Audit 2026-12-30: utf8proc 2.12.0 and libcrypto in the engine (Phase 14.1.2, 14.1.4)
+
+**Result: utf8proc 2.12.0 is added (Android search folding; on Windows only in the tests feature) and passes the gate with no advisory. OpenSSL 3.5.10 is still the newest 3.5 LTS release, and its one allowlisted CVE still doesn't reach us now that the engine calls libcrypto directly. A Windows build of OpenSSL for the tests was rejected (it would bring three unaudited build tools, two with fixes pending); the POSIX crypto backend runs the shared vectors in the pinned Alpine image instead.** `tools/cve-check.ps1`: 54 pins, 13 advisories reviewed, 0 unreviewed, 0 errors.
+
+**utf8proc (new).** The Android search fold needs NFKD and lower-casing; the NDK's ICU C API starts at API 31 and our minSdk is 30 (ADR-0260), so 14.1.4 uses utf8proc (one C file plus generated Unicode tables, MIT).
+
+| Check | Result |
+|---|---|
+| Version | **2.12.0**, the newest release (2026-09-25, released by maintainer stevengj); Unicode 17 tables. The vcpkg baseline port is the same version (port last changed `a3f46e12`, 2026-09-26), so no overlay |
+| Repository | github.com/JuliaStrings/utf8proc (moved from JuliaLang/utf8proc; GitHub redirects) |
+| Tag | `v2.12.0` = commit `79cdd5ab40c79afa559f689ffc13b76812dee1ac`, signature verified by GitHub |
+| Archive | the port's SHA-512 (`364ea5a8…93725`) matches the GitHub tag archive we downloaded, and its contents are byte-identical to the maintainer's release asset `utf8proc-2.12.0.tar.gz` (SHA-256 `a393fbef160835fb315bc3e91ba8d86f7a73a7cec9e6198b6c60b848b498bfeb`, the digest GitHub shows for the asset) |
+| CVE | OSV commit query: 0; OSV Debian `utf8proc`: 0; NVD keyword `utf8proc`: 0; GHSA repository advisories: 0 |
+| Install scripts | plain CMake library build; the only `file(DOWNLOAD)` is under testing, which the port turns off (`UTF8PROC_ENABLE_TESTING=OFF`) |
+| Linkage | Android: static (`arm64-android-ytm`). Windows: the tests feature only (`SearchFoldParity`, `ytm_search_utf8proc_tests`), a DLL next to the test programs; the shipped app never loads it. The Windows triplet was not changed, because a triplet edit changes the ABI hash of every port |
+
+**OpenSSL 3.5.10, re-checked.** Still the newest 3.5.x on github.com/openssl/openssl releases (2026-12-01; 4.1.1 and 4.0.4 are the other lines); 3.5.11 is not tagged, so the watch item stays. Since 14.1.2 the engine calls libcrypto itself on Android: `EVP_Digest` (SHA-1/256/512), `HMAC`, and EVP AES-256-GCM. **CVE-2026-72896** (CCM nonce truncation) is still not reachable: no CCM cipher anywhere in `engine/`; the allowlist reason now says so. The Android build adds **`no-legacy`** (the engine needs only the default provider), so the Configure options now cover the 14.1.2 gate list (the portfile change; this worktree's Android tree was not rebuilt with it because the disk was full, the container check below was): `no-legacy no-engine no-apps no-docs`, plus `no-dtls no-rfc3779 no-srp no-ssl3 no-comp no-dynamic-engine no-tests no-autoload-config`.
+
+**Rejected: OpenSSL for x64-windows to run the vectors on the desktop.** vcpkg's OpenSSL build on Windows needs Strawberry Perl 5.42.2.1, NASM 3.01 and jom 1.1.7, three build tools that haven't been through this gate. Perl 5.42.2.1 has three NVD entries fixed in 5.42.3 (CVE-2026-8376, CVE-2026-13221, CVE-2026-57432; Strawberry 5.42.3.2 is out), and NASM 3.02 is out. It would also put OpenSSL in the Windows graph, which this file keeps out (Schannel). Instead `tools/android/check-crypto-posix.ps1` (BUILD.md) builds libcrypto 3.5.10 from the verified tarball (SHA-512 = the portfile pin) with the Android Configure options inside the pinned `node:26.13.1-alpine3.23@sha256:39d8c143…` image already audited for the Jam server, and runs the same known-answer suite as `ytm_engine_tests` against `Platform/Posix/Hash.cpp`, `AesGcm.cpp` and `SecureMemory.cpp`. Result 2026-12-30: **0 failures** (SHA-1/256/512, RFC 4231 HMAC, RFC 5869 HKDF and its limits, AES-256-GCM cases 13 to 16, plus 200 random HKDF cross-checks against OpenSSL's `EVP_KDF`). The container installs `build-base perl linux-headers` from Alpine's signed repositories; nothing reaches the host or a shipped build.
+
 ## Audit 2026-12-30: curl 8.24.0 overlay (security update, ADR-0270)
 
 **Result: curl moves from 8.23.0 to 8.24.0, the newest release, and `tools/cve-check.ps1` passes again.** 8.23.0 had **19 advisories** (curl's `vuln.json`, all dated 2026-12-09, all fixed in 8.24.0 the same day; six Medium): CURL-CVE-2026-111480 to -111484, -111878, -111950 to -111954, -115528, -115529, -124332 to -124335, -125700, -125701. Some reach our build: the **Schannel** ones (-124335 refcount UAF, -115529 automatic client session resumption, -124332 user-set TLS 1.3 ignored on old Windows), the core UAFs (-111480 pause from inside a callback, -125700 borrowed header list after `duphandle`, -111954 upload reader after a failed redirect), -111950 (TLS session cache reused across schemes) and -124333 (pinning bypass with early data). The OpenSSL, GnuTLS, wolfSSL, libssh2, SCP, cookie-jar, `-OJ` tool and HTTP/3 ones don't, because we build none of those, but the bump fixes all of them anyway, and Android's `curl[openssl]` gets them too.
@@ -116,6 +157,18 @@ flowchart LR
 | Install scripts | Same portfile logic as vcpkg's baseline port; nothing new runs at install time |
 
 **Verified in the build (2026-12-30).** vcpkg built `curl[brotli,core,http2,ssl,sspi]:x64-windows-ytm@8.24.0` from the overlay ("Applying patch dependencies.patch", installed `curlver.h` = 8.24.0). `HttpClient.CurlBuildIsHttpOnlyWithoutRiskyAuthOrCookieEngine` reads `curl_version_info()` at run time: only `http`/`https`, no NTLM/SPNEGO/Kerberos, SSL + HTTP/2 + brotli on, backend Schannel. A loopback-only Schannel smoke (throwaway program and `openssl s_server` on 127.0.0.1 with a self-signed certificate, outside the repo, no external traffic) completed a handshake and an HTTP 200 with the certificate as `CAINFO`, and was refused without it (`SEC_E_UNTRUSTED_ROOT`) and for the wrong host name. `win-debug` builds clean (no warnings) and `win-release` configures with the same curl package (ABI `fd0e99dd…`). `ctest --preset win-debug` (live and Jam labels excluded): 844 tests, 838 passed in the parallel run; the 6 failures were timing budgets on a machine saturated by parallel Android builds (Player underrun counts, TaskPool shutdown, SearchEngine 20 ms debug bound, PageCache cold start). Run alone, all but `PageCache.AColdStartReadsAFullCacheQuickly` passed, and that one's time followed the CPU load (516 ms at 51 %, 1.4 s at 100 %, budget 500 ms). None of the six touch the HTTP stack. `ytm_qml_tests` passed (236 s).
+
+## Audit 2026-12-30: curl[websockets] (feature change, ADR-0275, ROADMAP 14.1.7)
+
+Not a new library: the same signed curl 8.24.0 tarball and overlay, with the port's `websockets` feature turned on and `-DCURL_DISABLE_WEBSOCKETS=ON` removed from all three triplets (a triplet's `VCPKG_CMAKE_CONFIGURE_OPTIONS` come after the port's feature options, so the triplet line would have won). Android needs it for the Jam and Connect sockets (no WinHTTP there); Windows gets it so the same curl transport runs in the conformance tests next to WinHTTP.
+
+| Check | Result |
+|---|---|
+| Version | 8.24.0, unchanged (overlay SHA-512 unchanged) |
+| Advisories | 0 records in `vuln.json` and on OSV affect 8.24.0 (Audit above). WebSocket history: CURL-CVE-2025-10148 (predictable mask, 8.11.0 to 8.15.0) is fixed since 8.16.0 |
+| Exposure | `ws`/`wss` appear in `curl_version_info()->protocols`. `HttpClient` sets `CURLOPT_PROTOCOLS_STR` to `https` (`http` for loopback) and redirects to `https` only, so no YouTube, update or Spotify request can become a WebSocket. Only `CurlJamTransport` opens `ws`/`wss`, with its own protocol list |
+| Lock | `docs/dependencies.lock.json` curl entry lists `features`; `tools/cve-check.ps1` now fails when the manifest's feature list differs from it |
+| Tests | `HttpClient.CurlBuildIsHttpOnlyWithoutRiskyAuthOrCookieEngine` allows `ws`/`wss` and requires `wss` |
 
 ## Re-check 2026-11-28: every pin (nothing upgraded)
 
@@ -227,7 +280,7 @@ flowchart LR
 ## Phase 10 Jam client (2026-11-27): nothing new installed
 
 The gate question was whether the C++ Jam client needed a WebSocket library or an Ed25519 library. It needed neither (ADR-0071, ADR-0072).
-- **libcurl 8.23.0:** has WebSocket support, but our triplet builds it with `CURL_DISABLE_WEBSOCKETS=ON` and only the HTTP and HTTPS protocols (`curl_version_info` reports `HTTP HTTPS`). It stays that way: re-enabling WebSockets would widen curl's surface for the whole app.
+- **libcurl 8.23.0:** has WebSocket support, but our triplet builds it with `CURL_DISABLE_WEBSOCKETS=ON` and only the HTTP and HTTPS protocols (`curl_version_info` reports `HTTP HTTPS`). It stays that way: re-enabling WebSockets would widen curl's surface for the whole app. *(Superseded 2026-12-30 by ADR-0275: Android has no WinHTTP, so `curl[websockets]` is on; see "Audit 2026-12-30: curl[websockets]".)*
 - **WinHTTP's WebSocket API** (`WinHttpWebSocketCompleteUpgrade`) ships with Windows, and the engine already linked `winhttp`. It is used for the Jam's WebSocket and REST calls, on its own sessions with cookies, redirects and automatic logon off.
 - **Ed25519:** CNG has none (`BCRYPT_ECC_CURVE_25519` is X25519 only). We use our own RFC 8032 implementation on CNG's SHA-512, tested against the RFC vectors and Node's `crypto`. No vendored code.
 - **valijson** (already pinned) validates the Jam frames against the embedded `protocol/jam/schemas`.

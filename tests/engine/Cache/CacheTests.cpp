@@ -52,18 +52,7 @@ namespace {
     }
 } // namespace
 
-TEST(AesGcm, NistTestVector256) {
-    // GCM spec test case 14: K = 0^256, IV = 0^96, P = 0^128.
-    auto Cipher = AesGcm::Create(std::vector<std::uint8_t>(32, 0));
-    ASSERT_TRUE(Cipher);
-    const std::vector<std::uint8_t> Nonce(12, 0), Plain(16, 0);
-    auto Sealed = Cipher->Seal(Nonce, {}, Plain);
-    ASSERT_TRUE(Sealed);
-    EXPECT_EQ(Hash::ToHex(*Sealed), "cea7403d4d606b6e074ec5d3baf39d18d0d1c8a799996bf0265b98b5d48ab919");
-    auto Opened = Cipher->Open(Nonce, {}, *Sealed);
-    ASSERT_TRUE(Opened);
-    EXPECT_EQ(*Opened, Plain);
-}
+// The GCM specification vectors live in tests/engine/Crypto/CryptoVectors.cpp (run on both backends).
 
 TEST(AesGcm, AnyModificationFailsAuthentication) {
     const AesGcm Cipher = TestCipher();
@@ -76,6 +65,22 @@ TEST(AesGcm, AnyModificationFailsAuthentication) {
     EXPECT_FALSE(Cipher.Open(std::vector<std::uint8_t>(12, 2), Aad, Sealed)) << "different nonce";
     auto WrongKey = AesGcm::Create(std::vector<std::uint8_t>(32, 0x43));
     EXPECT_FALSE(WrongKey->Open(Nonce, Aad, Sealed)) << "different key";
+}
+
+TEST(AesGcm, TamperedEmptyMessageFailsAuthentication) {
+    // CNG skips the tag check when the output buffer is null, so an empty plaintext needs care.
+    const AesGcm Cipher = TestCipher();
+    const std::vector<std::uint8_t> Nonce(12, 3), Aad = {1, 2, 3};
+    auto Sealed = *Cipher.Seal(Nonce, Aad, {});
+    ASSERT_EQ(Sealed.size(), AesGcm::TagBytes);
+    auto Opened = Cipher.Open(Nonce, Aad, Sealed);
+    ASSERT_TRUE(Opened);
+    EXPECT_TRUE(Opened->empty());
+    auto Flipped = Sealed;
+    Flipped[0] ^= 1;
+    EXPECT_FALSE(Cipher.Open(Nonce, Aad, Flipped)) << "tag bit flip";
+    EXPECT_FALSE(Cipher.Open(Nonce, {}, Sealed)) << "different AAD";
+    EXPECT_FALSE(Cipher.Open(Nonce, Aad, std::vector<std::uint8_t>(AesGcm::TagBytes, 0))) << "forged zero tag";
 }
 
 TEST(EncryptedFile, RandomAccessReadsAndNoPlaintextOnDisk) {

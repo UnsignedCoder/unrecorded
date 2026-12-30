@@ -51,8 +51,9 @@ namespace unsignedhx {
      *
      * Windows: Media Foundation, reading compressed bytes from Source through an IStream
      * adapter, so the same decoder works over files, HTTP ranges and the encrypted cache
-     * (Private/Platform/Win/MfDecoder.cpp). Android: AMediaCodec over our MP4 parser (ADR-0256,
-     * not written yet; the POSIX file fails with DecodeError).
+     * (Private/Platform/Win/MfDecoder.cpp). Android: Mp4SampleReader (our own MP4 parser, behind
+     * the same validation gate) feeding AMediaCodec, ADR-0256
+     * (Private/Platform/Android/AudioDecoder.cpp). Other POSIX: fails with DecodeError.
      * @param Source Bytes of an MP4/M4A container (shared; the decoder keeps it alive).
      */
     Result<std::unique_ptr<IAudioDecoder>> CreatePlatformDecoder(std::shared_ptr<IByteSource> Source);

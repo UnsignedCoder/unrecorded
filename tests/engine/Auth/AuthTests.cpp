@@ -13,16 +13,7 @@
 
 using namespace unsignedhx;
 
-// --- Hash (NIST / FIPS 180 test vectors) ---
-
-TEST(Hash, Sha1KnownVectors) {
-    EXPECT_EQ(Hash::ToHex(Hash::Sha1("abc")), "a9993e364706816aba3e25717850c26c9cd0d89d");
-    EXPECT_EQ(Hash::ToHex(Hash::Sha1("")), "da39a3ee5e6b4b0d3255bfef95601890afd80709");
-}
-
-TEST(Hash, Sha256KnownVectors) {
-    EXPECT_EQ(Hash::ToHex(Hash::Sha256("abc")), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
-}
+// Hash known-answer vectors: tests/engine/Crypto/CryptoVectors.cpp (run on both backends).
 
 // --- SAPISIDHASH ---
 
