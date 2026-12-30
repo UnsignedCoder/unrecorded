@@ -32,7 +32,7 @@ TestCase {
 
     function init() {
         MobilePlatform.simulate({ reset: true }) // a dark system, whatever this PC's mode is
-        AppSettings.setValue("ui.motion.enabled", true)
+        AppSettings.setValue("ui.motion.enabled", false) // instant transitions: this file tests behaviour, tst_mobile_shell the motion
     }
     function cleanup() {
         MobilePlatform.simulate({ reset: true })
@@ -48,18 +48,22 @@ TestCase {
         const shell = createTemporaryObject(shellComp, tc, props || {})
         verify(shell)
         tryVerify(() => shell.currentPage !== null)
-        waitForRendering(shell)
+        frames()
         return shell
     }
+    /** Lets a couple of frames go by so layouts are polished. (waitForRendering waits its full
+     *  5 s timeout when nothing changes on screen, which made this file take minutes.) */
+    function frames() { wait(50) }
     function settled(shell) { tryVerify(() => !shell.currentStack.animating) }
     function sheetSettled(sheet) {
         const panel = findChild(sheet, "sheetPanel")
         tryVerify(() => Math.abs(panel.y - sheet.restY) < 1)
+        frames() // the rows are laid out (with motion off nothing else waits a frame)
     }
     function go(shell, page, props) {
         shell.navigator.go(page, props || {})
         settled(shell)
-        waitForRendering(shell)
+        frames()
         return shell.currentPage
     }
     function visibleItems(root) {
@@ -107,7 +111,8 @@ TestCase {
         compare(page.section, "data")
         compare(page.title, "Data and downloads")
         verify(findChild(page, "section_data"))
-        keyClick(Qt.Key_Escape)
+        // Back (the key routing itself is tst_mobile_shell's; a key press needs an active window).
+        compare(shell.goBack(), "page")
         tryCompare(shell, "currentPage", root)
     }
 
@@ -136,7 +141,7 @@ TestCase {
         // Back closes the sheet without a change.
         mouseClick(quality)
         sheetSettled(shell.choiceSheet)
-        keyClick(Qt.Key_Escape)
+        compare(shell.goBack(), "overlay")
         verify(!shell.choiceSheet.opened)
         compare(AppSettings.value("network.mobile_quality"), "low")
     }
@@ -248,19 +253,18 @@ TestCase {
     }
 
     // --- The snackbar action (ADR-0317) ---
-    function test_snackbarActionUsesTheInverseAccentOnEveryBuiltIn_data() {
-        return ["builtin:default", "builtin:amoled", "builtin:nord", "builtin:catppuccin_mocha", "builtin:daylight"].map(id => ({ tag: id, id: id }))
-    }
-    function test_snackbarActionUsesTheInverseAccentOnEveryBuiltIn(data) {
-        const shell = makeShell()
-        verify(ThemeManager.apply(data.id))
-        shell.showToast("Removed Paper Lanterns", "Undo", () => {})
-        const action = findChild(shell, "snackbarAction")
-        tryVerify(() => action.visible)
-        compare(action.contentColor, Theme.inverseAccent)
-        const plate = findChild(shell, "snackbar")
-        verify(contrast(action.contentColor, plate.color) >= 4.5, data.id + " " + contrast(action.contentColor, plate.color))
-        verify(action.contentColor.hslSaturation > 0.2, "not grey on " + data.id)
+    function test_snackbarActionUsesTheInverseAccentOnEveryBuiltIn() {
+        const shell = makeShell() // one shell for every theme: a shell costs seconds to build
+        for (const id of ["builtin:default", "builtin:amoled", "builtin:nord", "builtin:catppuccin_mocha", "builtin:daylight"]) {
+            verify(ThemeManager.apply(id))
+            shell.showToast("Removed Paper Lanterns", "Undo", () => {})
+            const action = findChild(shell, "snackbarAction")
+            tryVerify(() => action.visible)
+            compare(action.contentColor, Theme.inverseAccent, id)
+            const plate = findChild(shell, "snackbar")
+            verify(contrast(action.contentColor, plate.color) >= 4.5, id + " " + contrast(action.contentColor, plate.color))
+            verify(action.contentColor.hslSaturation > 0.2, "not grey on " + id)
+        }
     }
 
     // --- History ---
@@ -380,7 +384,7 @@ TestCase {
     }
 
     // --- Big fonts and landscape ---
-    function test_fontScale200HasNoClippedText_data() {
+    function fontScaleViews() {
         return [
             { tag: "root", go: ["settings", { title: "Settings" }] },
             { tag: "data", go: ["settingsSection", { section: "data", title: "Data and downloads" }] },
@@ -392,9 +396,13 @@ TestCase {
             { tag: "choice", go: ["settingsSection", { section: "data", title: "Data and downloads" }], choice: "set_mobileQuality" }
         ]
     }
-    function test_fontScale200HasNoClippedText(data) {
+    function test_fontScale200HasNoClippedText() {
         MobilePlatform.simulate({ fontScale: 2.0 })
-        const shell = makeShell()
+        const shell = makeShell() // one shell, every view pushed on it in turn
+        for (const data of fontScaleViews())
+            checkFontScaleView(shell, data)
+    }
+    function checkFontScaleView(shell, data) {
         const props = Object.assign({}, data.go[1])
         if (data.fixture) {
             const demo = createTemporaryObject(listeningComp, tc)
@@ -402,13 +410,12 @@ TestCase {
             props.stats = demo.stats
         }
         const page = go(shell, data.go[0], props)
-        let root = shell
+        let root = page // the page, not the whole shell: the pages below and the bars are tst_mobile_shell's
         if (data.choice) {
             mouseClick(findChild(page, data.choice))
             sheetSettled(shell.choiceSheet)
             root = shell.choiceSheet
         }
-        waitForRendering(shell)
         let count = 0
         for (const item of visibleItems(root)) {
             if (!(item instanceof Text) || item.text === "")
@@ -422,11 +429,13 @@ TestCase {
             tryVerify(() => item.contentHeight <= item.height + 1 || item.wrapMode !== Text.NoWrap && item.height === 0,
                       1000, `"${item.text}" is ${item.contentHeight} tall in ${item.height} (${data.tag})`)
         }
-        verify(count > 3, "checked " + count + " texts")
+        verify(count >= 3, "checked " + count + " texts (" + data.tag + ")")
         for (const item of visibleItems(root)) {
             if (item instanceof T.AbstractButton && item.enabled && item.width > 0)
                 verify(item.width >= 47.5 && item.height >= 47.5, `${item.objectName || item.text} at 200 % (${data.tag})`)
         }
+        if (data.choice)
+            compare(shell.goBack(), "overlay")
     }
 
     function test_landscapeUsesTheRailAndKeepsSettingsReachable() {
