@@ -4,9 +4,14 @@
 #include <fstream>
 #include <limits>
 #include <optional>
+#include <thread>
 
+#if defined(_WIN32)
 #include <windows.h>
 #include <dpapi.h>
+#else
+#include <sys/mman.h>
+#endif
 
 #include <nlohmann/json.hpp>
 
@@ -21,13 +26,6 @@
 using namespace unsignedhx;
 
 namespace {
-    std::vector<std::uint8_t> FromHex(const std::string& Hex) {
-        std::vector<std::uint8_t> Out;
-        for (std::size_t I = 0; I + 1 < Hex.size(); I += 2) {
-            Out.push_back(static_cast<std::uint8_t>(std::stoi(Hex.substr(I, 2), nullptr, 16)));
-        }
-        return Out;
-    }
 
     std::filesystem::path Fresh(const char* Name) {
         const auto Dir = Testing::TestTempDir("ytm-cache-tests") / Name;
@@ -282,6 +280,7 @@ TEST(AudioCacheManager, LostKeyWipesUnreadableCache) {
     EXPECT_EQ(Files, 0u) << "undecryptable files removed";
 }
 
+#if defined(_WIN32)
 // ADR-0238: a key file that exists but can't be read right now (locked by a scanner or a backup
 // tool) read as empty, which looked like an unusable key: a new key was made and the cache wiped.
 TEST(AudioCacheManager, ALockedKeyFileIsAnErrorNotANewKey) {
@@ -305,6 +304,7 @@ TEST(AudioCacheManager, ALockedKeyFileIsAnErrorNotANewKey) {
     ASSERT_TRUE(Cache);
     EXPECT_TRUE((*Cache)->IsCached("someVideo01")) << "and the cache with it";
 }
+#endif // _WIN32: POSIX has no share-mode lock to make a file unreadable to its owner
 
 // ADR-0238: the nonce and the AAD carry the chunk index as a u32; more chunks would repeat a nonce.
 TEST(EncryptedFile, ChunkCountStopsBeforeTheIndexWraps) {
@@ -321,8 +321,13 @@ TEST(EncryptedFile, ChunkCountStopsBeforeTheIndexWraps) {
 // The memory is only reserved: the size check runs before anything is read.
 TEST(AesGcm, InputsOver4GiBAreRefusedNotTruncated) {
     constexpr std::size_t Huge = (1ull << 32) + 16;
+#if defined(_WIN32)
     void* Reserved = VirtualAlloc(nullptr, Huge, MEM_RESERVE, PAGE_NOACCESS);
     ASSERT_NE(Reserved, nullptr);
+#else
+    void* Reserved = mmap(nullptr, Huge, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    ASSERT_NE(Reserved, MAP_FAILED);
+#endif
     const std::span<const std::uint8_t> Big(static_cast<const std::uint8_t*>(Reserved), Huge);
     const AesGcm Cipher = TestCipher();
     const std::vector<std::uint8_t> Nonce(12, 1), Small(16, 0);
@@ -330,7 +335,11 @@ TEST(AesGcm, InputsOver4GiBAreRefusedNotTruncated) {
     const auto SealedAad = Cipher.Seal(Nonce, Big, Small);
     const auto Opened = Cipher.Open(Nonce, Small, Big);
     const auto Mac = Hash::HmacSha256(Small, Big);
+#if defined(_WIN32)
     VirtualFree(Reserved, 0, MEM_RELEASE);
+#else
+    munmap(Reserved, Huge);
+#endif
     ASSERT_FALSE(Sealed);
     EXPECT_EQ(Sealed.error().Code, ErrorCode::InvalidArgument);
     EXPECT_FALSE(SealedAad);
@@ -349,6 +358,7 @@ namespace {
         return Got && *Got == Out.size() ? Out : std::vector<std::uint8_t>{};
     }
 
+#if defined(_WIN32)
     /** Writes the DPAPI key blob exactly as the v1 manager did, holding TestCipher()'s key. */
     void WriteTestKey(const std::filesystem::path& KeyFile) {
         static constexpr char Entropy[] = "unsignedhx.ytm-desktop.cache-key.v1";
@@ -360,6 +370,7 @@ namespace {
         std::ofstream(KeyFile, std::ios::binary).write(reinterpret_cast<const char*>(Out.pbData), Out.cbData);
         LocalFree(Out.pbData);
     }
+#endif
 
     /** A `.ytmc` v1 file (pre-M6: no video id in the AAD), built independently of EncryptedFile. */
     void WriteV1File(const std::filesystem::path& Path, const AesGcm& Cipher, const std::vector<std::uint8_t>& Plain) {
@@ -387,7 +398,7 @@ namespace {
     }
 
     /** A v1 inventory: bare JSON array sealed with an empty AAD. */
-    void WriteV1Inventory(const std::filesystem::path& Path, const AesGcm& Cipher, const nlohmann::json& Rows) {
+    [[maybe_unused]] void WriteV1Inventory(const std::filesystem::path& Path, const AesGcm& Cipher, const nlohmann::json& Rows) {
         const std::vector<std::uint8_t> Nonce(12, 0x5A);
         const std::string Text = Rows.dump();
         auto Sealed = Cipher.Seal(Nonce, {}, std::span(reinterpret_cast<const std::uint8_t*>(Text.data()), Text.size()));
@@ -397,7 +408,7 @@ namespace {
         Out.write(reinterpret_cast<const char*>(Sealed->data()), static_cast<std::streamsize>(Sealed->size()));
     }
 
-    std::string LegacyName(const std::string& Id) { return Hash::ToHex(Hash::Sha256(Id)) + ".ytmc"; }
+    [[maybe_unused]] std::string LegacyName(const std::string& Id) { return Hash::ToHex(Hash::Sha256(Id)) + ".ytmc"; }
 } // namespace
 
 TEST(EncryptedFile, FileIsBoundToItsIdAndV1NeedsExplicitOptIn) {
@@ -443,6 +454,7 @@ TEST(AudioCacheManager, SwappedOrRenamedFileFailsAuthentication) {
     EXPECT_EQ(ReadTrack(**Cache, "trackBBBBBB"), B) << "B itself is untouched";
 }
 
+#if defined(_WIN32) // the v1 key file is a bare DPAPI blob
 TEST(AudioCacheManager, LegacyV1CacheMigratesPinnedAndDropsTheRest) {
     const auto Dir = Fresh("legacy");
     const auto Audio = Dir / "audio";
@@ -481,6 +493,7 @@ TEST(AudioCacheManager, LegacyV1CacheMigratesPinnedAndDropsTheRest) {
     ASSERT_TRUE(Again);
     EXPECT_EQ(ReadTrack(**Again, "pinnedVid01"), Pinned);
 }
+#endif
 
 TEST(AudioCacheManager, StartupSweepsOrphansAndEvictsToTheLimit) {
     const auto Dir = Fresh("sweep");
