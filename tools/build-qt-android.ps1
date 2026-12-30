@@ -1,11 +1,11 @@
-# Cross-builds Qt for Android (arm64-v8a) from the SAME verified source tarballs as the desktop
+# Cross-builds Qt for Android (arm64-v8a, or x86_64 for the emulator) from the SAME verified source tarballs as the desktop
 # build (tools/qt-<version>.sha256, checked by tools/qt-source.ps1), with the same module list.
 # The desktop Qt (tools/build-qt.ps1) is the host Qt: it supplies moc, rcc, qmlcachegen, qsb
 # and androiddeployqt, so it must be built first. ROADMAP 14.0, ADR-0248.
 #
 # Usage (from a normal PowerShell; the script loads the Android env itself):
-#   powershell -ExecutionPolicy Bypass -File tools\build-qt-android.ps1 [-Version 6.12.1] [-Root C:\dev]
-# Output: <Root>\Qt\<Version>\android_arm64_v8a (QT_ROOT_ANDROID in tools/dev-shell-android.ps1).
+#   powershell -ExecutionPolicy Bypass -File tools\build-qt-android.ps1 [-Abi arm64-v8a|x86_64] [-Version 6.12.1] [-Root C:\dev]
+# Output: <Root>\Qt\<Version>\android_<abi> (QT_ROOT_ANDROID in tools/dev-shell-android.ps1).
 
 param(
     [string]$Version = '6.12.1',
@@ -13,7 +13,8 @@ param(
     # Same modules as the desktop build: the app uses Quick, Network and ShaderTools (app/CMakeLists.txt),
     # plus the qsvg and qjpeg/qwebp image plugins.
     [string[]]$Modules = @('qtbase', 'qtshadertools', 'qtsvg', 'qtimageformats', 'qtdeclarative'),
-    [ValidateSet('arm64-v8a')]
+    # arm64-v8a: phones. x86_64: the emulator on this x64 PC (tests run there, ADR-0249).
+    [ValidateSet('arm64-v8a', 'x86_64')]
     [string]$Abi = 'arm64-v8a',
     # Qt 6.12's own minimum (Android 9), as in Qt's official binaries. Libraries built for 28 run
     # on every later level, so the app's higher minimum (30, ANDROID_PLATFORM in CMakePresets.json,
