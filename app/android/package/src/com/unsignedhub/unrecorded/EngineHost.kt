@@ -21,6 +21,7 @@ object EngineHost {
             val app = context.applicationContext
             nativeInit(app.filesDir.absolutePath, app.noBackupFilesDir.absolutePath, app.cacheDir.absolutePath)
             loaded = true
+            AndroidHost.onLibraryLoaded()
         }
         Log.i(TAG, "initialised: ${status()}")
     }

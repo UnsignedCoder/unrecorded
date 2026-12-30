@@ -223,6 +223,7 @@ sequenceDiagram
 - **Envelope `UNRA` v1:** magic, version, key level (TEE/StrongBox), the 12-byte IV, then ciphertext with tag. AAD is the header plus the purpose string.
 - **Lost key:** a key invalidated or missing (factory reset, restore to a new device, OEM bug) makes the blob unreadable. The engine treats that as signed out and an empty cache, deletes the blobs, and logs the reason without data.
 - **Prompts and limits:** no user-auth or unlocked-device requirement. One key per purpose keeps us far under target 37's 50,000-key cap.
+- **Bridge (ADR-0293):** Kotlin's `AndroidHost.seal`/`open`/`deleteKey` behind `IAndroidHost`; `KeyPermanentlyInvalidatedException` and `UnrecoverableKeyException` come back as NotFound, which the envelope reports as `KeyLost`. The key level is `KeyInfo.securityLevel` on API 31+ and `isInsideSecureHardware` on API 30.
 
 **Who can read what:**
 
@@ -245,6 +246,7 @@ sequenceDiagram
 - **Proxy:** `ConnectivityManager.getDefaultProxy()` (a global or per-network HTTP proxy) is passed to curl. PAC URLs are not evaluated, and we fall back to direct, logged.
 - **Network kind:** `registerDefaultNetworkCallback` gives online/offline, `NOT_METERED`, `VALIDATED`, plus Data Saver from `getRestrictBackgroundStatus()`. These feed `NetworkKind` and the quality and download policy (ADR-0263).
 - **Jam and Connect:** the curl WebSocket API. The served leaf certificate comes from `CURLINFO_CERTINFO` for the identity binding (ADR-0190).
+- **Tested (14.1.3, `tools/android/host-selftest.ps1`, API 30 emulator):** `systemCaRoots()` returned 138 DER roots and not the user CA the script installs; curl with those roots refuses a server signed by that user CA ("SSL peer certificate ... was not OK"), and accepts it as a control when the CA is added. A global `http_proxy` reaches curl's terms through `SystemProxy`.
 
 ## The JS sandbox (14.1, ADR-0255)
 

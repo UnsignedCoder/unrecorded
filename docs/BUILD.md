@@ -305,6 +305,13 @@ cmake --build build\android-x64-debug --target Unrecorded_make_apk
 .\tools\android\spike-lifetime.ps1 -Serial emulator-5570 -Apk <apk>                 # stock Qt behaviour
 .\tools\android\spike-lifetime.ps1 -Serial emulator-5570 -Apk <apk> -KeepProcess    # the detach + restart design
 # -> build\spike\spike-<mode>.txt, logcat-<mode>.txt and screenshots
+
+# The AndroidHost self-test (14.2.2, ADR-0293): every IAndroidHost method on the emulator, including the
+# 14.1.3 user-CA test. Needs adb root (a Google APIs image, not Play), Git's openssl and Python. It installs
+# a throwaway test CA as a user CA, sets a global proxy, serves https on the host's port 8443 for
+# 10.0.2.2, and undoes all three afterwards.
+.\tools\android\host-selftest.ps1 -Serial emulator-5570 -Apk <apk>
+# -> build\selftest\selftest-report.txt (PASS/FAIL lines, RESULT ok) and selftest-logcat.txt
 ```
 
 - **Gradle dependency verification (ADR-0289):** `app/android/package/gradle/verification-metadata.xml` is copied into the build by androiddeployqt, and Gradle then rejects any artifact whose SHA-256 isn't listed. After changing a dependency in `build.gradle`, delete the copy in `android-build/gradle/`, build once (online), then regenerate and copy it back:

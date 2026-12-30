@@ -17,6 +17,7 @@ class UnrecordedApplication : QtApplication() {
             return
         }
         Spike.applyProcessSwitches(this)
+        AndroidHost.start(this) // the context, before the library: engine threads may call it at once
         EngineHost.initialise(this)
     }
 

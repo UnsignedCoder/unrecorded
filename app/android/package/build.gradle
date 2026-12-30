@@ -96,6 +96,11 @@ android {
             assets.srcDirs = ['assets']
             jniLibs.srcDirs = ['libs']
         }
+        // Debug builds only: the AndroidHost self-test instrumentation (ADR-0293).
+        debug {
+            manifest.srcFile 'debug/AndroidManifest.xml'
+            kotlin.srcDirs = ['debug/src']
+        }
     }
 
     tasks.withType(JavaCompile).configureEach {

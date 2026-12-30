@@ -17,7 +17,8 @@ qt_standard_project_setup(REQUIRES 6.12)
 add_library(ytm_engine_shared SHARED
         native/EngineHost.cpp
         native/JniOnLoad.cpp
-        native/AndroidHostJni.cpp)
+        native/AndroidHostJni.cpp
+        native/HostSelfTest.cpp)
 set_target_properties(ytm_engine_shared PROPERTIES OUTPUT_NAME ytm_engine)
 target_link_libraries(ytm_engine_shared
         PUBLIC ytm_compile_options
