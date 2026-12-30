@@ -2,7 +2,8 @@ name: CI
 
 on:
   push:
-    branches: [main, "phase/**"]
+    # Windows CI only. Android work (phase/14-*) has no CI yet and must not run a Windows build.
+    branches: [main, "phase/**", "!phase/14-**"]
   pull_request:
 
 # Least privilege: CI only needs to read the repo.
