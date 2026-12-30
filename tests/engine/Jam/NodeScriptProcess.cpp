@@ -1,5 +1,6 @@
 #include "tests/engine/Jam/NodeScriptProcess.h"
 
+#if defined(_WIN32)
 #include <chrono>
 #include <format>
 #include <thread>
@@ -151,3 +152,21 @@ void NodeScriptProcess::Stop() {
 }
 
 } // namespace unsignedhx::Testing
+#else
+// No node on the device (the Android emulator run, 14.1.9): the host starts the server and the
+// test reads its first line from YTM_JAM_CONFORMANCE_SERVER (tools/android/jam-conformance.ps1).
+namespace unsignedhx::Testing {
+
+NodeScriptProcess::~NodeScriptProcess() { Stop(); }
+
+bool NodeScriptProcess::IsAvailable(std::string& OutWhy) {
+    OutWhy = "this platform's tests don't start node; start the server on the host and set YTM_JAM_CONFORMANCE_SERVER (tools/android/jam-conformance.ps1)";
+    return false;
+}
+
+bool NodeScriptProcess::Start(const std::filesystem::path&, std::string&, std::string& OutWhy) { return IsAvailable(OutWhy); }
+
+void NodeScriptProcess::Stop() {}
+
+} // namespace unsignedhx::Testing
+#endif
