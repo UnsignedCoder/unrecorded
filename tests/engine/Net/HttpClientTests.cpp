@@ -132,14 +132,19 @@ TEST(HttpClient, BackoffIsExponentialCappedWithBoundedJitter) {
     EXPECT_EQ(HttpClient::ComputeBackoff(1, 1.0), 650ms) << "max 30% jitter";
 }
 
-// The hardened triplet (triplets/x64-windows-ytm.cmake) must actually take effect.
+// The hardened triplet (triplets/x64-windows-ytm.cmake) must actually take effect. ws/wss are
+// compiled in for the curl Jam transport (ADR-0275); HttpClient itself allows only http/https
+// through CURLOPT_PROTOCOLS_STR.
 TEST(HttpClient, CurlBuildIsHttpOnlyWithoutRiskyAuthOrCookieEngine) {
     const curl_version_info_data* Info = curl_version_info(CURLVERSION_NOW);
     ASSERT_NE(Info, nullptr);
+    bool bHasWss = false;
     for (const char* const* Protocol = Info->protocols; *Protocol; ++Protocol) {
         const std::string Name = *Protocol;
-        EXPECT_TRUE(Name == "http" || Name == "https") << "unexpected protocol compiled in: " << Name;
+        EXPECT_TRUE(Name == "http" || Name == "https" || Name == "ws" || Name == "wss") << "unexpected protocol compiled in: " << Name;
+        bHasWss = bHasWss || Name == "wss";
     }
+    EXPECT_TRUE(bHasWss) << "curl[websockets] is missing: the curl Jam transport needs it";
     EXPECT_FALSE(Info->features & CURL_VERSION_NTLM) << "NTLM must be disabled";
     EXPECT_FALSE(Info->features & CURL_VERSION_SPNEGO) << "Negotiate must be disabled";
     EXPECT_FALSE(Info->features & CURL_VERSION_KERBEROS5) << "Kerberos must be disabled";
