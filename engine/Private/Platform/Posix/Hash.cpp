@@ -36,6 +36,9 @@ Result<std::array<std::uint8_t, 32>> HmacSha256(const std::span<const std::uint8
     if (Key.size() > 0x7FFF'FFFFu) {
         return MakeError(ErrorCode::InvalidArgument, "HMAC key over 2 GiB"); // HMAC() takes an int key length
     }
+    if (Data.size() > 0xFFFF'FFFFull) {
+        return MakeError(ErrorCode::InvalidArgument, "HMAC input over 4 GiB"); // the CNG half's limit, so both platforms agree
+    }
     std::array<std::uint8_t, 32> Out{};
     unsigned int Written = 0;
     static constexpr std::uint8_t NoKey = 0; // HMAC() wants a non-null pointer even for an empty key
