@@ -65,13 +65,27 @@
       "name": "android-release",
       "inherits": "android-base",
       "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo" }
+    },
+    {
+      "name": "android-x64-debug",
+      "inherits": "android-debug",
+      "description": "Android x86_64 build for the emulator (ADR-0249). Test binaries run on a running emulator through tools/android/adb-run.ps1 (CMAKE_CROSSCOMPILING_EMULATOR); start one with tools/android/emulator.ps1.",
+      "cacheVariables": {
+        "VCPKG_TARGET_TRIPLET": "x64-android-ytm",
+        "ANDROID_ABI": "x86_64",
+        "QT_ROOT_ANDROID": "$env{QT_ROOT_ANDROID_X86_64}",
+        "CMAKE_PREFIX_PATH": "$env{QT_ROOT_ANDROID_X86_64}",
+        "CMAKE_FIND_ROOT_PATH": "$env{QT_ROOT_ANDROID_X86_64}",
+        "CMAKE_CROSSCOMPILING_EMULATOR": "powershell.exe;-NoProfile;-ExecutionPolicy;Bypass;-File;${sourceDir}/tools/android/adb-run.ps1"
+      }
     }
   ],
   "buildPresets": [
     { "name": "win-debug", "configurePreset": "win-debug" },
     { "name": "win-release", "configurePreset": "win-release" },
     { "name": "android-debug", "configurePreset": "android-debug" },
-    { "name": "android-release", "configurePreset": "android-release" }
+    { "name": "android-release", "configurePreset": "android-release" },
+    { "name": "android-x64-debug", "configurePreset": "android-x64-debug" }
   ],
   "testPresets": [
     {
@@ -92,6 +106,14 @@
       "output": { "outputOnFailure": true },
       "environment": { "YTM_TESTS_USE_REAL_PROFILE": "1" },
       "filter": { "include": { "label": "live" } }
+    },
+    {
+      "name": "android-x64-debug",
+      "configurePreset": "android-x64-debug",
+      "description": "Runs the tests on the emulator named by YTM_ANDROID_SERIAL (emulator-NNNN), or the only running one.",
+      "output": { "outputOnFailure": true },
+      "execution": { "jobs": 1 },
+      "filter": { "exclude": { "label": "live|jam" } }
     }
   ]
 }
