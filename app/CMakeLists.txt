@@ -27,6 +27,8 @@ set_source_files_properties(qml/design/ItemMenus.qml PROPERTIES QT_QML_SINGLETON
 qt_add_library(ytm_ui STATIC)
 # Player view state (7.1 to 7.13), shared by the player bar, Now Playing, queue and mini player.
 set_source_files_properties(qml/player/PlayerUi.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+# Phone tokens and the open-overlay stack (14.5.1, 14.5.3).
+set_source_files_properties(qml/mobile/MTokens.qml qml/mobile/MOverlays.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 qt_add_qml_module(ytm_ui
         URI YtmDesktop
         VERSION 1.0
@@ -59,6 +61,8 @@ qt_add_qml_module(ytm_ui
             Private/Design/ThemeManager.cpp        Public/Design/ThemeManager.h
             Private/Design/SkinManager.cpp         Public/Design/SkinManager.h
             Private/Design/AccessibilityState.cpp  Public/Design/AccessibilityState.h
+            Private/Design/DynamicColourTheme.cpp  Public/Design/DynamicColourTheme.h
+            Private/Platform/MobilePlatform.cpp    Public/Platform/MobilePlatform.h
             Private/Shell/WindowChrome.cpp         Public/Shell/WindowChrome.h
             Private/Shell/UiStallWatchdog.cpp      Public/Shell/UiStallWatchdog.h
             Private/Shell/StartupInfo.cpp          Public/Shell/StartupInfo.h
@@ -175,6 +179,51 @@ qt_add_qml_module(ytm_ui
             qml/visualizer/VisualizerBackground.qml
             qml/visualizer/CoverBackdrop.qml
             qml/visualizer/FullScreenBackground.qml
+            # The phone UI (14.5, docs/ui/MOBILE_UX.md): its own components over the same Theme.
+            qml/mobile/MAccountSheet.qml
+            qml/mobile/MArtwork.qml
+            qml/mobile/MBottomSheet.qml
+            qml/mobile/MButton.qml
+            qml/mobile/MCard.qml
+            qml/mobile/MChip.qml
+            qml/mobile/MContextSheet.qml
+            qml/mobile/MDemoContent.qml
+            qml/mobile/MDemoPlayer.qml
+            qml/mobile/MDetailPage.qml
+            qml/mobile/MHomePage.qml
+            qml/mobile/MIconButton.qml
+            qml/mobile/MLibraryPage.qml
+            qml/mobile/MListRow.qml
+            qml/mobile/MMenuHost.qml
+            qml/mobile/MMiniPlayer.qml
+            qml/mobile/MMoodTile.qml
+            qml/mobile/MNavBar.qml
+            qml/mobile/MNavRail.qml
+            qml/mobile/MNavigator.qml
+            qml/mobile/MNowPlaying.qml
+            qml/mobile/MOverlays.qml
+            qml/mobile/MPage.qml
+            qml/mobile/MPageStack.qml
+            qml/mobile/MPlayerSource.qml
+            qml/mobile/MPullToRefresh.qml
+            qml/mobile/MSearchField.qml
+            qml/mobile/MSearchPage.qml
+            qml/mobile/MSegmented.qml
+            qml/mobile/MSessionPill.qml
+            qml/mobile/MSettingsHeader.qml
+            qml/mobile/MSettingsPage.qml
+            qml/mobile/MShelf.qml
+            qml/mobile/MShell.qml
+            qml/mobile/MSnackbar.qml
+            qml/mobile/MStateLayer.qml
+            qml/mobile/MSwipeRow.qml
+            qml/mobile/MSwitch.qml
+            qml/mobile/MText.qml
+            qml/mobile/MThemeSheet.qml
+            qml/mobile/MTokens.qml
+            qml/mobile/MTopAppBar.qml
+            qml/mobile/MVelocity.qml
+            qml/mobile/MobilePreview.qml
         RESOURCES
             qml/design/icons/add.svg
             qml/design/icons/assistant.svg
@@ -255,6 +304,9 @@ qt_add_shaders(ytm_ui "ytm_ui_shaders"
         FILES shaders/meshgradient.frag shaders/brandmark.frag
               # Visualizer background styles (UI polish 2026-11-27, ADR-0161): one uniform block, build-time only.
               shaders/visualizer_aurora.frag shaders/visualizer_bars.frag shaders/visualizer_radial.frag shaders/visualizer_waves.frag)
+# The phone shell's system calls (ADR-0281): the Android backend comes with the toolchain (14.3);
+# everything else (the desktop preview, the QML tests) gets the no-op one.
+target_sources(ytm_ui PRIVATE Private/Platform/Desktop/MobilePlatformDesktop.cpp)
 # The Windows share sheet (8.6.2) is platform code; other systems get a stub.
 if (WIN32)
     target_sources(ytm_ui PRIVATE Private/Lyrics/Platform/Win/ShareSheetWin.cpp)
@@ -386,6 +438,19 @@ add_custom_command(TARGET ytm-desktop POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:ytm-jsbox> $<TARGET_FILE_DIR:ytm-desktop>/
         COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different $<TARGET_FILE_DIR:ytm-jsbox>/ejs $<TARGET_FILE_DIR:ytm-desktop>/ejs
         VERBATIM)
+
+# The phone shell in a phone-sized desktop window (14.5, ADR-0285): for trying the mobile UI and
+# for its screenshots before there is an Android build. A development tool: never in a release
+# build and never packaged (tools/package.ps1 copies only the app's own executables). It runs on
+# made-up content in a throwaway profile, never the user's.
+if (NOT YTM_RELEASE_BUILD)
+    qt_add_executable(ytm-mobile-preview WIN32 Private/MobilePreviewMain.cpp)
+    target_link_libraries(ytm-mobile-preview PRIVATE ytm_ui ytm_uiplugin)
+    add_dependencies(ytm-mobile-preview ytm-desktop) # same folder, deployed by ytm-desktop's windeployqt
+    if (MSVC)
+        target_compile_options(ytm-mobile-preview PRIVATE /wd4702)
+    endif ()
+endif ()
 
 # Bridge/model tests (QtTest), no QML engine and no network.
 find_package(Qt6 6.12 QUIET COMPONENTS Test)
