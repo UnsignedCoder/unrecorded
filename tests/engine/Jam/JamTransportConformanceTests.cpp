@@ -114,6 +114,20 @@ namespace {
         }
 
         /** The close code the server saw last, asked over a new socket (polls briefly: the close may still be in flight). */
+        /**
+         * After the transport sent a close frame (1009, 1003): read until the server's echo of it
+         * (or a drop), skipping what was still in flight. Then Abort can't race the close frame:
+         * with WinHTTP an immediate Abort lost it about 1 run in 8 (ADR-0275 "Consequences").
+         */
+        static void AwaitServerCloseEcho(IJamWebSocket& Socket) {
+            for (int Attempt = 0; Attempt < 8; ++Attempt) {
+                Result<JamWsMessage> R = Socket.Receive(MaxFrame);
+                if (!R || R->bClosed) {
+                    return;
+                }
+            }
+        }
+
         std::uint16_t ServerLastClose(IJamTransport& Net, const std::uint16_t Expected) const {
             std::string Last;
             for (int Attempt = 0; Attempt < 40; ++Attempt) {
@@ -280,6 +294,7 @@ namespace {
         EXPECT_TRUE(Over->bClosed);
         EXPECT_EQ(Over->CloseCode, 1009);
         EXPECT_TRUE(Over->Text.empty());
+        AwaitServerCloseEcho(*Socket);
         Socket->Abort();
         EXPECT_EQ(ServerLastClose(*Net, 1009), 1009) << "the server must see the 1009 close frame";
     }
@@ -292,6 +307,7 @@ namespace {
         ASSERT_TRUE(Reply);
         EXPECT_TRUE(Reply->bClosed);
         EXPECT_EQ(Reply->CloseCode, 1003);
+        AwaitServerCloseEcho(*Socket);
         Socket->Abort();
         EXPECT_EQ(ServerLastClose(*Net, 1003), 1003);
     }
@@ -322,6 +338,12 @@ namespace {
         ASSERT_TRUE(Socket);
         ASSERT_TRUE(Ask(*Socket, "warm-up"));
         Socket->Close(4002);
+        // Wait for the server's echo before Abort: with WinHTTP an immediate Abort lost the
+        // close frame about 1 run in 8 (ADR-0275 "Consequences").
+        Result<JamWsMessage> Echo = Socket->Receive(MaxFrame);
+        ASSERT_TRUE(Echo) << Echo.error().ToString();
+        EXPECT_TRUE(Echo->bClosed);
+        EXPECT_EQ(Echo->CloseCode, 4002) << "the server echoes the client's close code";
         Socket->Abort();
         EXPECT_EQ(ServerLastClose(*Net, 4002), 4002);
     }
