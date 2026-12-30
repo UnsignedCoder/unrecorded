@@ -60,6 +60,7 @@ flowchart LR
 | main | `UnrecordedApplication`, `EngineHost` + `Engine`, `MainActivity` (Qt), `PlaybackService`, `LoginActivity`, the fallback WebView host, `DownloadJob` | one engine, one set of caches and locks; the service can call the engine directly (Qt can't call native code from a service in another process) |
 | `:jsbox` | `JsBoxService` with `isolatedProcess="true"` and `useAppZygote="true"` | runs YouTube's player JavaScript with no permissions, no files and a syscall filter (ADR-0255) |
 | WebView renderer | Chromium's own sandboxed renderer | the system's, for the login and fallback WebViews |
+| `:restart` | `RestartActivity` (not exported, translucent, no history) | relaunches `MainActivity` in a fresh main process when Qt already ran in the current one (ADR-0292); it loads no native code |
 
 **Lifetime:**
 
@@ -71,7 +72,17 @@ flowchart LR
 
 `MainActivity` declares `configChanges` for orientation, screen size, smallest screen size, screen layout, density, keyboard, keyboard hidden, navigation, UI mode, font weight adjustment and font scale, so Qt handles resizes without recreating the activity. Qt supports one Qt activity ([how it works](https://doc.qt.io/qt-6/android-how-it-works.html)); `LoginActivity` is a plain non-Qt activity.
 
-**14.2.0 spike (gate):** prove on Qt 6.12.1 that the engine in its own `.so` survives `MainActivity` destruction while playing, that `PlaybackService` can start the engine from a media button with the process cold, and that two `main()` runs in one process work. If Qt can't re-enter `main()` in a live process, the fallback is a non-finishing activity (`moveTaskToBack` on back, Qt 6.12's default) and a recorded ADR.
+**14.2.0 spike (gate), result 2026-12-30 (ADR-0292):** run on the API 30 x86_64 emulator with `tools/android/spike-lifetime.ps1`, using a 440 Hz AAudio tone from `PlaybackService` in place of the player.
+
+| Question | Stock Qt 6.12.1 | With the spike's changes |
+|---|---|---|
+| Engine `.so` survives `MainActivity` destruction while playing | no: `QtActivityBase.onDestroy` ends Qt's `main()` and calls `System.exit(0)`, killing the service and the tone | yes: `MainActivity` detaches Qt (retain flag, `terminateQtNativeApplication`, `setStarted(false)`) and `QT_ANDROID_NO_EXIT_CALL=1` stops the exit; same pid, tone keeps playing |
+| Cold media button starts the engine with no UI | yes (`startedBy=service`, no `main()` run) | yes |
+| Second `main()` in the same process | n/a (the process is gone) | **no**: `QtLoader` returns AlreadyLoaded and Qt's Java references are only rebuilt in `JNI_OnLoad`, so a forced second start aborts (`GetMethodID received NULL jclass`) |
+
+So the design keeps the engine across activity destruction, but a new UI needs a new process. When `MainActivity` is created and Qt already ran in this process, it starts `RestartActivity` (process `:restart`), finishes, and exits. `RestartActivity` waits until the old pid is gone and relaunches `MainActivity` in a fresh process, which resumes playback. Measured: the new process was up 0.6 s after the exit and the tone resumed after a 1.56 s gap. 14.3 replaces the tone resume with Media3's playback resumption (`onPlaybackResumption`); 14.5 makes back non-finishing (`moveTaskToBack`), so the restart only happens after a swipe-away or a system kill of the activity.
+
+Two findings that apply to the real service too: Qt's `QtActivity.dispatchKeyEvent` consumes media keys while it's in front, so `MainActivity` passes them on to the media session; and on API 30 the media-button `PendingIntent` must be mutable (see "Pending intents" below).
 
 ## Manifest
 
@@ -133,7 +144,7 @@ flowchart LR
   - Every component is `exported="false"` unless it's in this table: `MainActivity` (launcher and links), `PlaybackService` and `MediaButtonReceiver` (required by Media3 and the system).
   - Every exported entry point treats its input as hostile. `MainActivity` hands link and share text to `LinkRouter` (the desktop's strict parser and allowlist, shared). It never loads a URL from an intent into a WebView, and never starts another component from an intent extra (no intent redirection).
 - **Pending intents:**
-  - Every `PendingIntent` is `FLAG_IMMUTABLE` with an explicit component.
+  - Every `PendingIntent` is `FLAG_IMMUTABLE` with an explicit component. One exception, API 30 only: the media session's media-button `PendingIntent` (`setMediaButtonReceiver`) is `FLAG_MUTABLE` with an explicit component, because the system adds the `KeyEvent` with `fillIn`; an immutable one arrives with no key (seen in the 14.2.0 spike). API 31+ uses `setMediaButtonBroadcastReceiver(ComponentName)` and no `PendingIntent`. `MediaButtonReceiver` reads only the key code from it.
   - `taskAffinity=""` on every activity plus `singleTask` on the main one blocks task hijacking (StrandHogg; minSdk 30 is past the Android 10 platform fix).
 - **Media controllers:** `PlaybackService.onConnect` accepts the system UI, `ControllerInfo.isTrusted()` callers (Bluetooth, Assistant, the system media resumption) and our own package. Others get the session's default read-only commands: no custom commands, no "play from search/URI".
 - **No content provider other than the share `FileProvider`.** It shares only `cacheDir/share/`, which the share-card flow writes to, and it's cleaned after 1 hour. Read permission is granted only per-intent to the share target (no "Dirty Stream" surface: we never receive files through our own provider, and imports come from `ACTION_OPEN_DOCUMENT` streams, never from a sender-chosen file name).
@@ -212,6 +223,8 @@ sequenceDiagram
 - **Envelope `UNRA` v1:** magic, version, key level (TEE/StrongBox), the 12-byte IV, then ciphertext with tag. AAD is the header plus the purpose string.
 - **Lost key:** a key invalidated or missing (factory reset, restore to a new device, OEM bug) makes the blob unreadable. The engine treats that as signed out and an empty cache, deletes the blobs, and logs the reason without data.
 - **Prompts and limits:** no user-auth or unlocked-device requirement. One key per purpose keeps us far under target 37's 50,000-key cap.
+- **Bridge (ADR-0293):** Kotlin's `AndroidHost.seal`/`open`/`deleteKey` behind `IAndroidHost`; `KeyPermanentlyInvalidatedException` and `UnrecoverableKeyException` come back as NotFound, which the envelope reports as `KeyLost`. The key level is `KeyInfo.securityLevel` on API 31+ and `isInsideSecureHardware` on API 30.
+- **Tested on the API 30 emulator:** `tools/android/host-selftest.ps1` (seal, open, wrong AAD, tampering, another purpose, delete then `KeyLost`); `tools/android/backup-check.ps1` puts marker files in `files/`, `no_backup/`, `cache/`, `databases/` and `shared_prefs/`, backs up a control package and then the app through the local transport: bmgr answers "Backup is not allowed" and the store holds nothing of the app. Device-to-device transfer (API 31+, `dataExtractionRules`) isn't exercised by `bmgr` on API 30.
 
 **Who can read what:**
 
@@ -234,6 +247,7 @@ sequenceDiagram
 - **Proxy:** `ConnectivityManager.getDefaultProxy()` (a global or per-network HTTP proxy) is passed to curl. PAC URLs are not evaluated, and we fall back to direct, logged.
 - **Network kind:** `registerDefaultNetworkCallback` gives online/offline, `NOT_METERED`, `VALIDATED`, plus Data Saver from `getRestrictBackgroundStatus()`. These feed `NetworkKind` and the quality and download policy (ADR-0263).
 - **Jam and Connect:** the curl WebSocket API. The served leaf certificate comes from `CURLINFO_CERTINFO` for the identity binding (ADR-0190).
+- **Tested (14.1.3, `tools/android/host-selftest.ps1`, API 30 emulator):** `systemCaRoots()` returned 138 DER roots and not the user CA the script installs; curl with those roots refuses a server signed by that user CA ("SSL peer certificate ... was not OK"), and accepts it as a control when the CA is added. A global `http_proxy` reaches curl's terms through `SystemProxy`.
 
 ## The JS sandbox (14.1, ADR-0255)
 
@@ -324,6 +338,8 @@ sequenceDiagram
   - Only the Qt modules we import are deployed (Quick, QuickTemplates, Layouts, Effects, Svg, Network if needed); no Qt Quick Controls styles, QtWebView or Qt Multimedia.
   - Native libraries are stripped in the APK, with the unstripped ones kept as release artefacts for symbolication.
   - Budget < 30 MB, gate 35 MB.
+  - Trimmed from Qt's defaults (14.2.1, ADR-0290): Qt's storage permissions are removed in the manifest (`tools:node="remove"` for `READ/WRITE/MANAGE_EXTERNAL_STORAGE` and `READ_MEDIA_*`); the `qmltooling` plugins (QML debugger and profiler) and every image-format plugin except JPEG and WebP (album art) are excluded in `build.gradle`'s `packaging.jniLibs`; Qt's `qtprovider` FileProvider is not declared.
+- **Gradle dependencies (14.2.1, ADR-0289):** our APK build is Gradle 9.9.4 (wrapper hash pinned) and AGP 9.2.1, with Kotlin pinned to 2.4.21. `google()` serves only `com.android.*`, `androidx.*` and `com.google.android.*`; everything else comes from Maven Central. `app/android/package/gradle/verification-metadata.xml` pins the SHA-256 of every artifact the build resolves, so Gradle refuses any other file. Bumping a dependency means regenerating it (BUILD.md) and running the DEPENDENCIES.md checks.
 - **Alignment check:** `zipalign -c -P 16 -v 4` and a `llvm-readelf -l` check that every `LOAD` segment is aligned to ≥ 16 KB. Both fail the packaging script.
 - **Signing:**
   - `apksigner sign` with v2 + v3 schemes (v1 isn't needed at minSdk 30), using a release key outside the repository (NEEDS_YOU: custody).
@@ -349,7 +365,7 @@ sequenceDiagram
 
 ## Open questions / to fill in during implementation
 
-- **Engine survival:** does Qt 6.12 let the engine survive `MainActivity` destruction and re-enter `main()` in a live process (14.2.0 spike)?
+- **Engine survival:** answered by the 14.2.0 spike (ADR-0292): the engine survives, Qt can't re-enter `main()`, and a new UI restarts the process through `RestartActivity`.
 - **Seccomp:** may an app's isolated process install its own seccomp-bpf filter on every supported release (API 30 to 37)? It's inferred from Chromium, not stated in the Android docs (14.1 check).
 - **WebView sign-in:** does the music.youtube.com sign-in work in an Android WebView today? Which UA should the engine send with the cookies (14.4.0 spike, done by the user signing in themselves on a test device)?
 - **Native AAC on devices:** the `AMediaCodec` AAC decoder's behaviour on HE-AAC (itag 139) across OEMs.

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Merged into debug builds only (build.gradle's debug source set): the AndroidHost self-test,
+     run with `am instrument -w` by tools/android/host-selftest.ps1 (ADR-0293). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <instrumentation
+        android:name="com.unsignedhub.unrecorded.selftest.HostSelfTest"
+        android:targetPackage="com.unsignedhub.unrecorded"
+        android:label="AndroidHost self-test" />
+</manifest>

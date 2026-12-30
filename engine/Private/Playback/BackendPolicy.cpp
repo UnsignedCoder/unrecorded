@@ -43,6 +43,7 @@ bool ShouldRetryOnFallback(const Error& NativeError) {
         case ErrorCode::RegionRestricted:
         case ErrorCode::DeviceError:
         case ErrorCode::WebViewOutdated:
+        case ErrorCode::KeyLost:
             return false;
     }
     return false;

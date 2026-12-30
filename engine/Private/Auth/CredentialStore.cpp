@@ -52,8 +52,11 @@ Result<void> CredentialStore::Save(const CookieJar& Jar) const {
     if (Result<void> Written = WriteFileAtomic(FilePath, *Blob); !Written) {
         return MakeError(ErrorCode::IoError, "CredentialStore: cannot replace credential file: " + Written.error().Message);
     }
-    const bool bTpm = SecretProtector::DetectFormat(*Blob) == SecretFormat::TpmWrapped;
-    YTM_LOG(LogAuth, Info, "Saved {} session cookies ({})", Jar.Size(), bTpm ? "DPAPI + TPM-wrapped" : "DPAPI-encrypted; no usable TPM");
+    const SecretFormat Format = SecretProtector::DetectFormat(*Blob);
+    YTM_LOG(LogAuth, Info, "Saved {} session cookies ({})", Jar.Size(),
+            Format == SecretFormat::TpmWrapped        ? "DPAPI + TPM-wrapped"
+            : Format == SecretFormat::KeystoreWrapped ? "Keystore-sealed"
+                                                      : "DPAPI-encrypted; no usable TPM");
     return {};
 }
 
@@ -69,6 +72,14 @@ Result<CookieJar> CredentialStore::Load() const {
     }
 
     Result<SecretProtector::Unprotected> Opened = Protector.Unprotect(Blob);
+    if (!Opened && Opened.error().Code == ErrorCode::KeyLost) {
+        // Lost-key path (ADR-0287): the platform key that sealed the session is gone for good
+        // (Android factory reset, restore to a new phone, OEM bug). Treat it as signed out and
+        // delete the blob, so it isn't retried on every start. The reason, never the data, is logged.
+        YTM_LOG(LogAuth, Warning, "Stored session's key is gone ({}); signed out", Opened.error().Message);
+        (void)Clear();
+        return MakeError(ErrorCode::NotSignedIn, "stored session's key is gone; signed out");
+    }
     if (!Opened) {
         return MakeError(Opened.error().Code, "cannot decrypt stored session: " + Opened.error().Message);
     }

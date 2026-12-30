@@ -1,0 +1,147 @@
+// Unrecorded's Gradle build (ROADMAP 14.2). Qt 6.12.1's template (src/android/templates/build.gradle)
+// with three changes (ADR-0289):
+//  - each repository serves only its own groups, so a name published to the other one can't be
+//    substituted (dependency confusion); every artifact is also checked against
+//    gradle/verification-metadata.xml;
+//  - the Kotlin glue (src/com/unsignedhub/unrecorded) compiles with AGP 9's built-in Kotlin;
+//  - packaging drops Qt plugins the app doesn't use (ADR-0290).
+// androiddeployqt writes gradle.properties (androidCompileSdkVersion, qtAndroidDir...).
+
+buildscript {
+    repositories {
+        google {
+            content {
+                includeGroupByRegex 'com\\.android(\\..*)?'
+                includeGroupByRegex 'androidx\\..*'
+                includeGroupByRegex 'com\\.google\\.android(\\..*)?'
+                includeGroup 'com.google.testing.platform'
+            }
+        }
+        mavenCentral()
+    }
+
+    dependencies {
+        //noinspection AndroidGradlePluginVersion
+        classpath 'com.android.tools.build:gradle:9.2.1'
+        // AGP 9.2.1's built-in Kotlin is 2.2.10, whose build cache has CVE-2026-53914
+        // (GHSA-r937-wjx7-w2jp, unsafe deserialization). 2.4.20 fixes it (ADR-0289).
+        classpath 'org.jetbrains.kotlin:kotlin-gradle-plugin:2.4.21'
+    }
+
+    // AGP's own tooling (apksigner, lint, the zip and repository code) pulls libraries with
+    // published advisories. None of them ends up in the APK, but they run on our build machine,
+    // so they are lifted to fixed releases (ADR-0289, DEPENDENCIES.md "Android app Gradle
+    // dependencies"). The same list is applied to the lint tool's configuration below.
+    ext.toolingFixes = [
+        'org.bouncycastle:bcprov-jdk18on:1.87',
+        'org.bouncycastle:bcpkix-jdk18on:1.87',
+        'org.bouncycastle:bcutil-jdk18on:1.87',
+        'com.google.guava:guava:33.8.0-jre',
+        'org.apache.commons:commons-lang3:3.22.0',
+        'org.apache.httpcomponents:httpclient:4.5.14',
+        'org.apache.httpcomponents:httpmime:4.5.14',
+        'org.bitbucket.b_c:jose4j:0.9.7',
+        'org.jdom:jdom2:2.0.6.1']
+    configurations.classpath {
+        resolutionStrategy.force(toolingFixes)
+    }
+}
+
+repositories {
+    google {
+        content {
+            includeGroupByRegex 'com\\.android(\\..*)?'
+            includeGroupByRegex 'androidx\\..*'
+            includeGroupByRegex 'com\\.google\\.android(\\..*)?'
+        }
+    }
+    mavenCentral()
+}
+
+apply plugin: qtGradlePluginType
+
+// Lint (lintVital on release builds) and the Unified Test Platform run AGP's tooling in their
+// own configurations; they get the same fixes, and UTP's netty moves as one family.
+configurations.matching { it.name == 'androidLintTool' || it.name.startsWith('unified-test-platform') }.configureEach {
+    resolutionStrategy.force(toolingFixes)
+    resolutionStrategy.eachDependency { details ->
+        if (details.requested.group == 'io.netty' && !details.requested.name.startsWith('netty-tcnative')) {
+            details.useVersion '4.1.142.Final'
+            details.because 'netty 4.1.110 advisories (DEPENDENCIES.md)'
+        }
+    }
+}
+
+dependencies {
+    implementation fileTree(dir: 'libs', include: ['*.jar', '*.aar'])
+    // Qt's own Java code uses it (Qt 6.12.1 template pin); see docs/DEPENDENCIES.md.
+    //noinspection GradleDependency
+    implementation 'androidx.core:core:1.17.0'
+}
+
+android {
+    namespace = androidPackageName
+    compileSdkVersion androidCompileSdkVersion
+    buildToolsVersion androidBuildToolsVersion
+    ndkVersion = androidNdkVersion
+
+    sourceSets {
+        main {
+            manifest.srcFile 'AndroidManifest.xml'
+            java.srcDirs = [qtAndroidDir + '/src', 'src', 'java']
+            kotlin.srcDirs = [qtAndroidDir + '/src', 'src', 'kotlin']
+            aidl.srcDirs = [qtAndroidDir + '/src', 'src', 'aidl']
+            res.srcDirs = [qtAndroidDir + '/res', 'res']
+            resources.srcDirs = ['resources']
+            assets.srcDirs = ['assets']
+            jniLibs.srcDirs = ['libs']
+        }
+        // Debug builds only: the AndroidHost self-test instrumentation (ADR-0293).
+        debug {
+            manifest.srcFile 'debug/AndroidManifest.xml'
+            kotlin.srcDirs = ['debug/src']
+        }
+    }
+
+    tasks.withType(JavaCompile).configureEach {
+        options.compilerArgs += ['-Xlint:all']
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    androidResources {
+        // Do not compress Qt binary resources file
+        noCompress += 'rcc'
+    }
+
+    packaging {
+        jniLibs {
+            // extractNativeLibs=false: libraries stay stored and page-aligned in the APK.
+            useLegacyPackaging = false
+            // ADR-0290: no QML debugging/profiling hooks in any build, and only the image
+            // formats YouTube thumbnails use (JPEG, WebP; PNG is built into Qt Gui).
+            excludes += ['**/libplugins_qmltooling_*.so',
+                         '**/libplugins_imageformats_qgif_*.so',
+                         '**/libplugins_imageformats_qico_*.so',
+                         '**/libplugins_imageformats_qicns_*.so',
+                         '**/libplugins_imageformats_qtga_*.so',
+                         '**/libplugins_imageformats_qtiff_*.so',
+                         '**/libplugins_imageformats_qwbmp_*.so',
+                         '**/libplugins_imageformats_qsvg_*.so',
+                         '**/libplugins_imageformats_qpdf_*.so']
+        }
+    }
+
+    buildFeatures {
+        buildConfig = false
+    }
+
+    defaultConfig {
+        minSdkVersion qtMinSdkVersion
+        targetSdkVersion qtTargetSdkVersion
+        ndk.abiFilters = qtTargetAbiList.split(",")
+    }
+}

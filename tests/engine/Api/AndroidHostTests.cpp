@@ -58,7 +58,7 @@ TEST(AndroidHost, FakeKeystoreRoundTripsAndRejectsTamperingAndLostKeys) {
     ASSERT_TRUE(Sealed) << Sealed.error().ToString();
     EXPECT_EQ(Sealed->Level, HostKeyLevel::Tee);
     EXPECT_EQ(Sealed->Iv.size(), 12u);
-    EXPECT_EQ(Sealed->CiphertextWithTag.size(), Secret.size() + 8);
+    EXPECT_EQ(Sealed->CiphertextWithTag.size(), Secret.size() + FakeAndroidHost::TagBytes);
 
     Result<std::vector<std::uint8_t>> Opened = Host.Open("unrecorded.secrets.v1", Sealed->Iv, Sealed->CiphertextWithTag, Bytes("UNRA1|cookies"));
     ASSERT_TRUE(Opened) << Opened.error().ToString();

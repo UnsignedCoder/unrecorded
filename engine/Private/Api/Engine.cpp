@@ -50,8 +50,10 @@
 #include "engine/Public/Lyrics/YtmTimedProvider.h"
 #include "engine/Public/Net/HttpClient.h"
 #include "engine/Public/Api/IAndroidHost.h"
+#include "engine/Public/Crypto/KeystoreEnvelope.h"
 #include "engine/Public/Net/SystemProxy.h"
 #include "engine/Public/Net/NetworkMonitor.h"
+#include "engine/Public/Net/PlatformNetConfig.h"
 #include "engine/Public/Playback/FallbackBackend.h"
 #include "engine/Public/Playback/NativeBackend.h"
 #include "engine/Public/Playback/PlaybackReporter.h"
@@ -71,6 +73,22 @@ namespace {
             case InstanceEndReason::Error: return PlayEndReason::Error;
         }
         return PlayEndReason::Stopped;
+    }
+
+    /** System trust anchors (ADR-0288) and the network's proxy (SystemProxy.h) from the host. User CAs never come through here. */
+    void ApplyHostNetConfig(IAndroidHost& Host) {
+        if (Result<std::vector<std::vector<std::uint8_t>>> Roots = Host.SystemCaRoots(); Roots && !Roots->empty()) {
+            int Skipped = 0;
+            std::string Pem = PlatformNetConfig::DerCertificatesToPem(*Roots, Skipped);
+            YTM_LOG(LogNet, Info, "Trusting {} system CA roots{}", Roots->size() - static_cast<std::size_t>(Skipped),
+                    Skipped ? std::format(" ({} malformed skipped)", Skipped) : std::string());
+            PlatformNetConfig::SetCaBundlePem(std::move(Pem));
+        } else {
+            // Fail closed: with no anchors OpenSSL trusts nothing and every TLS request fails.
+            YTM_LOG(LogNet, Error, "No system CA roots from the platform ({}); TLS will fail", Roots ? std::string("empty list") : Roots.error().ToString());
+            PlatformNetConfig::SetCaBundlePem({});
+        }
+        SystemProxy::SetHost(Host.DefaultProxy());
     }
 } // namespace
 
@@ -835,6 +853,17 @@ Engine::~Engine() {
     if (Pimpl->Host) {
         Pimpl->Host->SetNetworkListener({}); // returns once no host callback still runs against Network
     }
+    struct ClearHost {
+        std::shared_ptr<IAndroidHost> Host;
+        ~ClearHost() {
+            // Last, after everything that may still seal a secret (queue, history, reporter flush).
+            if (Host && KeystoreEnvelope::GetProcessHost() == Host) {
+                KeystoreEnvelope::SetProcessHost(nullptr);
+                PlatformNetConfig::Reset();
+                SystemProxy::SetHost(std::nullopt);
+            }
+        }
+    } ClearAtEnd{Pimpl->Host};
     {
         std::scoped_lock Lock(Pimpl->MigrationMutex);
         Pimpl->MigrationSvc.reset(); // joins the migration worker while the pool can still finish its commands
@@ -872,13 +901,19 @@ Result<std::unique_ptr<Engine>> Engine::Create(const EngineOptions& Options, std
     I.Options = Options;
     // v21 (ADR-0251): with a platform host, online/offline comes from its network callback.
     if (Host) {
-        I.Network = std::make_unique<NetworkMonitor>(NetworkMonitor::HostDriven{}, Host->CurrentNetwork().bOnline);
+        // Secrets first (ADR-0287): CredentialStore and the cache key below open UNRA envelopes
+        // through this host's Keystore.
+        KeystoreEnvelope::SetProcessHost(Host);
+        // Trust anchors (ADR-0288) and the proxy before the first request.
+        ApplyHostNetConfig(*Host);
+        const HostNetworkState Now = Host->CurrentNetwork();
+        I.Network = std::make_unique<NetworkMonitor>(NetworkMonitor::HostDriven{}, Now.bOnline);
+        I.Network->SetHostState(Now.bOnline, Now.bUnmetered, Now.bDataSaver);
         I.Host = std::move(Host);
-        // The network's proxy (SystemProxy.h), again on every network change: each has its own.
-        SystemProxy::SetHost(I.Host->DefaultProxy());
         I.Host->SetNetworkListener([Net = I.Network.get(), Platform = I.Host.get()](const HostNetworkState& State) {
+            // A network change can bring a new per-network proxy (SystemProxy.h).
             SystemProxy::SetHost(Platform->DefaultProxy());
-            Net->SetOnline(State.bOnline);
+            Net->SetHostState(State.bOnline, State.bUnmetered, State.bDataSaver);
         });
     } else {
         I.Network = std::make_unique<NetworkMonitor>();

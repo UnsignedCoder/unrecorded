@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Platform network stack (WebView, DownloadManager, any Java HTTP): no cleartext, system CAs only,
+     never user-installed ones. The engine's curl gets the same system roots over JNI (ADR-0288). -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

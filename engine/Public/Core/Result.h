@@ -46,6 +46,13 @@ namespace unsignedhx {
         // --- Platform ---
         /** The WebView2 runtime is missing or older than the minimum we accept (update Edge WebView2). */
         WebViewOutdated,
+        /**
+         * A stored secret's platform key is gone for good (Android: the Keystore key was deleted
+         * or invalidated by a factory reset, a restore to another device or an OEM bug). The
+         * blob can never be opened again: callers delete it and start clean (ADR-0287). Appended
+         * last so the earlier values keep their numbers.
+         */
+        KeyLost,
     };
 
     /** @brief Stable display name for an ErrorCode (used in logs and the UI). */

@@ -292,6 +292,7 @@ Result<SecretProtector::Unprotected> SecretProtector::Unprotect(const std::span<
     std::vector<std::uint8_t> Dpapi;
     switch (Format) {
         case SecretFormat::Unknown:
+        case SecretFormat::KeystoreWrapped: // Android's format; DetectFormat never reports it here
             return MakeError(ErrorCode::CryptoError, "not a protected secret");
         case SecretFormat::DpapiOnly:
             Dpapi.assign(Blob.begin(), Blob.end());

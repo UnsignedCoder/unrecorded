@@ -1,11 +1,26 @@
 #pragma once
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <functional>
 #include <mutex>
 #include <thread>
 
 namespace unsignedhx {
+    /**
+     * @brief What kind of network the default route is, for the quality and download policy
+     *        (ADR-0263, ADR-0291). The desktop poller knows only online/offline and reports
+     *        Unmetered when online.
+     */
+    enum class NetworkKind : std::uint8_t {
+        /** No default network with internet. */
+        Offline,
+        /** Wi-Fi or Ethernet (`NET_CAPABILITY_NOT_METERED`). */
+        Unmetered,
+        /** Mobile data or a hotspot marked metered. */
+        Metered,
+    };
+
     /**
      * @brief Online/offline detection for offline mode (plan 5.7).
      *
@@ -46,6 +61,16 @@ namespace unsignedhx {
         void ReportNetworkFailure();
         /** @brief A new state from the platform (host-driven mode). Calls the change callback if it differs. */
         void SetOnline(bool bNow);
+        /**
+         * @brief The platform's full view of the default network (host-driven mode, Android's
+         *        `registerDefaultNetworkCallback` and Data Saver): updates the kind and Data Saver,
+         *        then SetOnline(bNowOnline).
+         */
+        void SetHostState(bool bNowOnline, bool bUnmetered, bool bDataSaver);
+        /** @brief Offline, Unmetered or Metered. Polling mode: Unmetered whenever online. */
+        NetworkKind GetKind() const;
+        /** @brief Android Data Saver is on for this app (background data restricted); always false on the desktop. */
+        bool IsDataSaver() const { return bDataSaver.load(); }
         /** @brief One synchronous connectivity probe (also used by the poll loop). Platform file. */
         static bool QueryOnline();
 
@@ -53,6 +78,10 @@ namespace unsignedhx {
         void Update(bool bNow);
         std::atomic<bool> bOnline{true};
         std::atomic<bool> bForceCheck{false};
+        /** Host-driven: the default network is not metered. Polling mode keeps true. */
+        std::atomic<bool> bUnmetered{true};
+        /** Host-driven: Data Saver restricts this app. */
+        std::atomic<bool> bDataSaver{false};
         bool bHostDriven = false;
         std::mutex CallbackMutex;
         ChangeCallback OnChange;
