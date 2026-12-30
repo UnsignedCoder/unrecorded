@@ -1,13 +1,23 @@
 #pragma once
 // Generates a stereo 44.1 kHz AAC .m4a containing a pure sine tone, using Windows' built-in
-// Media Foundation AAC encoder. Tests use it instead of committed binary fixtures.
+// Media Foundation AAC encoder, or on Android the platform AAC encoder (AMediaCodec) with the
+// frames wrapped in a YouTube-shaped fMP4 (Mp4TestFile.h; 14.1.9). Tests use it instead of
+// committed binary fixtures.
 
+#if defined(_WIN32)
 #include <windows.h>
 #include <mfapi.h>
 #include <mfidl.h>
 #include <mfreadwrite.h>
 #include <wrl/client.h>
+#elif defined(__ANDROID__)
+#include <fstream>
 
+#include "AndroidAacEncode.h"
+#include "Mp4TestFile.h"
+#endif
+
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
@@ -16,6 +26,31 @@
 
 namespace unsignedhx::Testing {
 
+#if defined(__ANDROID__)
+/**
+ * @return true on success. LeftHz/RightHz let tests check channel order. The file has an edit
+ *         list hiding the encoder's 2048 frames of priming, like a YouTube stream, and a fragment
+ *         about every second with a sidx.
+ */
+inline bool WriteSineM4a(const std::filesystem::path& Path, const double Seconds, const double LeftHz, const double RightHz,
+                         const bool bChirpLeft = false) {
+    AacTone Tone = EncodeSineAac(Seconds, LeftHz, RightHz, bChirpLeft);
+    if (Tone.Frames.empty()) {
+        return false;
+    }
+    Mp4::Spec S;
+    S.Fragments = static_cast<int>(std::max<std::size_t>(1, (Tone.Frames.size() + 42) / 43));
+    S.Frames = std::move(Tone.Frames);
+    S.bWithEdts = true;
+    S.EditMediaTime = 2048;
+    const Mp4::ByteVec File = Mp4::MakeFragmented(S);
+    std::error_code Ec;
+    std::filesystem::remove(Path, Ec);
+    std::ofstream Out(Path, std::ios::binary);
+    Out.write(reinterpret_cast<const char*>(File.data()), static_cast<std::streamsize>(File.size()));
+    return static_cast<bool>(Out);
+}
+#elif defined(_WIN32)
 /** @return true on success. LeftHz/RightHz let tests check channel order. */
 inline bool WriteSineM4a(const std::filesystem::path& Path, const double Seconds, const double LeftHz, const double RightHz,
                          const bool bChirpLeft = false) {
@@ -87,6 +122,7 @@ inline bool WriteSineM4a(const std::filesystem::path& Path, const double Seconds
     }
     return SUCCEEDED(Writer->Finalize());
 }
+#endif
 
 /** Estimates a mono channel's frequency from zero crossings. */
 inline double EstimateFrequency(const std::vector<float>& Interleaved, const std::size_t Channel, const std::size_t Channels, const double Rate) {

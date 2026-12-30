@@ -65,6 +65,7 @@ namespace {
         return Path;
     }
 
+#if defined(_WIN32)
     /** The raw AAC frames of the Media Foundation-encoded test file (MF reads them, undecoded). */
     std::vector<ByteVec> EncodedFrames() {
         using Microsoft::WRL::ComPtr;
@@ -93,6 +94,13 @@ namespace {
         }
         return Frames;
     }
+#else
+    /** Raw AAC frames of a 5 s 440/880 Hz tone from the platform encoder (AMediaCodec). */
+    std::vector<ByteVec> EncodedFrames() {
+        static const std::vector<ByteVec> Frames = Testing::EncodeSineAac(5.0, 440.0, 880.0).Frames;
+        return Frames;
+    }
+#endif
 
     std::filesystem::path WriteTemp(const char* Name, const ByteVec& Bytes) {
         const auto P = Testing::TestTempDir("ytm-audio-tests") / Name;
