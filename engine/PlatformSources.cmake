@@ -58,12 +58,18 @@ set(YTM_ENGINE_SEAM_SOURCES_POSIX
 set(YTM_ENGINE_SEAM_SOURCES_ANDROID
         Private/Platform/Android/LogSink.cpp)
 
+# POSIX halves Android leaves out with their module (ADR-0262, 14.1.8): the OAuth loopback
+# listener belongs to the Spotify migration, which engine/CMakeLists.txt compiles out there.
+set(YTM_ENGINE_SEAM_SOURCES_ANDROID_DROPPED
+        Private/Platform/Posix/OAuthLoopback.cpp)
+
 # The list for the platform being built: Android files replace their POSIX namesakes.
 if (WIN32)
     set(YTM_ENGINE_SEAM_SOURCES ${YTM_ENGINE_SEAM_SOURCES_WIN})
 else ()
     set(YTM_ENGINE_SEAM_SOURCES ${YTM_ENGINE_SEAM_SOURCES_POSIX})
     if (ANDROID)
+        list(REMOVE_ITEM YTM_ENGINE_SEAM_SOURCES ${YTM_ENGINE_SEAM_SOURCES_ANDROID_DROPPED})
         foreach (_ytmAndroidSource IN LISTS YTM_ENGINE_SEAM_SOURCES_ANDROID)
             get_filename_component(_ytmName ${_ytmAndroidSource} NAME)
             list(REMOVE_ITEM YTM_ENGINE_SEAM_SOURCES Private/Platform/Posix/${_ytmName})
