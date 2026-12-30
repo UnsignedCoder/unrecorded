@@ -56,7 +56,7 @@ $sources = @(
     'tests/engine/Crypto/CryptoVectorsMain.cpp') -join ' '
 # Android's Configure options (ports/openssl/portfile.cmake) plus no-apps and no-autoload-config
 # (the Android triplet's OPENSSL_NO_AUTOLOAD_CONFIG).
-$configure = 'no-shared no-tests no-docs no-dtls no-rfc3779 no-srp no-ssl3 no-comp no-engine no-dynamic-engine no-apps no-autoload-config'
+$configure = 'no-shared no-tests no-docs no-dtls no-rfc3779 no-srp no-ssl3 no-comp no-engine no-dynamic-engine no-legacy no-apps no-autoload-config'
 $script = @"
 set -e
 apk add --no-cache --quiet build-base perl linux-headers
