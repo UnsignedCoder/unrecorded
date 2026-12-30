@@ -1143,3 +1143,13 @@ flowchart TD
 - Sections: 1. source (Connect Spotify with the numbered `GuideStep` guide while no client id is saved, then "Connect Spotify"; or the export with its four steps and a FolderDialog), 2. what to bring over (toggles per part and per playlist, the time estimate), progress (bar, counts, current song, Pause/Resume/Cancel), the review list (candidates with "Use this", own search, skip, "Add the chosen songs"), and Two-way sync (source of truth, pairs, preview with "I understand N songs will be removed", running pairs with guard prompts, Undo, the off switch).
 - `MigrationBridge` holds no token: `state` is `SnapshotToVariant(MigrationSnapshot)`; titles are untrusted and rendered by `Label`/`Toggle` (plain text). `copyRedirectUri()` puts the redirect URI on the clipboard; the client id and port are settings (`migration.spotify_client_id`, validated as 32 hex characters by SettingsBridge; `migration.spotify_port`).
 - Screenshots: run `ytm_qml_tests -input tests/qml/tst_migrate.qml` with `YTM_SHOTS_DIR` set (QuickTestMain exposes it as `ytmShotsDir`).
+
+## Phone shell (14.5, ADR-0280 to ADR-0285)
+
+The phone UI lives in `app/qml/mobile/` (prefix `M`) in the same `YtmDesktop` module; `docs/ui/MOBILE_UX.md` "As built (14.5)" lists the components. It reuses the desktop's singletons (Theme, ThemeManager, Actions, ItemMenus, PlayerUi, the Router API) and adds `MTokens` and `MOverlays` (QML) and `MobilePlatform` (C++). Desktop QML is unchanged except `MenuItem.shown`/`destructive` (ADR-0283). `ytm-mobile-preview` (debug builds only, ADR-0285) shows it at phone size:
+
+```
+ytm-mobile-preview [--width 412 --height 915] [--theme default|amoled|nord|catppuccin_mocha|system] [--light --seed #3b6ea5] [--font-scale 2] [--insets 24,24,0,0]
+                   [--api 34] [--screen-reader] [--scenario search|library|detail|playlist|settings|account|themes|context|nowplaying|snackbar|scrolled]
+                   [--shot file.png]
+```

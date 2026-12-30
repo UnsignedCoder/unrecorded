@@ -85,8 +85,20 @@ namespace unsignedhx {
         Q_PROPERTY(QVariantMap visualizer READ GetVisualizer NOTIFY changed)
         /** Name of the loaded theme. */
         Q_PROPERTY(QString name READ GetName NOTIFY changed)
+        /** The phone UI (app/qml/mobile, ADR-0280): mobile motion defaults and the theme's `mobile` section apply. */
+        Q_PROPERTY(bool mobile READ IsMobile NOTIFY changed)
 
     public:
+        /**
+         * @brief Which UI the tokens serve (ADR-0280). The tokens keep their names; only the defaults differ.
+         */
+        enum class FormFactor {
+            /** The desktop shell (app/qml/shell): desktop motion durations, the Windows UI font. */
+            Desktop,
+            /** The phone shell (app/qml/mobile): Material-range durations (MOBILE_UX.md "Motion"), the system font. */
+            Mobile
+        };
+
         /**
          * QML uses create() (the shared Instance()). The constructor is private on purpose: with a
          * public default constructor QML builds its own separate instance and ignores create(),
@@ -129,6 +141,26 @@ namespace unsignedhx {
          * @param bEnabled False turns every animation off (all tokens 0).
          */
         void SetUserMotion(double Scale, bool bEnabled);
+        /**
+         * @brief Picks the defaults for a UI (ADR-0280) and resets to Default Dark with them, so call
+         *        it before the saved theme is applied. On Mobile a theme document's top-level
+         *        `motion` is ignored (the built-in themes carry desktop durations) and its optional
+         *        `mobile.motion` section is read instead, with the same ranges.
+         * @param Kind Desktop (the default) or Mobile.
+         */
+        void SetFormFactor(FormFactor Kind);
+        /** @brief The current form factor. */
+        FormFactor GetFormFactor() const { return Form; }
+        bool IsMobile() const { return Form == FormFactor::Mobile; }
+
+        /**
+         * @brief The system's animation scale (Android's ANIMATOR_DURATION_SCALE, MOBILE_UX.md
+         *        "Reduced motion"), layered like SetSystemOverrides: 0 turns every token to 0, any
+         *        other value multiplies the durations together with the user's speed.
+         * @param Scale Clamped to [0, 10]; 1 means no change.
+         */
+        void SetSystemMotionScale(double Scale);
+
         /** @brief The multiplier for a speed setting: "fast" 0.6, "relaxed" 1.5, anything else 1. */
         static double SpeedScale(const QString& Speed);
 
@@ -166,7 +198,7 @@ namespace unsignedhx {
         QVariantMap GetMotion() const;
         QVariantMap GetMaterial() const { return Material; }
         double GetMotionScale() const { return MotionScale; }
-        bool IsAnimationsEnabled() const { return bUserMotionEnabled && !bSystemReducedMotion; }
+        bool IsAnimationsEnabled() const { return bUserMotionEnabled && !bSystemReducedMotion && SystemMotionScale > 0; }
         QVariantMap GetVisualizer() const { return Visualizer; }
         QString GetName() const { return Name; }
 
@@ -181,6 +213,10 @@ namespace unsignedhx {
             return SystemColours.contains(Token) ? SystemColours.value(Token) : Colours.value(Token);
         }
 
+        /** Desktop or Mobile defaults (SetFormFactor). */
+        FormFactor Form = FormFactor::Desktop;
+        /** Android's animator duration scale (SetSystemMotionScale); 0 = no animation. */
+        double SystemMotionScale = 1.0;
         /** Windows "Animation effects" off: GetMotion() returns zeros. */
         bool bSystemReducedMotion = false;
         /** The user's speed multiplier (SetUserMotion). */

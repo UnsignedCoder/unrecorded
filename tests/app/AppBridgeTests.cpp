@@ -34,6 +34,8 @@
 #include "app/Public/Design/Theme.h"
 #include "app/Public/Design/SkinManager.h"
 #include "app/Public/Design/ThemeManager.h"
+#include "app/Public/Design/DynamicColourTheme.h"
+#include "app/Public/Platform/MobilePlatform.h"
 #include "app/Public/Platform/SystemAccessibility.h"
 #include "app/Public/Models/PageModels.h"
 #include "app/Public/Models/SearchModels.h"
@@ -1325,8 +1327,10 @@ private slots:
         const QRegularExpression Literal(QStringLiteral("\\bduration:\\s*[0-9(]"));
         const QRegularExpression Duration(QStringLiteral("\\bduration:\\s*([^;\\n}]*)"));
         int Durations = 0;
+        int MobileFiles = 0;
         while (It.hasNext()) {
             const QString Path = It.next();
+            MobileFiles += Path.contains(QStringLiteral("/mobile/")) ? 1 : 0;
             QFile F(Path);
             QVERIFY(F.open(QIODevice::ReadOnly));
             const QString Source = QString::fromUtf8(F.readAll());
@@ -1340,6 +1344,7 @@ private slots:
             }
         }
         QVERIFY(Durations > 30);
+        QVERIFY2(MobileFiles >= 30, "the phone UI (qml/mobile, 14.5.1) is covered by the rule too");
     }
 
     void UrlInterceptorBlocksUncRemoteAndOutsideFiles() {
@@ -2369,6 +2374,134 @@ private slots:
             const qsizetype RawTexts = Text.count(QRegularExpression(QStringLiteral("\\bText \\{")));
             QVERIFY2(RawTexts <= Text.count(QStringLiteral("Text.PlainText")), qPrintable(Name));
         }
+    }
+
+    // --- 14.5: the phone form factor, dynamic colour and the platform interface ---
+    void MobileFormFactorHasItsOwnMotionAndNoDesktopFont() {
+        const auto Owner = Theme::MakeStandalone();
+        Theme& T = *Owner;
+        const int DesktopPage = T.GetMotion().value(QStringLiteral("page")).toInt();
+        T.SetFormFactor(Theme::FormFactor::Mobile);
+        QVERIFY(T.IsMobile());
+        QCOMPARE(T.GetMotion().value(QStringLiteral("page")).toInt(), 300);
+        QCOMPARE(T.GetMotion().value(QStringLiteral("panel")).toInt(), 350);
+        QVERIFY(T.GetMotion().value(QStringLiteral("page")).toInt() != DesktopPage);
+        QVERIFY(T.GetFontFamily().isEmpty()); // the system font (Roboto / the OEM's) on phones
+        // A theme's top-level motion is the desktop's; phones read mobile.motion.
+        QJsonObject Doc{{"name", "T"},
+                        {"motion", QJsonObject{{"page", 111}}},
+                        {"mobile", QJsonObject{{"motion", QJsonObject{{"page", 280}, {"panel", 5000}}}}}};
+        const QStringList Problems = T.Load(Doc);
+        QCOMPARE(T.GetMotion().value(QStringLiteral("page")).toInt(), 280);
+        QVERIFY2(!Problems.isEmpty(), "an out-of-range mobile.motion value is reported");
+        QCOMPARE(T.GetMotion().value(QStringLiteral("panel")).toInt(), 350); // rejected value keeps the default
+        const QJsonObject Out = T.ToJson();
+        QVERIFY(Out.contains(QStringLiteral("mobile")));
+        QVERIFY(!Out.contains(QStringLiteral("motion")));
+        // Android's animator scale multiplies every duration; 0 turns motion off.
+        T.SetSystemMotionScale(0.5);
+        QCOMPARE(T.GetMotion().value(QStringLiteral("page")).toInt(), 140);
+        T.SetSystemMotionScale(0);
+        QVERIFY(!T.IsAnimationsEnabled());
+        QCOMPARE(T.GetMotion().value(QStringLiteral("page")).toInt(), 0);
+        T.SetSystemMotionScale(1);
+        QVERIFY(T.IsAnimationsEnabled());
+        // Desktop ignores the mobile section (and says nothing about it).
+        T.SetFormFactor(Theme::FormFactor::Desktop);
+        QVERIFY(T.Load(Doc).isEmpty() || !T.Load(Doc).join(' ').contains(QStringLiteral("mobile")));
+        QCOMPARE(T.GetMotion().value(QStringLiteral("page")).toInt(), 111);
+    }
+
+    void DynamicColourThemesMeetContrastForAnySeed() {
+        const QStringList Seeds{"#6750a4", "#3b6ea5", "#b3261e", "#ffd600", "#00a86b", "#808080", "#000000", "#ffffff", "#ff00ff"};
+        for (const QString& Seed : Seeds) {
+            const DynamicColourTheme::Palette P = DynamicColourTheme::TonesFromSeed(QColor(Seed));
+            QVERIFY2(DynamicColourTheme::IsComplete(P), qPrintable(Seed));
+            for (const bool bDark : {true, false}) {
+                const QJsonObject Doc = DynamicColourTheme::Build(P, bDark);
+                const QString What = Seed + (bDark ? QStringLiteral(" dark") : QStringLiteral(" light"));
+                QVERIFY2(!Doc.isEmpty(), qPrintable(What));
+                QCOMPARE(Doc.value(QStringLiteral("name")).toString(), QStringLiteral("System colours"));
+                const QJsonObject C = Doc.value(QStringLiteral("colors")).toObject();
+                const auto Col = [&C](const char* Key) { return QColor(C.value(QLatin1String(Key)).toString()); };
+                QVERIFY2(DynamicColourTheme::Contrast(Col("textPrimary"), Col("background")) >= 4.5, qPrintable(What));
+                QVERIFY2(DynamicColourTheme::Contrast(Col("textPrimary"), Col("surfaceRaised")) >= 4.5, qPrintable(What));
+                QVERIFY2(DynamicColourTheme::Contrast(Col("textSecondary"), Col("background")) >= 4.5, qPrintable(What));
+                QVERIFY2(DynamicColourTheme::Contrast(Col("accent"), Col("background")) >= 3.0, qPrintable(What));
+                QVERIFY2(DynamicColourTheme::Contrast(Col("accentText"), Col("accent")) >= 4.5, qPrintable(What));
+                // The theme loads cleanly into a real Theme.
+                const auto Owner = Theme::MakeStandalone();
+                QVERIFY2(Owner->Load(Doc).isEmpty(), qPrintable(What + QStringLiteral(": ") + Owner->Load(Doc).join(QStringLiteral("; "))));
+            }
+        }
+        // An incomplete palette builds nothing.
+        DynamicColourTheme::Palette Missing = DynamicColourTheme::TonesFromSeed(QColor("#6750a4"));
+        Missing.Neutral2.remove(500);
+        QVERIFY(!DynamicColourTheme::IsComplete(Missing));
+        QVERIFY(DynamicColourTheme::Build(Missing, true).isEmpty());
+    }
+
+    void SystemColoursThemeIsListedOnlyWhenOffered() {
+        QTemporaryDir Dir;
+        const auto Owner = Theme::MakeStandalone();
+        ThemeManager M(*Owner, Dir.filePath("themes").toStdWString(), Dir.filePath("settings.json").toStdWString());
+        QCOMPARE(M.GetThemes().size(), 4);
+        QVERIFY(!M.apply(QStringLiteral("builtin:system")));
+        const QJsonObject Doc = DynamicColourTheme::Build(DynamicColourTheme::TonesFromSeed(QColor("#3b6ea5")), true);
+        M.SetSystemColours(Doc);
+        const QVariantList Themes = M.GetThemes();
+        QCOMPARE(Themes.size(), 5);
+        QCOMPARE(Themes[1].toMap().value("id").toString(), QStringLiteral("builtin:system")); // second, after the default
+        QVERIFY(M.apply(QStringLiteral("builtin:system")));
+        QCOMPARE(Owner->GetName(), QStringLiteral("System colours"));
+        // The wallpaper changes: the applied theme follows.
+        M.SetSystemColours(DynamicColourTheme::Build(DynamicColourTheme::TonesFromSeed(QColor("#b3261e")), true));
+        QCOMPARE(M.GetCurrentId(), QStringLiteral("builtin:system"));
+        // Dynamic colour goes away (Android 11, a restore elsewhere): back to the default theme.
+        M.SetSystemColours({});
+        QCOMPARE(M.GetThemes().size(), 4);
+        QCOMPARE(M.GetCurrentId(), QStringLiteral("builtin:default"));
+    }
+
+    void HapticKindsMapToAndroidConstantsWithFallbacks() {
+        QCOMPARE(MobilePlatform::HapticConstant(QStringLiteral("longPress"), 34), 0);
+        QCOMPARE(MobilePlatform::HapticConstant(QStringLiteral("confirm"), 34), 16);
+        QCOMPARE(MobilePlatform::HapticConstant(QStringLiteral("toggleOn"), 34), 21);
+        QCOMPARE(MobilePlatform::HapticConstant(QStringLiteral("segmentTick"), 34), 26);
+        QCOMPARE(MobilePlatform::HapticConstant(QStringLiteral("virtualKey"), 30), 1);
+        // Older systems get an older constant, never one they don't know.
+        QVERIFY(MobilePlatform::HapticConstant(QStringLiteral("toggleOn"), 30) != 21);
+        QVERIFY(MobilePlatform::HapticConstant(QStringLiteral("confirm"), 29) != 16);
+        QCOMPARE(MobilePlatform::HapticConstant(QStringLiteral("nonsense"), 34), -1);
+    }
+
+    void MobilePlatformSimulationFeedsThemeAndColours() {
+        MobilePlatform& P = MobilePlatform::Instance();
+        QVERIFY(!P.IsAndroid());
+        QSignalSpy Changed(&P, &MobilePlatform::changed);
+        QVERIFY(P.simulate({{"reset", true}, {"insetTop", 30}, {"insetBottom", -5}, {"fontScale", 2.0}, {"animatorScale", 0}}));
+        QCOMPARE(P.GetInsetTop(), 30.0);
+        QCOMPARE(P.GetInsetBottom(), 0.0); // clamped
+        QCOMPARE(P.GetFontScale(), 2.0);
+        QVERIFY(!Theme::Instance().IsAnimationsEnabled());
+        QVERIFY(Changed.count() >= 1);
+        // Dynamic colour needs API 31 and a palette.
+        QVERIFY(P.simulate({{"apiLevel", 30}, {"seed", "#3b6ea5"}}));
+        QVERIFY(!P.IsDynamicColourAvailable());
+        QVERIFY(P.simulate({{"apiLevel", 33}}));
+        QVERIFY(P.IsDynamicColourAvailable());
+        QVERIFY(P.simulate({{"seed", ""}}));
+        QVERIFY(!P.IsDynamicColourAvailable());
+        // Haptics: counted, and silent under a screen reader.
+        QVERIFY(P.simulate({{"reset", true}}));
+        QVERIFY(Theme::Instance().IsAnimationsEnabled());
+        const int Before = P.GetHapticCount();
+        QVERIFY(P.haptic(QStringLiteral("confirm")));
+        QCOMPARE(P.GetHapticCount(), Before + 1);
+        QVERIFY(!P.haptic(QStringLiteral("nonsense")));
+        QVERIFY(P.simulate({{"screenReader", true}}));
+        QVERIFY(!P.haptic(QStringLiteral("confirm")));
+        QVERIFY(P.simulate({{"reset", true}}));
     }
 };
 

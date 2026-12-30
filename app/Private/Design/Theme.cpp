@@ -101,14 +101,25 @@ void Theme::Reset() {
         // over artwork and white controls alike (UI polish 2026-11-27).
         {"tooltip", QColor("#eb0b0b0d")},
     };
-    // Windows 11's own variable UI font (ADR-0019); Segoe UI as the fallback on Windows 10.
-    FontFamily = QStringLiteral("Segoe UI Variable Text");
+    // Windows 11's own variable UI font (ADR-0019); Segoe UI as the fallback on Windows 10. The
+    // phone keeps the system UI font (Roboto or the OEM's, MOBILE_UX.md): empty = the platform default.
+    FontFamily = Form == FormFactor::Mobile ? QString() : QStringLiteral("Segoe UI Variable Text");
     Font = {{"caption", 12}, {"body", 14}, {"title", 16}, {"headline", 24}, {"display", 32}};
     Spacing = {{"xs", 4}, {"s", 8}, {"m", 12}, {"l", 16}, {"xl", 24}, {"xxl", 32}};
     Radius = {{"s", 4}, {"m", 8}, {"l", 12}, {"pill", 999}};
     // Quick and interruptible (ADR-0150): nothing the user waits on takes more than a third of a second.
     Motion = {{"fast", 120},    {"normal", 200},  {"slow", 320},      {"page", 220},     {"panel", 260},
               {"list", 180},    {"shimmer", 1300}, {"spinner", 900}, {"ambient", 48000}, {"splash", 1200}};
+    if (Form == FormFactor::Mobile) {
+        // Material 3's duration ranges (MOBILE_UX.md "Motion", ADR-0280): a phone's moves cover
+        // more of the screen than a desktop's, so they get a little more time.
+        Motion.insert("fast", 100);
+        Motion.insert("normal", 250);
+        Motion.insert("slow", 400);
+        Motion.insert("page", 300);
+        Motion.insert("panel", 350);
+        Motion.insert("list", 200);
+    }
     Material = {{"blur", 48}, {"saturation", 0.35}, {"elevation", 8}};
     Visualizer = {{"opacity", 1.0}, {"resolution", 0.25}};
     emit changed();
@@ -141,8 +152,17 @@ QStringList Theme::Load(const QJsonObject& Document) {
     }
     QMap<QString, QVariantMap*> Targets = {{"font", &Font},     {"spacing", &Spacing},   {"radius", &Radius},
                                            {"motion", &Motion}, {"material", &Material}, {"visualizer", &Visualizer}};
+    // On the phone the top-level motion is the desktop's (every built-in theme carries desktop
+    // durations); a theme tunes the phone in its `mobile` section instead (ADR-0280).
+    const QJsonObject MobileSection = Document.value("mobile").toObject();
+    for (auto It = MobileSection.begin(); It != MobileSection.end(); ++It) {
+        if (It.key() != QLatin1String("motion")) {
+            Problems << QStringLiteral("unknown mobile token group '%1' ignored").arg(It.key().left(40));
+        }
+    }
     for (auto Group = NumericGroups().begin(); Group != NumericGroups().end(); ++Group) {
-        const QJsonObject In = Document.value(Group.key()).toObject();
+        const bool bMobileMotion = Form == FormFactor::Mobile && Group.key() == QLatin1String("motion");
+        const QJsonObject In = bMobileMotion ? MobileSection.value("motion").toObject() : Document.value(Group.key()).toObject();
         for (auto It = In.begin(); It != In.end(); ++It) {
             const auto Allowed = Group.value().find(It.key());
             if (Allowed == Group.value().end()) {
@@ -156,7 +176,7 @@ QStringList Theme::Load(const QJsonObject& Document) {
     }
     for (auto It = Document.begin(); It != Document.end(); ++It) {
         static const QStringList Known = {"name",   "colors",   "fontFamily", "font",    "spacing", "radius",
-                                          "motion", "material", "visualizer", "version", "author"};
+                                          "motion", "material", "visualizer", "version", "author", "mobile"};
         if (!Known.contains(It.key())) {
             Problems << QStringLiteral("unknown section '%1' ignored").arg(It.key().left(40));
         }
@@ -168,6 +188,20 @@ QStringList Theme::Load(const QJsonObject& Document) {
 void Theme::SetSystemOverrides(const bool bReducedMotion, QMap<QString, QColor> HighContrastColours) {
     bSystemReducedMotion = bReducedMotion;
     SystemColours = std::move(HighContrastColours);
+    emit changed();
+}
+
+void Theme::SetFormFactor(const FormFactor Kind) {
+    Form = Kind;
+    Reset();
+}
+
+void Theme::SetSystemMotionScale(const double Scale) {
+    const double Clamped = std::clamp(Scale, 0.0, 10.0);
+    if (Clamped == SystemMotionScale) {
+        return;
+    }
+    SystemMotionScale = Clamped;
     emit changed();
 }
 
@@ -205,7 +239,7 @@ QVariantMap Theme::GetMotion() const {
     const bool bStill = !IsAnimationsEnabled();
     QVariantMap Out;
     for (auto It = Motion.begin(); It != Motion.end(); ++It) {
-        Out.insert(It.key(), bStill ? 0 : static_cast<int>(std::lround(It.value().toDouble() * MotionScale)));
+        Out.insert(It.key(), bStill ? 0 : static_cast<int>(std::lround(It.value().toDouble() * MotionScale * SystemMotionScale)));
     }
     return Out;
 }
@@ -215,15 +249,24 @@ QJsonObject Theme::ToJson() const {
     for (auto It = Colours.begin(); It != Colours.end(); ++It) {
         C.insert(It.key(), It.value().alpha() == 255 ? It.value().name(QColor::HexRgb) : It.value().name(QColor::HexArgb));
     }
-    return {{"name", Name},
-            {"colors", C},
-            {"fontFamily", FontFamily},
-            {"font", QJsonObject::fromVariantMap(Font)},
-            {"spacing", QJsonObject::fromVariantMap(Spacing)},
-            {"radius", QJsonObject::fromVariantMap(Radius)},
-            {"motion", QJsonObject::fromVariantMap(Motion)},
-            {"material", QJsonObject::fromVariantMap(Material)},
-            {"visualizer", QJsonObject::fromVariantMap(Visualizer)}};
+    QJsonObject Out{{"name", Name},
+                    {"colors", C},
+                    {"font", QJsonObject::fromVariantMap(Font)},
+                    {"spacing", QJsonObject::fromVariantMap(Spacing)},
+                    {"radius", QJsonObject::fromVariantMap(Radius)},
+                    {"material", QJsonObject::fromVariantMap(Material)},
+                    {"visualizer", QJsonObject::fromVariantMap(Visualizer)}};
+    if (!FontFamily.isEmpty()) {
+        Out.insert("fontFamily", FontFamily); // the phone's empty "system font" isn't a valid name to import
+    }
+    // A theme exported on the phone keeps its durations where the phone reads them, so the
+    // desktop doesn't take phone values for its own (ADR-0280).
+    if (Form == FormFactor::Mobile) {
+        Out.insert("mobile", QJsonObject{{"motion", QJsonObject::fromVariantMap(Motion)}});
+    } else {
+        Out.insert("motion", QJsonObject::fromVariantMap(Motion));
+    }
+    return Out;
 }
 
 } // namespace unsignedhx

@@ -68,6 +68,15 @@ namespace unsignedhx {
         /** @brief Current value of a colour token as #AARRGGBB/#RRGGBB. */
         Q_INVOKABLE QString colorOf(const QString& Token) const;
 
+        /**
+         * @brief The "System colours" theme (ADR-0282): a document from DynamicColourTheme::Build,
+         *        listed as `builtin:system` while it is set. Empty hides it again (Android 11, no
+         *        dynamic colour, or the desktop). A wallpaper change re-applies it if it is current;
+         *        a saved choice of it is restored once it exists.
+         * @param Document The generated theme, or an empty object.
+         */
+        void SetSystemColours(const QJsonObject& Document);
+
         /** @brief Applies the theme saved in settings (startup). */
         void RestoreSaved();
         /** @brief Sanitised file stem for a theme name ("My Theme!" → "my-theme"). Public for tests. */
@@ -89,5 +98,7 @@ namespace unsignedhx {
         std::filesystem::path SettingsFile;
         QString CurrentId = QStringLiteral("builtin:default");
         QStringList Problems;
+        /** The System colours document (SetSystemColours); empty = not offered. */
+        QJsonObject SystemDocument;
     };
 } // namespace unsignedhx

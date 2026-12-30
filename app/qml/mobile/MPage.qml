@@ -1,0 +1,44 @@
+import QtQuick
+import YtmDesktop
+
+// The base of every phone page (14.5.2): what the shell gives a page and reads back. A page
+// sets `title` (the top app bar shows it) and `flickable` (its scrolling content: the top bar
+// tints once it scrolls, Back-to-top uses it). It keeps `bottomClearance` free at the end of
+// its content so the last item clears the mini player, the navigation bar and the gesture area.
+FocusScope {
+    id: page
+    /** The route this page shows ({page, props}). */
+    property var route: ({ page: "", props: {} })
+    /** The shell's MNavigator (Router API). */
+    property var nav: null
+    /** Demo content (the desktop preview); null in the app until the real pages land (14.6). */
+    property var demo: null
+    property string title: ""
+    /** The page's own header shows the title: the top app bar shows it only once scrolled. */
+    property bool headerShowsTitle: false
+    property Flickable flickable: null
+    property real bottomClearance: 0
+    property real sideMargin: 16
+    property string sizeClass: "compact"
+    readonly property bool scrolled: flickable !== null && flickable.contentY > flickable.originY + 1
+
+    /** A snackbar: text, optional action label and function (the shell shows it). */
+    signal toast(string text, string actionText, var action)
+    /** A row's or card's ⋮ / long-press: the shell opens the context sheet through ItemMenus. */
+    signal menuRequested(var item, Item anchor)
+
+    function scrollToTop() {
+        if (!flickable)
+            return
+        toTop.to = flickable.originY
+        toTop.restart()
+    }
+    NumberAnimation {
+        id: toTop
+        target: page.flickable
+        property: "contentY"
+        duration: Theme.motion.slow
+        easing.type: Easing.BezierSpline
+        easing.bezierCurve: MTokens.emphasizedDecelerate
+    }
+}

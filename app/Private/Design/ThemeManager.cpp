@@ -76,6 +76,10 @@ QString ThemeManager::Slug(const QString& Name) {
 }
 
 bool ThemeManager::Document(const QString& Id, QJsonObject& Out) const {
+    if (Id == BuiltinPrefix + QStringLiteral("system")) {
+        Out = SystemDocument;
+        return !SystemDocument.isEmpty();
+    }
     if (Id.startsWith(BuiltinPrefix)) {
         const QString Key = Id.mid(BuiltinPrefix.size());
         for (const auto& [BuiltinId, Path] : Builtins()) {
@@ -115,6 +119,9 @@ QVariantList ThemeManager::GetThemes() const {
         QJsonObject Doc;
         if (Document(BuiltinPrefix + BuiltinId, Doc)) {
             Out.push_back(Describe(BuiltinPrefix + BuiltinId, Doc, true));
+        }
+        if (BuiltinId == QLatin1String("default") && !SystemDocument.isEmpty()) {
+            Out.push_back(Describe(BuiltinPrefix + QStringLiteral("system"), SystemDocument, true)); // second: not the default (ADR-0263)
         }
     }
     const QDir Dir(QString::fromStdWString(ThemesDir.wstring()));
@@ -234,6 +241,22 @@ QString ThemeManager::colorOf(const QString& Token) const {
     return Target.ToJson().value("colors").toObject().value(Token).toString();
 }
 
+void ThemeManager::SetSystemColours(const QJsonObject& Document) {
+    if (Document == SystemDocument) {
+        return;
+    }
+    SystemDocument = Document;
+    emit themesChanged();
+    const QString SystemId = BuiltinPrefix + QStringLiteral("system");
+    if (CurrentId == SystemId) {
+        if (!apply(SystemId)) {
+            apply(QStringLiteral("builtin:default")); // offered no more (the system turned it off)
+        }
+        return;
+    }
+    RestoreSaved(); // started before the palette was known: the saved choice may be this theme
+}
+
 void ThemeManager::RestoreSaved() {
     if (SettingsFile.empty()) {
         return;
@@ -243,6 +266,9 @@ void ThemeManager::RestoreSaved() {
         return;
     }
     const QString Saved = QString::fromStdString(Store.Get<std::string>("ui.theme", "builtin:default"));
+    if (Saved == BuiltinPrefix + QStringLiteral("system") && SystemDocument.isEmpty()) {
+        return; // the palette isn't known yet (or not on this device): keep the choice for SetSystemColours
+    }
     if (Saved != CurrentId && !apply(Saved)) {
         apply(QStringLiteral("builtin:default"));
     }

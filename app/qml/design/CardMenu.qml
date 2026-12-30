@@ -18,37 +18,37 @@ ContextMenu {
     MenuItem {
         text: qsTr("Open")
         iconName: "chevron-right"
-        visible: menu.router !== null
+        shown: menu.router !== null
         onTriggered: menu.router.openCard(menu.card)
     }
     MenuItem {
         text: qsTr("Play next")
         iconName: "play-next"
-        visible: menu.collection
+        shown: menu.collection
         onTriggered: Actions.queueCollection(menu.kind, menu.itemId, true)
     }
     MenuItem {
         text: qsTr("Add to queue")
         iconName: "queue"
-        visible: menu.collection
+        shown: menu.collection
         onTriggered: Actions.queueCollection(menu.kind, menu.itemId, false)
     }
     MenuItem {
         text: qsTr("Start radio")
         iconName: "radio"
-        visible: (menu.card.videoId || "") !== ""
+        shown: (menu.card.videoId || "") !== ""
         onTriggered: EngineBridge.playRadio(menu.card.videoId)
     }
     MenuItem {
         text: qsTr("Go to artist")
         iconName: "person"
-        visible: menu.router !== null && menu.kind !== "artist" && menu.firstArtist !== null
+        shown: menu.router !== null && menu.kind !== "artist" && menu.firstArtist !== null
         onTriggered: menu.router.go("artist", { channelId: menu.firstArtist.id, title: menu.firstArtist.name || "" })
     }
     MenuItem {
         text: qsTr("Copy link")
         iconName: "link"
-        visible: Actions.shareUrl(menu.kind, menu.itemId) !== ""
+        shown: Actions.shareUrl(menu.kind, menu.itemId) !== ""
         onTriggered: Actions.copyShareLink(menu.kind, menu.itemId)
     }
 }
