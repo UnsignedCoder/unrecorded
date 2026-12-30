@@ -78,6 +78,22 @@ TEST(AesGcm, AnyModificationFailsAuthentication) {
     EXPECT_FALSE(WrongKey->Open(Nonce, Aad, Sealed)) << "different key";
 }
 
+TEST(AesGcm, TamperedEmptyMessageFailsAuthentication) {
+    // CNG skips the tag check when the output buffer is null, so an empty plaintext needs care.
+    const AesGcm Cipher = TestCipher();
+    const std::vector<std::uint8_t> Nonce(12, 3), Aad = {1, 2, 3};
+    auto Sealed = *Cipher.Seal(Nonce, Aad, {});
+    ASSERT_EQ(Sealed.size(), AesGcm::TagBytes);
+    auto Opened = Cipher.Open(Nonce, Aad, Sealed);
+    ASSERT_TRUE(Opened);
+    EXPECT_TRUE(Opened->empty());
+    auto Flipped = Sealed;
+    Flipped[0] ^= 1;
+    EXPECT_FALSE(Cipher.Open(Nonce, Aad, Flipped)) << "tag bit flip";
+    EXPECT_FALSE(Cipher.Open(Nonce, {}, Sealed)) << "different AAD";
+    EXPECT_FALSE(Cipher.Open(Nonce, Aad, std::vector<std::uint8_t>(AesGcm::TagBytes, 0))) << "forged zero tag";
+}
+
 TEST(EncryptedFile, RandomAccessReadsAndNoPlaintextOnDisk) {
     const auto Dir = Fresh("random");
     const auto Path = Dir / "x.ytmc";
