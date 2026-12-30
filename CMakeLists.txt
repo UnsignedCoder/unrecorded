@@ -58,3 +58,9 @@ endif ()
 if (ANDROID AND YTM_BUILD_ANDROID_HELLO)
     add_subdirectory(tools/android-hello)
 endif ()
+if (ANDROID)
+    # The native test binary for tools/android/adb-run.ps1 (ROADMAP 14.0.5). enable_testing() must
+    # be called here, in the top directory, for ctest to find the tests.
+    enable_testing()
+    add_subdirectory(tools/android/smoke)
+endif ()
