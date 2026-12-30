@@ -136,7 +136,8 @@ AiBridge::AiBridge(Engine* InEngine, QObject* Parent) : QObject(Parent), EngineR
     const QString Home = qEnvironmentVariable("YTM_DESKTOP_HOME");
     McpServiceOptions Options;
     Options.PipeName = ProcessInfo::ToUtf8(ShimProtocol::PipeName(Me.UserSid, Me.SessionId, Home.toStdWString()));
-    Options.PairingFile = Paths::GetDataDir() / "mcp" / "clients.json";
+    // Pairing tokens are secrets: the no-backup root (the data folder on desktop; ADR-0259).
+    Options.PairingFile = Paths::GetNoBackupDir() / "mcp" / "clients.json";
     Options.ExpectedShimPath = std::filesystem::path(ShimPath.toStdWString());
     Options.Server.Version = BuildVersion;
     Options.Server.Instructions = Instructions;

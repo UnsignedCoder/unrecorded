@@ -214,7 +214,9 @@ struct Engine::Impl {
     /** Offline downloads (null without an audio cache). Joined before the cache goes away. */
     std::unique_ptr<OfflineDownloader> Downloads;
     /** The built-in assistant (13.7): its own pool and HttpClient; `<DataDir>/assistant`. */
-    AssistantService AssistantSvc{Paths::GetDataDir() / "assistant"};
+    // The assistant folder holds the sealed API keys (keys/): never backed up on Android
+    // (`no_backup/`, ADR-0259); the same folder as before on desktop, where both roots are one.
+    AssistantService AssistantSvc{Paths::GetNoBackupDir() / "assistant"};
     /** Liner Notes stats: StatsService's read-only connection, reopened when the identity's database changes. */
     std::mutex StatsMutex;
     std::unique_ptr<StatsService> LinerStats;
