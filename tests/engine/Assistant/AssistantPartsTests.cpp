@@ -13,6 +13,7 @@
 #include "engine/Public/Core/Logger.h"
 #include "engine/Public/Mcp/OutputSanitizer.h"
 #include "tests/common/TestTempDir.h"
+#include "tests/common/SecretStorage.h"
 
 using namespace unsignedhx;
 using nlohmann::json;
@@ -177,6 +178,7 @@ TEST(AssistantEndpoint, HttpsOrLiteralLoopbackOnly) {
 }
 
 TEST(AssistantKeys, StoredOnlyDpapiProtectedAndNeverInLogs) {
+    YTM_SKIP_WITHOUT_SECRET_STORAGE();
     const auto Dir = FreshDir("keys");
     ApiKeyStore Store(Dir);
     const std::string Key = "sk-ant-api03-SECRETSECRETSECRET-0123456789abcdef";

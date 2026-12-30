@@ -22,6 +22,7 @@
 #include "engine/Public/Crypto/Hash.h"
 #include "../Audio/AacTestFile.h"
 #include "tests/common/TestTempDir.h"
+#include "tests/common/SecretStorage.h"
 
 using namespace unsignedhx;
 
@@ -154,6 +155,7 @@ TEST(EncryptedFile, TamperTruncationExtensionAndChunkSwapAreRejected) {
 }
 
 TEST(AudioCacheManager, StoreOpenDecodeAndEncryptedInventory) {
+    YTM_SKIP_WITHOUT_SECRET_STORAGE();
     const auto Dir = Fresh("manager");
     auto Cache = AudioCacheManager::Create(Dir / "audio", Dir / "cache_key.bin", 100ull * 1024 * 1024);
     ASSERT_TRUE(Cache) << Cache.error().ToString();
@@ -190,6 +192,7 @@ TEST(AudioCacheManager, StoreOpenDecodeAndEncryptedInventory) {
 }
 
 TEST(AudioCacheManager, LruEvictionSkipsPinnedTracks) {
+    YTM_SKIP_WITHOUT_SECRET_STORAGE();
     const auto Dir = Fresh("evict");
     auto Cache = AudioCacheManager::Create(Dir / "audio", Dir / "key.bin", 150'000);
     ASSERT_TRUE(Cache);
@@ -210,6 +213,7 @@ TEST(AudioCacheManager, LruEvictionSkipsPinnedTracks) {
 }
 
 TEST(AudioCacheManager, PinnedDownloadsDoNotCountTowardTheSizeLimit) {
+    YTM_SKIP_WITHOUT_SECRET_STORAGE();
     // ADR-0240: three pinned tracks (300k) over a 250k limit used to evict every cached track.
     const auto Dir = Fresh("pinned-outside-limit");
     auto Cache = AudioCacheManager::Create(Dir / "audio", Dir / "key.bin", 250'000);
@@ -247,6 +251,7 @@ TEST(AudioCacheManager, PinnedDownloadsDoNotCountTowardTheSizeLimit) {
 }
 
 TEST(AudioCacheManager, KeepsTheTracksLoudnessAcrossRestarts) {
+    YTM_SKIP_WITHOUT_SECRET_STORAGE();
     const auto Dir = Fresh("loudness");
     {
         auto Cache = AudioCacheManager::Create(Dir / "audio", Dir / "key.bin", 10'000'000);
@@ -266,6 +271,7 @@ TEST(AudioCacheManager, KeepsTheTracksLoudnessAcrossRestarts) {
 }
 
 TEST(AudioCacheManager, LostKeyWipesUnreadableCache) {
+    YTM_SKIP_WITHOUT_SECRET_STORAGE();
     const auto Dir = Fresh("lostkey");
     {
         auto Cache = AudioCacheManager::Create(Dir / "audio", Dir / "key.bin", 1'000'000);
@@ -433,6 +439,7 @@ TEST(EncryptedFile, FileIsBoundToItsIdAndV1NeedsExplicitOptIn) {
 }
 
 TEST(AudioCacheManager, SwappedOrRenamedFileFailsAuthentication) {
+    YTM_SKIP_WITHOUT_SECRET_STORAGE();
     const auto Dir = Fresh("swap-manager");
     auto Cache = AudioCacheManager::Create(Dir / "audio", Dir / "key.bin", 10'000'000);
     ASSERT_TRUE(Cache);
@@ -496,6 +503,7 @@ TEST(AudioCacheManager, LegacyV1CacheMigratesPinnedAndDropsTheRest) {
 #endif
 
 TEST(AudioCacheManager, StartupSweepsOrphansAndEvictsToTheLimit) {
+    YTM_SKIP_WITHOUT_SECRET_STORAGE();
     const auto Dir = Fresh("sweep");
     const auto Audio = Dir / "audio";
     {

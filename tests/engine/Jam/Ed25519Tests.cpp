@@ -8,6 +8,7 @@
 #include "engine/Public/Crypto/Hash.h"
 #include "engine/Public/Jam/JamIdentity.h"
 #include "tests/common/TestTempDir.h"
+#include "tests/common/SecretStorage.h"
 
 using namespace unsignedhx;
 
@@ -130,6 +131,7 @@ TEST(JamIdentity, HelloSignatureMatchesTheServerFormatWithAFixedKey) {
 }
 
 TEST(JamIdentity, KeyFileIsCreatedOnceDpapiProtectedAndNeverSilentlyReplaced) {
+    YTM_SKIP_WITHOUT_SECRET_STORAGE();
     const auto Dir = Testing::TestTempDir("ytm-jam-key-" + std::to_string(::testing::UnitTest::GetInstance()->random_seed()));
     std::filesystem::remove_all(Dir);
     const auto File = Dir / "jam-key.bin";
