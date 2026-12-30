@@ -773,8 +773,8 @@ Plan: `docs/ANDROID_PORTABILITY.md` (the audit), `docs/PLATFORM_ANDROID.md` (the
   - As built (2026-12-30, `phase/14-mobile-shell`): 14.5.1 to 14.5.6 run on the desktop through `ytm-mobile-preview` and the QML tests, with the platform simulated (ADR-0280 to ADR-0285, MOBILE_UX.md "As built (14.5)"). The Android `MobilePlatform` backend (insets, font and animator scale, TalkBack, palettes, haptics, back gesture) is still to do, and so is the device check of TalkBack custom actions and the font curve (14.5.0).
   - [ ] 14.5.7 Startup: system splash (androidx core-splashscreen, so Android 11 too) → in-app splash (`hideSplashScreen`), window first and engine after (ADR-0210); first-run (sign in, data choices, battery tips).
 - [ ] 14.6 **Pages** (XL; one agent per row after 14.5.4, as in Phase 7). Every page gets TalkBack, 200 % font and landscape checks in its own task, not at the end.
-  - [ ] 14.6.1 Home (shelves, carousels, Quick picks pages), pull to refresh, cached first.
-  - [ ] 14.6.2 Search (field, suggestions, filter chips, results) with Explore, moods and charts as the empty state.
+  - [x] 14.6.1 Home (shelves, carousels, Quick picks pages), pull to refresh, cached first. *(ADR-0300, ADR-0301; also fixed the font fallback, ADR-0303)*
+  - [x] 14.6.2 Search (field, suggestions, filter chips, results) with Explore, moods and charts as the empty state. *(ADR-0302, ADR-0304)*
   - [ ] 14.6.3 Library (chips, sort, grid/list, Downloads entry) and the playlist/album page (collapsing header, owned-playlist edit with drag handles).
   - [ ] 14.6.4 Artist page.
   - [ ] 14.6.5 Now Playing (full screen, swipe skip, collapse gesture, landscape side-by-side) and the queue sheet (drag reorder, swipe remove, TalkBack actions).

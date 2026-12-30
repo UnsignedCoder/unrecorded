@@ -14,6 +14,8 @@ QtObject {
     readonly property real progress: PlayerBridge.duration > 0 ? PlayerBridge.position / PlayerBridge.duration : 0
     readonly property var track: PlayerBridge.track
 
+    /** Plays a list of track maps from `index` (a shelf, a search result). */
+    function playTracks(tracks, index, context) { EngineBridge.playTracks(tracks, index, context || "") }
     function togglePause() { PlayerBridge.togglePause() }
     function next() { PlayerBridge.next() }
     function previous() { PlayerBridge.previous() }

@@ -26,6 +26,21 @@ FocusScope {
     signal toast(string text, string actionText, var action)
     /** A row's or card's ⋮ / long-press: the shell opens the context sheet through ItemMenus. */
     signal menuRequested(var item, Item anchor)
+    /** Play these track maps from Index (the shell hands them to the player: EngineBridge.playTracks). */
+    signal playRequested(var tracks, int index, string context)
+
+    /** Opens what a card points to (the desktop's rule): songs and videos play, the rest open their page. */
+    function openCard(card) {
+        if (card.videoId && (card.kind === "song" || card.kind === "video" || card.kind === "episode")) {
+            playRequested([{ videoId: card.videoId, title: card.title, thumbnail: card.thumbnail || "", artists: card.artists || [],
+                             artistsText: (card.artists || []).map(a => a.name).join(", ") }], 0, card.title)
+            return
+        }
+        if (!nav || !nav.openCard(card))
+            toast(qsTr("Nothing to open here yet"), "", null)
+    }
+    /** Back on this page before the shell pops it (a search clears its query first). True = handled. */
+    function handleBack() { return false }
 
     function scrollToTop() {
         if (!flickable)

@@ -52,6 +52,8 @@ FocusScope {
     function goBack() {
         if (MOverlays.closeTop())
             return "overlay"
+        if (currentPage && currentPage.handleBack()) // e.g. Search clears its query first
+            return "page"
         return nav.back()
     }
     /** A snackbar (with an optional action, e.g. Undo). */
@@ -274,10 +276,22 @@ FocusScope {
         page.sizeClass = Qt.binding(() => shell.sizeClass)
         page.toast.connect(shell.showToast)
         page.menuRequested.connect(shell.openMenuFor)
+        page.playRequested.connect(shell.playTracks)
         if (page.themesRequested)
             page.themesRequested.connect(() => themes.open(null))
     }
-    readonly property var pageComponents: ({ home: homePage, search: searchPage, library: libraryPage, settings: settingsPage })
+    /** Plays a list of track maps from `index` (a shelf, a search result). */
+    function playTracks(tracks, index, context) {
+        if (!tracks || tracks.length === 0)
+            return
+        if (player.playTracks)
+            player.playTracks(tracks, index, context)
+        else
+            showToast(qsTr("Playing %1").arg(tracks[Math.max(0, index)].title || ""), "", null)
+    }
+    readonly property var pageComponents: ({ home: homePage, search: searchPage, library: libraryPage, settings: settingsPage,
+                                             browse: browsePage, charts: browsePage })
+    Component { id: browsePage; MBrowsePage {} }
     Component { id: homePage; MHomePage {} }
     Component { id: searchPage; MSearchPage {} }
     Component { id: libraryPage; MLibraryPage {} }

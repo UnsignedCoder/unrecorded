@@ -118,6 +118,17 @@ QtObject {
     /** Predictive back's progress curve (Android's in-app back preview). */
     readonly property var predictiveBack: [0.1, 0.1, 0, 1, 1, 1]
 
+    // --- Artwork placeholders ---
+    /** Muted tints for artwork that has no picture yet (stable per item: the same id, the same colour). */
+    readonly property var placeholderTints: ["#7a4b9e", "#2f6f8f", "#9a5a2f", "#3d7a4f", "#b0485a", "#4a5a9a", "#8a6a2a", "#2f7a74"]
+    function tintFor(key) {
+        let h = 0
+        const text = String(key || "")
+        for (let i = 0; i < text.length; ++i)
+            h = (h * 31 + text.charCodeAt(i)) | 0
+        return placeholderTints[Math.abs(h) % placeholderTints.length]
+    }
+
     // --- Gestures ---
     /** A drag past this fraction of its travel completes (mini player expand, sheet dismiss). */
     readonly property real completeFraction: 0.3
