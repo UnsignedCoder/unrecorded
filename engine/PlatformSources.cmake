@@ -26,7 +26,9 @@ set(YTM_ENGINE_SEAM_SOURCES_WIN
         Private/Platform/Win/FallbackBackend.cpp
         Private/Platform/Win/WinHttpJamTransport.cpp
         Private/Platform/Win/OAuthLoopback.cpp
-        Private/Platform/Win/MfDecoder.cpp)
+        Private/Platform/Win/MfDecoder.cpp
+        Private/Platform/Win/SystemProxy.cpp
+        Private/Platform/Win/OperatingSystem.cpp)
 
 # POSIX halves whose headers need vcpkg packages: Hash and AesGcm use OpenSSL libcrypto
 # (ADR-0248; the target links OpenSSL::Crypto), SearchNormalise goes through Utf8procFold
@@ -53,10 +55,13 @@ set(YTM_ENGINE_SEAM_SOURCES_POSIX
         Private/Platform/Posix/JamTransport.cpp
         Private/Platform/Posix/OAuthLoopback.cpp
         Private/Platform/Posix/AudioDecoder.cpp
+        Private/Platform/Posix/SystemProxy.cpp
+        Private/Platform/Posix/OperatingSystem.cpp
         ${YTM_ENGINE_SEAM_SOURCES_POSIX_DEPS})
 
 set(YTM_ENGINE_SEAM_SOURCES_ANDROID
-        Private/Platform/Android/LogSink.cpp)
+        Private/Platform/Android/LogSink.cpp
+        Private/Platform/Android/OperatingSystem.cpp)
 
 # POSIX halves Android leaves out with their module (ADR-0262, 14.1.8): the OAuth loopback
 # listener belongs to the Spotify migration, which engine/CMakeLists.txt compiles out there.

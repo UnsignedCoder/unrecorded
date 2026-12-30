@@ -41,6 +41,7 @@ add_library(ytm_engine STATIC
         Private/Api/Engine.cpp
         # --- Net ---
         Private/Net/HttpClient.cpp
+        Private/Net/SystemProxy.cpp
         Private/Net/NetworkMonitor.cpp
         # --- Auth ---
         Private/Auth/AccountIdentity.cpp

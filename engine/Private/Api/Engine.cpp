@@ -50,6 +50,7 @@
 #include "engine/Public/Lyrics/YtmTimedProvider.h"
 #include "engine/Public/Net/HttpClient.h"
 #include "engine/Public/Api/IAndroidHost.h"
+#include "engine/Public/Net/SystemProxy.h"
 #include "engine/Public/Net/NetworkMonitor.h"
 #include "engine/Public/Playback/FallbackBackend.h"
 #include "engine/Public/Playback/NativeBackend.h"
@@ -873,7 +874,12 @@ Result<std::unique_ptr<Engine>> Engine::Create(const EngineOptions& Options, std
     if (Host) {
         I.Network = std::make_unique<NetworkMonitor>(NetworkMonitor::HostDriven{}, Host->CurrentNetwork().bOnline);
         I.Host = std::move(Host);
-        I.Host->SetNetworkListener([Net = I.Network.get()](const HostNetworkState& State) { Net->SetOnline(State.bOnline); });
+        // The network's proxy (SystemProxy.h), again on every network change: each has its own.
+        SystemProxy::SetHost(I.Host->DefaultProxy());
+        I.Host->SetNetworkListener([Net = I.Network.get(), Platform = I.Host.get()](const HostNetworkState& State) {
+            SystemProxy::SetHost(Platform->DefaultProxy());
+            Net->SetOnline(State.bOnline);
+        });
     } else {
         I.Network = std::make_unique<NetworkMonitor>();
     }
