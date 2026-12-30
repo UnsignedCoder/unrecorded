@@ -16,6 +16,24 @@ flowchart LR
     G --> H[Re-check every milestone]
 ```
 
+## Audit 2026-12-30: Android app Gradle and Kotlin dependencies (Phase 14.2.1, ADR-0289)
+
+**Result: one advisory in the Kotlin toolchain is fixed by pinning Kotlin 2.4.21; 49 advisories (distinct GHSA ids) in AGP's build tooling are fixed by forcing patched releases; after that, OSV reports 0 advisories across all 278 resolved components.** Nothing was installed on a phone.
+
+**What the app adds at run time** (`debugRuntimeClasspath`, from `app/android/package/build.gradle`): `androidx.core:core` **1.17.0** (Qt 6.12.1's template pin, which Qt's own Java code needs) and what it pulls in: core-viewtree 1.0.0, annotation(-jvm) 1.8.1, annotation-experimental 1.4.1, arch.core 2.2.0, collection(-jvm) 1.4.2, concurrent-futures 1.1.0, interpolator 1.0.0, lifecycle-common/runtime 2.6.2, profileinstaller 1.3.0, startup-runtime 1.1.1, tracing 1.2.0, versionedparcelable 1.1.1, guava listenablefuture 1.0; plus kotlin-stdlib **2.4.21**, kotlinx-coroutines(-android, -core) 1.8.1, jetbrains annotations 23.0.0 and jspecify 1.0.0. The Kotlin glue uses only these and the Android framework; Media3 comes with 14.3 and its own gate.
+
+**What the build adds:** AGP 9.2.1 (already audited in the toolchain row below) and, pinned explicitly on the buildscript classpath, `org.jetbrains.kotlin:kotlin-gradle-plugin` **2.4.21** (newest stable on Maven Central, 2026-12-30).
+
+| Check | Result |
+|---|---|
+| CVE: OSV querybatch, Maven ecosystem, every component in `verification-metadata.xml` (278: runtime, buildscript classpath, lint and UTP) | first pass: **GHSA-r937-wjx7-w2jp (CVE-2026-53914)** on `kotlin-gradle-plugin` 2.2.10 (AGP 9.2.1's built-in Kotlin): unsafe deserialization in the Kotlin build cache, fixed in 2.4.20 → **pinned 2.4.21**. Then AGP's tooling: BouncyCastle 1.79 (bcprov: GHSA-574f-3g2m-x479, -9pwp-9qqc-pr26 Critical; -cggx-vw4r-j93f, -p93r-85wp-75v3, -qp49-qgx5-5m26 High; -c3fc-8qff-9hwx; bcpkix: -wg6q-6289-32hp), Guava 33.3.1-jre (GHSA-xxph-c9ww-hj94), commons-lang3 3.16.0 (GHSA-j288-q9x7-2f5v), httpclient 4.5.6 (GHSA-7r82-7xv7-xcpj), jose4j 0.9.5 (GHSA-3677-xxcr-wjqv), jdom2 2.0.6 (GHSA-2363-cqg2-863c), and netty 4.1.110.Final in UTP (codec, codec-http, codec-http2, common, handler, handler-proxy: 37 distinct GHSA ids) → **forced** to BouncyCastle 1.87, Guava 33.8.0-jre, commons-lang3 3.22.0, httpclient/httpmime 4.5.14, jose4j 0.9.7, jdom2 2.0.6.1, netty 4.1.142.Final (each the newest release on Maven Central in its line, all past the fixed versions). **Final pass: 0.** |
+| Provenance | `tools/verify-gradle-cache.py`: **666 of 666 files (344 module versions) OK**, each cached file's SHA-1 equal to the `.sha1` published next to it: 200 on Google Maven, 465 on Maven Central, 1 on the Gradle plugin portal. This contacted dl.google.com, repo.maven.apache.org and plugins.gradle.org. |
+| Repository filtering | `google()` serves only `com.android.*`, `androidx.*`, `com.google.android.*`, `com.google.testing.platform`; Maven Central serves everything else (no group can come from the other repository) |
+| Gradle dependency verification | `app/android/package/gradle/verification-metadata.xml`, SHA-256 for every artifact; a build with it in place passes offline (`assembleDebug`, `lintVitalAnalyzeRelease`), and any other file fails the build |
+| Compatibility of the forced tooling | `assembleDebug` and `lintVitalAnalyzeRelease` pass; the APK installs and runs on the API 30 emulator. UTP isn't run by us (instrumented tests use `adb am instrument`), so its forced netty is only resolved, not exercised |
+
+**Watch items:** drop the forces when an AGP release ships the fixed libraries; Kotlin moves with security releases only, re-checked with this table.
+
 ## Audit 2026-12-29: Android toolchain (Phase 14.0, ADR-0248)
 
 **Result: every new pin is verified and no advisory is open for what we build.** Three findings changed the plan, and each is reviewed below: **OpenSSL 3.6 is out of support**, so Android uses an overlay of **3.5.10 LTS**. **Gradle 9.5.1**, which Qt's template wraps, has **12 advisories**, so our APKs build with **9.9.4**. And **Qt 6.12.1 has two FreeType CVEs** that matter on Android, where FreeType draws every glyph, so the 6.12.2 bump is a watch item. Nothing is installed on a phone.

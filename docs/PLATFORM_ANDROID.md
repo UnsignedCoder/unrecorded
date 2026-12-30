@@ -133,7 +133,7 @@ flowchart LR
   - Every component is `exported="false"` unless it's in this table: `MainActivity` (launcher and links), `PlaybackService` and `MediaButtonReceiver` (required by Media3 and the system).
   - Every exported entry point treats its input as hostile. `MainActivity` hands link and share text to `LinkRouter` (the desktop's strict parser and allowlist, shared). It never loads a URL from an intent into a WebView, and never starts another component from an intent extra (no intent redirection).
 - **Pending intents:**
-  - Every `PendingIntent` is `FLAG_IMMUTABLE` with an explicit component.
+  - Every `PendingIntent` is `FLAG_IMMUTABLE` with an explicit component. One exception, API 30 only: the media session's media-button `PendingIntent` (`setMediaButtonReceiver`) is `FLAG_MUTABLE` with an explicit component, because the system adds the `KeyEvent` with `fillIn`; an immutable one arrives with no key (seen in the 14.2.0 spike). API 31+ uses `setMediaButtonBroadcastReceiver(ComponentName)` and no `PendingIntent`. `MediaButtonReceiver` reads only the key code from it.
   - `taskAffinity=""` on every activity plus `singleTask` on the main one blocks task hijacking (StrandHogg; minSdk 30 is past the Android 10 platform fix).
 - **Media controllers:** `PlaybackService.onConnect` accepts the system UI, `ControllerInfo.isTrusted()` callers (Bluetooth, Assistant, the system media resumption) and our own package. Others get the session's default read-only commands: no custom commands, no "play from search/URI".
 - **No content provider other than the share `FileProvider`.** It shares only `cacheDir/share/`, which the share-card flow writes to, and it's cleaned after 1 hour. Read permission is granted only per-intent to the share target (no "Dirty Stream" surface: we never receive files through our own provider, and imports come from `ACTION_OPEN_DOCUMENT` streams, never from a sender-chosen file name).
@@ -324,6 +324,8 @@ sequenceDiagram
   - Only the Qt modules we import are deployed (Quick, QuickTemplates, Layouts, Effects, Svg, Network if needed); no Qt Quick Controls styles, QtWebView or Qt Multimedia.
   - Native libraries are stripped in the APK, with the unstripped ones kept as release artefacts for symbolication.
   - Budget < 30 MB, gate 35 MB.
+  - Trimmed from Qt's defaults (14.2.1, ADR-0290): Qt's storage permissions are removed in the manifest (`tools:node="remove"` for `READ/WRITE/MANAGE_EXTERNAL_STORAGE` and `READ_MEDIA_*`); the `qmltooling` plugins (QML debugger and profiler) and every image-format plugin except JPEG and WebP (album art) are excluded in `build.gradle`'s `packaging.jniLibs`; Qt's `qtprovider` FileProvider is not declared.
+- **Gradle dependencies (14.2.1, ADR-0289):** our APK build is Gradle 9.9.4 (wrapper hash pinned) and AGP 9.2.1, with Kotlin pinned to 2.4.21. `google()` serves only `com.android.*`, `androidx.*` and `com.google.android.*`; everything else comes from Maven Central. `app/android/package/gradle/verification-metadata.xml` pins the SHA-256 of every artifact the build resolves, so Gradle refuses any other file. Bumping a dependency means regenerating it (BUILD.md) and running the DEPENDENCIES.md checks.
 - **Alignment check:** `zipalign -c -P 16 -v 4` and a `llvm-readelf -l` check that every `LOAD` segment is aligned to ≥ 16 KB. Both fail the packaging script.
 - **Signing:**
   - `apksigner sign` with v2 + v3 schemes (v1 isn't needed at minSdk 30), using a release key outside the repository (NEEDS_YOU: custody).
