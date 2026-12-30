@@ -152,13 +152,16 @@ MPage {
         property bool userScrolled: false
         onMovementStarted: userScrolled = true
 
-        header: Column {
+        header: Item {
             id: headerColumn
             width: list.width
-            spacing: MTokens.space.m
-            bottomPadding: MTokens.space.m
-            readonly property real artSize: Math.max(120, Math.min(240, list.width - 2 * page.sideMargin, page.height * 0.42))
-            Component.onCompleted: page.headerItemTitleBottom = Qt.binding(() => artBox.height + headerColumn.spacing + titleText.height)
+            height: (side ? Math.max(artBox.height, info.height) : artBox.height + spacing + info.height) + MTokens.space.m
+            readonly property real spacing: MTokens.space.m
+            /** Landscape: the artwork sits beside the title and actions, so Play is in view. */
+            readonly property bool side: list.width >= 600 && list.width > list.height * 1.3
+            readonly property real artSize: side ? Math.max(120, Math.min(240, list.height * 0.6, list.width * 0.3))
+                                                 : Math.max(120, Math.min(240, list.width - 2 * page.sideMargin, page.height * 0.42))
+            Component.onCompleted: page.headerItemTitleBottom = Qt.binding(() => info.y + titleText.y + titleText.height)
             // The header grows as the page loads (description, owner, edit row): stay at the top
             // until the user scrolls, instead of keeping the first layout's offset.
             onHeightChanged: if (!list.userScrolled) list.positionViewAtBeginning()
@@ -166,7 +169,8 @@ MPage {
             // Artwork: lags behind the scroll (parallax), shrinks and fades as it goes.
             Item {
                 id: artBox
-                width: parent.width
+                x: headerColumn.side ? page.sideMargin : 0
+                width: headerColumn.side ? headerColumn.artSize : parent.width
                 height: headerColumn.artSize + MTokens.space.s
                 readonly property real progress: Theme.animationsEnabled ? Math.max(0, Math.min(1, list.scrolledBy / height)) : 0
                 readonly property real stretch: Theme.animationsEnabled ? Math.max(0, -list.scrolledBy) : 0
@@ -185,204 +189,219 @@ MPage {
                     radius: MTokens.radius.m
                 }
             }
-            MText {
-                id: titleText
-                objectName: "collectionTitle"
-                x: page.sideMargin
-                width: parent.width - 2 * page.sideMargin
-                role: "headlineSmall"
-                horizontalAlignment: Text.AlignHCenter
-                text: page.title
-                wrapMode: Text.Wrap
-                maximumLineCount: 3
-                Accessible.role: Accessible.Heading
-                Accessible.name: text
-                Accessible.ignored: false
-            }
-            // The owner: an album's artist opens their page.
-            Item {
-                id: ownerLine
-                readonly property string owner: page.head.owner || page.props.subtitle || ""
-                readonly property bool linked: String(page.head.ownerId || "").startsWith("UC")
-                width: parent.width
-                height: owner === "" ? 0 : linked ? ownerButton.height : ownerText.height
-                visible: owner !== ""
-                MButton {
-                    id: ownerButton
-                    objectName: "collectionOwner"
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    width: Math.min(implicitWidth, parent.width - 2 * page.sideMargin)
-                    visible: parent.linked && parent.owner !== ""
-                    variant: "text"
-                    text: parent.owner
-                    Accessible.name: qsTr("Artist: %1").arg(parent.owner)
-                    onClicked: page.nav.go("artist", { channelId: page.head.ownerId, title: parent.owner })
-                }
-                MText {
-                    id: ownerText
-                    x: page.sideMargin
-                    width: parent.width - 2 * page.sideMargin
-                    visible: !parent.linked && parent.owner !== ""
-                    role: "titleSmall"
-                    horizontalAlignment: Text.AlignHCenter
-                    text: parent.owner
-                    wrapMode: Text.Wrap
-                    maximumLineCount: 2
-                }
-            }
-            MText {
-                objectName: "collectionMeta"
-                x: page.sideMargin
-                width: parent.width - 2 * page.sideMargin
-                secondary: true
-                horizontalAlignment: Text.AlignHCenter
-                wrapMode: Text.Wrap
-                visible: text !== ""
-                text: {
-                    const h = page.head
-                    const privacy = { PRIVATE: qsTr("Private"), UNLISTED: qsTr("Unlisted"), PUBLIC: qsTr("Public") }[h.privacy || ""] || ""
-                    const count = h.trackCount > 0 ? (h.trackCount === 1 ? qsTr("1 song") : qsTr("%1 songs").arg(h.trackCount)) : ""
-                    return [h.typeLabel || "", h.year || "", count, h.durationLabel || "", h.owned ? privacy : ""].filter(s => s !== "").join(" • ")
-                }
-            }
-            // Description: three lines, More expands it.
+            // Title, owner, meta, description and actions: under the artwork, or beside it.
             Column {
-                x: page.sideMargin
-                width: parent.width - 2 * page.sideMargin
-                visible: (page.head.description || "") !== ""
-                property bool expanded: false
+                id: info
+                readonly property bool side: headerColumn.side
+                /** Side margin inside the column: none beside the artwork (the column is inset). */
+                readonly property real margin: side ? 0 : page.sideMargin
+                x: side ? artBox.x + artBox.width + MTokens.space.l : 0
+                y: side ? MTokens.space.s : artBox.height + headerColumn.spacing
+                width: side ? headerColumn.width - x - page.sideMargin : headerColumn.width
+                spacing: MTokens.space.m
                 MText {
-                    id: description
-                    objectName: "collectionDescription"
-                    width: parent.width
-                    secondary: true
-                    text: page.head.description || ""
+                    id: titleText
+                    objectName: "collectionTitle"
+                    x: info.margin
+                    width: parent.width - 2 * info.margin
+                    role: "headlineSmall"
+                    horizontalAlignment: info.side ? Text.AlignLeft : Text.AlignHCenter
+                    text: page.title
                     wrapMode: Text.Wrap
-                    maximumLineCount: parent.expanded ? 1000 : 3
-                    elide: Text.ElideRight
+                    maximumLineCount: 3
+                    Accessible.role: Accessible.Heading
+                    Accessible.name: text
+                    Accessible.ignored: false
                 }
-                MButton {
-                    visible: description.truncated || parent.expanded
-                    variant: "text"
-                    text: parent.expanded ? qsTr("Less") : qsTr("More")
-                    Accessible.name: parent.expanded ? qsTr("Show less of the description") : qsTr("Show the whole description")
-                    onClicked: parent.expanded = !parent.expanded
-                }
-            }
-            // Play and Shuffle side by side, or stacked when big fonts make them too wide.
-            Grid {
-                id: actions
-                anchors.horizontalCenter: parent.horizontalCenter
-                spacing: MTokens.space.s
-                readonly property real room: parent.width - 2 * page.sideMargin
-                readonly property real half: (room - spacing) / 2
-                readonly property bool sideBySide: Math.max(playButton.implicitWidth, shuffleButton.implicitWidth) <= half
-                columns: sideBySide ? 2 : 1
-                MButton {
-                    id: playButton
-                    objectName: "collectionPlay"
-                    width: actions.sideBySide ? actions.half : actions.room
-                    iconName: "play"
-                    text: qsTr("Play")
-                    enabled: page.src.count > 0
-                    Accessible.name: qsTr("Play %1").arg(page.title)
-                    onClicked: page.src.playAt(0)
-                }
-                MButton {
-                    id: shuffleButton
-                    objectName: "collectionShuffle"
-                    width: actions.sideBySide ? actions.half : actions.room
-                    variant: "tonal"
-                    iconName: "shuffle"
-                    text: qsTr("Shuffle")
-                    enabled: page.src.count > 0
-                    Accessible.name: qsTr("Shuffle %1").arg(page.title)
-                    onClicked: page.src.shuffleAll()
-                }
-            }
-            // Secondary actions: download, radio, edit (yours), more.
-            Row {
-                anchors.horizontalCenter: parent.horizontalCenter
-                spacing: MTokens.space.s
-                readonly property bool allDownloaded: page.src.count > 0 && page.src.downloadedCount >= page.src.count
-                MIconButton {
-                    objectName: "collectionDownload"
-                    iconName: parent.allDownloaded ? "downloaded" : "download"
-                    selected: parent.allDownloaded || page.src.downloading === true
-                    text: parent.allDownloaded ? qsTr("Remove download") : page.src.downloading ? qsTr("Downloading") : qsTr("Download")
-                    onClicked: parent.allDownloaded ? page.src.removeDownload() : page.src.download()
-                }
-                MIconButton {
-                    objectName: "collectionRadio"
-                    iconName: "radio"
-                    text: qsTr("Start radio")
-                    enabled: page.src.count > 0
-                    onClicked: page.src.startRadio()
-                }
-                MIconButton {
-                    objectName: "collectionEdit"
-                    visible: page.src.editable === true
-                    iconName: page.editing ? "check" : "edit"
-                    selected: page.editing
-                    text: page.editing ? qsTr("Done editing") : qsTr("Edit playlist")
-                    onClicked: {
-                        page.commitRemoval()
-                        page.editing = !page.editing
+                // The owner: an album's artist opens their page.
+                Item {
+                    id: ownerLine
+                    readonly property string owner: page.head.owner || page.props.subtitle || ""
+                    readonly property bool linked: String(page.head.ownerId || "").startsWith("UC")
+                    width: parent.width
+                    // The 48 dp button reaches into the column's spacing, so the line doesn't float.
+                    height: owner === "" ? 0 : linked ? ownerButton.height - MTokens.space.m : ownerText.height
+                    visible: owner !== ""
+                    MButton {
+                        id: ownerButton
+                        objectName: "collectionOwner"
+                        anchors.horizontalCenter: info.side ? undefined : parent.horizontalCenter
+                        // Beside the artwork the label lines up with the title, not the button's edge.
+                        x: info.side ? -MTokens.space.m : 0
+                        y: -MTokens.space.m / 2
+                        width: Math.min(implicitWidth, parent.width - 2 * info.margin)
+                        visible: parent.linked && parent.owner !== ""
+                        variant: "text"
+                        text: parent.owner
+                        Accessible.name: qsTr("Artist: %1").arg(parent.owner)
+                        onClicked: page.nav.go("artist", { channelId: page.head.ownerId, title: parent.owner })
+                    }
+                    MText {
+                        id: ownerText
+                        x: info.margin
+                        width: parent.width - 2 * info.margin
+                        visible: !parent.linked && parent.owner !== ""
+                        role: "titleSmall"
+                        horizontalAlignment: info.side ? Text.AlignLeft : Text.AlignHCenter
+                        text: parent.owner
+                        wrapMode: Text.Wrap
+                        maximumLineCount: 2
                     }
                 }
-                MIconButton {
-                    id: headerMore
-                    objectName: "collectionMore"
-                    iconName: "more"
-                    text: qsTr("More options for %1").arg(page.title)
-                    onClicked: page.menuRequested(page.cardOf(), headerMore)
-                }
-            }
-            // Edit mode: name and privacy, and how to reorder.
-            Column {
-                x: page.sideMargin
-                width: parent.width - 2 * page.sideMargin
-                visible: page.editing
-                spacing: MTokens.space.s
-                MButton {
-                    id: renameButton
-                    objectName: "collectionRename"
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    variant: "outlined"
-                    iconName: "edit"
-                    text: qsTr("Name and privacy")
-                    onClicked: editSheet.openFor(renameButton)
-                }
                 MText {
-                    width: parent.width
-                    role: "caption"
+                    objectName: "collectionMeta"
+                    x: info.margin
+                    width: parent.width - 2 * info.margin
                     secondary: true
-                    horizontalAlignment: Text.AlignHCenter
+                    horizontalAlignment: info.side ? Text.AlignLeft : Text.AlignHCenter
                     wrapMode: Text.Wrap
-                    text: page.canEdit ? qsTr("Drag the handles to reorder. Swipe a song left to remove it.")
-                                       : qsTr("Clear the filter to reorder.")
+                    visible: text !== ""
+                    text: {
+                        const h = page.head
+                        const privacy = { PRIVATE: qsTr("Private"), UNLISTED: qsTr("Unlisted"), PUBLIC: qsTr("Public") }[h.privacy || ""] || ""
+                        const count = h.trackCount > 0 ? (h.trackCount === 1 ? qsTr("1 song") : qsTr("%1 songs").arg(h.trackCount)) : ""
+                        return [h.typeLabel || "", h.year || "", count, h.durationLabel || "", h.owned ? privacy : ""].filter(s => s !== "").join(" • ")
+                    }
                 }
-            }
-            // Loading the rest of a long playlist.
-            Row {
-                anchors.horizontalCenter: parent.horizontalCenter
-                visible: page.src.loadingAll === true || (page.src.loadAllError || "") !== ""
-                spacing: MTokens.space.s
-                Spinner { size: 18; running: parent.visible && page.src.loadingAll === true; visible: running; anchors.verticalCenter: parent.verticalCenter }
-                MText {
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: Math.min(implicitWidth, headerColumn.width - 2 * page.sideMargin - 120)
-                    role: "caption"
-                    secondary: true
-                    wrapMode: Text.Wrap
-                    text: (page.src.loadAllError || "") !== "" ? qsTr("Some songs didn't load.")
-                          : qsTr("Loading songs: %1 of %2").arg(page.src.loadedCount).arg(page.src.expectedCount)
+                // Description: three lines, More expands it.
+                Column {
+                    x: info.margin
+                    width: parent.width - 2 * info.margin
+                    visible: (page.head.description || "") !== ""
+                    property bool expanded: false
+                    MText {
+                        id: description
+                        objectName: "collectionDescription"
+                        width: parent.width
+                        secondary: true
+                        text: page.head.description || ""
+                        wrapMode: Text.Wrap
+                        maximumLineCount: parent.expanded ? 1000 : 3
+                        elide: Text.ElideRight
+                    }
+                    MButton {
+                        visible: description.truncated || parent.expanded
+                        variant: "text"
+                        text: parent.expanded ? qsTr("Less") : qsTr("More")
+                        Accessible.name: parent.expanded ? qsTr("Show less of the description") : qsTr("Show the whole description")
+                        onClicked: parent.expanded = !parent.expanded
+                    }
                 }
-                MButton {
-                    visible: (page.src.loadAllError || "") !== ""
-                    variant: "text"
-                    text: qsTr("Retry")
-                    onClicked: page.src.retryLoadAll()
+                // Play and Shuffle side by side, or stacked when big fonts make them too wide.
+                Grid {
+                    id: actions
+                    anchors.horizontalCenter: info.side ? undefined : parent.horizontalCenter
+                    spacing: MTokens.space.s
+                    readonly property real room: parent.width - 2 * info.margin
+                    readonly property real half: (room - spacing) / 2
+                    readonly property bool sideBySide: Math.max(playButton.implicitWidth, shuffleButton.implicitWidth) <= half
+                    columns: sideBySide ? 2 : 1
+                    MButton {
+                        id: playButton
+                        objectName: "collectionPlay"
+                        width: actions.sideBySide ? actions.half : actions.room
+                        iconName: "play"
+                        text: qsTr("Play")
+                        enabled: page.src.count > 0
+                        Accessible.name: qsTr("Play %1").arg(page.title)
+                        onClicked: page.src.playAt(0)
+                    }
+                    MButton {
+                        id: shuffleButton
+                        objectName: "collectionShuffle"
+                        width: actions.sideBySide ? actions.half : actions.room
+                        variant: "tonal"
+                        iconName: "shuffle"
+                        text: qsTr("Shuffle")
+                        enabled: page.src.count > 0
+                        Accessible.name: qsTr("Shuffle %1").arg(page.title)
+                        onClicked: page.src.shuffleAll()
+                    }
+                }
+                // Secondary actions: download, radio, edit (yours), more.
+                Row {
+                    anchors.horizontalCenter: info.side ? undefined : parent.horizontalCenter
+                    spacing: MTokens.space.s
+                    readonly property bool allDownloaded: page.src.count > 0 && page.src.downloadedCount >= page.src.count
+                    MIconButton {
+                        objectName: "collectionDownload"
+                        iconName: parent.allDownloaded ? "downloaded" : "download"
+                        selected: parent.allDownloaded || page.src.downloading === true
+                        text: parent.allDownloaded ? qsTr("Remove download") : page.src.downloading ? qsTr("Downloading") : qsTr("Download")
+                        onClicked: parent.allDownloaded ? page.src.removeDownload() : page.src.download()
+                    }
+                    MIconButton {
+                        objectName: "collectionRadio"
+                        iconName: "radio"
+                        text: qsTr("Start radio")
+                        enabled: page.src.count > 0
+                        onClicked: page.src.startRadio()
+                    }
+                    MIconButton {
+                        objectName: "collectionEdit"
+                        visible: page.src.editable === true
+                        iconName: page.editing ? "check" : "edit"
+                        selected: page.editing
+                        text: page.editing ? qsTr("Done editing") : qsTr("Edit playlist")
+                        onClicked: {
+                            page.commitRemoval()
+                            page.editing = !page.editing
+                        }
+                    }
+                    MIconButton {
+                        id: headerMore
+                        objectName: "collectionMore"
+                        iconName: "more"
+                        text: qsTr("More options for %1").arg(page.title)
+                        onClicked: page.menuRequested(page.cardOf(), headerMore)
+                    }
+                }
+                // Edit mode: name and privacy, and how to reorder.
+                Column {
+                    x: info.margin
+                    width: parent.width - 2 * info.margin
+                    visible: page.editing
+                    spacing: MTokens.space.s
+                    MButton {
+                        id: renameButton
+                        objectName: "collectionRename"
+                        anchors.horizontalCenter: info.side ? undefined : parent.horizontalCenter
+                        variant: "outlined"
+                        iconName: "edit"
+                        text: qsTr("Name and privacy")
+                        onClicked: editSheet.openFor(renameButton)
+                    }
+                    MText {
+                        width: parent.width
+                        role: "caption"
+                        secondary: true
+                        horizontalAlignment: info.side ? Text.AlignLeft : Text.AlignHCenter
+                        wrapMode: Text.Wrap
+                        text: page.canEdit ? qsTr("Drag the handles to reorder. Swipe a song left to remove it.")
+                                           : qsTr("Clear the filter to reorder.")
+                    }
+                }
+                // Loading the rest of a long playlist.
+                Row {
+                    anchors.horizontalCenter: info.side ? undefined : parent.horizontalCenter
+                    visible: page.src.loadingAll === true || (page.src.loadAllError || "") !== ""
+                    spacing: MTokens.space.s
+                    Spinner { size: 18; running: parent.visible && page.src.loadingAll === true; visible: running; anchors.verticalCenter: parent.verticalCenter }
+                    MText {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: Math.min(implicitWidth, info.width - 2 * info.margin - 120)
+                        role: "caption"
+                        secondary: true
+                        wrapMode: Text.Wrap
+                        text: (page.src.loadAllError || "") !== "" ? qsTr("Some songs didn't load.")
+                              : qsTr("Loading songs: %1 of %2").arg(page.src.loadedCount).arg(page.src.expectedCount)
+                    }
+                    MButton {
+                        visible: (page.src.loadAllError || "") !== ""
+                        variant: "text"
+                        text: qsTr("Retry")
+                        onClicked: page.src.retryLoadAll()
+                    }
                 }
             }
         }

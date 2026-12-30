@@ -78,8 +78,8 @@ QtObject {
     // --- The library (LibraryModel sections) ---
     readonly property var playlistCards: [
         { kind: "playlist", title: "Liked music", subtitle: "Auto playlist", browseId: "VLLM", playlistId: "LM", trackCount: 1204, tint: "#b0485a" },
-        { kind: "playlist", title: "Road trip 2026", subtitle: "You", browseId: "VLPLfxRoadTrip2026", playlistId: "PLfxRoadTrip2026", trackCount: 52, tint: "#9a5a2f" },
-        { kind: "playlist", title: "Late night", subtitle: "You", browseId: "VLPLfxLateNight", playlistId: "PLfxLateNight", trackCount: 31, tint: "#3d7a4f" },
+        { kind: "playlist", title: "Road trip 2026", subtitle: "You", browseId: "VLPLfxRoadTrip2026", playlistId: "PLfxRoadTrip2026", trackCount: 12, tint: "#9a5a2f" },
+        { kind: "playlist", title: "Late night", subtitle: "You", browseId: "VLPLfxLateNight", playlistId: "PLfxLateNight", trackCount: 5, tint: "#3d7a4f" },
         { kind: "playlist", title: "Rainy Sunday", subtitle: "Ottilie & the Fog", browseId: "VLPLfxRainySunday", playlistId: "PLfxRainySunday", trackCount: 18, tint: "#2a5a7a" },
         { kind: "playlist", title: "Deep Focus", subtitle: "Unrecorded mixes", browseId: "VLPLfxDeepFocus", playlistId: "PLfxDeepFocus", trackCount: 64, tint: "#2f5f9f" }
     ]

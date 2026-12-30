@@ -526,8 +526,11 @@ TestCase {
         const artist = go(shell, "artist", { channelId: ivy, title: "Ivy Marlowe" })
         verify(artist.heroHeight <= artist.height * 0.6 + 1, `hero ${artist.heroHeight} in ${artist.height}`)
         const album = go(shell, "album", { browseId: "MPREb_fxHarbourLights", title: "Harbour Lights" })
+        // The artwork sits beside the title, so Play is on screen without scrolling.
         const art = findChild(album, "collectionArtwork")
-        verify(art.height <= album.height * 0.42 + 1)
+        const play = findChild(album, "collectionPlay")
+        verify(play.mapToItem(art, 0, 0).x > 0, "Play is beside the artwork")
+        verify(play.mapToItem(album, 0, play.height).y <= album.height - album.bottomClearance + 1, "Play is in view")
         shell.navigator.selectTab(2, true)
         settled(shell)
         const lib = shell.currentPage
