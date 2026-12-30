@@ -77,7 +77,17 @@ cmake --build build/android-debug --target ytm_engine
 powershell -File tools\android\check-engine-link.ps1   # links libytm_engine.a into a throwaway .so with --no-undefined
 ```
 
-In a worktree, reuse an existing Android vcpkg tree instead of rebuilding OpenSSL and friends: `-DVCPKG_MANIFEST_INSTALL=OFF -DVCPKG_INSTALLED_DIR=<copy of build/android-debug/vcpkg_installed>` on the configure line and `-VcpkgInstalled <same dir>` on the link check. Several POSIX files are still fail-closed stubs (ANDROID_PORTABILITY.md "Port status"), so linking proves completeness, not behaviour.
+In a worktree, reuse an existing Android vcpkg tree instead of rebuilding OpenSSL and friends: `-DVCPKG_MANIFEST_INSTALL=OFF -DVCPKG_INSTALLED_DIR=<copy of build/android-debug/vcpkg_installed>` on the configure line and `-VcpkgInstalled <same dir>` on the link check. Several POSIX files are still fail-closed stubs (ANDROID_PORTABILITY.md "Port status"), so linking proves completeness, not behaviour. The tree needs `utf8proc` (search folding, 14.1.4) besides the ports above; an older copy gets it with `vcpkg install utf8proc:arm64-android-ytm --classic --x-install-root=<dir> --overlay-triplets=triplets --overlay-ports=ports`.
+
+### POSIX crypto vectors (Phase 14.1.2)
+
+The crypto known-answer suite (`tests/engine/Crypto/CryptoVectors.cpp`) runs against CNG in `ytm_engine_tests`. To run the same vectors against the POSIX backend (`Platform/Posix/Hash.cpp`, `AesGcm.cpp`, `SecureMemory.cpp`) and OpenSSL libcrypto, without a phone:
+
+```powershell
+powershell -File tools\android\check-crypto-posix.ps1
+```
+
+It takes the OpenSSL 3.5.10 tarball from `$VCPKG_ROOT/downloads` (or GitHub's release) and refuses it unless its SHA-512 is the one `ports/openssl/portfile.cmake` pins. It then builds libcrypto with the Android Configure options (`no-legacy no-engine no-apps no-docs` and the rest) inside the pinned Alpine image from `server/jam/Dockerfile` (`docker run`, repository and tarball mounted read-only), compiles the engine files with `g++ -std=c++23 -Werror`, and runs the vectors and 200 random HKDF cross-checks against OpenSSL's own `EVP_KDF`. It needs Docker Desktop running; nothing is installed on the host. It is x86_64 Linux, not arm64 Android: the device run is 14.1.9.
 
 ### Where the builds are
 
