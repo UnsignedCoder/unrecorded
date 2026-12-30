@@ -40,7 +40,12 @@ function Get-YtmRunningEmulators {
     return @($ports | ForEach-Object { "emulator-$_" })
 }
 
-<# Throws unless Serial is emulator-NNNN with NNNN a console port a local emulator listens on. #>
+# Serials this process has already seen listening, with when (Assert-YtmEmulatorSerial). The port
+# table query takes about half a second, and adb-run.ps1 makes several adb calls per test.
+$script:YtmCheckedSerials = @{}
+
+<# Throws unless Serial is emulator-NNNN with NNNN a console port a local emulator listens on.
+   The port table is read again when this process last saw the serial over 30 s ago. #>
 function Assert-YtmEmulatorSerial([string]$Serial) {
     if ($Serial -notmatch '^emulator-(\d{4})$') {
         throw "Refusing serial '$Serial': these scripts only talk to an emulator (emulator-NNNN), never to a physical device."
@@ -49,9 +54,13 @@ function Assert-YtmEmulatorSerial([string]$Serial) {
     if ($port -lt $YtmEmulatorPortMin -or $port -gt $YtmEmulatorPortMax -or $port % 2) {
         throw "Refusing serial '$Serial': $port is not an emulator console port."
     }
+    $seen = $script:YtmCheckedSerials[$Serial]
+    if ($seen -and ((Get-Date) - $seen).TotalSeconds -lt 30) { return }
     if ((Get-YtmRunningEmulators) -notcontains $Serial) {
+        $script:YtmCheckedSerials.Remove($Serial)
         throw "No local emulator is listening on console port $port ($Serial). Start one: tools\android\emulator.ps1 start -Api 30|37"
     }
+    $script:YtmCheckedSerials[$Serial] = Get-Date
 }
 
 <# Runs adb against one emulator: always "adb -s <serial> <AdbArgs>", after Assert-YtmEmulatorSerial.
