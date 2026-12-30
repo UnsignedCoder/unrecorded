@@ -76,7 +76,7 @@
         "QT_ROOT_ANDROID": "$env{QT_ROOT_ANDROID_X86_64}",
         "CMAKE_PREFIX_PATH": "$env{QT_ROOT_ANDROID_X86_64}",
         "CMAKE_FIND_ROOT_PATH": "$env{QT_ROOT_ANDROID_X86_64}",
-        "CMAKE_CROSSCOMPILING_EMULATOR": "powershell.exe;-NoProfile;-ExecutionPolicy;Bypass;-File;${sourceDir}/tools/android/adb-run.ps1"
+        "CMAKE_CROSSCOMPILING_EMULATOR": "$env{SystemRoot}/System32/WindowsPowerShell/v1.0/powershell.exe;-NoProfile;-ExecutionPolicy;Bypass;-File;${sourceDir}/tools/android/adb-run.ps1"
       }
     }
   ],

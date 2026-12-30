@@ -47,7 +47,7 @@ function Get-SelectedAvds {
 }
 
 function Invoke-Check {
-    if (-not (Test-Path $YtmEmulator)) { throw "Emulator not installed at $YtmEmulator: sdkmanager --channel=0 emulator (docs/BUILD.md 'Android')." }
+    if (-not (Test-Path $YtmEmulator)) { throw "Emulator not installed at ${YtmEmulator}: sdkmanager --channel=0 emulator (docs/BUILD.md 'Android')." }
     & $YtmEmulator -accel-check
     $code = $LASTEXITCODE
     & $YtmEmulator -version | Select-Object -First 1

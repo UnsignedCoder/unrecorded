@@ -46,7 +46,10 @@ if (-not (Test-Path (Join-Path $sdk "platforms\$YtmAndroidPlatform\android.jar")
 $emuRev = Get-SourceProperty (Join-Path $sdk 'emulator') 'Pkg.Revision'
 if ($emuRev -ne $YtmEmulatorVersion) { Write-Warning "emulator $YtmEmulatorVersion not installed (found '$emuRev'): sdkmanager --channel=0 emulator" }
 foreach ($img in $YtmSystemImages.Values) {
-    $imgRev = Get-SourceProperty (Join-Path $sdk ($img.Package -replace ';', '\')) 'Pkg.Revision'
+    # The revision sdkmanager recorded from Google's manifest (package.xml): the API 37.0 r8 zip
+    # still says Pkg.Revision=7 in its own source.properties.
+    $imgXml = Join-Path $sdk (($img.Package -replace ';', '\') + '\package.xml')
+    $imgRev = if (Test-Path $imgXml) { ([xml](Get-Content $imgXml -Raw)).SelectSingleNode("//*[local-name()='localPackage']/*[local-name()='revision']/*[local-name()='major']").InnerText } else { $null }
     if ($imgRev -ne $img.Revision) { Write-Warning "$($img.Package) r$($img.Revision) not installed (found '$imgRev'): sdkmanager --channel=0 `"$($img.Package)`"" }
 }
 
