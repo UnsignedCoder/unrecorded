@@ -108,6 +108,7 @@ if (WIN32)
     # Search folding parity (14.1.4): Android's utf8proc fold against this build's Windows fold.
     # utf8proc is a tests-feature dependency on Windows: a DLL next to the test programs, never shipped.
     find_package(utf8proc CONFIG REQUIRED)
+    find_package(nlohmann_json CONFIG REQUIRED)
     target_sources(ytm_engine_tests PRIVATE engine/Library/SearchFoldParityTests.cpp ${PROJECT_SOURCE_DIR}/engine/Private/Library/Utf8procFold.cpp)
     target_link_libraries(ytm_engine_tests PRIVATE utf8proc::utf8proc)
 
