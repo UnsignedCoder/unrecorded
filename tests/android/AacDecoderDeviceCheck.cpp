@@ -121,12 +121,17 @@ int main() {
           std::format("format {} Hz, {} ch", Decoder->GetFormat().SampleRate, Decoder->GetFormat().Channels));
     const auto ExpectedMs = static_cast<long long>(Playable * 1000 / Rate);
     Check(std::abs(Decoder->GetDuration().count() - ExpectedMs) <= 1, std::format("duration {} ms (expected {} ms)", Decoder->GetDuration().count(), ExpectedMs));
+    const auto DecodeStart = std::chrono::steady_clock::now();
     const std::optional<std::vector<float>> Whole = DecodeAll(*Decoder, Error);
+    const auto DecodeMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - DecodeStart).count();
     Check(Whole.has_value(), "decodes to the end " + Error);
     if (!Whole) {
         return Failures;
     }
     const std::size_t Decoded = Whole->size() / 2;
+    // Information only: the Player needs well over 1x real time to keep its ring full.
+    std::printf("INFO decoded %.0f ms of audio in %.0f ms (%.1fx real time)\n", Decoded * 1000.0 / Rate, DecodeMs,
+                DecodeMs > 0.0 ? Decoded * 1000.0 / Rate / DecodeMs : 0.0);
     Check(Decoded + 1024 >= Playable && Decoded <= Playable, std::format("{} frames decoded, {} in the file after {} of priming", Decoded, Playable, Priming));
     const double Left = CrossingsPerSecond(*Whole, 0, Rate, Rate);
     const double Right = CrossingsPerSecond(*Whole, 1, Rate, Rate);

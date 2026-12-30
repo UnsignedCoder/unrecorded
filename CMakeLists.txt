@@ -37,6 +37,11 @@ target_include_directories(ytm_compile_options INTERFACE ${PROJECT_SOURCE_DIR})
 
 configure_file(engine/Public/Core/Version.h.in ${PROJECT_BINARY_DIR}/generated/engine/Public/Core/Version.h @ONLY)
 
+# Before the subdirectories: cli/ adds its emulator tests on Android (14.1.9).
+if (YTM_BUILD_TESTS OR ANDROID)
+    enable_testing()
+endif ()
+
 add_subdirectory(engine)
 add_subdirectory(jsbox)
 add_subdirectory(mcp-shim)
@@ -47,7 +52,6 @@ if (YTM_BUILD_CLI)
 endif ()
 
 if (YTM_BUILD_TESTS)
-    enable_testing()
     add_subdirectory(tests)
 endif ()
 
@@ -59,8 +63,7 @@ if (ANDROID AND YTM_BUILD_ANDROID_HELLO)
     add_subdirectory(tools/android-hello)
 endif ()
 if (ANDROID)
-    # The native test binary for tools/android/adb-run.ps1 (ROADMAP 14.0.5). enable_testing() must
-    # be called here, in the top directory, for ctest to find the tests.
-    enable_testing()
+    # The native test binary for tools/android/adb-run.ps1 (ROADMAP 14.0.5). enable_testing() is
+    # called above, in the top directory, so ctest finds the tests.
     add_subdirectory(tools/android/smoke)
 endif ()

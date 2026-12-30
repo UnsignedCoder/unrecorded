@@ -69,9 +69,12 @@
     {
       "name": "android-x64-debug",
       "inherits": "android-debug",
-      "description": "Android x86_64 build for the emulator (ADR-0249). Test binaries run on a running emulator through tools/android/adb-run.ps1 (CMAKE_CROSSCOMPILING_EMULATOR); start one with tools/android/emulator.ps1.",
+      "description": "Android x86_64 build for the emulator (ADR-0249). Builds the engine test suites and ytm-cli too (14.1.9); test binaries run on a running emulator through tools/android/adb-run.ps1 (CMAKE_CROSSCOMPILING_EMULATOR); start one with tools/android/emulator.ps1.",
       "cacheVariables": {
         "VCPKG_TARGET_TRIPLET": "x64-android-ytm",
+        "VCPKG_MANIFEST_FEATURES": "tests",
+        "YTM_BUILD_TESTS": "ON",
+        "YTM_BUILD_CLI": "ON",
         "ANDROID_ABI": "x86_64",
         "QT_ROOT_ANDROID": "$env{QT_ROOT_ANDROID_X86_64}",
         "CMAKE_PREFIX_PATH": "$env{QT_ROOT_ANDROID_X86_64}",
