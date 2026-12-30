@@ -12,13 +12,82 @@
 #include <thread>
 #include <vector>
 
+#if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#else
+#include <arpa/inet.h>
+#include <cerrno>
+#include <netinet/in.h>
+#include <sys/select.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#endif
 
 namespace unsignedhx::TestSupport {
+#if defined(_WIN32)
+    namespace FakeSock {
+        /** Winsock socket handle. */
+        using Handle = SOCKET;
+        /** Length type of getsockname. */
+        using Length = int;
+        /** Flags for send(). */
+        constexpr int SendFlags = 0;
+        /** @brief Starts Winsock. */
+        inline void Startup() {
+            WSADATA Data{};
+            WSAStartup(MAKEWORD(2, 2), &Data);
+        }
+        /** @brief Stops Winsock. */
+        inline void Cleanup() { WSACleanup(); }
+        /** @brief The last socket error. */
+        inline int LastError() { return WSAGetLastError(); }
+        /** @brief Closes a socket. */
+        inline void Close(Handle S) { closesocket(S); }
+        /** @brief Wakes a thread blocked in accept() on Listener (closing it does, on Windows). */
+        inline void WakeAccept(Handle) {}
+        /** @brief select()'s first argument (ignored by Winsock). */
+        inline int SelectWidth(Handle) { return 0; }
+        /** Both directions, for shutdown(). */
+        constexpr int Both = SD_BOTH;
+        /** Sending direction, for shutdown(). */
+        constexpr int Send = SD_SEND;
+    } // namespace FakeSock
+#else
+    namespace FakeSock {
+        /** POSIX socket descriptor. */
+        using Handle = int;
+        /** Length type of getsockname. */
+        using Length = socklen_t;
+        /** Flags for send(): no SIGPIPE when the client already left. */
+        constexpr int SendFlags = MSG_NOSIGNAL;
+        /** @brief Nothing to start on POSIX. */
+        inline void Startup() {}
+        /** @brief Nothing to stop on POSIX. */
+        inline void Cleanup() {}
+        /** @brief The last socket error. */
+        inline int LastError() { return errno; }
+        /** @brief Closes a socket. */
+        inline void Close(Handle S) { ::close(S); }
+        /** @brief Wakes a thread blocked in accept() on Listener: on Linux closing it doesn't, shutdown does. */
+        inline void WakeAccept(Handle Listener) { ::shutdown(Listener, SHUT_RDWR); }
+        /** @brief select()'s first argument. */
+        inline int SelectWidth(Handle S) { return S + 1; }
+        /** Both directions, for shutdown(). */
+        constexpr int Both = SHUT_RDWR;
+        /** Sending direction, for shutdown(). */
+        constexpr int Send = SHUT_WR;
+    } // namespace FakeSock
+#ifndef INVALID_SOCKET
+#define INVALID_SOCKET (-1)
+#endif
+#ifndef SOCKET_ERROR
+#define SOCKET_ERROR (-1)
+#endif
+#endif
     /**
      * @brief A tiny HTTP/1.1 server on 127.0.0.1 that replays scripted responses: the "local fake
      *        provider" the assistant tests talk to (no real API key, no network).
@@ -56,19 +125,18 @@ namespace unsignedhx::TestSupport {
         };
 
         FakeLlmServer() {
-            WSADATA Data{};
-            WSAStartup(MAKEWORD(2, 2), &Data);
+            FakeSock::Startup();
             Listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
             sockaddr_in Addr{};
             Addr.sin_family = AF_INET;
             Addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
             Addr.sin_port = 0;
-            int Len = sizeof(Addr);
+            FakeSock::Length Len = sizeof(Addr);
             if (Listener == INVALID_SOCKET || bind(Listener, reinterpret_cast<sockaddr*>(&Addr), sizeof(Addr)) != 0 || listen(Listener, 8) != 0 ||
                 getsockname(Listener, reinterpret_cast<sockaddr*>(&Addr), &Len) != 0) {
-                std::fprintf(stderr, "FakeLlmServer: could not listen on 127.0.0.1 (WSA error %d)\n", WSAGetLastError());
+                std::fprintf(stderr, "FakeLlmServer: could not listen on 127.0.0.1 (socket error %d)\n", FakeSock::LastError());
                 if (Listener != INVALID_SOCKET) {
-                    closesocket(Listener);
+                    FakeSock::Close(Listener);
                     Listener = INVALID_SOCKET;
                 }
                 return;
@@ -80,19 +148,20 @@ namespace unsignedhx::TestSupport {
         ~FakeLlmServer() {
             bStopping = true;
             if (Listener != INVALID_SOCKET) {
-                closesocket(Listener); // unblocks accept()
+                FakeSock::WakeAccept(Listener);
+                FakeSock::Close(Listener); // unblocks accept()
             }
             {
                 // Unblocks a recv() or send() on the connection being served; the worker closes it.
                 std::scoped_lock Lock(ClientMutex);
                 if (Current != INVALID_SOCKET) {
-                    shutdown(Current, SD_BOTH);
+                    shutdown(Current, FakeSock::Both);
                 }
             }
             if (Worker.joinable()) {
                 Worker.join();
             }
-            WSACleanup();
+            FakeSock::Cleanup();
         }
 
         FakeLlmServer(const FakeLlmServer&) = delete;
@@ -128,7 +197,7 @@ namespace unsignedhx::TestSupport {
     private:
         void Serve() {
             while (!bStopping) {
-                SOCKET Client = accept(Listener, nullptr, nullptr);
+                FakeSock::Handle Client = accept(Listener, nullptr, nullptr);
                 if (Client == INVALID_SOCKET) {
                     return;
                 }
@@ -136,7 +205,7 @@ namespace unsignedhx::TestSupport {
                     std::scoped_lock Lock(ClientMutex);
                     Current = Client;
                     if (bStopping) {
-                        shutdown(Client, SD_BOTH); // the destructor ran between accept and here
+                        shutdown(Client, FakeSock::Both); // the destructor ran between accept and here
                     }
                 }
                 Recorded In = ReadRequest(Client, bStopping);
@@ -162,23 +231,23 @@ namespace unsignedhx::TestSupport {
                     Head += "Content-Type: application/json\r\n";
                 }
                 Head += "\r\n";
-                send(Client, Head.data(), static_cast<int>(Head.size()), 0);
+                send(Client, Head.data(), static_cast<int>(Head.size()), FakeSock::SendFlags);
                 for (const std::string& Chunk : Out.Chunks) {
                     if (Out.Gap.count() > 0) {
                         std::this_thread::sleep_for(Out.Gap);
                     }
-                    send(Client, Chunk.data(), static_cast<int>(Chunk.size()), 0);
+                    send(Client, Chunk.data(), static_cast<int>(Chunk.size()), FakeSock::SendFlags);
                 }
-                shutdown(Client, SD_SEND);
+                shutdown(Client, FakeSock::Send);
                 {
                     std::scoped_lock Lock(ClientMutex);
                     Current = INVALID_SOCKET;
                 }
-                closesocket(Client);
+                FakeSock::Close(Client);
             }
         }
 
-        static Recorded ReadRequest(SOCKET Client, const std::atomic<bool>& bStop) {
+        static Recorded ReadRequest(FakeSock::Handle Client, const std::atomic<bool>& bStop) {
             std::string Data;
             char Buffer[8192];
             std::size_t HeadEnd = std::string::npos;
@@ -193,7 +262,7 @@ namespace unsignedhx::TestSupport {
                     FD_ZERO(&Readable);
                     FD_SET(Client, &Readable);
                     timeval Slice{0, 50'000};
-                    const int Ready = select(0, &Readable, nullptr, nullptr, &Slice);
+                    const int Ready = select(FakeSock::SelectWidth(Client), &Readable, nullptr, nullptr, &Slice);
                     if (Ready == SOCKET_ERROR) {
                         break;
                     }
@@ -202,7 +271,7 @@ namespace unsignedhx::TestSupport {
                 if (!bReadable) {
                     break;
                 }
-                const int N = recv(Client, Buffer, sizeof(Buffer), 0);
+                const int N = static_cast<int>(recv(Client, Buffer, sizeof(Buffer), 0));
                 if (N <= 0) {
                     break;
                 }
@@ -238,13 +307,13 @@ namespace unsignedhx::TestSupport {
             return {Data.substr(0, HeadEnd), Data.substr(HeadEnd + 4)};
         }
 
-        SOCKET Listener = INVALID_SOCKET;
+        FakeSock::Handle Listener = INVALID_SOCKET;
         int Port = 0;
         std::atomic<bool> bStopping{false};
         /** Guards Current between the worker and the destructor. */
         std::mutex ClientMutex;
         /** The connection being served, or INVALID_SOCKET. */
-        SOCKET Current = INVALID_SOCKET;
+        FakeSock::Handle Current = INVALID_SOCKET;
         mutable std::mutex Mutex;
         std::deque<Reply> Script;
         std::vector<Recorded> Received;

@@ -319,29 +319,29 @@ TEST(FakeLlmServer, SurvivesAMalformedLengthAndStopsWithAStalledClient) {
     auto Server = std::make_unique<FakeLlmServer>();
     ASSERT_TRUE(Server->IsListening());
     const auto Connect = [&] {
-        SOCKET S = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        TestSupport::FakeSock::Handle S = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
         sockaddr_in Addr{};
         Addr.sin_family = AF_INET;
         Addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-        Addr.sin_port = htons(static_cast<u_short>(std::stoi(Server->Url().substr(Server->Url().rfind(':') + 1))));
+        Addr.sin_port = htons(static_cast<std::uint16_t>(std::stoi(Server->Url().substr(Server->Url().rfind(':') + 1))));
         EXPECT_EQ(connect(S, reinterpret_cast<sockaddr*>(&Addr), sizeof(Addr)), 0);
         return S;
     };
 
-    SOCKET Bad = Connect();
+    TestSupport::FakeSock::Handle Bad = Connect();
     const std::string Request = "POST / HTTP/1.1\r\nContent-Length: banana\r\n\r\n";
-    send(Bad, Request.data(), static_cast<int>(Request.size()), 0);
+    send(Bad, Request.data(), static_cast<int>(Request.size()), TestSupport::FakeSock::SendFlags);
     char Reply[64]{};
     EXPECT_GT(recv(Bad, Reply, sizeof(Reply) - 1, 0), 0) << "answered instead of terminating";
     EXPECT_TRUE(std::string(Reply).starts_with("HTTP/1.1 500")) << Reply;
-    closesocket(Bad);
+    TestSupport::FakeSock::Close(Bad);
 
-    SOCKET Stalled = Connect();
+    TestSupport::FakeSock::Handle Stalled = Connect();
     const std::string Half = "POST / HTTP/1.1\r\nContent-Le";
-    send(Stalled, Half.data(), static_cast<int>(Half.size()), 0);
+    send(Stalled, Half.data(), static_cast<int>(Half.size()), TestSupport::FakeSock::SendFlags);
     std::this_thread::sleep_for(std::chrono::milliseconds{200}); // the worker is now in recv()
     auto Destroyed = std::async(std::launch::async, [&] { Server.reset(); });
     EXPECT_EQ(Destroyed.wait_for(std::chrono::seconds{5}), std::future_status::ready) << "the destructor waited for the stalled client";
-    closesocket(Stalled);
+    TestSupport::FakeSock::Close(Stalled);
     Destroyed.wait();
 }
