@@ -528,7 +528,36 @@ The shell and components run today on the desktop (`ytm-mobile-preview`, ADR-028
 | Player (14.5.5) | `MMiniPlayer`, `MNowPlaying`, `MSessionPill`, `MPlayerSource` | 64 dp docked; tap or swipe up opens Now Playing, swipe left/right skips, swipe down dismisses with Undo; every gesture is also an `a11yActions` entry |
 | Accessibility (14.5.6) | all | names and roles on every control; `a11yActions` (ADR-0283); 48 dp minimum hit area (tested at 100 % and 200 %); reduced motion from the animator scale; haptics through `MobilePlatform.haptic` |
 
-Placeholder pages until 14.6: `MHomePage`, `MSearchPage` (with `MSearchField`), `MLibraryPage`, `MDetailPage` (album, playlist, artist, browse, results), `MSettingsPage`, plus `MAccountSheet` and `MThemeSheet`.
+Placeholder pages until 14.6: `MHomePage`, `MSearchPage` (with `MSearchField`), `MDetailPage` (now only what has no page yet: results, charts, Jam, devices), `MSettingsPage`, plus `MAccountSheet` and `MThemeSheet`.
+
+## As built (14.6.3, 14.6.4, 2026-12-30)
+
+The Library, playlist / album, artist and "See all" pages and the Add to playlist sheet read the real models. The preview and the QML tests (`tst_mobile_pages.qml`) run them on our own made-up fixtures (`MLibraryFixtures`) through stand-in models of the same shape (ADR-0305).
+
+```mermaid
+flowchart LR
+    Lib[MLibraryPage] -- row --> Coll[MCollectionPage<br/>album / playlist]
+    Lib -- artist row --> Art[MArtistPage]
+    Coll -- album artist --> Art
+    Art -- "See all (albums, singles)" --> All[MSeeAllPage<br/>browse route]
+    Art -- "See all (top songs)" --> Coll
+    Art -- card --> Coll
+    Lib -- New playlist --> Sheet[MAddToPlaylistSheet]
+    Menu["⋮ Add to playlist"] --> Sheet
+    Sheet -- "snackbar: View" --> Coll
+```
+
+| Area | Files | As built |
+|---|---|---|
+| Library (14.6.3) | `MLibraryPage`, `MOptionSheet`, `MEmptyState` | Chips pick one section: Playlists, Songs, Albums, Artists, Subscriptions, Downloads. The page opens on `library.default_tab`. Below the chips: Sort (a sheet; the keys depend on the section), the count, and the list/grid toggle, kept in `library.layout`. Songs and Downloads are always rows, with Play and Shuffle. Playlists starts with a pinned Downloads row. New playlist is an extended button above the mini player. Pull to refresh syncs. Signed-out and empty states each have one action (ADR-0308). |
+| Downloads | `MLibraryPage` | Lists `Actions.downloads` (the cache inventory): count, total size, Play and Shuffle. Swiping a song away (or the row's Remove download action) hides it with Undo and releases it once the Undo window has passed (ADR-0306). Offline mode is 14.7. |
+| Playlist / album | `MCollectionPage`, `MPlaylistEditSheet`, `MSkeletonRows` | The artwork (up to 240 dp, 42 % of the height in landscape) lags behind the scroll, then shrinks and fades. Pulling past the top stretches it, and reduced motion turns both effects off. Below it: the title, the owner (an album's artist opens their page), and the type, year, songs, length and privacy. A long description gets More. Play and Shuffle sit side by side and stack at large font sizes. Then Download, Radio, Edit (your playlists) and ⋮. Album rows are numbered, and the playing song shows an equaliser. The bar shows the title once the header's title has scrolled away (ADR-0307). Below the songs: "More by" shelves. Loading shows skeleton rows. A long playlist shows how far it has loaded, with Retry. |
+| Editing your playlists | `MCollectionPage`, `DragReorder` | Swipe a song left to remove it. Undo is offered, and the edit is sent after the Undo window (ADR-0306). Edit shows 48 dp drag handles (a ghost row follows the finger, other rows make room, and the list scrolls at the edges), plus Name and privacy (a sheet: name field and Private / Unlisted / Public chips). Every row's actions are Move up, Move down, Remove from playlist and More options, the TalkBack route for each gesture, and moves via actions confirm their new position in a snackbar. Reordering is refused while a filter is active (the model's rule). |
+| Artist (14.6.4) | `MArtistPage` | Immersive (ADR-0307): the picture goes under the status bar and the clear top bar. It takes up to 55 % of the height on a portrait phone, or a 16:9 band in landscape and from medium width up. It moves at half speed as you scroll and stretches when pulled. A background-coloured fade keeps Back and the status bar readable, and the name sits on the picture's lower edge. Then the audience, Play (the top songs in order, or the shuffle mix), Radio and Subscribe (a toggle), and About with More. Shelves: top songs as five rows; albums, singles and videos as card rows; similar artists as round cards. Each shelf with a page says "See all". |
+| See all | `MSeeAllPage` | The phone's `browse` route (`Router.openMore` sends an artist's albums or singles here; a playlist, album or artist id goes to its own page). A grid of cards, at least two across, or song rows. |
+| Add to playlist | `MAddToPlaylistSheet` (in `MMenuHost`) | Replaces the desktop dialog on the phone (ADR-0309). Shows a New playlist row (it opens a name field with Create in place), then your playlists. If some songs are already in the chosen playlist, the sheet asks (Add only new / Add anyway / Cancel). On add, the sheet closes and a snackbar says "Added to …" with View. Signed out, it offers Sign in. |
+
+Not built yet: a filter field on the Library (the Search tab and the desktop's `LibraryModel.filter` cover it); `a11yActions` reach TalkBack only once the JNI backend publishes them (ADR-0283); the real app (`Main.qml`) doesn't load `MShell` yet, so it must pass `demo: null` when it does.
 
 ## Later (not M14)
 
