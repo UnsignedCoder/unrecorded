@@ -60,6 +60,7 @@ flowchart LR
 | main | `UnrecordedApplication`, `EngineHost` + `Engine`, `MainActivity` (Qt), `PlaybackService`, `LoginActivity`, the fallback WebView host, `DownloadJob` | one engine, one set of caches and locks; the service can call the engine directly (Qt can't call native code from a service in another process) |
 | `:jsbox` | `JsBoxService` with `isolatedProcess="true"` and `useAppZygote="true"` | runs YouTube's player JavaScript with no permissions, no files and a syscall filter (ADR-0255) |
 | WebView renderer | Chromium's own sandboxed renderer | the system's, for the login and fallback WebViews |
+| `:restart` | `RestartActivity` (not exported, translucent, no history) | relaunches `MainActivity` in a fresh main process when Qt already ran in the current one (ADR-0292); it loads no native code |
 
 **Lifetime:**
 
@@ -71,7 +72,17 @@ flowchart LR
 
 `MainActivity` declares `configChanges` for orientation, screen size, smallest screen size, screen layout, density, keyboard, keyboard hidden, navigation, UI mode, font weight adjustment and font scale, so Qt handles resizes without recreating the activity. Qt supports one Qt activity ([how it works](https://doc.qt.io/qt-6/android-how-it-works.html)); `LoginActivity` is a plain non-Qt activity.
 
-**14.2.0 spike (gate):** prove on Qt 6.12.1 that the engine in its own `.so` survives `MainActivity` destruction while playing, that `PlaybackService` can start the engine from a media button with the process cold, and that two `main()` runs in one process work. If Qt can't re-enter `main()` in a live process, the fallback is a non-finishing activity (`moveTaskToBack` on back, Qt 6.12's default) and a recorded ADR.
+**14.2.0 spike (gate), result 2026-12-30 (ADR-0292):** run on the API 30 x86_64 emulator with `tools/android/spike-lifetime.ps1`, using a 440 Hz AAudio tone from `PlaybackService` in place of the player.
+
+| Question | Stock Qt 6.12.1 | With the spike's changes |
+|---|---|---|
+| Engine `.so` survives `MainActivity` destruction while playing | no: `QtActivityBase.onDestroy` ends Qt's `main()` and calls `System.exit(0)`, killing the service and the tone | yes: `MainActivity` detaches Qt (retain flag, `terminateQtNativeApplication`, `setStarted(false)`) and `QT_ANDROID_NO_EXIT_CALL=1` stops the exit; same pid, tone keeps playing |
+| Cold media button starts the engine with no UI | yes (`startedBy=service`, no `main()` run) | yes |
+| Second `main()` in the same process | n/a (the process is gone) | **no**: `QtLoader` returns AlreadyLoaded and Qt's Java references are only rebuilt in `JNI_OnLoad`, so a forced second start aborts (`GetMethodID received NULL jclass`) |
+
+So the design keeps the engine across activity destruction, but a new UI needs a new process. When `MainActivity` is created and Qt already ran in this process, it starts `RestartActivity` (process `:restart`), finishes, and exits. `RestartActivity` waits until the old pid is gone and relaunches `MainActivity` in a fresh process, which resumes playback. Measured: the new process was up 0.6 s after the exit and the tone resumed after a 1.56 s gap. 14.3 replaces the tone resume with Media3's playback resumption (`onPlaybackResumption`); 14.5 makes back non-finishing (`moveTaskToBack`), so the restart only happens after a swipe-away or a system kill of the activity.
+
+Two findings that apply to the real service too: Qt's `QtActivity.dispatchKeyEvent` consumes media keys while it's in front, so `MainActivity` passes them on to the media session; and on API 30 the media-button `PendingIntent` must be mutable (see "Pending intents" below).
 
 ## Manifest
 
@@ -351,7 +362,7 @@ sequenceDiagram
 
 ## Open questions / to fill in during implementation
 
-- **Engine survival:** does Qt 6.12 let the engine survive `MainActivity` destruction and re-enter `main()` in a live process (14.2.0 spike)?
+- **Engine survival:** answered by the 14.2.0 spike (ADR-0292): the engine survives, Qt can't re-enter `main()`, and a new UI restarts the process through `RestartActivity`.
 - **Seccomp:** may an app's isolated process install its own seccomp-bpf filter on every supported release (API 30 to 37)? It's inferred from Chromium, not stated in the Android docs (14.1 check).
 - **WebView sign-in:** does the music.youtube.com sign-in work in an Android WebView today? Which UA should the engine send with the cookies (14.4.0 spike, done by the user signing in themselves on a test device)?
 - **Native AAC on devices:** the `AMediaCodec` AAC decoder's behaviour on HE-AAC (itag 139) across OEMs.

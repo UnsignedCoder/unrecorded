@@ -245,6 +245,33 @@ apksigner verify --verbose --print-certs build\android-debug\tools\android-hello
 - **Emulator ABI:** `triplets/x64-android-ytm.cmake` is the x86_64 twin of `arm64-android-ytm` for the API 30 and 37 emulator images (ADR-0260). It isn't wired to a preset yet: that needs a Qt for Android x86_64 build (`build-qt-android.ps1` builds arm64-v8a only today).
 - **Gradle home:** `C:\dev\gradle` holds the Gradle distributions and every Maven artifact the Android builds resolve, apart from any other Android project on the machine. Re-run `tools\verify-gradle-cache.py` after anything new is resolved.
 
+### The app APK and the lifetime spike (Phase 14.2)
+
+`app/android/` is the real app: `libytm_engine.so` (the engine plus `EngineHost`, ADR-0286), the Qt executable `Unrecorded`, and the Kotlin glue and manifest in `app/android/package/` (its `QT_ANDROID_PACKAGE_SOURCE_DIR`). It builds with any Android preset (`YTM_BUILD_ANDROID_APP`, ON by default):
+
+```powershell
+. .\tools\dev-shell-android.ps1
+cmake --preset android-x64-debug -DCMAKE_CXX_SCAN_FOR_MODULES=OFF -DVCPKG_MANIFEST_INSTALL=OFF   # emulator; android-debug for arm64
+cmake --build build\android-x64-debug --target Unrecorded_make_apk
+# -> build\android-x64-debug\app\android\android-build\build\outputs\apk\debug\android-build-debug.apk
+
+# The 14.2.0 lifetime spike (ADR-0292) on an emulator; never on a phone (the script refuses non-emulator serials):
+.\tools\android\emulator.ps1 start -Api 30
+.\tools\android\spike-lifetime.ps1 -Serial emulator-5570 -Apk <apk>                 # stock Qt behaviour
+.\tools\android\spike-lifetime.ps1 -Serial emulator-5570 -Apk <apk> -KeepProcess    # the detach + restart design
+# -> build\spike\spike-<mode>.txt, logcat-<mode>.txt and screenshots
+```
+
+- **Gradle dependency verification (ADR-0289):** `app/android/package/gradle/verification-metadata.xml` is copied into the build by androiddeployqt, and Gradle then rejects any artifact whose SHA-256 isn't listed. After changing a dependency in `build.gradle`, delete the copy in `android-build/gradle/`, build once (online), then regenerate and copy it back:
+  ```powershell
+  cd build\android-x64-debug\app\android\android-build
+  .\gradlew.bat --offline --write-verification-metadata sha256 assembleDebug
+  copy gradle\verification-metadata.xml ..\..\..\..\..\app\android\package\gradle\
+  python ..\..\..\..\..\tools\verify-gradle-cache.py      # every cached file against its repository's .sha1
+  ```
+  Then run the CVE and provenance checks in DEPENDENCIES.md ("Android app Gradle dependencies").
+- **Without `-DVCPKG_MANIFEST_INSTALL=OFF`** a worktree's configure waits on the vcpkg lock that other worktrees hold; with it, the configure reuses the installed tree.
+
 ## Gotchas
 
 - **No UTF-8 BOMs** (`.editorconfig`). A BOM at the start of a `.qml` file silently breaks its first `import`: qmlcachegen then can't resolve QtQml types, and loading fails with the misleading "Component is not a type". Windows PowerShell 5's `Set-Content -Encoding utf8` writes a BOM; use `[IO.File]::WriteAllText(path, text, (New-Object Text.UTF8Encoding $false))`.
