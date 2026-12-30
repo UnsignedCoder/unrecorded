@@ -56,7 +56,29 @@ using nlohmann::json;
 #include "engine/Public/Stream/StreamResolver.h"
 #include "engine/Public/Stream/StreamSource.h"
 
+#if defined(_WIN32)
 #include <conio.h>
+#endif
+
+namespace {
+    /** @brief True when a key press is waiting on the console (Windows only; elsewhere playback has no keys). */
+    bool KeyWaiting() {
+#if defined(_WIN32)
+        return _kbhit() != 0;
+#else
+        return false;
+#endif
+    }
+
+    /** @brief Reads one key press (call only after KeyWaiting()). */
+    int ReadKey() {
+#if defined(_WIN32)
+        return _getch();
+#else
+        return -1;
+#endif
+    }
+} // namespace
 
 namespace unsignedhx {
     /** @brief `ytm-cli jam-client` (cli/JamClientCommand.cpp). */
@@ -680,10 +702,10 @@ int main(int ArgCount, char** Args) {
                 }
                 break;
             }
-            while (_kbhit()) {
-                const int Key = _getch();
+            while (KeyWaiting()) {
+                const int Key = ReadKey();
                 if (Key == 0 || Key == 224) {
-                    const int Arrow = _getch();
+                    const int Arrow = ReadKey();
                     if (Arrow == 75) {
                         Controller.Seek(std::max(S.Position - std::chrono::milliseconds{10'000}, std::chrono::milliseconds{0}));
                     } else if (Arrow == 77) {
