@@ -10,8 +10,17 @@ T.MenuItem {
     property string badge: ""
     /** Keep the icon's space when there is no icon, so a checklist's labels line up (device picker). */
     property bool reserveIcon: false
+    /**
+     * Whether the entry belongs in the menu now. Menus set this rather than `visible`: the phone's
+     * context sheet reads the same menus as an action list without showing the popup, and an
+     * unshown popup's items always read as invisible (ADR-0283).
+     */
+    property bool shown: true
+    /** A destructive entry (remove, delete): the phone's sheet puts it last, in the danger colour. */
+    property bool destructive: false
     implicitWidth: 240
     implicitHeight: 36
+    visible: shown
     // Hidden entries collapse, so menus can show items conditionally (TrackMenu, CardMenu).
     height: visible ? implicitHeight : 0
     leftPadding: Theme.spacing.m

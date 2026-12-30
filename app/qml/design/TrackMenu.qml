@@ -37,7 +37,7 @@ ContextMenu {
     MenuItem {
         text: qsTr("Add to Jam")
         iconName: "add"
-        visible: Jam.connection === "connected"
+        shown: Jam.connection === "connected"
         onTriggered: Jam.addTracks([menu.track])
     }
     MenuItem {
@@ -48,14 +48,15 @@ ContextMenu {
     MenuItem {
         text: qsTr("Add to playlist…")
         iconName: "playlist-add"
-        visible: menu.playlistPicker !== null
+        shown: menu.playlistPicker !== null
         onTriggered: menu.playlistPicker.openFor([menu.videoId], menu.track.title || "")
     }
     MenuItem {
         objectName: "removeFromPlaylistItem"
         text: menu.removeText !== "" ? menu.removeText : qsTr("Remove from this playlist")
         iconName: "remove"
-        visible: menu.removeAction !== null
+        destructive: true
+        shown: menu.removeAction !== null
         onTriggered: if (menu.removeAction) menu.removeAction()
     }
     MenuSeparator {}
@@ -84,13 +85,13 @@ ContextMenu {
     MenuItem {
         text: qsTr("Go to album")
         iconName: "album"
-        visible: menu.router !== null && (menu.track.albumId || "") !== ""
+        shown: menu.router !== null && (menu.track.albumId || "") !== ""
         onTriggered: menu.router.go("album", { browseId: menu.track.albumId, title: menu.track.albumName || "" })
     }
     MenuItem {
         text: qsTr("Go to artist")
         iconName: "person"
-        visible: menu.router !== null && menu.firstArtist !== null
+        shown: menu.router !== null && menu.firstArtist !== null
         onTriggered: menu.router.go("artist", { channelId: menu.firstArtist.id, title: menu.firstArtist.name || "" })
     }
     MenuItem {
