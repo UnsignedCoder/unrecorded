@@ -64,6 +64,7 @@ add_library(ytm_engine STATIC
         Private/Audio/SpectrumAnalyzer.cpp
         Private/Audio/Mp4EditList.cpp
         Private/Audio/Mp4Validator.cpp
+        Private/Audio/Mp4SampleReader.cpp
         Private/Audio/MiniaudioImpl.cpp
         Private/Audio/Player.cpp
         Private/Audio/RangeFetcher.cpp
@@ -215,6 +216,10 @@ if (NOT WIN32)
     # Hash and AesGcm on POSIX (Private/Platform/Posix); curl links the same libcrypto for TLS.
     find_package(OpenSSL REQUIRED)
     target_link_libraries(ytm_engine PRIVATE OpenSSL::Crypto)
+endif ()
+if (ANDROID)
+    # AndroidAacDecoder (Platform/Android/AudioDecoder.cpp, ADR-0256): AMediaCodec, API 21+.
+    target_link_libraries(ytm_engine PRIVATE mediandk)
 endif ()
 find_package(unofficial-sqlite3 CONFIG REQUIRED)
 target_link_libraries(ytm_engine PRIVATE unofficial::sqlite3::sqlite3)

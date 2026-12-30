@@ -54,7 +54,8 @@ set(YTM_ENGINE_SEAM_SOURCES_POSIX
         ${YTM_ENGINE_SEAM_SOURCES_POSIX_DEPS})
 
 set(YTM_ENGINE_SEAM_SOURCES_ANDROID
-        Private/Platform/Android/LogSink.cpp)
+        Private/Platform/Android/LogSink.cpp
+        Private/Platform/Android/AudioDecoder.cpp)
 
 # The list for the platform being built: Android files replace their POSIX namesakes.
 if (WIN32)

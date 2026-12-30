@@ -42,6 +42,7 @@ add_executable(ytm_engine_tests
         engine/Audio/DecoderTests.cpp
         engine/Audio/Mp4EditListTests.cpp
         engine/Audio/Mp4ValidatorTests.cpp
+        engine/Audio/Mp4SampleReaderTests.cpp
         engine/Audio/PeakLimiterTests.cpp
         engine/Audio/PlayerTests.cpp
         engine/Audio/RangeFetcherTests.cpp
@@ -135,6 +136,13 @@ if (YTM_BUILD_FUZZERS AND MSVC)
     target_compile_options(ytm_fuzz_sse PRIVATE /fsanitize=fuzzer /fsanitize=address /Zi /utf-8 /permissive-)
     target_compile_definitions(ytm_fuzz_sse PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
     set_target_properties(ytm_fuzz_sse PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/fuzz)
+
+    # The MP4 sample reader in front of AMediaCodec (14.1.5): untrusted stream bytes.
+    add_executable(ytm_fuzz_mp4 fuzz/Mp4SampleReaderFuzz.cpp ${PROJECT_SOURCE_DIR}/engine/Private/Audio/Mp4SampleReader.cpp ${PROJECT_SOURCE_DIR}/engine/Private/Core/Result.cpp)
+    target_include_directories(ytm_fuzz_mp4 PRIVATE ${PROJECT_SOURCE_DIR})
+    target_compile_options(ytm_fuzz_mp4 PRIVATE /fsanitize=fuzzer /fsanitize=address /Zi /utf-8 /permissive-)
+    target_compile_definitions(ytm_fuzz_mp4 PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+    set_target_properties(ytm_fuzz_mp4 PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/fuzz)
 endif ()
 
 # MCP transport tests start the real shim (13.3).

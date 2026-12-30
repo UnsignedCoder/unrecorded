@@ -39,7 +39,7 @@ namespace unsignedhx {
         bool bIsDefault = false;
     };
 
-    /** @brief Enumerates playback devices (WASAPI). Empty on failure. */
+    /** @brief Enumerates playback devices (WASAPI). Empty on failure, and always empty on Android (no picker, ADR-0262). */
     std::vector<OutputDevice> ListOutputDevices();
 
     /** @brief Output options. */
@@ -51,14 +51,14 @@ namespace unsignedhx {
          * itself (tests that check the samples a device would get). Overrides bNullOutput.
          */
         bool bManualOutput = false;
-        /** Device Id from ListOutputDevices(); empty = system default (follows default-device changes). */
+        /** Device Id from ListOutputDevices(); empty = system default (follows default-device changes). Ignored on Android. */
         std::string DeviceId;
         /**
          * WASAPI exclusive mode (plan 4.3.4): output that bypasses the Windows mixer; other
          * apps go silent while it plays. Bit-exact only when the device runs at the track's
          * format and volume x loudness gain is 1: otherwise miniaudio converts to the device
          * format and the callback scales the samples. Falls back to shared mode (and logs it)
-         * if the device refuses. Exclusive streams don't follow default-device changes.
+         * if the device refuses. Exclusive streams don't follow default-device changes. Ignored on Android.
          */
         bool bExclusive = false;
         /** Ring buffer size (the jitter buffer). 2s matches the Jam doc §10.3. */
