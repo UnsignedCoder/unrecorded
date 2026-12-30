@@ -38,6 +38,7 @@ TestCase {
         const shell = createTemporaryObject(shellComp, tc, props || {})
         verify(shell)
         tryVerify(() => shell.currentPage !== null)
+        waitForRendering(shell) // positioners lay the demo content out on the next frame
         return shell
     }
     function pageOf(shell) { return shell.currentPage }
@@ -316,6 +317,7 @@ TestCase {
         mouseClick(shell.miniPlayer, 120, 32)
         verify(shell.nowPlaying.opened)
         tryCompare(shell.nowPlaying, "openness", 1)
+        tryCompare(findChild(shell.nowPlaying, "nowPlayingPanel"), "y", 0) // the slide has finished
         mouseClick(findChild(shell.nowPlaying, "nowPlayingCollapse"))
         verify(!shell.nowPlaying.opened)
         shell.miniPlayer.a11yActions[4].run() // Dismiss

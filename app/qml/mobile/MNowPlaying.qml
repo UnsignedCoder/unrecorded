@@ -31,7 +31,7 @@ FocusScope {
         opened = true
         MOverlays.push(root)
         MobilePlatform.haptic("gestureEnd")
-        Qt.callLater(() => collapse.forceActiveFocus(Qt.PopupFocusReason))
+        Qt.callLater(() => { if (root.opened) collapse.forceActiveFocus(Qt.PopupFocusReason) })
     }
     function dismiss() {
         if (!opened)

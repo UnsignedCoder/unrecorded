@@ -14,6 +14,13 @@ MPage {
     flickable: list
 
     ListModel { id: tracks }
+    /** Removes a row with Undo. Page scope, not the delegate's: the row is gone when Undo runs. */
+    function removeTrack(at) {
+        const t = tracks.get(at)
+        const removed = { title: t.title, artistsText: t.artistsText, durationLabel: t.durationLabel, tint: t.tint }
+        tracks.remove(at)
+        page.toast(qsTr("Removed %1").arg(removed.title), qsTr("Undo"), () => tracks.insert(Math.min(at, tracks.count), removed))
+    }
     // The shell sets `demo` after the page is created.
     onDemoChanged: fill()
     Component.onCompleted: fill()
@@ -90,12 +97,7 @@ MPage {
             width: list.width
             swipeEnabled: page.yours
             a11yActions: page.yours ? [{ name: removeText, run: () => swipe.remove() }] : []
-            onRemoveRequested: {
-                const removed = { title: title, artistsText: artistsText, durationLabel: durationLabel, tint: tint }
-                const at = index
-                tracks.remove(at)
-                page.toast(qsTr("Removed %1").arg(removed.title), qsTr("Undo"), () => tracks.insert(Math.min(at, tracks.count), removed))
-            }
+            onRemoveRequested: page.removeTrack(index)
             MListRow {
                 width: swipe.width
                 size: "song"

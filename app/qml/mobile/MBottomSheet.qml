@@ -54,8 +54,10 @@ FocusScope {
         state = "open"
         MOverlays.push(sheet)
         Qt.callLater(() => {
+            if (!sheet.opened)
+                return // closed again in the same turn: focus has gone back already
             const first = panel.nextItemInFocusChain(true)
-            if (first && sheet.opened)
+            if (first)
                 first.forceActiveFocus(Qt.PopupFocusReason)
             else
                 panel.forceActiveFocus(Qt.PopupFocusReason)
