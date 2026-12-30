@@ -16,6 +16,27 @@ flowchart LR
     G --> H[Re-check every milestone]
 ```
 
+## Audit 2026-12-30: Android emulator, x86_64 Qt and vcpkg (Phase 14.0, ADR-0249)
+
+**Result: three new SDK packages, each verified byte for byte against Google's archive; no advisory for the Android Emulator itself; upstream QEMU advisories reviewed (test-only tool, our own guest).** Nothing was installed on a phone, and no adb command ran without `-s emulator-NNNN`.
+
+The method is the one used for the NDK below. sdkmanager installed the packages from `channel-0` (stable). Each archive was then downloaded again from `dl.google.com` into a scratch folder (`C:\dev\android-verify\emu`), its SHA-1 checked against Google's repository manifests fetched over HTTPS on 2026-12-30 (`repository2-3.xml` for the emulator, `sys-img/google_apis/sys-img2-3.xml` for the images), and unpacked and compared file by file with the installed tree (`C:\dev\android-verify\scripts\compare.py`). Each installed tree has exactly one extra file, sdkmanager's `package.xml`. All three use `android-sdk-license`, which was already accepted. The newer emulator 37.4.5 is on the `dev` channel under the preview license, so it wasn't taken.
+
+| Component | Pin | Provenance | CVE check |
+|---|---|---|---|
+| Android Emulator | **37.3.10** (build 16970787, stable) | `emulator-windows_x64-16970787.zip` SHA-1 `7599293267e61ce67423f87848ff8219da09258b` = manifest; **386 of 386 files identical**; `emulator.exe` and `qemu-system-x86_64.exe` Authenticode valid, signer `CN=Google LLC` | NVD keyword "android emulator": 5 records, all for other vendors' products (MEmu, Andy, Lenovo, a Tapflow npm package); none for Google's emulator. Upstream QEMU: reviewed below |
+| System image API 30 | `system-images;android-30;google_apis;x86_64` **r16** | `x86_64-30_r16.zip` SHA-1 `6ae21030eaadc041078444d3798e4b399f3e787d` = manifest; 17 of 17 identical | Android 11 gets no more security patches from Google; it's a test target only, with no account and no network use beyond the host |
+| System image API 37 | `system-images;android-37.0;google_apis;x86_64` **r8** | `x86_64-37.0_r08.zip` SHA-1 `a266cfbcf4d6c769b166c0af4d68eff0e4f4a5e3` = manifest; 32 of 32 identical. The zip's own `source.properties` says `Pkg.Revision=7`; sdkmanager's `package.xml` records 8, so `dev-shell-android.ps1` reads `package.xml` | test target only |
+| Qt for Android x86_64 | 6.12.1, `C:\dev\Qt\6.12.1\android_x86_64` | the same SHA-256-pinned archives as the desktop and arm64 builds (`tools/qt-6.12.1.sha256`); same configure; `llvm-readelf` on `libQt6Core`/`libQt6Quick`: 16 KB `LOAD` alignment, `BIND_NOW`, stack protector | as the Qt rows below |
+| vcpkg for `x64-android-ytm` | the baseline's ports, unchanged | the same ten ports and versions as `arm64-android-ytm` (OpenSSL 3.5.10 overlay) | as the arm64 rows below |
+| Gradle cache after the x86_64 Qt build | `C:\dev\gradle` | `tools/verify-gradle-cache.py`: **389 of 389 files OK** (nothing new was resolved) | covered by AGP row |
+
+**Google APIs, not Play Store images.** The Google APIs images are `userdebug` builds (adb root is available for tests), and need no Google account. The app doesn't use Play services. The 16 KB-page variant (`google_apis_ps16k`, also r8) exists for API 37.0 and is the natural next image when the engine's own `.so` files need a 16 KB runtime check.
+
+**Upstream QEMU (the emulator is a QEMU fork).** NVD lists QEMU guest-to-host advisories in 2026 (for example CVE-2026-81627, i386 VAPIC). Google doesn't publish which of them its fork carries. They need a malicious guest. Ours runs Google's own signed image and our test binaries, the console and adb ports listen on localhost only, and the emulator is never shipped. Reviewed, accepted for a test tool. Re-check at every milestone, and keep the emulator on the latest stable.
+
+**vcpkg `x64-android-ytm`.** All ten ports built and installed at API 30 with the same flags as arm64: openssl 3.5.10 (26 min, under load), nghttp2, zlib, brotli, curl 8.23.0 `[brotli,http2,openssl,ssl]`, miniaudio, nlohmann-json, quickjs-ng (6.7 min), sqlite3, valijson. The curl 8.24.0 watch item below applies here too.
+
 ## Audit 2026-12-29: Android toolchain (Phase 14.0, ADR-0248)
 
 **Result: every new pin is verified and no advisory is open for what we build.** Three findings changed the plan, and each is reviewed below: **OpenSSL 3.6 is out of support**, so Android uses an overlay of **3.5.10 LTS**. **Gradle 9.5.1**, which Qt's template wraps, has **12 advisories**, so our APKs build with **9.9.4**. And **Qt 6.12.1 has two FreeType CVEs** that matter on Android, where FreeType draws every glyph, so the 6.12.2 bump is a watch item. Nothing is installed on a phone.
