@@ -85,6 +85,12 @@ If popups never open, pages stay on their placeholder or `windowShown` never com
 
 Assert behaviour, not positioner geometry: Column/Row lay out only when the window renders a frame.
 
+**Phone shell (14.5).** `tst_mobile_components.qml` and `tst_mobile_shell.qml` test the phone components and shell at 412×915 dp with made-up content (`MDemoContent`, `MDemoPlayer`) and a simulated platform (`MobilePlatform.simulate`, reset in `cleanup()`). They cover per-tab back stacks, the Back order, size classes, insets, predictive back, sheets (drag, detents, focus in and out), the 48 dp hit-area walk, and no clipped text at 200 % font. Lessons from writing them:
+- Drag with the helpers `slowDrag` and `fling`. Synthetic events have tiny timestamps, so `centroid.velocity` is meaningless; components measure speed on the wall clock (`MVelocity`). Map points to the TestCase once: an item that moves under the pointer feeds back into the drag.
+- `tryCompare` evaluates its expected value once. For geometry that settles, use `tryVerify(() => near(...))`.
+- `MPageStack` syncs on the next turn. Wait with `settled(shell)`, which also covers a pending sync. Wait for the first frame (`waitForRendering`) before reading positions, and for a sliding panel to finish before clicking in it.
+- A closure created in a delegate dies with the delegate. Undo actions live at page scope.
+
 ## Golden images (8.6.3)
 
 ```mermaid
