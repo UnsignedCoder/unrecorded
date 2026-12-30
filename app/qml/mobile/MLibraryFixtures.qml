@@ -17,20 +17,20 @@ QtObject {
 
     // --- Songs ---
     readonly property var songs: [
-        { videoId: "fxPaper0001", title: "Paper Lanterns", artist: "Ivy Marlowe", album: "Harbour Lights", duration: 221, tint: "#7a4b9e" },
-        { videoId: "fxNorth0002", title: "Northbound Static", artist: "The Lowlights", album: "Copper Sun", duration: 245, tint: "#2f6f8f" },
-        { videoId: "fxGlass0003", title: "Glasshouse", artist: "Ottilie & the Fog", album: "Static Bloom", duration: 178, tint: "#9a5a2f" },
-        { videoId: "fxSlowY0004", title: "A Slow Year (Live at the Old Mill)", artist: "Benedikt Saar", album: "Old Mill Sessions", duration: 312, tint: "#3d7a4f" },
-        { videoId: "fxNight0005", title: "Night Swim", artist: "Juno Reyes", album: "Night Swim", duration: 199, tint: "#30707a" },
-        { videoId: "fxHarbo0006", title: "Harbour Lights", artist: "Ivy Marlowe", album: "Harbour Lights", duration: 264, tint: "#b0485a" },
-        { videoId: "fxCoppe0007", title: "Copper Sun", artist: "The Lowlights", album: "Copper Sun", duration: 233, tint: "#a7782f" },
-        { videoId: "fxSaltw0008", title: "Saltwater Hymn", artist: "Ivy Marlowe", album: "Harbour Lights", duration: 207, tint: "#6a4f9a" },
-        { videoId: "fxRadio0009", title: "Radio Silence", artist: "Juno Reyes", album: "Night Swim", duration: 186, tint: "#4a4a8a" },
-        { videoId: "fxFoxgl0010", title: "Foxglove", artist: "Ottilie & the Fog", album: "Static Bloom", duration: 241, tint: "#8a3f6a" },
-        { videoId: "fxTramL0011", title: "Last Tram Home", artist: "Benedikt Saar", album: "Old Mill Sessions", duration: 275, tint: "#3a6a5a" },
-        { videoId: "fxEmber0012", title: "Embers in the Snow", artist: "The Lowlights", album: "Copper Sun", duration: 222, tint: "#c0703a" },
-        { videoId: "fxTides0013", title: "Tidewater", artist: "Ivy Marlowe", album: "Harbour Lights", duration: 254, tint: "#2a5a7a" },
-        { videoId: "fxMothL0014", title: "Moth Light", artist: "Juno Reyes", album: "Night Swim", duration: 168, tint: "#9a3a4a" }
+        { videoId: "fxPaper0001", title: "Paper Lanterns", artist: "Ivy Marlowe", album: "Harbour Lights", length: 221, tint: "#7a4b9e" },
+        { videoId: "fxNorth0002", title: "Northbound Static", artist: "The Lowlights", album: "Copper Sun", length: 245, tint: "#2f6f8f" },
+        { videoId: "fxGlass0003", title: "Glasshouse", artist: "Ottilie & the Fog", album: "Static Bloom", length: 178, tint: "#9a5a2f" },
+        { videoId: "fxSlowY0004", title: "A Slow Year (Live at the Old Mill)", artist: "Benedikt Saar", album: "Old Mill Sessions", length: 312, tint: "#3d7a4f" },
+        { videoId: "fxNight0005", title: "Night Swim", artist: "Juno Reyes", album: "Night Swim", length: 199, tint: "#30707a" },
+        { videoId: "fxHarbo0006", title: "Harbour Lights", artist: "Ivy Marlowe", album: "Harbour Lights", length: 264, tint: "#b0485a" },
+        { videoId: "fxCoppe0007", title: "Copper Sun", artist: "The Lowlights", album: "Copper Sun", length: 233, tint: "#a7782f" },
+        { videoId: "fxSaltw0008", title: "Saltwater Hymn", artist: "Ivy Marlowe", album: "Harbour Lights", length: 207, tint: "#6a4f9a" },
+        { videoId: "fxRadio0009", title: "Radio Silence", artist: "Juno Reyes", album: "Night Swim", length: 186, tint: "#4a4a8a" },
+        { videoId: "fxFoxgl0010", title: "Foxglove", artist: "Ottilie & the Fog", album: "Static Bloom", length: 241, tint: "#8a3f6a" },
+        { videoId: "fxTramL0011", title: "Last Tram Home", artist: "Benedikt Saar", album: "Old Mill Sessions", length: 275, tint: "#3a6a5a" },
+        { videoId: "fxEmber0012", title: "Embers in the Snow", artist: "The Lowlights", album: "Copper Sun", length: 222, tint: "#c0703a" },
+        { videoId: "fxTides0013", title: "Tidewater", artist: "Ivy Marlowe", album: "Harbour Lights", length: 254, tint: "#2a5a7a" },
+        { videoId: "fxMothL0014", title: "Moth Light", artist: "Juno Reyes", album: "Night Swim", length: 168, tint: "#9a3a4a" }
     ]
     function channelOf(name) { return "UCfx" + name.replace(/[^A-Za-z]/g, "").padEnd(20, "0").substring(0, 20) }
     function label(seconds) { return Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0") }
@@ -38,8 +38,8 @@ QtObject {
     function track(song, index, owned) {
         return {
             videoId: song.videoId, title: song.title, artists: [{ id: channelOf(song.artist), name: song.artist }], artistsText: song.artist,
-            albumId: "MPREb_fx" + song.album.replace(/[^A-Za-z]/g, ""), albumName: song.album, duration: song.duration,
-            durationLabel: label(song.duration), explicit: false, thumbnail: "", setVideoId: owned ? "fxSet" + song.videoId + index : "",
+            albumId: "MPREb_fx" + song.album.replace(/[^A-Za-z]/g, ""), albumName: song.album, duration: song.length,
+            durationLabel: label(song.length), explicit: false, thumbnail: "", setVideoId: owned ? "fxSet" + song.videoId + index : "",
             like: "none", available: true, playable: true, sourceIndex: index, downloaded: downloads.some(d => d.videoId === song.videoId), tint: song.tint
         }
     }
@@ -125,7 +125,7 @@ QtObject {
 
     property var downloads: [0, 5, 7, 4, 13, 2].map((i, n) => {
         const s = songs[i]
-        return { videoId: s.videoId, title: s.title, artistsText: s.artist, thumbnail: "", bytes: [4.1, 5.3, 3.9, 3.6, 3.2, 3.4][n] * 1048576, durationLabel: label(s.duration), tint: s.tint }
+        return { videoId: s.videoId, title: s.title, artistsText: s.artist, thumbnail: "", bytes: [4.1, 5.3, 3.9, 3.6, 3.2, 3.4][n] * 1048576, durationLabel: label(s.length), tint: s.tint }
     })
     /** Actions.setDownloaded(track, false) for the fixtures. */
     function removeDownload(videoId) { downloads = downloads.filter(d => d.videoId !== videoId) }
