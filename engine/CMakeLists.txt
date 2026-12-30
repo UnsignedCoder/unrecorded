@@ -240,6 +240,9 @@ endif ()
 if (ANDROID)
     # AndroidAacDecoder (Platform/Android/AudioDecoder.cpp, ADR-0256): AMediaCodec, API 21+.
     target_link_libraries(ytm_engine PRIVATE mediandk)
+    # Logger's sink (Platform/Android/LogSink.cpp): __android_log_write, so executables that
+    # link the engine (tests, ytm-cli) need liblog too; the APK gets it from Qt anyway.
+    target_link_libraries(ytm_engine PRIVATE log)
 endif ()
 find_package(unofficial-sqlite3 CONFIG REQUIRED)
 target_link_libraries(ytm_engine PRIVATE unofficial::sqlite3::sqlite3)
