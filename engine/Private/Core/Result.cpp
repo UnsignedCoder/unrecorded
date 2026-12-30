@@ -30,6 +30,7 @@ std::string_view ErrorCodeToString(const ErrorCode Code) {
         case ErrorCode::DeviceError:        return "DeviceError";
         case ErrorCode::CryptoError:        return "CryptoError";
         case ErrorCode::WebViewOutdated:    return "WebViewOutdated";
+        case ErrorCode::KeyLost:            return "KeyLost";
     }
     return "Unknown";
 }

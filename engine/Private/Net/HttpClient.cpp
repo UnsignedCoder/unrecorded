@@ -11,6 +11,7 @@
 #include <curl/curl.h>
 
 #include "engine/Public/Core/LogCategories.h"
+#include "engine/Public/Net/PlatformNetConfig.h"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -526,6 +527,14 @@ Result<HttpResponse> HttpClient::PerformOnce(const HttpRequest& Request, const s
     curl_easy_setopt(Curl, CURLOPT_MAXREDIRS, 5L);
     curl_easy_setopt(Curl, CURLOPT_SSL_VERIFYPEER, 1L);
     curl_easy_setopt(Curl, CURLOPT_SSL_VERIFYHOST, 2L);
+    // Android (ADR-0288): OpenSSL has no system store, so the trust anchors are the platform's
+    // system roots handed over as one PEM blob; no CA file or directory is consulted besides it.
+    if (const std::shared_ptr<const std::string> CaPem = PlatformNetConfig::GetCaBundlePem()) {
+        curl_blob Blob{const_cast<char*>(CaPem->data()), CaPem->size(), CURL_BLOB_COPY};
+        curl_easy_setopt(Curl, CURLOPT_CAINFO_BLOB, &Blob);
+        curl_easy_setopt(Curl, CURLOPT_CAINFO, nullptr);
+        curl_easy_setopt(Curl, CURLOPT_CAPATH, nullptr);
+    }
     curl_easy_setopt(Curl, CURLOPT_HTTP_VERSION, CURL_HTTP_VERSION_2TLS);
     curl_easy_setopt(Curl, CURLOPT_ACCEPT_ENCODING, ""); // every encoding curl supports (gzip, br)
     curl_easy_setopt(Curl, CURLOPT_USERAGENT, UserAgent.c_str());
@@ -545,8 +554,13 @@ Result<HttpResponse> HttpClient::PerformOnce(const HttpRequest& Request, const s
     curl_easy_setopt(Curl, CURLOPT_XFERINFOFUNCTION, &OnProgress);
     curl_easy_setopt(Curl, CURLOPT_XFERINFODATA, &Context);
     curl_easy_setopt(Curl, CURLOPT_NOPROGRESS, 0L);
+    const std::optional<PlatformProxy> PlatformOverride = bLoopbackHttp ? std::nullopt : PlatformNetConfig::GetProxy();
     if (bLoopbackHttp) {
         curl_easy_setopt(Curl, CURLOPT_NOPROXY, "*"); // a local model server never goes through a proxy
+    } else if (PlatformOverride && !PlatformOverride->Proxy.empty()) {
+        // Android's default proxy (ConnectivityManager, ADR-0288), current at this request.
+        curl_easy_setopt(Curl, CURLOPT_PROXY, PlatformOverride->Proxy.c_str());
+        curl_easy_setopt(Curl, CURLOPT_NOPROXY, PlatformOverride->NoProxy.c_str());
     } else if (!Proxy.empty()) {
         curl_easy_setopt(Curl, CURLOPT_PROXY, Proxy.c_str());
         // Set even when empty: a pooled handle must not keep an old list, and "" means none.

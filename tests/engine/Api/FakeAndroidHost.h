@@ -22,13 +22,15 @@ namespace unsignedhx::test {
      * is enough to test the engine's envelope, AAD binding, lost-key and tamper handling.
      * Network changes are pushed with PushNetwork; the listener runs on the calling thread.
      */
-    class FakeAndroidHost final : public IAndroidHost {
+    class FakeAndroidHost : public IAndroidHost {
     public:
         // --- knobs for tests ---
         HostKeyLevel Level = HostKeyLevel::Tee;
         std::optional<HostProxy> Proxy;
         std::vector<std::vector<std::uint8_t>> Roots;
         std::vector<HostExitReason> ExitReasons;
+        /** The fake's tag length, the same as the Keystore's GCM tag. */
+        static constexpr std::size_t TagBytes = 16;
 
         /** @brief Changes the network and calls the listener, as `registerDefaultNetworkCallback` would. */
         void PushNetwork(const HostNetworkState& State) {
@@ -80,13 +82,13 @@ namespace unsignedhx::test {
             if (It == Keys.end()) {
                 return MakeError(ErrorCode::NotFound, "no such key");
             }
-            if (Iv.size() != 12 || CiphertextWithTag.size() < 8) {
+            if (Iv.size() != 12 || CiphertextWithTag.size() < TagBytes) {
                 return MakeError(ErrorCode::CryptoError, "malformed");
             }
-            std::vector<std::uint8_t> Body(CiphertextWithTag.begin(), CiphertextWithTag.end() - 8);
+            std::vector<std::uint8_t> Body(CiphertextWithTag.begin(), CiphertextWithTag.end() - TagBytes);
             std::vector<std::uint8_t> Check = Body;
             AppendTag(Check, KeyAlias, It->second, Iv, Aad);
-            if (!std::equal(Check.end() - 8, Check.end(), CiphertextWithTag.end() - 8)) {
+            if (!std::equal(Check.end() - TagBytes, Check.end(), CiphertextWithTag.end() - TagBytes)) {
                 return MakeError(ErrorCode::CryptoError, "tag mismatch");
             }
             Xor(Body, It->second, Iv);
@@ -147,8 +149,12 @@ namespace unsignedhx::test {
             H = Fnv(H, Iv);
             H = Fnv(H, Aad);
             H = Fnv(H, Data);
+            const std::uint64_t H2 = Fnv(H ^ 0x9e3779b97f4a7c15ull, Data);
             for (int B = 0; B < 8; ++B) {
                 Data.push_back(static_cast<std::uint8_t>(H >> (8 * B)));
+            }
+            for (int B = 0; B < 8; ++B) {
+                Data.push_back(static_cast<std::uint8_t>(H2 >> (8 * B)));
             }
         }
 

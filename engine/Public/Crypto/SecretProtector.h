@@ -16,6 +16,8 @@ namespace unsignedhx {
         DpapiOnly,
         /** `UNRT` envelope: DPAPI blob sealed with AES-256-GCM under a key wrapped by a TPM key. */
         TpmWrapped,
+        /** `UNRA` envelope sealed by an Android Keystore key (KeystoreEnvelope.h, ADR-0287). */
+        KeystoreWrapped,
     };
 
     /** @brief How a SecretProtector protects new secrets. */
@@ -47,6 +49,12 @@ namespace unsignedhx {
      *
      * Without a usable TPM (none, disabled, a VM without vTPM) new blobs are DPAPI-only, exactly as
      * before. Reading accepts both formats; callers re-protect a DpapiOnly blob to migrate it.
+     *
+     * On Android (`Private/Platform/Posix/SecretProtector.cpp`) there is no DPAPI or TPM: secrets
+     * are `UNRA` envelopes sealed by the Keystore through the process's IAndroidHost
+     * (KeystoreEnvelope, ADR-0287). The entropy string becomes the envelope's purpose (in the
+     * AAD), the key alias is `KeyName` or `unrecorded.secrets.v1`, and a missing or invalidated
+     * key makes Unprotect return ErrorCode::KeyLost. Without a host every call fails closed.
      *
      * @note Thread-safe: immutable after construction; every call opens its own CNG handles.
      * @see docs/engine/AUTH.md, docs/engine/CACHE_AND_ENCRYPTION.md

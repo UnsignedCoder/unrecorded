@@ -121,6 +121,13 @@ Result<JamIdentity> JamIdentity::LoadOrCreate(const std::filesystem::path& File)
         }
         const std::span<const std::uint8_t> Sealed(reinterpret_cast<const std::uint8_t*>(Blob.data()), Blob.size());
         Result<SecretProtector::Unprotected> Opened = KeyFileProtector().Unprotect(Sealed);
+        if (!Opened && Opened.error().Code == ErrorCode::KeyLost) {
+            // The platform key is gone for good (Android factory reset or restore, ADR-0287): the
+            // file can never be opened again. Start over with a new install key, like a fresh install.
+            YTM_LOG(LogJam, Warning, "The Jam key's platform key is gone; making a new Jam key");
+            std::filesystem::remove(File, Ec);
+            return LoadOrCreate(File);
+        }
         if (!Opened) {
             return MakeError(ErrorCode::CryptoError, std::format("cannot decrypt the Jam key ({}): another user, or the file was tampered with", Opened.error().Message));
         }

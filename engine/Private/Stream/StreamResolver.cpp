@@ -390,6 +390,7 @@ Result<ResolvedStream> StreamResolver::Resolve(const std::string& VideoId, const
             case ErrorCode::DeviceError:
             case ErrorCode::CryptoError:
             case ErrorCode::WebViewOutdated:
+            case ErrorCode::KeyLost:
                 YTM_LOG(LogStream, Info, "{}: {} failed ({}); trying the next client", VideoId, Profile ? Profile->ClientName : std::string("WEB_REMIX"),
                         Last.ToString());
                 break;

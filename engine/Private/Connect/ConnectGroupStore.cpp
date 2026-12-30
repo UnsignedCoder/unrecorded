@@ -36,6 +36,12 @@ Result<std::optional<ConnectGroupRecord>> Load(const std::filesystem::path& File
         return MakeError(ErrorCode::CryptoError, "Connect group file is empty or implausibly large");
     }
     Result<SecretProtector::Unprotected> Plain = Protector().Unprotect(Blob);
+    if (!Plain && Plain.error().Code == ErrorCode::KeyLost) {
+        // The platform key is gone for good (ADR-0287): no group, as after leaving it. The phone
+        // pairs again; the file would never open, so it goes.
+        std::filesystem::remove(File, Ec);
+        return std::optional<ConnectGroupRecord>{};
+    }
     if (!Plain) {
         return std::unexpected(Plain.error());
     }

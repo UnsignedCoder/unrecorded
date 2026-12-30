@@ -47,6 +47,22 @@ void NetworkMonitor::SetOnline(const bool bNow) {
     Update(bNow);
 }
 
+void NetworkMonitor::SetHostState(const bool bNowOnline, const bool bNowUnmetered, const bool bNowDataSaver) {
+    const bool bWasUnmetered = bUnmetered.exchange(bNowUnmetered);
+    const bool bWasDataSaver = bDataSaver.exchange(bNowDataSaver);
+    if (bWasUnmetered != bNowUnmetered || bWasDataSaver != bNowDataSaver) {
+        YTM_LOG(LogNet, Info, "Network is {}{}", bNowUnmetered ? "unmetered" : "metered", bNowDataSaver ? ", Data Saver on" : "");
+    }
+    Update(bNowOnline);
+}
+
+NetworkKind NetworkMonitor::GetKind() const {
+    if (!bOnline.load()) {
+        return NetworkKind::Offline;
+    }
+    return bUnmetered.load() ? NetworkKind::Unmetered : NetworkKind::Metered;
+}
+
 void NetworkMonitor::Update(const bool bNow) {
     if (bOnline.exchange(bNow) == bNow) {
         return;

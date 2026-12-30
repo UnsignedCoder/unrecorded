@@ -42,6 +42,8 @@ add_library(ytm_engine STATIC
         # --- Net ---
         Private/Net/HttpClient.cpp
         Private/Net/NetworkMonitor.cpp
+        Private/Net/PlatformNetConfig.cpp
+        Private/Crypto/KeystoreEnvelope.cpp
         # --- Auth ---
         Private/Auth/AccountIdentity.cpp
         Private/Auth/AccountDirectory.cpp
