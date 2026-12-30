@@ -617,7 +617,7 @@ if (Qt6QuickTest_FOUND AND YTM_BUILD_TESTS)
             VERBATIM)
     ytm_remove_banned_plugins(ytm_qml_tests)
     add_test(NAME ytm_qml_tests COMMAND ytm_qml_tests) # real windows platform (windeployqt ships only that one)
-    set_tests_properties(ytm_qml_tests PROPERTIES ENVIRONMENT "YTM_TEST_HOME_ROOT=${CMAKE_CURRENT_BINARY_DIR}/test-home" TIMEOUT 720) # 306 tests: about 7.5 min in a debug build, more under load
+    set_tests_properties(ytm_qml_tests PROPERTIES ENVIRONMENT "YTM_TEST_HOME_ROOT=${CMAKE_CURRENT_BINARY_DIR}/test-home" TIMEOUT 720) # 275 tests: about 7.5 min in a debug build, more under load
 endif ()
 
 if (MSVC)

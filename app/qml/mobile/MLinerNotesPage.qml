@@ -7,7 +7,8 @@ import YtmDesktop
 // (LinerNotesCard, 360 × 640 units, scaled to fit), so a shared image looks the same from either.
 // No AI paragraph on the phone: the assistant isn't there (ADR-0262), and a "narrative" card
 // from a desktop-synced story is left out. Loading shows a skeleton card, a failure the retry
-// pattern (MErrorState, 14.6.8).
+// pattern (MErrorState, 14.6.8). In landscape the card takes the full height on the left and the
+// year, dots and buttons sit beside it, so the card doesn't shrink to a stamp.
 //
 // `route.props.fixture` (tests, the preview) replaces the model with one of the same shape:
 // year, cards, empty, loading, error, load(year), shareTitle(i).
@@ -31,13 +32,18 @@ MPage {
         onFinished: (action, ok, message) => { if (message !== "") page.toast(message, "", null) }
     }
 
+    /** Landscape: the card on the left, the rest beside it. */
+    readonly property bool wide: width > height * 1.2
+    readonly property real sideWidth: width - pager.width
+
     function step(by) {
         pager.currentIndex = Math.max(0, Math.min(page.cards.length - 1, pager.currentIndex + by))
     }
 
     Column {
         id: top
-        width: parent.width
+        x: page.wide ? pager.width : 0
+        width: page.wide ? page.sideWidth : parent.width
         topPadding: MTokens.space.s
         Item {
             width: parent.width
@@ -87,11 +93,9 @@ MPage {
     ListView {
         id: pager
         objectName: "linerPager"
-        anchors.top: top.bottom
-        anchors.topMargin: MTokens.space.m
-        anchors.bottom: dots.top
-        anchors.bottomMargin: MTokens.space.s
-        width: parent.width
+        y: page.wide ? MTokens.space.s : top.height + MTokens.space.m
+        width: page.wide ? Math.min(parent.width / 2, (parent.height - page.bottomClearance - MTokens.space.s) * 360 / 640 + 2 * page.sideMargin) : parent.width
+        height: page.wide ? parent.height - page.bottomClearance - y : dots.y - MTokens.space.s - y
         visible: page.hasCards
         orientation: ListView.Horizontal
         snapMode: ListView.SnapOneItem
@@ -131,9 +135,8 @@ MPage {
     }
     Row {
         id: dots
-        anchors.bottom: actions.top
-        anchors.bottomMargin: MTokens.space.s
-        anchors.horizontalCenter: parent.horizontalCenter
+        x: page.wide ? pager.width + (page.sideWidth - width) / 2 : (parent.width - width) / 2
+        y: page.wide ? top.height + MTokens.space.m : actions.y - MTokens.space.s - height
         spacing: 6
         visible: page.hasCards
         Accessible.ignored: true
@@ -151,9 +154,8 @@ MPage {
     }
     Row {
         id: actions
-        anchors.bottom: parent.bottom
-        anchors.bottomMargin: page.bottomClearance
-        anchors.horizontalCenter: parent.horizontalCenter
+        x: page.wide ? pager.width + (page.sideWidth - width) / 2 : (parent.width - width) / 2
+        y: page.wide ? dots.y + dots.height + MTokens.space.s : parent.height - page.bottomClearance - height
         spacing: MTokens.space.s
         visible: page.hasCards
         MIconButton {
@@ -185,10 +187,9 @@ MPage {
     Skeleton {
         objectName: "linerSkeleton"
         visible: page.notes !== null && page.notes !== undefined && page.notes.loading
-        anchors.top: top.bottom
-        anchors.topMargin: MTokens.space.m
-        anchors.horizontalCenter: parent.horizontalCenter
-        readonly property real fit: Math.min((parent.width - 2 * page.sideMargin) / 360, (parent.height - top.height - page.bottomClearance - MTokens.touchTarget * 2) / 640)
+        x: pager.x + (pager.width - width) / 2
+        y: pager.y
+        readonly property real fit: Math.min((pager.width - 2 * page.sideMargin) / 360, (page.wide ? pager.height : page.height - top.height - page.bottomClearance - MTokens.touchTarget * 2) / 640)
         width: 360 * Math.max(0.2, fit)
         height: 640 * Math.max(0.2, fit)
         radius: MTokens.radius.l

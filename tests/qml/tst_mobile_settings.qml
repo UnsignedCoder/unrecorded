@@ -446,5 +446,15 @@ TestCase {
         verify(list.contentHeight > list.height, "scrolls in landscape")
         const themes = go(shell, "themes", { title: "Themes" })
         verify(themes.columns >= 3, "more columns when wide")
+        // Liner Notes: the card keeps the full height beside the controls, not a stamp above them.
+        const demo = createTemporaryObject(listeningComp, tc)
+        const liner = go(shell, "liner", { title: "Liner Notes", fixture: demo.liner })
+        verify(liner.wide)
+        const pager = findChild(liner, "linerPager")
+        tryCompare(pager, "count", 6)
+        const card = pager.currentCard
+        verify(card.height * card.scale >= pager.height * 0.9, `${card.height * card.scale} of ${pager.height}`)
+        const share = findChild(liner, "linerShare")
+        verify(share.mapToItem(liner, 0, 0).x >= pager.width, "the buttons sit beside the card")
     }
 }

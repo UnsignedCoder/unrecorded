@@ -61,6 +61,10 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             role: bar.showBack ? "title" : "headline"
             text: bar.title
+            // A long title at a big font size shrinks a little before it elides ("Data and
+            // downloads" at 200 %); the accessible name is always the whole title.
+            fontSizeMode: Text.HorizontalFit
+            minimumPixelSize: Math.round(font.pixelSize * 0.75)
             opacity: bar.titleShown ? 1 : 0
             visible: opacity > 0
             Behavior on opacity { NumberAnimation { duration: Theme.motion.fast } }
