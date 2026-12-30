@@ -91,6 +91,9 @@ add_executable(ytm_engine_tests
         engine/Jam/JamServerAuthTests.cpp
         engine/Jam/JamSyncTests.cpp
         engine/Jam/JamFollowerTests.cpp
+        # Both Jam transports against a local Node server on 127.0.0.1 (ADR-0275); skipped without node.
+        engine/Jam/JamTransportConformanceTests.cpp
+        engine/Jam/NodeScriptProcess.cpp
         engine/Connect/ConnectTests.cpp
         engine/Update/UpdateCheckerTests.cpp
         engine/Migration/PkceLoopbackTests.cpp
@@ -114,6 +117,8 @@ target_compile_definitions(ytm_engine_tests PRIVATE YTM_TEST_FIXTURES_DIR="${CMA
         # Gitignored: third-party captures (e.g. player base.js) that must not be committed.
         YTM_LOCAL_FIXTURES_DIR="${CMAKE_SOURCE_DIR}/local/fixtures"
         YTM_JAM_PROTOCOL_DIR="${CMAKE_SOURCE_DIR}/protocol/jam"
+        # Test helpers that live next to the tests (ws-conformance-server.mjs).
+        YTM_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
         # Structural checks that read engine sources (EngineLayoutTests, PortableHeadersTests).
         YTM_ENGINE_SOURCE_DIR="${CMAKE_SOURCE_DIR}/engine")
 
