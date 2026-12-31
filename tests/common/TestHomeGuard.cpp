@@ -151,4 +151,73 @@ namespace {
 
     const TestHomeGuard Guard;
 } // namespace
+#else
+// POSIX (the Android emulator run, 14.1.9): the same rules. adb-run.ps1 sets YTM_TEST_HOME_ROOT
+// to <run folder>/home on the device; without it the root is $TMPDIR (or /tmp)/ytm-tests-home.
+// There is no real profile to protect on the device, but Paths has no default there either
+// (Platform/Posix/Paths.cpp wants YTM_DESKTOP_HOME or InitialiseRoots), and each ctest case still
+// needs a home of its own.
+#include <ftw.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <cerrno>
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+
+namespace {
+    /** Deletes Folder and what is in it; never follows a symbolic link (FTW_PHYS). */
+    void RemoveTree(const std::string& Folder) {
+        nftw(
+            Folder.c_str(),
+            [](const char* Path, const struct stat*, int, struct FTW*) {
+                std::remove(Path); // best effort: what can't go stays for the next run's RemoveTree
+                return 0;
+            },
+            16, FTW_DEPTH | FTW_PHYS);
+    }
+
+    struct TestHomeGuard {
+        /** The per-process home this guard made (removed on exit), or empty. */
+        std::string Made;
+
+        TestHomeGuard() {
+            if (std::getenv("YTM_DESKTOP_HOME")) {
+                return;
+            }
+            if (const char* Flag = std::getenv("YTM_TESTS_USE_REAL_PROFILE"); Flag && Flag[0] == '1') {
+                return;
+            }
+            std::string Root;
+            if (const char* FromCtest = std::getenv("YTM_TEST_HOME_ROOT"); FromCtest && *FromCtest) {
+                Root = FromCtest;
+            } else {
+                const char* Temp = std::getenv("TMPDIR");
+                Root = std::string(Temp && *Temp ? Temp : "/tmp") + "/ytm-tests-home";
+            }
+            while (Root.size() > 1 && Root.back() == '/') {
+                Root.pop_back();
+            }
+            mkdir(Root.c_str(), 0700);
+            const std::string Home = Root + "/p" + std::to_string(getpid());
+            RemoveTree(Home);
+            if (mkdir(Home.c_str(), 0700) != 0 && errno != EEXIST) {
+                std::fputs("TestHomeGuard: could not create the test home; refusing to run\n", stderr);
+                std::_Exit(3);
+            }
+            Made = Home;
+            setenv("YTM_DESKTOP_HOME", Home.c_str(), 1);
+            setenv("YTM_TEST_PROCESS_HOME", Home.c_str(), 1);
+        }
+
+        ~TestHomeGuard() {
+            if (const char* Keep = std::getenv("YTM_TESTS_KEEP_HOME"); !Made.empty() && !(Keep && Keep[0] == '1')) {
+                RemoveTree(Made);
+            }
+        }
+    };
+
+    const TestHomeGuard Guard;
+} // namespace
 #endif

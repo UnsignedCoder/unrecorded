@@ -23,6 +23,12 @@ namespace {
     };
     using CtxPtr = std::unique_ptr<EVP_CIPHER_CTX, CtxDeleter>;
 
+    /**
+     * Same 4 GiB limit as the CNG half (ADR-0238), which can't take more: EVP could, in pieces,
+     * but the engine never seals that much and both platforms must answer alike.
+     */
+    bool FitsU32(const std::size_t Bytes) { return Bytes <= 0xFFFF'FFFFull; }
+
     /** Feeds AAD (Out null) or data through EncryptUpdate/DecryptUpdate in int-sized pieces. */
     template <typename UpdateFn>
     bool Feed(EVP_CIPHER_CTX* Ctx, UpdateFn Update, std::uint8_t* Out, const std::span<const std::uint8_t> In) {
@@ -61,6 +67,9 @@ Result<std::vector<std::uint8_t>> AesGcm::Seal(const std::span<const std::uint8_
     if (Nonce.size() != NonceBytes) {
         return MakeError(ErrorCode::InvalidArgument, "GCM nonce must be 12 bytes");
     }
+    if (!FitsU32(Aad.size()) || !FitsU32(Plaintext.size())) {
+        return MakeError(ErrorCode::InvalidArgument, "AES-GCM input over 4 GiB");
+    }
     CtxPtr Ctx(EVP_CIPHER_CTX_new());
     std::vector<std::uint8_t> Out(Plaintext.size() + TagBytes);
     int Final = 0;
@@ -81,6 +90,9 @@ Result<std::vector<std::uint8_t>> AesGcm::Open(const std::span<const std::uint8_
                                                const std::span<const std::uint8_t> SealedData) const {
     if (Nonce.size() != NonceBytes || SealedData.size() < TagBytes) {
         return MakeError(ErrorCode::CryptoError, "sealed data malformed");
+    }
+    if (!FitsU32(Aad.size()) || !FitsU32(SealedData.size() - TagBytes)) {
+        return MakeError(ErrorCode::InvalidArgument, "AES-GCM input over 4 GiB");
     }
     const std::size_t CipherBytes = SealedData.size() - TagBytes;
     std::array<std::uint8_t, TagBytes> Tag{};

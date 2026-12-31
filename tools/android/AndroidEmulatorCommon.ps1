@@ -40,7 +40,12 @@ function Get-YtmRunningEmulators {
     return @($ports | ForEach-Object { "emulator-$_" })
 }
 
-<# Throws unless Serial is emulator-NNNN with NNNN a console port a local emulator listens on. #>
+# Serials this process has already seen listening, with when (Assert-YtmEmulatorSerial). The port
+# table query takes about half a second, and adb-run.ps1 makes several adb calls per test.
+$script:YtmCheckedSerials = @{}
+
+<# Throws unless Serial is emulator-NNNN with NNNN a console port a local emulator listens on.
+   The port table is read again when this process last saw the serial over 30 s ago. #>
 function Assert-YtmEmulatorSerial([string]$Serial) {
     if ($Serial -notmatch '^emulator-(\d{4})$') {
         throw "Refusing serial '$Serial': these scripts only talk to an emulator (emulator-NNNN), never to a physical device."
@@ -49,9 +54,13 @@ function Assert-YtmEmulatorSerial([string]$Serial) {
     if ($port -lt $YtmEmulatorPortMin -or $port -gt $YtmEmulatorPortMax -or $port % 2) {
         throw "Refusing serial '$Serial': $port is not an emulator console port."
     }
+    $seen = $script:YtmCheckedSerials[$Serial]
+    if ($seen -and ((Get-Date) - $seen).TotalSeconds -lt 30) { return }
     if ((Get-YtmRunningEmulators) -notcontains $Serial) {
+        $script:YtmCheckedSerials.Remove($Serial)
         throw "No local emulator is listening on console port $port ($Serial). Start one: tools\android\emulator.ps1 start -Api 30|37"
     }
+    $script:YtmCheckedSerials[$Serial] = Get-Date
 }
 
 <# Runs adb against one emulator: always "adb -s <serial> <AdbArgs>", after Assert-YtmEmulatorSerial.
@@ -74,9 +83,16 @@ function Get-YtmAdbOutput([string]$Serial, [string[]]$AdbArgs) {
 
 <# Second check, once the device answers: the system says it is an emulator (qemu). #>
 function Assert-YtmEmulatorDevice([string]$Serial) {
-    $qemu = Get-YtmAdbOutput $Serial @('shell', 'getprop', 'ro.boot.qemu')
-    if ($qemu -ne '1') { $qemu = Get-YtmAdbOutput $Serial @('shell', 'getprop', 'ro.kernel.qemu') }
-    if ($qemu -ne '1') { throw "$Serial does not report ro.boot.qemu=1 or ro.kernel.qemu=1: not an emulator, refusing." }
+    # An empty answer is adb failing (it happens under load or while the adb server reconnects),
+    # not a "no": ask again a few times. Any other answer than 1 still refuses at once.
+    for ($attempt = 1; $attempt -le 4; $attempt++) {
+        $qemu = Get-YtmAdbOutput $Serial @('shell', 'getprop', 'ro.boot.qemu')
+        if ($qemu -ne '1') { $qemu = Get-YtmAdbOutput $Serial @('shell', 'getprop', 'ro.kernel.qemu') }
+        if ($qemu -eq '1') { return }
+        if ($qemu -ne '') { break }
+        Start-Sleep -Seconds $attempt
+    }
+    throw "$Serial does not report ro.boot.qemu=1 or ro.kernel.qemu=1: not an emulator, refusing."
 }
 
 <# The serial to use: the one given, else YTM_ANDROID_SERIAL, else the only running emulator. #>

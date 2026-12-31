@@ -25,6 +25,7 @@
 #include "engine/Public/Jam/JamIdentity.h"
 #include "engine/Public/Jam/JamProtocol.h"
 #include "tests/common/TestTempDir.h"
+#include "tests/common/SecretStorage.h"
 
 using namespace unsignedhx;
 
@@ -566,6 +567,7 @@ TEST(ConnectQr, EncodesThePairingLinkAndDecodesBack) {
 // --- Group file ---
 
 TEST(ConnectGroupStoreTests, RoundTripsUnderDpapiAndForgets) {
+    YTM_SKIP_WITHOUT_SECRET_STORAGE();
     const std::filesystem::path Dir = Testing::TestTempDir("ytm-connect-store-" + std::to_string(std::rand()));
     const std::filesystem::path File = Dir / "connect-group.bin";
     Result<std::optional<ConnectGroupRecord>> None = ConnectGroupStore::Load(File);

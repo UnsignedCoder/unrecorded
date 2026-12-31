@@ -1,24 +1,16 @@
 // 14.1.5: the Android AAC decoder fixture run, on an emulator or device (ADR-0256).
 //
-// A standalone native program (no gtest, no vcpkg): it makes its own AAC fixture with the
-// platform's AAC encoder (AMediaCodec), wraps the frames in an fMP4 file with the same builder
+// A standalone native program (no gtest): it makes its own AAC fixture with the platform's AAC
+// encoder (AMediaCodec, tests/engine/Audio/AndroidAacEncode.h), wraps the frames in an fMP4 file with the same builder
 // the desktop tests use (tests/engine/Audio/Mp4TestFile.h), then drives CreatePlatformDecoder
 // (AndroidAacDecoder: our validation gate, Mp4SampleReader and AMediaCodec) through the checks
 // Player relies on: the format, the priming the edit list hides, the tone in each channel,
 // sample-accurate seeks, the end of the stream, and malformed input. Exit code = failures.
 //
-// Build (x86_64 emulator; use aarch64-linux-android30 for arm64) from the repo root:
-//   clang++ --target=x86_64-linux-android30 -std=c++23 -O1 -I. -Itests/engine/Audio
-//     tests/android/AacDecoderDeviceCheck.cpp engine/Private/Platform/Android/AudioDecoder.cpp
-//     engine/Private/Audio/Mp4SampleReader.cpp engine/Private/Audio/Mp4Validator.cpp
-//     engine/Private/Core/Result.cpp engine/Private/Core/Logger.cpp engine/Private/Core/LogCategories.cpp
-//     engine/Private/Core/SafeFs.cpp engine/Private/Platform/Posix/SafeFs.cpp
-//     engine/Private/Platform/Android/LogSink.cpp -lmediandk -llog -static-libstdc++ -o aac-decoder-check
-// Run on the emulator only, with an explicit serial (docs/engine/TESTING.md):
-//   tools\android\adb-run.ps1 -Serial emulator-NNNN aac-decoder-check
-
-#include <media/NdkMediaCodec.h>
-#include <media/NdkMediaFormat.h>
+// Built by the android-x64-debug preset as ytm_aac_decoder_check (tests/CMakeLists.txt, 14.1.9)
+// and run by ctest as android_aac_decoder_check on the emulator. By hand, on the emulator only,
+// with an explicit serial (docs/TESTING.md):
+//   tools\android\adb-run.ps1 -Serial emulator-NNNN <build>\tests\ytm_aac_decoder_check
 
 #include <algorithm>
 #include <chrono>
@@ -35,6 +27,7 @@
 
 #include "engine/Public/Audio/AudioDecoder.h"
 #include "engine/Public/Audio/Mp4SampleReader.h"
+#include "AndroidAacEncode.h"
 #include "Mp4TestFile.h"
 
 using namespace unsignedhx;
@@ -57,71 +50,9 @@ namespace {
 
     /** Encodes a stereo sine (440 Hz left, 880 Hz right) to raw AAC-LC frames with AMediaCodec. */
     std::vector<ByteVec> EncodeSine(ByteVec& Asc) {
-        std::vector<ByteVec> Frames;
-        AMediaCodec* Codec = AMediaCodec_createEncoderByType("audio/mp4a-latm");
-        if (!Codec) {
-            return Frames;
-        }
-        AMediaFormat* Format = AMediaFormat_new();
-        AMediaFormat_setString(Format, AMEDIAFORMAT_KEY_MIME, "audio/mp4a-latm");
-        AMediaFormat_setInt32(Format, AMEDIAFORMAT_KEY_SAMPLE_RATE, Rate);
-        AMediaFormat_setInt32(Format, AMEDIAFORMAT_KEY_CHANNEL_COUNT, 2);
-        AMediaFormat_setInt32(Format, AMEDIAFORMAT_KEY_BIT_RATE, 128000);
-        AMediaFormat_setInt32(Format, "aac-profile", 2); // AAC-LC
-        AMediaFormat_setInt32(Format, AMEDIAFORMAT_KEY_MAX_INPUT_SIZE, 16384);
-        const bool bStarted = AMediaCodec_configure(Codec, Format, nullptr, nullptr, AMEDIACODEC_CONFIGURE_FLAG_ENCODE) == AMEDIA_OK && AMediaCodec_start(Codec) == AMEDIA_OK;
-        AMediaFormat_delete(Format);
-        if (!bStarted) {
-            AMediaCodec_delete(Codec);
-            return Frames;
-        }
-        const auto Total = static_cast<std::int64_t>(Seconds * Rate);
-        std::int64_t Fed = 0;
-        bool bInputDone = false;
-        for (int Rounds = 0; Rounds < 100000; ++Rounds) {
-            if (!bInputDone) {
-                const ssize_t In = AMediaCodec_dequeueInputBuffer(Codec, 1000);
-                if (In >= 0) {
-                    std::size_t Capacity = 0;
-                    std::uint8_t* Buffer = AMediaCodec_getInputBuffer(Codec, static_cast<std::size_t>(In), &Capacity);
-                    const std::int64_t Count = std::min<std::int64_t>(Total - Fed, static_cast<std::int64_t>(Capacity / 4));
-                    for (std::int64_t I = 0; I < Count; ++I) {
-                        const double T = static_cast<double>(Fed + I) / Rate;
-                        const auto L = static_cast<std::int16_t>(std::lround(12000.0 * std::sin(2 * std::numbers::pi * LeftHz * T)));
-                        const auto R = static_cast<std::int16_t>(std::lround(12000.0 * std::sin(2 * std::numbers::pi * RightHz * T)));
-                        std::memcpy(Buffer + I * 4, &L, 2);
-                        std::memcpy(Buffer + I * 4 + 2, &R, 2);
-                    }
-                    const auto TimeUs = static_cast<std::uint64_t>(Fed * 1'000'000 / Rate);
-                    Fed += Count;
-                    bInputDone = Fed >= Total;
-                    AMediaCodec_queueInputBuffer(Codec, static_cast<std::size_t>(In), 0, static_cast<std::size_t>(Count * 4), TimeUs,
-                                                 bInputDone ? AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM : 0);
-                }
-            }
-            AMediaCodecBufferInfo Info{};
-            const ssize_t Out = AMediaCodec_dequeueOutputBuffer(Codec, &Info, 1000);
-            if (Out < 0) {
-                continue;
-            }
-            std::size_t Capacity = 0;
-            const std::uint8_t* Buffer = AMediaCodec_getOutputBuffer(Codec, static_cast<std::size_t>(Out), &Capacity);
-            if (Info.size > 0 && Buffer) {
-                ByteVec Bytes(Buffer + Info.offset, Buffer + Info.offset + Info.size);
-                if (Info.flags & AMEDIACODEC_BUFFER_FLAG_CODEC_CONFIG) {
-                    Asc = std::move(Bytes);
-                } else {
-                    Frames.push_back(std::move(Bytes));
-                }
-            }
-            AMediaCodec_releaseOutputBuffer(Codec, static_cast<std::size_t>(Out), false);
-            if (Info.flags & AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM) {
-                break;
-            }
-        }
-        AMediaCodec_stop(Codec);
-        AMediaCodec_delete(Codec);
-        return Frames;
+        Testing::AacTone Tone = Testing::EncodeSineAac(Seconds, LeftHz, RightHz, false, 12000.0);
+        Asc = std::move(Tone.Asc);
+        return std::move(Tone.Frames);
     }
 
     /** Decodes to the end; nullopt on an error. */
@@ -190,12 +121,17 @@ int main() {
           std::format("format {} Hz, {} ch", Decoder->GetFormat().SampleRate, Decoder->GetFormat().Channels));
     const auto ExpectedMs = static_cast<long long>(Playable * 1000 / Rate);
     Check(std::abs(Decoder->GetDuration().count() - ExpectedMs) <= 1, std::format("duration {} ms (expected {} ms)", Decoder->GetDuration().count(), ExpectedMs));
+    const auto DecodeStart = std::chrono::steady_clock::now();
     const std::optional<std::vector<float>> Whole = DecodeAll(*Decoder, Error);
+    const auto DecodeMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - DecodeStart).count();
     Check(Whole.has_value(), "decodes to the end " + Error);
     if (!Whole) {
         return Failures;
     }
     const std::size_t Decoded = Whole->size() / 2;
+    // Information only: the Player needs well over 1x real time to keep its ring full.
+    std::printf("INFO decoded %.0f ms of audio in %.0f ms (%.1fx real time)\n", Decoded * 1000.0 / Rate, DecodeMs,
+                DecodeMs > 0.0 ? Decoded * 1000.0 / Rate / DecodeMs : 0.0);
     Check(Decoded + 1024 >= Playable && Decoded <= Playable, std::format("{} frames decoded, {} in the file after {} of priming", Decoded, Playable, Priming));
     const double Left = CrossingsPerSecond(*Whole, 0, Rate, Rate);
     const double Right = CrossingsPerSecond(*Whole, 1, Rate, Rate);

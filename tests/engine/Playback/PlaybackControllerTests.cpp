@@ -13,6 +13,7 @@
 #include "engine/Public/Playback/PlaybackController.h"
 #include "engine/Public/Playback/PlaybackReporter.h"
 #include "tests/common/TestTempDir.h"
+#include "tests/common/SecretStorage.h"
 
 using namespace unsignedhx;
 using namespace std::chrono_literals;
@@ -244,6 +245,7 @@ TEST(PlaybackController, PlaysAdvancesOnEndAndReportsNativePlays) {
 }
 
 TEST(PlaybackController, ReportsCachedPlaysWithFetchedTrackingWhenOnline) {
+    YTM_SKIP_WITHOUT_SECRET_STORAGE();
     auto Cache = TempCache("ytm-controller-cached-report");
     ASSERT_TRUE(Cache);
     ASSERT_TRUE(Cache->Store("cachedtrack", FakeFile, 140));
@@ -431,6 +433,7 @@ TEST(PlaybackController, MuteHoldsOnTheFallbackAcrossTracksPausesAndFades) {
 }
 
 TEST(PlaybackController, OfflinePlaysCachedTracksAndSkipsTheRest) {
+    YTM_SKIP_WITHOUT_SECRET_STORAGE();
     auto Cache = TempCache("ytm-controller-offline");
     ASSERT_TRUE(Cache);
     ASSERT_TRUE(Cache->Store("cachedtrack", FakeFile, 140));
@@ -454,6 +457,7 @@ TEST(PlaybackController, OfflinePlaysCachedTracksAndSkipsTheRest) {
 }
 
 TEST(PlaybackController, PrefetchesUpcomingTracksIntoTheCache) {
+    YTM_SKIP_WITHOUT_SECRET_STORAGE();
     auto Cache = TempCache("ytm-controller-prefetch");
     ASSERT_TRUE(Cache);
     QueueModel Queue;

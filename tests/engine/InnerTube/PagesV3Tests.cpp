@@ -10,6 +10,7 @@
 #include "engine/Public/Cache/OfflineDownloader.h"
 #include "engine/Public/InnerTube/Parsers/Pages.h"
 #include "tests/common/TestTempDir.h"
+#include "tests/common/SecretStorage.h"
 
 using namespace unsignedhx;
 using nlohmann::json;
@@ -157,6 +158,7 @@ TEST(PagesV3, AlbumKeepsTheCarouselsUnderItsTracks) {
 }
 
 TEST(OfflineDownloader, DownloadsPinsSkipsDuplicatesAndReportsFailures) {
+    YTM_SKIP_WITHOUT_SECRET_STORAGE();
     const auto Dir = Testing::TestTempDir("ytm-cache-tests") / "offline";
     std::filesystem::remove_all(Dir);
     auto Cache = AudioCacheManager::Create(Dir / "audio", Dir / "key.bin", 64ull * 1024 * 1024);

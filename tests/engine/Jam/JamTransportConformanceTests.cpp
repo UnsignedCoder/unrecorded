@@ -8,7 +8,9 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <optional>
 #include <string>
@@ -42,19 +44,47 @@ namespace {
 
     constexpr std::size_t MaxFrame = 256 * 1024;
 
+    /** @brief An environment variable's value, or empty when unset (no CRT deprecation warning on MSVC). */
+    std::string ReadEnv(const char* Name) {
+#if defined(_WIN32)
+        char* Value = nullptr;
+        std::size_t Length = 0;
+        if (_dupenv_s(&Value, &Length, Name) != 0 || !Value) {
+            return {};
+        }
+        std::string Out(Value);
+        std::free(Value);
+        return Out;
+#else
+        const char* Value = std::getenv(Name);
+        return Value ? std::string(Value) : std::string();
+#endif
+    }
+
     class JamTransportConformance : public ::testing::TestWithParam<std::string> {
     protected:
         static void SetUpTestSuite() {
             if (GServer || !GServerWhy.empty()) {
                 return;
             }
-            if (!Testing::NodeScriptProcess::IsAvailable(GServerWhy)) {
-                return;
-            }
             auto Server = std::make_unique<ServerInfo>();
             std::string Line;
-            if (!Server->Process.Start(std::filesystem::path(YTM_TEST_SOURCE_DIR) / "engine" / "Jam" / "ws-conformance-server.mjs", Line, GServerWhy)) {
-                return;
+            // A server someone else started: the emulator run (14.1.9) starts it on the host and
+            // forwards its ports with adb reverse (tools/android/jam-conformance.ps1), then names a
+            // file holding its first line here. Otherwise this process starts it.
+            if (const std::string Started = ReadEnv("YTM_JAM_CONFORMANCE_SERVER"); !Started.empty()) {
+                std::ifstream In(Started, std::ios::binary);
+                if (!std::getline(In, Line)) {
+                    GServerWhy = "YTM_JAM_CONFORMANCE_SERVER names no readable file: " + Started;
+                    return;
+                }
+            } else {
+                if (!Testing::NodeScriptProcess::IsAvailable(GServerWhy)) {
+                    return;
+                }
+                if (!Server->Process.Start(std::filesystem::path(YTM_TEST_SOURCE_DIR) / "engine" / "Jam" / "ws-conformance-server.mjs", Line, GServerWhy)) {
+                    return;
+                }
             }
             const nlohmann::json J = nlohmann::json::parse(Line, nullptr, false);
             if (!J.is_object() || J.value("event", "") != "listening") {
