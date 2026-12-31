@@ -232,6 +232,43 @@ TEST(FallbackProtocol, ControllerScriptHoldsTheWantedVolumeAgainstThePage) {
     EXPECT_EQ(*R, "true,true,true,true,true,true,true");
 }
 
+// Android (ADR-0349): the same script talks through the WebView's web message listener object
+// `unrecorded`, which carries strings. The page has no chrome.webview there.
+TEST(FallbackProtocol, ControllerScriptUsesTheAndroidStringChannel) {
+    constexpr const char* AndroidChannel = R"JS(
+delete window.chrome;
+var sent = [], onMessage = null;
+window.unrecorded = { postMessage: function (s) { sent.push(s); }, addEventListener: function (t, f) { if (t === 'message') onMessage = f; } };
+)JS";
+    constexpr const char* AndroidScenario = R"JS(
+function scenario() {
+  var r = [];
+  haveVideo = true; observerCb();                       // the element appears: one state report
+  var last = sent[sent.length - 1];
+  r.push(typeof last === 'string');
+  var m = JSON.parse(last);
+  r.push(m.type === 'state' && m.state === 'paused' && m.videoId === 'dQw4w9WgXcQ' && m.durationMs === 200000);
+  onMessage({ data: '{"cmd":"play"}' });                // commands arrive as JSON strings
+  r.push(video.paused === false);
+  onMessage({ data: '{"cmd":"volume","value":0}' });
+  r.push(vol === 0 && mut === true);
+  onMessage({ data: 'not json' });                      // malformed: ignored, no throw
+  onMessage({ data: { cmd: 'pause' } });                // not a string: ignored
+  r.push(video.paused === false);
+  onMessage({ data: '{"cmd":"pause"}' });
+  r.push(video.paused === true);
+  return r.join(',');
+}
+)JS";
+    std::string Script(ControllerScript());
+    JsSandbox Box(BoxPath());
+    const Result<void> Loaded = Box.Load(std::string(FakePage) + AndroidChannel + Script + AndroidScenario);
+    ASSERT_TRUE(Loaded) << Loaded.error().ToString();
+    const Result<std::string> R = Box.Call("scenario", {});
+    ASSERT_TRUE(R) << R.error().ToString();
+    EXPECT_EQ(*R, "true,true,true,true,true,true");
+}
+
 TEST(FallbackBackend, RejectsBadIdsAndCommandsBeforeStart) {
     FallbackBackend Backend(FallbackOptions{.ProfileDirectory = Testing::TestTempDir("ytm-fallback-unused")});
     EXPECT_EQ(Backend.Load("not-an-id").error().Code, ErrorCode::InvalidArgument);

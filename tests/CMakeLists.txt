@@ -31,6 +31,7 @@ add_executable(ytm_engine_tests
         engine/Auth/SecretProtectorTests.cpp
         engine/Auth/WebView2RuntimeTests.cpp
         engine/Auth/LoginProfileTests.cpp
+        engine/Auth/PlatformLoginTests.cpp
         engine/Net/HttpClientTests.cpp
         engine/InnerTube/InnerTubeTests.cpp
         engine/InnerTube/ParserTests.cpp
