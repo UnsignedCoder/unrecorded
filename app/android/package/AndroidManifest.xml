@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <!-- Unrecorded's manifest (docs/PLATFORM_ANDROID.md "Manifest", ROADMAP 14.2.1). androiddeployqt
-     fills the %%INSERT_*%% markers. Exports: MainActivity (launcher, links, share) and
-     MediaButtonReceiver only; PlaybackService becomes exported with Media3 in 14.3 (ADR-0254). -->
+     fills the %%INSERT_*%% markers. Exports: MainActivity (launcher, links, share), PlaybackService
+     (Media3 controllers, gated by its onConnect allowlist, ADR-0333) and MediaButtonReceiver only. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools"
     android:versionCode="-- %%INSERT_VERSION_CODE%% --"
@@ -76,10 +76,18 @@
             android:noHistory="true"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
+        <!-- Media3 MediaSessionService (ROADMAP 14.3, ADR-0254, ADR-0330). Exported so system UI,
+             Bluetooth and the system's playback resumption can bind; onConnect decides what each
+             controller may do. -->
         <service
             android:name=".PlaybackService"
-            android:exported="false"
-            android:foregroundServiceType="mediaPlayback" />
+            android:exported="true"
+            android:foregroundServiceType="mediaPlayback">
+            <intent-filter>
+                <action android:name="androidx.media3.session.MediaSessionService" />
+                <action android:name="android.media.browse.MediaBrowserService" />
+            </intent-filter>
+        </service>
 
         <receiver
             android:name=".MediaButtonReceiver"

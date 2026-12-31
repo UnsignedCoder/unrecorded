@@ -310,6 +310,8 @@ jmethodID StaticMethod(JNIEnv* Env, const char* Name, const char* Signature) {
 
 std::shared_ptr<IAndroidHost> GetAndroidHost() { return Instance; }
 
+JNIEnv* AttachedEnv() { return ThreadEnv(); }
+
 bool RegisterAndroidHostNatives(JavaVM* TheVm, JNIEnv* Env) {
     Vm = TheVm;
     jclass Local = Env->FindClass(HostClassName);
