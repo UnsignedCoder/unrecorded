@@ -184,6 +184,7 @@ qt_add_qml_module(ytm_ui
             # The phone UI (14.5, docs/ui/MOBILE_UX.md): its own components over the same Theme.
             qml/mobile/MAboutPage.qml
             qml/mobile/MAccountSheet.qml
+            qml/mobile/MApp.qml
             qml/mobile/MArtwork.qml
             qml/mobile/MBanner.qml
             qml/mobile/MBottomSheet.qml
@@ -199,6 +200,7 @@ qt_add_qml_module(ytm_ui
             qml/mobile/MDemoPlayer.qml
             qml/mobile/MDetailPage.qml
             qml/mobile/MErrorState.qml
+            qml/mobile/MFirstRun.qml
             qml/mobile/MHistoryPage.qml
             qml/mobile/MHomePage.qml
             qml/mobile/MIconButton.qml
@@ -207,6 +209,7 @@ qt_add_qml_module(ytm_ui
             qml/mobile/MListRow.qml
             qml/mobile/MLyricsCard.qml
             qml/mobile/MLyricsScreen.qml
+            qml/mobile/MMain.qml
             qml/mobile/MMenuHost.qml
             qml/mobile/MMiniPlayer.qml
             qml/mobile/MMoodTile.qml
