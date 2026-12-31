@@ -76,6 +76,7 @@ add_executable(ytm_engine_tests
         engine/Stream/StreamResolverTests.cpp
         engine/Stream/StreamSourceTests.cpp
         engine/Playback/FallbackBackendTests.cpp
+        engine/Playback/FallbackViewTests.cpp
         engine/Playback/PlaybackReporterTests.cpp
         engine/Playback/PlaybackControllerTests.cpp
         engine/Playback/TrackTransitionTests.cpp

@@ -53,6 +53,7 @@ add_library(ytm_engine STATIC
         Private/Auth/SapisidHash.cpp
         Private/Auth/CredentialStore.cpp
         Private/Auth/LoginPolicy.cpp
+        Private/Auth/PlatformLogin.cpp
         # --- InnerTube ---
         Private/InnerTube/ContextBootstrap.cpp
         Private/InnerTube/InnerTubeClient.cpp
