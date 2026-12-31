@@ -18,6 +18,7 @@ Exit code: 0 all verified, 1 a mismatch or an artifact no repository vouches for
 import argparse
 import concurrent.futures
 import hashlib
+import json
 import os
 import re
 import sys
@@ -55,6 +56,36 @@ def published_sha1(group, module, version, name):
     return None, None
 
 
+SAFE_FILE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]*$")
+
+
+def published_file_name(path, name):
+    """Returns the repository file name of a cached artifact whose cache name differs, else None.
+
+    Gradle caches a file under the name its Gradle Module Metadata gives it, which can differ from
+    the published file (androidx.lifecycle:lifecycle-runtime-android:2.8.0 publishes
+    lifecycle-runtime-android-2.8.0.aar as "lifecycle-runtime-release.aar"). The .module cached for
+    the same version maps one to the other. Its contents are data: only a plain file name is
+    accepted as the "url".
+    """
+    version_dir = os.path.dirname(os.path.dirname(path))
+    for stored_sha1 in os.listdir(version_dir):
+        for candidate in os.listdir(os.path.join(version_dir, stored_sha1)):
+            if not candidate.endswith(".module"):
+                continue
+            try:
+                with open(os.path.join(version_dir, stored_sha1, candidate), encoding="utf-8") as handle:
+                    metadata = json.load(handle)
+                for variant in metadata.get("variants", []):
+                    for item in variant.get("files", []):
+                        url = item.get("url")
+                        if item.get("name") == name and isinstance(url, str) and SAFE_FILE_NAME.match(url) and url != name:
+                            return url
+            except (OSError, ValueError, AttributeError, TypeError):
+                continue
+    return None
+
+
 def check(entry):
     """Verifies one cached file; returns (entry, status, detail)."""
     group, module, version, stored_sha1, name, path = entry
@@ -62,6 +93,10 @@ def check(entry):
     if actual.lstrip("0") != stored_sha1.lstrip("0"):
         return entry, "CORRUPT", f"cache dir says {stored_sha1}, file is {actual}"
     repository, expected = published_sha1(group, module, version, name)
+    if expected is None:
+        published = published_file_name(path, name)
+        if published:
+            repository, expected = published_sha1(group, module, version, published)
     if expected is None:
         return entry, "UNVOUCHED", "no repository publishes a .sha1"
     if expected != actual:
