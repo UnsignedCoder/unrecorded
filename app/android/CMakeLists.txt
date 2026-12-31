@@ -73,3 +73,16 @@ foreach (Lib IN ITEMS ytm_engine_shared Unrecorded)
             COMMENT "Keeping unstripped $<TARGET_FILE_NAME:${Lib}> in symbols/${ANDROID_ABI}"
             VERBATIM)
 endforeach ()
+
+# The JS sandbox (14.1.6, ADR-0255): libytm_jsbox.so, loaded only by the isolated JsBoxService,
+# and the vetted solver as APK assets (assets/ejs), which AndroidHost.kt copies to
+# noBackupFilesDir/jsbox/ejs where CipherSolver looks. Qt's Gradle project reads assets/ from
+# android-build/, which androiddeployqt fills without clearing it.
+add_dependencies(Unrecorded ytm_jsbox)
+set_property(TARGET Unrecorded APPEND PROPERTY QT_ANDROID_EXTRA_LIBS $<TARGET_FILE:ytm_jsbox>)
+set(_ytmEjsAssets ${CMAKE_CURRENT_BINARY_DIR}/android-build/assets/ejs)
+add_custom_target(Unrecorded_ejs_assets
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${_ytmEjsAssets}
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${YTM_EJS_DIR}/core.min.js ${YTM_EJS_DIR}/lib.min.js ${YTM_EJS_DIR}/LICENSE ${_ytmEjsAssets}/
+        VERBATIM)
+add_dependencies(Unrecorded Unrecorded_ejs_assets)

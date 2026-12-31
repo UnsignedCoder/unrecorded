@@ -36,6 +36,11 @@ constexpr int StatusOk = 0;
 constexpr int StatusNotFound = 1;
 constexpr int StatusCrypto = 2;
 constexpr int StatusInvalid = 4;
+// JsBoxService.kt's ATTACH_* values, plus AndroidHost.kt's JSBOX_BIND_TIMEOUT.
+constexpr int JsBoxAttachOk = 0;
+constexpr int JsBoxAttachNoFilter = 1;
+constexpr int JsBoxAttachRefused = 2;
+constexpr int JsBoxBindTimeout = 4;
 constexpr int NetOnline = 1;
 constexpr int NetValidated = 2;
 constexpr int NetUnmetered = 4;
@@ -54,6 +59,8 @@ struct MethodIds {
     jmethodID DefaultProxy = nullptr;
     jmethodID SystemCaRoots = nullptr;
     jmethodID RecentExitReasons = nullptr;
+    jmethodID AttachJsBox = nullptr;
+    jmethodID DetachJsBox = nullptr;
 } Ids;
 
 pthread_key_t DetachKey;
@@ -247,13 +254,46 @@ public:
         return Roots;
     }
 
-    Result<void> AttachJsBox(std::string_view, const int SocketFd) override {
-        // The JS sandbox service is 14.1.6. The host owns the fd from the call on.
-        if (SocketFd >= 0) close(SocketFd);
-        return MakeError(ErrorCode::InvalidState, "AttachJsBox: the JS sandbox service is not built yet (14.1.6)");
+    Result<void> AttachJsBox(std::string_view InstanceName, const int SocketFd) override {
+        // The host owns the fd from the call on: AndroidHost.attachJsBox adopts it at once.
+        JNIEnv* Env = ThreadEnv();
+        if (!Env) {
+            if (SocketFd >= 0) close(SocketFd);
+            return MakeError(ErrorCode::DeviceError, "AttachJsBox: no JVM on this thread");
+        }
+        LocalFrame Frame(Env);
+        jstring Name = Frame.Ok() ? Env->NewStringUTF(std::string(InstanceName).c_str()) : nullptr;
+        if (!Name) {
+            Threw(Env);
+            if (SocketFd >= 0) close(SocketFd);
+            return MakeError(ErrorCode::DeviceError, "AttachJsBox: out of JNI references");
+        }
+        const jint Status = Env->CallStaticIntMethod(HostClass, Ids.AttachJsBox, Name, static_cast<jint>(SocketFd));
+        if (Threw(Env)) return MakeError(ErrorCode::DeviceError, "AttachJsBox: the binding threw");
+        switch (Status) {
+            case JsBoxAttachOk: return {};
+            case JsBoxAttachNoFilter:
+                // ADR-0337: process isolation stays the boundary when a release refuses the filter.
+                __android_log_print(ANDROID_LOG_WARN, Tag, "JS sandbox runs without its seccomp baseline (the kernel refused it)");
+                return {};
+            case JsBoxBindTimeout: return MakeError(ErrorCode::Timeout, "AttachJsBox: the isolated service did not connect");
+            case JsBoxAttachRefused: return MakeError(ErrorCode::InvalidState, "AttachJsBox: the box refused the socket");
+            default: return MakeError(ErrorCode::DeviceError, "AttachJsBox: could not bind the isolated service");
+        }
     }
 
-    void DetachJsBox(std::string_view) override {}
+    void DetachJsBox(std::string_view InstanceName) override {
+        JNIEnv* Env = ThreadEnv();
+        if (!Env) return;
+        LocalFrame Frame(Env);
+        jstring Name = Frame.Ok() ? Env->NewStringUTF(std::string(InstanceName).c_str()) : nullptr;
+        if (!Name) {
+            Threw(Env);
+            return;
+        }
+        Env->CallStaticVoidMethod(HostClass, Ids.DetachJsBox, Name);
+        Threw(Env);
+    }
 
     std::vector<HostExitReason> RecentExitReasons() override {
         std::vector<HostExitReason> Out;
@@ -331,7 +371,10 @@ bool RegisterAndroidHostNatives(JavaVM* TheVm, JNIEnv* Env) {
     Ids.DefaultProxy = StaticMethod(Env, "defaultProxy", "()[Ljava/lang/String;");
     Ids.SystemCaRoots = StaticMethod(Env, "systemCaRoots", "()[[B");
     Ids.RecentExitReasons = StaticMethod(Env, "recentExitReasons", "()[Ljava/lang/String;");
-    if (!Ids.Seal || !Ids.Open || !Ids.DeleteKey || !Ids.CurrentNetwork || !Ids.DefaultProxy || !Ids.SystemCaRoots || !Ids.RecentExitReasons) {
+    Ids.AttachJsBox = StaticMethod(Env, "attachJsBox", "(Ljava/lang/String;I)I");
+    Ids.DetachJsBox = StaticMethod(Env, "detachJsBox", "(Ljava/lang/String;)V");
+    if (!Ids.Seal || !Ids.Open || !Ids.DeleteKey || !Ids.CurrentNetwork || !Ids.DefaultProxy || !Ids.SystemCaRoots || !Ids.RecentExitReasons ||
+        !Ids.AttachJsBox || !Ids.DetachJsBox) {
         return false;
     }
     const JNINativeMethod Natives[] = {

@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -10,11 +11,19 @@
 #include "engine/Public/Core/Result.h"
 
 namespace unsignedhx {
+    class IAndroidHost;
+
     /**
      * @brief Runs third-party JavaScript (YouTube's cipher/n-param snippets) out of process
-     *        (ADR-0010) in a capability-less AppContainer (ADR-0010b).
+     *        (ADR-0010) in a capability-less AppContainer (ADR-0010b), or on Android in the
+     *        isolated `JsBoxService` (ADR-0255, ADR-0338).
      *
-     * The child (`ytm-jsbox.exe`) is launched with:
+     * Android: each box is one `:jsbox` process bound through `IAndroidHost::AttachJsBox` with the
+     * child end of a socketpair, speaking the same JSON lines. A reply later than the timeout
+     * unbinds it and the next call binds a fresh instance (`jsbox_<n+1>`); 60 s without a call
+     * unbinds it too (SetIdleTimeout), so the process isn't resident while idle.
+     *
+     * The desktop child (`ytm-jsbox.exe`) is launched with:
      * - an **AppContainer token with zero capabilities** (implicitly low integrity): no network,
      *   no access to the user's files (cookies.bin) or registry, process mitigations on (ADR-0010b)
      * - a **job object**: 512 MB memory cap, one process (no children), killed with the job
@@ -44,6 +53,21 @@ namespace unsignedhx {
         Result<void> Reset();
 
         /**
+         * @brief Which box is running: a new number each time one starts, 0 when none is (the next
+         *        call starts one). Code loaded into box N is gone once this changes; CipherSolver
+         *        uses it to re-adopt its prepared player after a timeout, crash or idle unbind.
+         */
+        std::uint64_t CurrentBox() const { return RunningBox.load(); }
+
+        /**
+         * @brief Android: the host that binds the isolated box (Engine::Create passes its own).
+         *        Without one every call fails closed. Ignored on the desktop.
+         */
+        void SetPlatformHost(std::shared_ptr<IAndroidHost> Host);
+        /** @brief Android: unbind the box after this long without a call (default 60 s). Ignored on the desktop. */
+        void SetIdleTimeout(std::chrono::milliseconds Idle);
+
+        /**
          * @brief The running child's token integrity RID (0x1000 = Low), starting it if needed.
          * @note For tests and diagnostics: verifies the isolation claim instead of assuming it.
          */
@@ -69,9 +93,38 @@ namespace unsignedhx {
             std::uint32_t JobActiveProcessLimit = 0;
             /** The job's JOB_OBJECT_UILIMIT_* flags. */
             std::uint32_t JobUiRestrictions = 0;
+
+            // --- Android (ADR-0255): what the box reports about itself through the "inspect" op.
+            // Trustworthy only before player code has run in that box (tests inspect a fresh one).
+
+            /** The box's UID; an isolated one is 90000..99999 within its Android user. */
+            std::uint32_t Uid = 0;
+            /** The box's pid (a rebind must give a new process). */
+            std::int32_t Pid = 0;
+            /** /proc/self/status "Seccomp": 2 = filter mode; -1 when unread. */
+            int SeccompMode = -1;
+            /** /proc/self/status "Seccomp_filters" (kernel 5.9+); -1 when not reported. */
+            int SeccompFilters = -1;
+            /** /proc/self/status "NoNewPrivs". */
+            bool bNoNewPrivs = false;
+            /** The box installed its own seccomp baseline (ADR-0337). */
+            bool bOwnSeccompFilter = false;
+            /** errno of a socket(AF_UNIX) probe in the box; 0 means it worked. */
+            int UnixSocketErrno = 0;
+            /** errno of a socket(AF_INET) probe in the box; 0 means it worked. */
+            int InetSocketErrno = 0;
+            /** errno of opening the app's data folder from the box; 0 means it worked. */
+            int AppDataErrno = 0;
         };
         /** @brief Reads the child's real isolation state (token, mitigations, job limits), starting it if needed. */
         Result<Isolation> Inspect();
+
+        /**
+         * @brief Tests only: asks the box to block natively for Sleep under a Timeout deadline, a
+         *        wedge QuickJS's interrupt can't end, so the host timeout and the box's watchdog
+         *        are what stop it. Debug-build boxes only; a release box answers "unknown op".
+         */
+        Result<void> StallForTest(std::chrono::milliseconds Sleep, std::chrono::milliseconds Timeout);
 
         /** @brief Default location: ytm-jsbox.exe next to the running executable. */
         static std::filesystem::path DefaultExePath();
@@ -86,5 +139,9 @@ namespace unsignedhx {
         std::filesystem::path ExePath;
         std::mutex Mutex;
         std::uint64_t NextId = 0;
+        /** Boxes started so far by this object. */
+        std::uint64_t BoxStarts = 0;
+        /** CurrentBox(): set on a start, 0 on Kill. */
+        std::atomic<std::uint64_t> RunningBox{0};
     };
 } // namespace unsignedhx

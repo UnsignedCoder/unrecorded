@@ -265,26 +265,29 @@ sequenceDiagram
     participant E as Engine (JsSandbox, Android)
     participant H as AndroidHost
     participant S as JsBoxService (:jsbox, isolated UID)
-    E->>H: BindJsBox(instance = "jsbox-<n>")
-    H->>S: bindIsolatedService(BIND_AUTO_CREATE, instance)
-    S-->>H: IBinder (IJsBox)
     E->>E: socketpair(AF_UNIX, SOCK_STREAM)
-    E->>H: SendFd(fd_child)
-    H->>S: IJsBox.attach(ParcelFileDescriptor)
-    S->>S: QuickJS runtime: memory limit, stack limit, interrupt deadline
-    S->>S: seccomp-bpf (TSYNC): deny socket/exec/ptrace/bpf/perf/userfaultfd/keyctl/mount…
+    E->>H: AttachJsBox(instance = "jsbox_<n>", fd_child)
+    H->>S: bindIsolatedService(BIND_AUTO_CREATE, instance)
+    S-->>H: Binder (one transaction, ATTACH)
+    H->>S: ATTACH(ParcelFileDescriptor), caller UID checked
+    S->>S: seccomp-bpf (TSYNC, no new privs): socket → EPERM; exec/ptrace/bpf/perf/keyctl/mount… → SIGSYS
+    S->>S: loop thread: QuickJS 256 MB heap, 16 MB stack, interrupt deadline, watchdog
     E->>S: {"id":1,"op":"load","source":"…"} (JSON lines)
     S-->>E: {"id":1,"ok":true}
-    E->>S: {"id":2,"op":"call","fn":"n","args":["…"]}
+    E->>S: {"id":2,"op":"call","fn":"ytmSolve","args":["…"]}
     S-->>E: {"id":2,"ok":true,"result":"…"}
-    Note over E,S: deadline overrun → watchdog _exit; E unbinds, next call binds "jsbox-<n+1>"
-    Note over E,S: 60 s idle → unbind; the process goes away
+    Note over E,S: reply later than timeout + 0.5 s → E unbinds and closes; next call binds "jsbox_<n+1>"
+    Note over E,S: op past timeout + 1 s → the box's watchdog _exits; E sees the socket close
+    Note over E,S: 60 s idle → unbind and close; the box reads EOF and exits
 ```
 
-- **The loop is shared.** `RunJsBoxLoop(int Fd)` from `jsbox/` serves both the desktop's stdio and Android's socket.
-- **No new attack surface on the binder.** The AIDL interface has one method, `attach(ParcelFileDescriptor)`. The service accepts exactly one attach per instance.
-- **The isolated process gets nothing else.** It has no intents, no content resolver use, no files, and no network: isolated processes have no `INTERNET` and the seccomp filter blocks socket creation anyway.
-- **`Inspect()` proves the boundary in tests.** It returns the UID (must be isolated, ≥ 90000), seccomp mode (2), and the result of a test `socket()` call (must fail). The engine tests check all three on the emulator.
+- **The loop is shared.** `RunJsBoxLoop` (`jsbox/JsBoxLoop.h`) serves the desktop's stdio and Android's socket; `libytm_jsbox.so` is `jsbox/Android/` around it.
+- **No new attack surface on the binder.** No AIDL: `JsBoxService` answers one transaction, `ATTACH` (interface token, the app's UID only, one `ParcelFileDescriptor`), and accepts one socket per process (ADR-0338).
+- **The isolated process gets nothing else.** It has no intents, no content resolver use, no files, and no network: isolated processes have no `INTERNET` and the seccomp filter blocks socket creation anyway. The filter is ours, on top of the zygote's (ADR-0337); `userfaultfd` stays allowed for ART's GC.
+- **A replaced box is invisible upstream.** `JsSandbox::CurrentBox()` changes when a box starts; `CipherSolver` then loads the solver and the cached player into the new box before solving (ADR-0338).
+- **The solver ships as APK assets.** `assets/ejs` is copied to `noBackupFilesDir/jsbox/ejs` at start; `CipherSolver` checks its SHA-256 before each load.
+- **`Inspect()` proves the boundary in tests.** It returns the UID (isolated, 90000 to 99999 within the user), `Seccomp` from `/proc/self/status` (2), whether our own filter is in, NoNewPrivs, and the errno of `socket(AF_UNIX)`, `socket(AF_INET)` and of opening the app's data folder. `HostSelfTest` checks them on a fresh and on a rebound box (ADR-0339).
+- **Tested (14.1.6, `tools/android/host-selftest.ps1 -PlayerFixture …`, API 30 and API 37 emulators):** isolated UIDs from 90000, `Seccomp: 2` with our filter, `socket()` → `EPERM`; a wedged box times out at the host in about 0.8 s and the next call gets a new pid; the idle unbind ends the process; the watchdog closes the socket 1.2 s into a 200 ms op; the 256 MB heap cap stops a memory bomb in 1 to 1.5 s with the box still usable; the recorded player `b485e332` preprocesses in the box (9 s on the API 30 emulator, 16 s on API 37) and solves its recorded 3 signature and 3 n pairs, also after the box was replaced.
 
 ## Audio output and decoding (ADR-0256)
 
@@ -379,7 +382,7 @@ sequenceDiagram
 ## Open questions / to fill in during implementation
 
 - **Engine survival:** answered by the 14.2.0 spike (ADR-0292): the engine survives, Qt can't re-enter `main()`, and a new UI restarts the process through `RestartActivity`.
-- **Seccomp:** may an app's isolated process install its own seccomp-bpf filter on every supported release (API 30 to 37)? It's inferred from Chromium, not stated in the Android docs (14.1 check).
+- **Seccomp:** answered by 14.1.6 (ADR-0337): the isolated process installs its own filter on the API 30 and API 37 images; the fallback (process isolation alone) stays in the code for a release that refuses it.
 - **WebView sign-in:** does the music.youtube.com sign-in work in an Android WebView today? Which UA should the engine send with the cookies? The 14.4.0 spike answers both: the user signs in themselves on the API 37 emulator with `tools/android/login-spike.ps1` (AUTH.md "14.4.0 spike"). Prepared, not run yet.
 - **Native AAC on devices:** the `AMediaCodec` AAC decoder's behaviour on HE-AAC (itag 139) across OEMs.
 - **CT:** Certificate Transparency for native curl traffic (a known gap; OpenSSL's CT support with a log list, or leave the gap and rely on pinned hosts and the Jam identity proof).
