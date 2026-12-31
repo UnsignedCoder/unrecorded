@@ -3,7 +3,7 @@
 #   1. play from a foreground action: the session, the notification, audio focus, the locks;
 #   2. backgrounded right after Play (Android 17 rule): the AAudio stream opens only after the
 #      service is in the foreground;
-#   3. media buttons through the system's session dispatch and as key events;
+#   3. media buttons through the system's session dispatch (key events on API 30, see Key) and as key events;
 #   4. a test MediaController (selftest.SessionProbe): play, pause, seek, next, previous, Like;
 #   5. audio focus taken by "another app" (selftest.FocusProbe in its own process): duck, transient
 #      loss with resume, permanent loss;
@@ -84,6 +84,32 @@ function WifiLock { (Shell @('dumpsys', 'wifi')) -match 'WifiLock\{unrecorded:pl
 <# AudioFocus (not selftest.FocusProbe, same package) is in the focus stack. #>
 function FocusOwner { (Shell @('dumpsys', 'audio')) -match 'client: \S*com\.unsignedhub\.unrecorded\.AudioFocus' }
 function Log([string[]]$tags) { [string](Get-YtmAdbOutput $serial (@('logcat', '-d', '-v', 'time', '-s') + $tags) | Out-String) }
+<#
+  A media key through the system's media session dispatch, as Bluetooth/AVRCP sends it. On API 30
+  `cmd media_session dispatch` arrives with no caller package, and Media3 1.11.2's API 28-30 session
+  code throws on that (IllegalArgumentException "packageName should be nonempty", the app crashes),
+  so there the same key goes in as a key event, which the system dispatches as "android" (what
+  Bluetooth and headsets go through too).
+#>
+function Key([string]$name) {
+    if ([int]$sdk -ge 31) { Shell @('cmd', 'media_session', 'dispatch', $name) | Out-Null; return }
+    $code = @{ play = 'KEYCODE_MEDIA_PLAY'; pause = 'KEYCODE_MEDIA_PAUSE'; next = 'KEYCODE_MEDIA_NEXT'; previous = 'KEYCODE_MEDIA_PREVIOUS'; stop = 'KEYCODE_MEDIA_STOP' }[$name]
+    Shell @('input', 'keyevent', $code) | Out-Null
+}
+<# The becoming-noisy broadcast (headphones unplugged); protected, so sent as root. True if it paused. #>
+function Noisy {
+    Invoke-YtmAdb $serial @('root') | Out-Null
+    Invoke-YtmAdb $serial @('wait-for-device') | Out-Null
+    Start-Sleep 2
+    try {
+        Shell @('am', 'broadcast', '-a', 'android.media.AUDIO_BECOMING_NOISY') | Out-Null
+        return WaitState 2
+    } finally {
+        Invoke-YtmAdb $serial @('unroot') | Out-Null
+        Invoke-YtmAdb $serial @('wait-for-device') | Out-Null
+        Start-Sleep 2
+    }
+}
 function FixturePlay {
     Shell @('am', 'start', '-n', "$pkg/.MainActivity", '-a', "$pkg.action.DEBUG_FIXTURES") | Out-Null
     return WaitState 3 30
@@ -118,7 +144,7 @@ $gateOpen = $log.IndexOf('output gate open')
 Check 'the output gate opened (service in the foreground)' ($gateOpen -ge 0)
 
 # 2. Backgrounded right after Play.
-Shell @('cmd', 'media_session', 'dispatch', 'pause') | Out-Null
+Key 'pause'
 Check 'paused' (WaitState 2)
 Start-Sleep 2
 Invoke-YtmAdb $serial @('logcat', '-c') | Out-Null
@@ -131,20 +157,20 @@ Save 'logcat-background-play' $log
 Note ("gate and stream lines:`n" + (($log -split "`n") | Where-Object { $_ -match 'gate|foreground|AAudio.*(open|start)' } | Select-Object -First 20 | Out-String))
 
 # 3. Media buttons.
-Shell @('cmd', 'media_session', 'dispatch', 'pause') | Out-Null
+Key 'pause'
 Check 'dispatch pause' (WaitState 2)
 Start-Sleep 1
-Check 'no wake lock while paused' (-not (WakeLock))
+Check 'no wake lock while paused' (WaitFor { -not (WakeLock) })
 Check 'no Wi-Fi lock while paused' (WaitFor { -not (WifiLock) })
-Shell @('cmd', 'media_session', 'dispatch', 'play') | Out-Null
+Key 'play'
 Check 'dispatch play' (WaitState 3)
-Check 'the wake lock is back while playing' (WakeLock)
+Check 'the wake lock is back while playing' (WaitFor { WakeLock })
 $before = SessionTitle
-Shell @('cmd', 'media_session', 'dispatch', 'next') | Out-Null
+Key 'next'
 $after = WaitTitle $before
 Check "dispatch next ($before -> $after)" ($after -ne $before -and $after -like 'Fixture tone*')
 # Within 3 s of the start Previous goes to the previous song (later it restarts this one).
-Shell @('cmd', 'media_session', 'dispatch', 'previous') | Out-Null
+Key 'previous'
 $back = WaitTitle $after $before
 Check "dispatch previous ($after -> $back)" ($back -eq $before)
 Shell @('input', 'keyevent', 'KEYCODE_MEDIA_PLAY_PAUSE') | Out-Null
@@ -162,7 +188,7 @@ $probe = Shell @('am', 'instrument', '-w', "$pkg/.selftest.SessionProbe")
 Save 'session-probe' $probe
 Note ("session probe:`n" + (($probe -split "`n") | Where-Object { $_ -match '^(PASS|FAIL|RESULT)' } | Out-String))
 Check 'test MediaController (SessionProbe)' ($probe -match 'RESULT ok')
-if ((SessionState) -ne 3) { Shell @('cmd', 'media_session', 'dispatch', 'play') | Out-Null; [void](WaitState 3 15) }
+if ((SessionState) -ne 3) { Key 'play'; [void](WaitState 3 15) }
 
 # 5. Audio focus taken by another client.
 Invoke-YtmAdb $serial @('logcat', '-c') | Out-Null
@@ -186,22 +212,12 @@ Shell @('am', 'broadcast', '-n', "$pkg/.selftest.FocusProbe", '--es', 'take', 'r
 Start-Sleep 2
 Check 'no resume after a permanent loss' ((SessionState) -eq 2)
 Save 'logcat-focus' (Log @('ytm.focus', 'ytm.focusprobe', 'ytm.playback'))
-Shell @('cmd', 'media_session', 'dispatch', 'play') | Out-Null
+Key 'play'
 Check 'play takes focus again' ((WaitState 3) -and (FocusOwner))
 
 # 6. Becoming noisy, as the system sends it (a protected broadcast: root only).
-Invoke-YtmAdb $serial @('root') | Out-Null
-Invoke-YtmAdb $serial @('wait-for-device') | Out-Null
-Start-Sleep 2
-try {
-    Shell @('am', 'broadcast', '-a', 'android.media.AUDIO_BECOMING_NOISY') | Out-Null
-    Check 'becoming noisy pauses' (WaitState 2)
-} finally {
-    Invoke-YtmAdb $serial @('unroot') | Out-Null
-    Invoke-YtmAdb $serial @('wait-for-device') | Out-Null
-    Start-Sleep 2
-}
-Shell @('cmd', 'media_session', 'dispatch', 'play') | Out-Null
+Check 'becoming noisy pauses' (Noisy)
+Key 'play'
 [void](WaitState 3)
 
 # 7. Screen off and Doze while playing.
@@ -216,8 +232,10 @@ Start-Sleep 30
 Check 'Doze (force-idle) 30 s: still playing' (WaitState 3 5)
 Save 'deviceidle' (Shell @('dumpsys', 'deviceidle'))
 Shell @('dumpsys', 'deviceidle', 'unforce') | Out-Null
-Shell @('cmd', 'media_session', 'dispatch', 'pause') | Out-Null
-[void](WaitState 2)
+# API 30 does not pass injected media key events to sessions while the screen is off (and the
+# dispatch command crashes Media3 there, see Key), so the pause comes from a headset unplug instead.
+if ([int]$sdk -ge 31) { Key 'pause'; Check 'screen off: a media key pauses' (WaitState 2) }
+else { Check 'screen off: becoming noisy pauses' (Noisy) }
 Start-Sleep 2
 Check 'screen off and paused: no wake lock' (-not (WakeLock))
 Save 'power-paused' (Shell @('dumpsys', 'power'))
@@ -234,10 +252,10 @@ if ($FgsTimeout) {
 }
 
 # 8. Close, kill the process, then a media button from cold: playback resumption.
-Shell @('cmd', 'media_session', 'dispatch', 'play') | Out-Null
+Key 'play'
 [void](WaitState 3)
 $cued = SessionTitle
-Shell @('cmd', 'media_session', 'dispatch', 'pause') | Out-Null
+Key 'pause'
 [void](WaitState 2)
 Shell @('input', 'keyevent', 'KEYCODE_HOME') | Out-Null
 Start-Sleep 2
@@ -250,11 +268,11 @@ Start-Sleep 3
 $pidBefore = (Shell @('pidof', $pkg)).Trim()
 Note "process before the cold media button: '$pidBefore' (empty = gone)"
 Invoke-YtmAdb $serial @('logcat', '-c') | Out-Null
-Shell @('cmd', 'media_session', 'dispatch', 'play') | Out-Null
+Key 'play'
 Check 'a media button from cold resumes the cued song' (WaitState 3 30)
 Check "the resumed song is the one that was cued ($cued -> $(SessionTitle))" ((SessionTitle) -eq $cued)
 Save 'logcat-resumption' (Log @('ytm.host', 'ytm.playback', 'ytm.mediabutton', 'ytm.session', 'ActivityManager'))
-Shell @('cmd', 'media_session', 'dispatch', 'pause') | Out-Null
+Key 'pause'
 [void](WaitState 2)
 
 Save 'logcat-all' (Log @('ytm.host', 'ytm.jni', 'ytm.app', 'ytm.main', 'ytm.lifetime', 'ytm.playback', 'ytm.player', 'ytm.session',

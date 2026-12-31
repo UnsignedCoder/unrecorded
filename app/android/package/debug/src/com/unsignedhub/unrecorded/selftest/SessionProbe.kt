@@ -82,8 +82,12 @@ class SessionProbe : Instrumentation() {
         check("play again", waitFor(10000) { c.isPlaying })
         onMain { c.seekTo(20_000) }
         check("seek to 0:20", waitFor(5000) { c.currentPosition in 19_000..26_000 })
-        SystemClock.sleep(2000)
-        check("the position advances while playing", onMain { c.currentPosition } >= 21_000)
+        val sought = onMain { c.currentPosition }
+        val advanced = waitFor(5000) { c.currentPosition >= sought + 1500 }
+        val seen = onMain { "${c.currentPosition} ms, state ${c.playbackState}, playing ${c.isPlaying}" }
+        val engine = EngineSession.snapshot()
+        check("the position advances while playing ($sought ms -> $seen; engine ${engine.positionMs} ms, " +
+            "status ${engine.status})", advanced)
 
         onMain { c.seekToNext() }
         check("next", waitFor(10000) { title(c) != first && c.isPlaying })
