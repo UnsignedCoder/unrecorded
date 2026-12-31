@@ -90,7 +90,18 @@ std::string_view ControllerScript() {
     // engine can ignore YouTube Music's own autoplay into another track.
     static constexpr std::string_view Script = R"JS((() => {
   if (window.top !== window || location.hostname !== 'music.youtube.com') return;
-  const wv = window.chrome && window.chrome.webview;
+  // WebView2 (Windows): chrome.webview carries objects. Android (ADR-0349): the WebView's web
+  // message listener object `unrecorded` carries strings, so wrap it in the same shape.
+  const cw = window.chrome && window.chrome.webview;
+  const un = !cw && window.unrecorded;
+  const wv = cw || (un && typeof un.postMessage === 'function' ? {
+    postMessage: (m) => un.postMessage(JSON.stringify(m)),
+    addEventListener: (t, f) => un.addEventListener(t, (e) => {
+      let d = null;
+      try { d = typeof e.data === 'string' ? JSON.parse(e.data) : null; } catch (_) { return; }
+      f({ data: d });
+    }),
+  } : null);
   if (!wv) return;
   let video = null, lastSent = 0, holdEnded = false;
   // The volume the engine asked for (null until it sends one). YouTube Music's own player

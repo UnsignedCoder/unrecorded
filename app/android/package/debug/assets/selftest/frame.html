@@ -1,0 +1,7 @@
+<!doctype html>
+<!-- A www.youtube.com frame inside the fake watch page (ADR-0348): it must not get the
+     `unrecorded` channel (addWebMessageListener is limited to https://music.youtube.com). -->
+<html><head><meta charset="utf-8"><title>frame</title></head>
+<body><script>
+  new Image().src = 'https://www.youtube.com/selftest-report?frame=' + (typeof window.unrecorded);
+</script></body></html>

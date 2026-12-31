@@ -75,6 +75,8 @@ namespace unsignedhx::android {
 bool RegisterAndroidHostNatives(JavaVM* Vm, JNIEnv* Env);
 /** Registers the Diagnostics natives (DiagnosticsJni.cpp, 14.2.5). */
 bool RegisterDiagnosticsNatives(JNIEnv* Env);
+/** Registers the WebView natives and the sign-in/fallback hooks (WebJni.cpp). */
+bool RegisterWebNatives(JNIEnv* Env);
 } // namespace unsignedhx::android
 
 extern "C" YTM_HOST_API jint JNI_OnLoad(JavaVM* Vm, void*) {
@@ -83,6 +85,7 @@ extern "C" YTM_HOST_API jint JNI_OnLoad(JavaVM* Vm, void*) {
     if (!Register(Env, EngineHostClass, EngineHostMethods, static_cast<jint>(std::size(EngineHostMethods)))) return JNI_ERR;
     if (!unsignedhx::android::RegisterAndroidHostNatives(Vm, Env)) return JNI_ERR;
     if (!unsignedhx::android::RegisterDiagnosticsNatives(Env)) return JNI_ERR;
+    if (!unsignedhx::android::RegisterWebNatives(Env)) return JNI_ERR;
     __android_log_print(ANDROID_LOG_INFO, Tag, "libytm_engine.so loaded; natives registered");
     return JNI_VERSION_1_6;
 }

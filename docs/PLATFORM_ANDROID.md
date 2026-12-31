@@ -208,6 +208,15 @@ sequenceDiagram
 | Fallback lifetime | attached to `MainActivity` while it's visible; paused when the app goes to the background (free-tier YouTube doesn't play in the background either); never inside the service |
 | cookies.txt import | `ACTION_OPEN_DOCUMENT` (`text/plain`); parsed in memory by the desktop's importer; the URI is not persisted |
 
+**As built (2027-01-01, ADR-0347 to ADR-0351).** The Kotlin side is `LoginActivity.kt`, `FallbackPlayer.kt`, `WebLockdown.kt` (the settings above, a `WebChromeClient` that denies permissions, popups and file choosers, and the one `shouldInterceptRequest` gate), `WebProfile.kt` (the wipe) and `WebBridge.kt` (the JNI surface; natives registered by `app/android/native/WebJni.cpp`). Details beyond the table:
+
+- The engine opens `LoginActivity` through `PlatformLogin` and waits; the activity hands the cookie header over JNI and gets a code back (AUTH.md "Android"). Not exported, `taskAffinity=""`, excluded from recents, `FLAG_SECURE`, and `filterTouchesWhenObscured` on its root view. It sets YouTube's consent cookie (`SOCS=CAI`) so the EU consent page doesn't stand between sign-in and the cookie capture.
+- Settings also include `saveFormData` off and `javaScriptCanOpenWindowsAutomatically` off; DOM storage stays on (Google's sign-in needs it).
+- A main-frame request goes through the navigation check (login or fallback list), every sub-resource through `FallbackProtocol::IsAllowedRequest`; a refused one gets an empty 403, so nothing reaches the network.
+- The fallback's listener only carries strings: the desktop's controller script wraps `window.unrecorded` into the `chrome.webview` shape and JSON-encodes both ways (ADR-0349). Only the main frame's reply proxy gets commands. A WebView without `DOCUMENT_START_SCRIPT` or `WEB_MESSAGE_LISTENER` makes the fallback refuse with `WebViewOutdated`.
+- Sign-out's wipe also clears HTTP-auth data, deletes `cache/WebView/`, and retries the deletes 20 x 250 ms while Chromium closes its files.
+- **Tested** on the API 30 and API 37 emulators by `tools/android/login-selftest.ps1` (TESTING.md "Sign-in and fallback WebView tests"), with made-up pages for Google's hostnames and nothing on the network (ADR-0348).
+
 ## Storage and secrets (ADR-0259)
 
 | Path | Holds | Backed up? |
@@ -371,7 +380,7 @@ sequenceDiagram
 
 - **Engine survival:** answered by the 14.2.0 spike (ADR-0292): the engine survives, Qt can't re-enter `main()`, and a new UI restarts the process through `RestartActivity`.
 - **Seccomp:** may an app's isolated process install its own seccomp-bpf filter on every supported release (API 30 to 37)? It's inferred from Chromium, not stated in the Android docs (14.1 check).
-- **WebView sign-in:** does the music.youtube.com sign-in work in an Android WebView today? Which UA should the engine send with the cookies (14.4.0 spike, done by the user signing in themselves on a test device)?
+- **WebView sign-in:** does the music.youtube.com sign-in work in an Android WebView today? Which UA should the engine send with the cookies? The 14.4.0 spike answers both: the user signs in themselves on the API 37 emulator with `tools/android/login-spike.ps1` (AUTH.md "14.4.0 spike"). Prepared, not run yet.
 - **Native AAC on devices:** the `AMediaCodec` AAC decoder's behaviour on HE-AAC (itag 139) across OEMs.
 - **CT:** Certificate Transparency for native curl traffic (a known gap; OpenSSL's CT support with a log list, or leave the gap and rely on pinned hosts and the Jam identity proof).
 - **System roots:** the exact path of the updatable Conscrypt CA store on Android 14+ if `AndroidCAStore` ever stops listing it (unverified).

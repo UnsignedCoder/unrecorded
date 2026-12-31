@@ -86,6 +86,8 @@ namespace unsignedhx {
         Q_PROPERTY(int libraryRevision READ GetLibraryRevision NOTIFY libraryChanged)
         /** Oldest Edge WebView2 runtime sign-in and the fallback player accept (7.14: the "update WebView2" message). */
         Q_PROPERTY(QString webViewMinimumVersion READ GetWebViewMinimumVersion CONSTANT)
+        /** True where the sign-in screen can import a cookies.txt (Android's picker, 14.4.3). */
+        Q_PROPERTY(bool canImportCookies READ CanImportCookies CONSTANT)
 
     public:
         /**
@@ -121,9 +123,17 @@ namespace unsignedhx {
         QString GetSyncTrigger() const { return SyncTrigger; }
         int GetLibraryRevision() const { return LibraryRevision; }
         QString GetWebViewMinimumVersion() const;
+        bool CanImportCookies() const;
 
         /** @brief Opens the Google sign-in window. `signInFinished(ok, message)` follows. */
         Q_INVOKABLE void signIn();
+        /** @brief Google's add-account page (1.7.3): another account joins the session. `signInFinished` follows. */
+        Q_INVOKABLE void addAccount();
+        /**
+         * @brief Android (14.4.3): the system file picker for a cookies.txt export instead of the
+         *        WebView; the file is read once and parsed by the desktop's importer. `signInFinished` follows.
+         */
+        Q_INVOKABLE void importCookies();
         /** @brief Deletes the stored session. */
         Q_INVOKABLE void signOut();
         /** @brief Fetches the account switcher's list (one rate-limited request; ignored while one is running). */
@@ -219,6 +229,9 @@ namespace unsignedhx {
         void toast(const QString& message);
 
     private:
+        /** @brief Opens the sign-in screen; `bAddAccount` adds an account instead of replacing the session. */
+        void StartSignIn(bool bAddAccount);
+
         Engine* EngineRef = nullptr;
         /** settings.json for PersistIdentity (empty = don't persist). */
         std::filesystem::path SettingsFile;

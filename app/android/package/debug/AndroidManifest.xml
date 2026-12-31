@@ -6,4 +6,27 @@
         android:name="com.unsignedhub.unrecorded.selftest.HostSelfTest"
         android:targetPackage="com.unsignedhub.unrecorded"
         android:label="AndroidHost self-test" />
+    <!-- The WebView self-test and the 14.4.0 sign-in spike (ADR-0348): tools/android/login-selftest.ps1
+         and tools/android/login-spike.ps1. -->
+    <instrumentation
+        android:name="com.unsignedhub.unrecorded.selftest.WebSelfTest"
+        android:targetPackage="com.unsignedhub.unrecorded"
+        android:label="WebView self-test" />
+    <instrumentation
+        android:name="com.unsignedhub.unrecorded.selftest.LoginSpike"
+        android:targetPackage="com.unsignedhub.unrecorded"
+        android:label="Sign-in spike (a human signs in)" />
+
+    <application>
+        <!-- A plain activity hosting the fallback WebView the way MainActivity does (no Qt). -->
+        <activity
+            android:name="com.unsignedhub.unrecorded.selftest.WebTestHostActivity"
+            android:exported="false"
+            android:taskAffinity="" />
+        <!-- Serves the self-test's cookies.txt files as content:// URIs, like the system picker. -->
+        <provider
+            android:name="com.unsignedhub.unrecorded.selftest.SelfTestDocsProvider"
+            android:authorities="com.unsignedhub.unrecorded.selftest.docs"
+            android:exported="false" />
+    </application>
 </manifest>

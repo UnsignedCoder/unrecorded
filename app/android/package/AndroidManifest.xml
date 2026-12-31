@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <!-- Unrecorded's manifest (docs/PLATFORM_ANDROID.md "Manifest", ROADMAP 14.2.1). androiddeployqt
      fills the %%INSERT_*%% markers. Exports: MainActivity (launcher, links, share) and
-     MediaButtonReceiver only; PlaybackService becomes exported with Media3 in 14.3 (ADR-0254). -->
+     MediaButtonReceiver only (LoginActivity is not exported); PlaybackService becomes exported with Media3 in 14.3 (ADR-0254). -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools"
     android:versionCode="-- %%INSERT_VERSION_CODE%% --"
@@ -65,6 +65,17 @@
             <meta-data android:name="android.app.lib_name" android:value="-- %%INSERT_APP_LIB_NAME%% --" />
             <meta-data android:name="android.app.arguments" android:value="-- %%INSERT_APP_ARGUMENTS%% --" />
         </activity>
+
+        <!-- Google's sign-in and the cookies.txt picker (14.4, ADR-0258, ADR-0347). Not exported:
+             only the engine opens it; FLAG_SECURE is set in code. -->
+        <activity
+            android:name=".LoginActivity"
+            android:exported="false"
+            android:taskAffinity=""
+            android:excludeFromRecents="true"
+            android:configChanges="orientation|uiMode|screenLayout|screenSize|smallestScreenSize|layoutDirection|locale|fontScale|keyboard|keyboardHidden|navigation|density"
+            android:windowSoftInputMode="adjustResize"
+            android:theme="@android:style/Theme.DeviceDefault.DayNight" />
 
         <!-- Relaunches MainActivity in a fresh process when Qt already ran in this one (ADR-0292). -->
         <activity

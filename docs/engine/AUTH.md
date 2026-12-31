@@ -286,6 +286,64 @@ sequenceDiagram
 - Below the minimum WebView2 version the clear step is skipped (logged) and only the folder is deleted; deleting the folder removes the data either way.
 - `ytm-cli logout` runs the same `DeleteLoginProfile` and exits non-zero if the folder survives.
 
+## Android (14.4, ADR-0258, ADR-0347 to ADR-0351)
+
+The engine's sign-in code is the desktop's: `RunInteractiveLogin` → `LoginOptions` → a cookie jar → `CredentialStore` (Keystore-sealed `cookies.bin`, PLATFORM_ANDROID.md). Only the window differs. On Windows the engine owns a WebView2 window on its own thread; on Android an activity can only be started by the system, so the engine asks for one and waits (`PlatformLogin`, ADR-0347).
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant E as Engine (pool thread)
+    participant PL as PlatformLogin
+    participant K as WebBridge.kt (JNI)
+    participant LA as LoginActivity (main thread)
+    participant G as accounts.google.com
+    participant CS as CredentialStore
+    E->>PL: Run(mode, stop token, 30 min)
+    PL->>K: launchLogin(mode)
+    K->>LA: startActivity (FLAG_SECURE, no JS bridge)
+    LA->>G: ServiceLogin / AddSession, allowlisted https only
+    G-->>LA: lands on music.youtube.com
+    LA->>K: CookieManager.getCookie(music.youtube.com)
+    K->>PL: nativeDeliverCookieHeader (PlatformLogin::ParseCookieHeader, needs SAPISID)
+    PL-->>E: CookieJar (the native copy of the header is zeroed)
+    E->>CS: Save
+    LA->>LA: finish
+```
+
+- **One sign-in at a time.** `PlatformLogin` holds one pending request; a second `Run` fails with `InvalidState`. Cancel (the toolbar button or Back), the 30-minute timeout and the engine's stop token (sign-out during sign-in) all end it as `Cancelled`/`Timeout`; the last two also close the screen through the closer upcall. A `LoginActivity` started with nothing waiting (a stale task, a recreated process) closes at once and loads nothing.
+- **Modes.** Sign in (`ServiceLogin?service=youtube&passive=true`), add an account (1.7.3, `AddSession`), and import a cookies.txt (below). The engine's `SignIn(Done, bAddAccount)` picks the first two; `EngineBridge.importCookies()` asks `PlatformLogin` for the third.
+- **What crosses JNI.** The cookie header string goes Kotlin → C++ once and is parsed there; the C++ copy is wiped with `SecureMemory::Zero`. A Java `String` can't be zeroed: it lives in one local and is dropped. Kotlin never logs it and nothing hands it to QML. The answer back is a code (delivered, no session yet, refused, not a cookie file), never a cookie.
+- **cookies.txt import (14.4.3).** The same activity, in import mode, opens the system picker (`ACTION_OPEN_DOCUMENT`, `text/plain`, `CATEGORY_OPENABLE`). Only a `content:` URI is read, at most 1 MiB, into a byte array that is handed to `CookieJar::ParseNetscapeFile` (the desktop parser: youtube.com cookies only, expired ones dropped) and then zero-filled. No `takePersistableUriPermission`, so nothing about the file outlives the import. A file that isn't a cookies.txt (no YouTube `SAPISID`) gets a toast and the picker again.
+- **Sign-out.** `DeleteLoginProfile` calls `WebProfile.wipe()` (ADR-0347): the fallback view is destroyed and `LoginActivity` finished first, then `CookieManager.removeAllCookies` + `flush`, `WebStorage.deleteAllData`, form and HTTP-auth data, `clearCache(true)`, then `app_webview/` and `cache/WebView/` are deleted (retried 20 x 250 ms like the desktop). The WebView runs inside our process, so Chromium reopens a few empty stores (GPU cache, Local Storage) right after; the self-test checks that no file of the profile still holds the session. The engine deletes `cookies.bin` itself.
+- **Test pages.** Instrumented tests never load Google (ADR-0348): a debug-only responder serves made-up pages for accounts.google.com and music.youtube.com from the APK's assets, consulted only after the allowlists accept a request, and a dead proxy (127.0.0.1:9) catches anything else.
+
+### 14.4.0 spike: does Google's sign-in work in an Android WebView? (prepared, not run)
+
+**Status: waiting for the user.** The spike needs a person to sign in with a real Google account, which no test or agent does. Everything else is ready.
+
+**Run it (one command, on the API 37 Google APIs emulator, never on a phone):**
+
+```powershell
+. .\tools\dev-shell-android.ps1
+tools\android\login-spike.ps1 -Apk <build>\android-x64-debug\app\android\android-build\build\outputs\apk\debug\android-build-debug.apk
+```
+
+The script starts `ytm-api37` with a window (or asks you to confirm the running one has a window; `-Restart` restarts it with one), takes the shared emulator lock, installs the debug APK and runs the `LoginSpike` instrumentation. Unrecorded's real `LoginActivity` opens on Google's sign-in page in the emulator window: sign in there, including 2-step verification. You have 10 minutes (`-TimeoutSec`). `-Api 30` uses the API 30 image instead. `-Keep` keeps the session in the WebView profile afterwards (by default it is wiped).
+
+**What it records** (`build/login-spike/spike-report.txt`, no cookie values): signed in or not; the session's cookie **names**; the WebView version and its default user agent; whether Google answered `disallowed_useragent`; the hosts the allowlists blocked on the way (a host Google needs that we block shows up here). The session is never stored in `cookies.bin`.
+
+**What to decide from it:**
+
+| Result | Then |
+|---|---|
+| Signed in, `SAPISID` among the names, nothing important blocked | 14.4.1 stands as built. InnerTube calls from Android send the WebView's own user agent (the report's line) with these cookies (PLATFORM_ANDROID.md "User agent"); record the UA shape here |
+| Signed in, but a needed host was blocked | add the host to `IsAllowedLoginNavigation` (or the request list) with a test, rerun |
+| `disallowed_useragent` or a "browser not secure" page | 14.4.3 (cookies.txt) becomes the main path: the account sheet offers it first, the risk register (ROADMAP) is updated. No UA spoofing (ADR-0258) |
+| 2-step verification or a passkey prompt can't finish in the WebView | as above, and note which factor failed |
+
+Note: the API 30 emulator image's WebView is 83 (2020) and it has no Play Store to update it. Google may refuse a WebView that old, so a failure on `-Api 30` alone says little; API 37's WebView is current.
+
 ## Open questions / to fill in during implementation
 
 - Exact cookie set needed for a working session (record the minimum after recon).

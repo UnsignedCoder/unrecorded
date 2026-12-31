@@ -333,6 +333,21 @@ What differs from the desktop run:
 - **Crypto known-answer vectors** (`CryptoVectors.*`, `ConnectCrypto.*`) run unchanged against the OpenSSL backend; so do the 4 GiB refusals, which found a missing size check in the POSIX AES-GCM and HMAC (fixed: they refuse inputs over 4 GiB like Windows).
 - The search benchmark has an optimised twin, `Optimised.SearchEngine.FiftyThousandTracksUnderBudget` (`ytm_search_bench_tests`, -O2 NDEBUG), for the PERFORMANCE.md number. The emulator is not the reference phone.
 
+## Sign-in and fallback WebView tests on the emulator (14.4, ADR-0348)
+
+`selftest.WebSelfTest` (debug APK only) drives the real `LoginActivity`, `FallbackPlayer` and `WebProfile` through the engine's own entry points (`RunInteractiveLogin`, `DeleteLoginProfile`, `WebViewFallbackDriver`). It never loads Google: a debug-only responder answers accounts.google.com and music.youtube.com with made-up pages from `app/android/package/debug/assets/selftest/` after the real allowlists have accepted the request, and the WebView's proxy points at 127.0.0.1:9, so anything else fails on the device. No test signs in.
+
+```powershell
+. .\tools\dev-shell-android.ps1
+.\tools\android\login-selftest.ps1 -Serial emulator-5572 -Apk <android-x64-debug>\app\android\android-build\build\outputs\apk\debug\android-build-debug.apk
+```
+
+The script takes the shared emulator lock (`C:\wt\emu-locks\<serial>`, waits while another run holds it), installs the APK, runs the instrumentation, saves the report and logcat to `-Out`, and fails on any `FAIL` line, a missing `RESULT ok`, or a made-up session value (`selftest-fake-…`) anywhere in logcat. What it checks: the guard (an activity with no sign-in waiting closes and loads nothing), Cancel, add-account mode, sign-out during sign-in, the WebView settings, `FLAG_SECURE`, filtered touches, no JS bridge in the page, hostile links and http blocked, the session through JNI into `CredentialStore` and back, the cookies.txt picker (a wrong file first, then a right one; no persisted URI permission), the fallback bridge (origin and main-frame gate, the desktop parser dropping a malformed message, play, position, duration, seek, cubic volume, an ad, navigation off music.youtube.com refused, background pauses, Play refused in the background, nothing resumes by itself), the wipe (the scan finds the made-up session in the profile's files before, nowhere after, and the cookie database is gone) and a sign-in after the wipe.
+
+Results on 2027-01-01: **API 37** (WebView 145) 60 checks pass; **API 30** (WebView 83) 35 pass: that WebView has no document-start scripts, so the fallback refuses with `WebViewOutdated` (checked) and the bridge checks don't run there. The API 30 image has no Play Store to update its WebView; real API 30 phones get updates.
+
+`selftest.LoginSpike` is not a test: it is the 14.4.0 spike a person runs with `tools/android/login-spike.ps1` (AUTH.md).
+
 ## Concurrency tests
 
 Any test touching threads (TaskPool, EventBus, RangeFetcher, Player, ring buffers) must pass **100 consecutive repeats** before commit:

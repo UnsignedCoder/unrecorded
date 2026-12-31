@@ -19,7 +19,9 @@ add_library(ytm_engine_shared SHARED
         native/JniOnLoad.cpp
         native/AndroidHostJni.cpp
         native/HostSelfTest.cpp
-        native/DiagnosticsJni.cpp)
+        native/DiagnosticsJni.cpp
+        native/WebJni.cpp
+        native/WebSelfTest.cpp)
 set_target_properties(ytm_engine_shared PROPERTIES OUTPUT_NAME ytm_engine)
 target_link_libraries(ytm_engine_shared
         PUBLIC ytm_compile_options
