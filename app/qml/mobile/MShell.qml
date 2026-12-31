@@ -428,6 +428,8 @@ FocusScope {
         topInset: shell.insetTop
         bottomInset: shell.insetBottom
     }
+    // Links and shared text from other apps (14.2.4): pages at once, sheets for anything that acts.
+    MLinkIntake { id: linkIntake; objectName: "linkIntake"; shell: shell }
     MMenuHost {
         id: menus
         anchors.fill: parent
