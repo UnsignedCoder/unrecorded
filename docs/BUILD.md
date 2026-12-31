@@ -332,6 +332,13 @@ cmake --build build\android-x64-debug --target Unrecorded_make_apk
   python ..\..\..\..\..\tools\verify-gradle-cache.py      # every cached file against its repository's .sha1
   ```
   Then run the CVE and provenance checks in DEPENDENCIES.md ("Android app Gradle dependencies").
+- **Symbols for Android crashes (14.2.5, ADR-0324):** the APK's `.so` files are stripped; every build copies the unstripped `libytm_engine.so` and `libUnrecorded_<abi>.so` to `<build>\symbols\<abi>\`. Archive that folder with every APK you hand out. To resolve a crash report (`crash-…-exit-native.txt`, frames with `pc` offsets and `BuildId`):
+  ```powershell
+  $ndk = "$env:ANDROID_NDK_ROOT\toolchains\llvm\prebuilt\windows-x86_64\bin"
+  & $ndk\llvm-readelf.exe -n build\android-x64-debug\symbols\x86_64\libytm_engine.so   # Build ID must match the report's
+  & $ndk\llvm-symbolizer.exe --obj=build\android-x64-debug\symbols\x86_64\libytm_engine.so 0x<pc> 0x<pc> ...
+  # or a raw logcat tombstone: adb logcat -d | & "$env:ANDROID_NDK_ROOT\ndk-stack.cmd" -sym build\android-x64-debug\symbols\x86_64
+  ```
 - **Without `-DVCPKG_MANIFEST_INSTALL=OFF`** a worktree's configure waits on the vcpkg lock that other worktrees hold; with it, the configure reuses the installed tree.
 
 ## Gotchas

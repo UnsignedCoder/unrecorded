@@ -88,5 +88,17 @@
                 <action android:name="android.intent.action.MEDIA_BUTTON" />
             </intent-filter>
         </receiver>
+
+        <!-- Diagnostic bundles for the share sheet (ADR-0323): cache/diagnostics/ only, never
+             exported; the receiving app gets a read grant for one URI through the intent. -->
+        <provider
+            android:name=".DiagnosticsFileProvider"
+            android:authorities="${applicationId}.diagnostics"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/diagnostics_paths" />
+        </provider>
     </application>
 </manifest>

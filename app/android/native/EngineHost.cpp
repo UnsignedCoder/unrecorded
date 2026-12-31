@@ -13,6 +13,7 @@
 #include <mutex>
 #include <numbers>
 
+#include "engine/Public/Core/Logger.h"
 #include "engine/Public/Core/Paths.h"
 
 namespace unsignedhx::android {
@@ -115,6 +116,9 @@ void EngineHost::InitialiseDirs(const std::string& FilesDir, const std::string& 
         return;
     }
     S->bDirsSet = true;
+    // The rotating log the diagnostic bundle reads (ADR-0322); logcat keeps getting Warning+ via LogSink.
+    if (!Logger::GetLogger().EnableFileOutput(Paths::GetLogsDir()))
+        __android_log_print(ANDROID_LOG_WARN, Tag, "file log not enabled");
 }
 
 void EngineHost::Attach(const char* Who) {

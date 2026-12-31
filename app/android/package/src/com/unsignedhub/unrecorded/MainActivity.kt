@@ -27,11 +27,15 @@ class MainActivity : QtActivity() {
         }
         super.onCreate(savedInstanceState)
         handleSpikeIntent(intent)
+        LinkIntents.handle(this, intent, savedInstanceState)
+        if (savedInstanceState == null) Diagnostics.handleDebugIntent(this, intent)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleSpikeIntent(intent)
+        LinkIntents.handle(this, intent, null)
+        Diagnostics.handleDebugIntent(this, intent)
     }
 
     /**

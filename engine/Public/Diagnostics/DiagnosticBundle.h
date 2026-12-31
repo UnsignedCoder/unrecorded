@@ -37,6 +37,12 @@ namespace unsignedhx {
         struct Request {
             /** Folder with ytm.log, ytm.N.log and crash-*.txt. */
             std::filesystem::path LogsDir;
+            /**
+             * A second folder of crash-*.txt reports, or empty. Android keeps them in
+             * `files/crash/` (the Java crash writer and the exit-info reader, ADR-0322); they
+             * are merged with LogsDir's, newest first.
+             */
+            std::filesystem::path CrashDir;
             /** Folder the user picked; the zip is written inside it. */
             std::filesystem::path OutputFolder;
             /** Ordered "label: value" lines for about.txt (versions, build). */

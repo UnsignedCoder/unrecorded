@@ -113,7 +113,7 @@ Two findings that apply to the real service too: Qt's `QtActivity.dispatchKeyEve
               android:configChanges="…see above…"     android:windowSoftInputMode="adjustResize">
       <intent-filter> MAIN / LAUNCHER </intent-filter>
       <intent-filter> VIEW, BROWSABLE, DEFAULT; scheme "unrecorded" </intent-filter>
-      <intent-filter> VIEW, BROWSABLE, DEFAULT; https, host = Jam/Connect host (App Links, autoVerify) </intent-filter>
+      <!-- App Links (https, Jam host, autoVerify) wait for a Jam domain: ADR-0321 -->
       <intent-filter> SEND; mimeType "text/plain" </intent-filter>
     </activity>
 
@@ -292,10 +292,12 @@ sequenceDiagram
 | Input | Handling |
 |---|---|
 | `unrecorded://…` (VIEW) | `LinkRouter` (shared): the same strict grammar and allowlist as the desktop. Jam and Connect links **prefill** the join or pair sheet and never act on their own (ADR-0076) |
-| `https://<jam host>/j/…` (App Links, verified) | as above |
+| `https://<jam host>/j/…` (App Links, verified) | not yet: the Jam servers have no domain (IP certificates, ADR-0186), so nothing can be verified (ADR-0321) |
 | `ACTION_SEND text/plain` (shared from another app, a camera QR scan, the YouTube app) | the text is searched for one music.youtube.com / youtube.com / youtu.be / Jam / Connect URL; first match goes to `LinkRouter`; anything else goes into the search field. Never fetched blindly |
 | Share out (song, playlist, lyrics card) | `Intent.createChooser(ACTION_SEND)`: text links as `text/plain`; share cards as a PNG through the `FileProvider` with a per-intent read grant |
 | Clipboard | "Copy link" writes plain text; we never read the clipboard on our own. Pairing codes and the Jam join token copied to the clipboard are marked `ClipDescription.EXTRA_IS_SENSITIVE` (API 33+), so the system's clipboard preview hides them |
+
+**As built (14.2.4, ADR-0320):** `LinkIntents.kt` takes VIEW (`unrecorded:` only) and SEND (`text/plain`, at most 8 KB) in `MainActivity.onCreate` (not on a restore or a launch from recents) and `onNewIntent`, keeps up to 4 until Qt's `main()` drains them, and logs only the source and length. `AndroidLinks.cpp` hands them to `LinkInbox`, which decides with `LinkIntake` (`app/Private/Platform/`): VIEW goes to `LinkRouter` whole; SEND finds the first `https://`, `http://` or `unrecorded://` that starts a word, trims trailing punctuation and routes it; text without a link of ours becomes a search suggestion (controls removed, at most 200 characters). The inbox keeps actions until the shell calls `ready()` (cold start). `MLinkIntake.qml` in `MShell` opens pages at once (album, artist, playlist) and asks with a sheet for everything else: "Play this song?", "Join this Jam?" (prefilled; joins only on a tap), "Search for this?". A refused link shows a snackbar. Until the shell runs on the phone, the placeholder page shows the last action.
 
 ## Tapjacking, overlays and screenshots
 
@@ -303,6 +305,8 @@ sequenceDiagram
 - **Screenshots:** `FLAG_SECURE` is **not** set app-wide (people screenshot their music), only on `LoginActivity`, so a password field never ends up in the recents thumbnail.
 
 ## Crash handling and diagnostics
+
+**As built (14.2.5, ADR-0322 to ADR-0324):** `Diagnostics.kt` installs the Java crash writer first in `UnrecordedApplication.onCreate` (main process) and reads `getHistoricalProcessExitReasons` on a worker thread after the engine library loads: every exit newer than the last one seen (`noBackupFilesDir/exit-seen`) that is a crash, native crash, ANR, low-memory kill, signal, init failure or excessive-resource kill becomes `files/crash/crash-<time>-exit-<reason>.txt`. Native-crash tombstones (protobuf, API 31+; Android 11 keeps none) and ANR traces go through `CrashTrace` (`engine/Private/Diagnostics/`, a bounded parser): signal, fault address, abort message (URL queries removed) and the crashing thread's frames with build IDs; for an ANR only the `main` thread. The newest 20 reports are kept. "Share diagnostic bundle" runs `DiagnosticBundle` (the desktop's, which now also reads `files/crash`) into `cache/diagnostics/` and opens `Intent.createChooser` with a `DiagnosticsFileProvider` URI (authority `<package>.diagnostics`, that folder only, not exported, read grant per intent); bundles older than an hour are deleted. The file log in `files/logs` is on from `EngineHost::InitialiseDirs`. Debug builds: `am start -n com.unsignedhub.unrecorded/.MainActivity -a com.unsignedhub.unrecorded.action.TEST_CRASH --es kind java|native` and `...action.SHARE_DIAGNOSTICS`. The unstripped libraries are copied to `<build>/symbols/<abi>/` on every build (BUILD.md).
 
 - **Native crashes:**
   - Android's tombstones (`ApplicationExitInfo.getTraceInputStream` for native crashes, API 30+) are read at the next start.

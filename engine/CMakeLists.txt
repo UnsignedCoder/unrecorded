@@ -152,6 +152,8 @@ add_library(ytm_engine STATIC
         Private/Diagnostics/BundleRedactor.cpp
         Private/Diagnostics/ZipWriter.cpp
         Private/Diagnostics/DiagnosticBundle.cpp
+        # Android exit traces (tombstones, ANR dumps) for the bundle (14.2.5, ADR-0322)
+        Private/Diagnostics/CrashTrace.cpp
 )
 
 # The platform halves of the portable classes (ADR-0251).
