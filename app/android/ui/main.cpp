@@ -8,6 +8,9 @@
 #include <QTimer>
 
 #include "app/android/native/EngineHost.h"
+#include "app/android/ui/AndroidLinks.h"
+#include "app/android/ui/DiagnosticsUi.h"
+#include "app/Public/Platform/LinkInbox.h"
 
 using unsignedhx::android::EngineHost;
 
@@ -44,6 +47,11 @@ int main(int Argc, char* Argv[]) {
         HostStatusModel Status(Run);
         QQmlApplicationEngine Engine;
         Engine.rootContext()->setContextProperty("hostStatus", &Status);
+        // Links and shared text from intents (14.2.4); the placeholder page shows what arrived.
+        Engine.rootContext()->setContextProperty("linkInbox", &unsignedhx::LinkInbox::Instance());
+        unsignedhx::android::DiagnosticsUi Diagnostics;
+        Engine.rootContext()->setContextProperty("diagnostics", &Diagnostics);
+        unsignedhx::android::InstallLinkIntake();
         QObject::connect(&Engine, &QQmlApplicationEngine::objectCreationFailed, &App, [] { QCoreApplication::exit(1); },
                          Qt::QueuedConnection);
         Engine.loadFromModule("Unrecorded", "Main");

@@ -18,7 +18,8 @@ add_library(ytm_engine_shared SHARED
         native/EngineHost.cpp
         native/JniOnLoad.cpp
         native/AndroidHostJni.cpp
-        native/HostSelfTest.cpp)
+        native/HostSelfTest.cpp
+        native/DiagnosticsJni.cpp)
 set_target_properties(ytm_engine_shared PROPERTIES OUTPUT_NAME ytm_engine)
 target_link_libraries(ytm_engine_shared
         PUBLIC ytm_compile_options
@@ -27,7 +28,15 @@ target_link_libraries(ytm_engine_shared
 # System.loadLibrary), and the library is 16 KB page-aligned (ADR-0260, target 37).
 target_link_options(ytm_engine_shared PRIVATE "LINKER:--no-undefined" "LINKER:-z,max-page-size=16384")
 
-qt_add_executable(Unrecorded ui/main.cpp)
+# Links from intents (14.2.4): the desktop's LinkRouter and LinkInbox, compiled in until the phone
+# shell (ytm_ui) replaces the placeholder page; AndroidLinks binds LinkIntents.kt.
+qt_add_executable(Unrecorded ui/main.cpp
+        ui/AndroidLinks.cpp ui/AndroidLinks.h
+        ui/DiagnosticsUi.cpp ui/DiagnosticsUi.h
+        ${PROJECT_SOURCE_DIR}/app/Private/Platform/LinkRouter.cpp
+        ${PROJECT_SOURCE_DIR}/app/Private/Platform/LinkIntake.cpp
+        ${PROJECT_SOURCE_DIR}/app/Private/Platform/LinkInbox.cpp
+        ${PROJECT_SOURCE_DIR}/app/Public/Platform/LinkInbox.h)
 qt_add_qml_module(Unrecorded
         URI Unrecorded
         VERSION 1.0
@@ -44,5 +53,21 @@ set_target_properties(Unrecorded PROPERTIES
         QT_ANDROID_VERSION_CODE 1
         QT_ANDROID_PACKAGE_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/package")
 
-target_link_libraries(Unrecorded PRIVATE ytm_compile_options Qt6::Quick ytm_engine_shared)
+find_package(Qt6 6.12 REQUIRED COMPONENTS Qml)
+target_link_libraries(Unrecorded PRIVATE ytm_compile_options Qt6::Quick Qt6::Qml ytm_engine_shared)
+# The second one is for qmltyperegistrations.cpp, which includes <LinkInbox.h> by its bare name.
+target_include_directories(Unrecorded PRIVATE ${PROJECT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/app/Public/Platform)
 target_link_options(Unrecorded PRIVATE "LINKER:-z,max-page-size=16384")
+
+# Symbols for crash reports (14.2.5, ADR-0324): androiddeployqt strips the copies that go into the
+# APK; the linked libraries keep their symbols. Each build copies them to
+# <build>/symbols/<abi>/, next to the APK's build tree, for ndk-stack / llvm-symbolizer against a
+# tombstone's build IDs (docs/BUILD.md "Symbols for Android crashes"). Never shipped.
+set(YTM_ANDROID_SYMBOLS_DIR "${CMAKE_BINARY_DIR}/symbols/${ANDROID_ABI}")
+foreach (Lib IN ITEMS ytm_engine_shared Unrecorded)
+    add_custom_command(TARGET ${Lib} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${YTM_ANDROID_SYMBOLS_DIR}"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:${Lib}>" "${YTM_ANDROID_SYMBOLS_DIR}/"
+            COMMENT "Keeping unstripped $<TARGET_FILE_NAME:${Lib}> in symbols/${ANDROID_ABI}"
+            VERBATIM)
+endforeach ()
