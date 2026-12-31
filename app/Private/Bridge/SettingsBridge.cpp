@@ -1,6 +1,8 @@
 #include "app/Public/Bridge/SettingsBridge.h"
 
+#ifndef Q_OS_ANDROID
 #include "app/Public/Bridge/MigrationBridge.h"
+#endif
 
 #include <QClipboard>
 #include <QDesktopServices>
@@ -341,9 +343,15 @@ QString SettingsBridge::setValue(const QString& Key, const QVariant& Value) {
             }
             if (Key == QLatin1String("migration.spotify_client_id")) {
                 const QString Id = Text.trimmed().toLower();
+#ifdef Q_OS_ANDROID
+                if (!Id.isEmpty()) {
+                    return tr("Moving from Spotify runs on the desktop"); // compiled out on Android (ADR-0262)
+                }
+#else
                 if (!Id.isEmpty() && !MigrationBridge::isValidClientId(Id)) {
                     return tr("A Spotify client id is 32 characters, 0-9 and a-f");
                 }
+#endif
                 Clean = Id;
                 break;
             }

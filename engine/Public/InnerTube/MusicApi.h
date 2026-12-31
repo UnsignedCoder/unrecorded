@@ -15,10 +15,10 @@ namespace unsignedhx {
     struct PlaylistEdit {
         enum class Kind : std::uint8_t { AddVideo, RemoveVideo, MoveBefore, Rename, SetPrivacy };
         Kind Action = Kind::AddVideo;
-        std::string VideoId;        ///< Add / Remove (removedVideoId)
-        std::string SetVideoId;     ///< Remove / Move: the entry being removed or moved
-        std::string BeforeSetVideoId; ///< Move: the entry to place it before (empty = end)
-        std::string Value;          ///< Rename: title. SetPrivacy: PUBLIC / UNLISTED / PRIVATE
+        std::string VideoId{};      ///< Add / Remove (removedVideoId)
+        std::string SetVideoId{};   ///< Remove / Move: the entry being removed or moved
+        std::string BeforeSetVideoId{}; ///< Move: the entry to place it before (empty = end)
+        std::string Value{};        ///< Rename: title. SetPrivacy: PUBLIC / UNLISTED / PRIVATE
     };
 
     /**

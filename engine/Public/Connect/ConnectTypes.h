@@ -97,15 +97,15 @@ namespace unsignedhx {
         /** repeat. */
         ConnectRepeat Repeat = ConnectRepeat::Off;
         /** queue_add / queue_next / play_here. */
-        std::vector<JamTrack> Tracks;
+        std::vector<JamTrack> Tracks{};
         /** play_here: start index into Tracks. */
         int Index = 0;
         /** queue_remove / queue_move / queue_jump: the playing device's item id. */
-        std::string Item;
+        std::string Item{};
         /** queue_move: target index among the whole queue. */
         int ToIndex = 0;
         /** play_here: where the tracks came from. */
-        std::optional<ConnectQueueContext> Context;
+        std::optional<ConnectQueueContext> Context{};
     };
 
     /** @brief Everything the device says about itself and its player right now (IConnectPlayer). */

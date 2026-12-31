@@ -70,7 +70,7 @@ namespace unsignedhx {
             int Min = 0;
             int Max = 0;
             /** Allowed values for choice keys (strings, or ints as text); empty = free within the range/validator. */
-            QStringList Choices;
+            QStringList Choices = {};
             /** Takes effect at the next start. */
             bool bRestart = false;
         };
