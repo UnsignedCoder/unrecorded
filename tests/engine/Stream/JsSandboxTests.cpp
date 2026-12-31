@@ -161,6 +161,24 @@ TEST(JsSandbox, ALoneSurrogateInAResultIsReplacedNotFatal) {
     EXPECT_EQ(Thrown.error().Code, ErrorCode::ParseError) << "a JS error reply, not a dead box";
 }
 
+// 14.1.6: a wedge QuickJS's interrupt can't end (a debug box's "stall" op). The host gives up at
+// its own deadline, kills the box, and the next call gets a fresh one without the old code.
+TEST(JsSandbox, HostTimeoutKillsAWedgedBoxAndTheNextCallRespawns) {
+#ifdef NDEBUG
+    GTEST_SKIP() << "release boxes have no stall op";
+#endif
+    JsSandbox Box(BoxPath());
+    ASSERT_TRUE(Box.Load("function ok(){return 'fresh'}"));
+    const auto Start = std::chrono::steady_clock::now();
+    const auto Stalled = Box.StallForTest(30s, 200ms);
+    ASSERT_FALSE(Stalled);
+    EXPECT_EQ(Stalled.error().Code, ErrorCode::Timeout);
+    EXPECT_LT(std::chrono::steady_clock::now() - Start, 5s);
+    EXPECT_FALSE(Box.Call("ok", {})) << "a new box has none of the old one's code";
+    ASSERT_TRUE(Box.Load("function ok(){return 'fresh'}"));
+    EXPECT_EQ(*Box.Call("ok", {}), "fresh");
+}
+
 TEST(JsSandbox, ResetDropsLoadedCodeAndMissingBoxIsAnError) {
     JsSandbox Box(BoxPath());
     ASSERT_TRUE(Box.Load("function f(){return 1}"));

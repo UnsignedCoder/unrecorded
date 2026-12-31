@@ -910,6 +910,7 @@ Result<std::unique_ptr<Engine>> Engine::Create(const EngineOptions& Options, std
         I.Network = std::make_unique<NetworkMonitor>(NetworkMonitor::HostDriven{}, Now.bOnline);
         I.Network->SetHostState(Now.bOnline, Now.bUnmetered, Now.bDataSaver);
         I.Host = std::move(Host);
+        I.Sandbox.SetPlatformHost(I.Host); // Android: the player JS runs in the isolated JsBoxService (ADR-0338)
         I.Host->SetNetworkListener([Net = I.Network.get(), Platform = I.Host.get()](const HostNetworkState& State) {
             // A network change can bring a new per-network proxy (SystemProxy.h).
             SystemProxy::SetHost(Platform->DefaultProxy());

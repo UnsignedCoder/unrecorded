@@ -62,7 +62,12 @@ set(YTM_ENGINE_SEAM_SOURCES_POSIX
 set(YTM_ENGINE_SEAM_SOURCES_ANDROID
         Private/Platform/Android/LogSink.cpp
         Private/Platform/Android/AudioDecoder.cpp
-        Private/Platform/Android/OperatingSystem.cpp)
+        Private/Platform/Android/OperatingSystem.cpp
+        Private/Platform/Android/JsSandbox.cpp)
+
+# Android halves that reach nlohmann-json (the NDK quick check needs the vcpkg headers for them).
+set(YTM_ENGINE_SEAM_SOURCES_ANDROID_DEPS
+        Private/Platform/Android/JsSandbox.cpp)
 
 # POSIX halves Android leaves out with their module (ADR-0262, 14.1.8): the OAuth loopback
 # listener belongs to the Spotify migration, which engine/CMakeLists.txt compiles out there.
