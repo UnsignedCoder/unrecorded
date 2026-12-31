@@ -330,6 +330,7 @@ What differs from the desktop run:
 - **ytm-cli** runs offline: `android_cli_version`, `android_cli_paths` and `android_cli_scrub` (a recorded fixture through the scrubber into the run's scratch home, `@HOME@`).
 - **Crypto known-answer vectors** (`CryptoVectors.*`, `ConnectCrypto.*`) run unchanged against the OpenSSL backend; so do the 4 GiB refusals, which found a missing size check in the POSIX AES-GCM and HMAC (fixed: they refuse inputs over 4 GiB like Windows).
 - The search benchmark has an optimised twin, `Optimised.SearchEngine.FiftyThousandTracksUnderBudget` (`ytm_search_bench_tests`, -O2 NDEBUG), for the PERFORMANCE.md number. The emulator is not the reference phone.
+- **The JS sandbox** (14.1.6, ADR-0339). `JsSandboxTests` and `CipherSolverTests` stay Windows-only in ctest: a bare executable can't bind the isolated `JsBoxService`. Their Android counterparts run inside the app, in the debug-only `HostSelfTest` instrumentation, against the real service: run `tools\android\host-selftest.ps1 -Serial <emulator> -Apk <debug apk> -PlayerFixture local\fixtures\base_<id>.js` once per image (API 30 and 37). It checks the box's isolation through `Inspect()` (isolated UID, `Seccomp: 2` with our own filter, `socket()` fails with `EPERM`, no access to the app's data), the limits and deadline, the host timeout and rebind, the idle unbind, the watchdog, and the recorded player's signature and n outputs (pushed for the run and removed after; without `-PlayerFixture` those checks are skipped with a note). No live YouTube traffic.
 
 ## Concurrency tests
 
