@@ -8,6 +8,7 @@
 #include "app/Public/Bridge/Artwork.h"
 #include "app/Public/Bridge/BridgeSupport.h"
 #include "engine/Public/Auth/AccountDirectory.h"
+#include "engine/Public/Auth/PlatformLogin.h"
 #include "engine/Public/Platform/Win/WebView2Runtime.h"
 #include "engine/Public/Core/Paths.h"
 #include "engine/Public/Core/Settings.h"
@@ -158,7 +159,29 @@ QString EngineBridge::GetLogsDirectory() const {
     return QString::fromStdWString(Paths::GetLogsDir().wstring());
 }
 
-void EngineBridge::signIn() {
+void EngineBridge::signIn() { StartSignIn(false); }
+
+void EngineBridge::addAccount() { StartSignIn(true); }
+
+bool EngineBridge::CanImportCookies() const {
+#if defined(__ANDROID__)
+    return true;
+#else
+    return false;
+#endif
+}
+
+void EngineBridge::importCookies() {
+#if defined(__ANDROID__)
+    if (!EngineRef) {
+        return;
+    }
+    PlatformLogin::Get().RequestCookiesFileNext(); // the next sign-in opens the picker (ADR-0347)
+    StartSignIn(false);
+#endif
+}
+
+void EngineBridge::StartSignIn(const bool bAddAccount) {
     if (!EngineRef) {
         return;
     }
@@ -170,7 +193,7 @@ void EngineBridge::signIn() {
                 ReportSignInFailure(Code, Q(Message));
             }
         });
-    });
+    }, bAddAccount);
 }
 
 void EngineBridge::signOut() {
