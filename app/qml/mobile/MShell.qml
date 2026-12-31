@@ -371,7 +371,9 @@ FocusScope {
         sideMargin: shell.sideMargin
         pull: mini.expandDrag
         onQueueRequested: origin => queue.openAt(origin)
-        onMenuRequested: anchor => shell.openMenuFor(shell.player.track, anchor)
+        // Now Playing's ⋮ also offers the sleep timer (14.8.3).
+        onMenuRequested: anchor => menus.openTrack(shell.player.track, anchor, 0, 0, { sleepTimer: () => sleepTimer.open(anchor) })
+        onSleepTimerRequested: anchor => sleepTimer.open(anchor)
         onContextRequested: shell.openPlayingFrom()
         onSessionRequested: kind => {
             nowPlaying.dismiss()
@@ -425,6 +427,12 @@ FocusScope {
     }
     MChoiceSheet {
         id: choice
+        topInset: shell.insetTop
+        bottomInset: shell.insetBottom
+    }
+    MSleepTimerSheet {
+        id: sleepTimer
+        player: shell.player
         topInset: shell.insetTop
         bottomInset: shell.insetBottom
     }

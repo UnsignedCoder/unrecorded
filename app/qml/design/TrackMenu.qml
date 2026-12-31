@@ -13,6 +13,8 @@ ContextMenu {
     property var removeAction: null
     /** Label for removeAction (defaults to "Remove from this playlist"). */
     property string removeText: ""
+    /** Set by the phone's Now Playing: opens the sleep timer sheet (14.8.3). Null hides the entry. */
+    property var sleepTimerAction: null
 
     readonly property string videoId: track.videoId || ""
     readonly property var firstArtist: (track.artists || []).find(a => a && a.id) || null
@@ -58,6 +60,13 @@ ContextMenu {
         destructive: true
         shown: menu.removeAction !== null
         onTriggered: if (menu.removeAction) menu.removeAction()
+    }
+    MenuItem {
+        objectName: "sleepTimerItem"
+        text: PlayerBridge.sleepTimerActive ? qsTr("Sleep timer (on)") : qsTr("Sleep timer")
+        iconName: "sleep-timer"
+        shown: menu.sleepTimerAction !== null
+        onTriggered: if (menu.sleepTimerAction) menu.sleepTimerAction()
     }
     MenuSeparator {}
     MenuItem {

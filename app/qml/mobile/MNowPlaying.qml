@@ -42,6 +42,8 @@ FocusScope {
 
     signal queueRequested(Item origin)
     signal menuRequested(Item anchor)
+    /** The sleep timer glyph was tapped (the shell opens the sleep timer sheet). */
+    signal sleepTimerRequested(Item anchor)
     /** "Playing from …" was tapped. */
     signal contextRequested()
     /** The Jam / Connect pill was tapped ("jam" or "connect"). */
@@ -454,6 +456,41 @@ FocusScope {
                         text: root.player ? root.player.artistsText : ""
                         wrapMode: Text.Wrap
                         maximumLineCount: 2
+                    }
+                    // The sleep timer (14.8.3, MOBILE_UX.md): a moon and the time left while it runs.
+                    Item {
+                        id: sleepGlyph
+                        objectName: "nowPlayingSleep"
+                        readonly property bool running: root.player !== null && root.player.sleepTimerActive === true
+                        readonly property string label: !running ? ""
+                            : root.player.sleepTimerMode === "endOfTrack" ? qsTr("End of song")
+                            : PlayerUi.formatTime(root.player.sleepTimerRemaining)
+                        visible: running
+                        width: sleepRow.width
+                        height: running ? Math.max(MTokens.touchTarget * 0.75, sleepRow.height) : 0
+                        Accessible.role: Accessible.Button
+                        Accessible.name: root.player && root.player.sleepTimerMode === "endOfTrack"
+                                         ? qsTr("Sleep timer: stops at the end of the song") : qsTr("Sleep timer: %1 left").arg(label)
+                        Accessible.onPressAction: root.sleepTimerRequested(sleepGlyph)
+                        Row {
+                            id: sleepRow
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: MTokens.space.xs
+                            Icon {
+                                anchors.verticalCenter: parent.verticalCenter
+                                name: "sleep-timer"
+                                size: 16
+                                color: Theme.accent
+                            }
+                            MText {
+                                objectName: "nowPlayingSleepText"
+                                anchors.verticalCenter: parent.verticalCenter
+                                role: "body"
+                                secondary: true
+                                text: sleepGlyph.label
+                            }
+                        }
+                        TapHandler { onTapped: root.sleepTimerRequested(sleepGlyph) }
                     }
                 }
                 Row {
