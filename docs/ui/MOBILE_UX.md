@@ -607,6 +607,19 @@ Runs on the desktop in `ytm-mobile-preview` (scenarios `settings`, `settings-dat
 
 Checked at 200 % font (no cut-off text, 48 dp targets) for the root, Data, Appearance, Account, Themes, About, History and the choice sheet; landscape uses the rail and the Themes grid widens.
 
+## As built (14.2.6 system calls, 14.5.7 startup, 2027-01-01)
+
+The phone shell now runs in the APK (ADR-0326): `MMain` is the window, the startup animation plays while the engine starts on a worker, and `MApp` loads once it is attached. ADR-0325 to ADR-0329.
+
+| Area | Files | As built |
+|---|---|---|
+| Startup | `MainActivity.kt`, `app/android/ui/main.cpp`, `MMain` | System splash (`Theme.Unrecorded.Starting`, core-splashscreen, Android 11 too) held until Qt's first frame, then the in-app splash; window first, engine after (ADR-0210, ADR-0328) |
+| First run | `MFirstRun`, `MApp` | Three steps, once (`mobile.first_run_done`): sign in or Not now; data choices (`network.mobile_quality`, `downloads.wifi_only`, `network.mobile_prefetch`); tips that follow the system (battery restriction, notifications) with buttons to the system pages. Skip from any step; Back goes one step, then leaves (ADR-0329) |
+| System state | `AndroidUi.kt`, `MobilePlatformAndroid.cpp` | Insets and cutout, font scale, animator scale, TalkBack, dark mode, battery restriction, notification permission and the API 31+ palette, pushed on every change |
+| Calls | same | Haptics, keep-screen-on (full-screen lyrics while playing), obscured-touch filter (confirm sheets), share text or a PNG (FileProvider), the document picker (a copy in `cache/picked/`), system settings pages, the notification permission, the signing certificate, predictive back on API 34+ (ADR-0327) |
+
+Checked on the API 30 and API 37 emulators with `tools/android/ui-check.ps1` (TESTING.md, PLATFORM_ANDROID.md); the first run in `tst_mobile_firstrun.qml`.
+
 ## Later (not M14)
 
 - Home-screen widgets: a 4×1 mini player and a 2×2 artwork-plus-controls widget, through `RemoteViews` or Glance in Kotlin, reading the session.

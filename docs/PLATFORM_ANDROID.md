@@ -109,6 +109,7 @@ Two findings that apply to the real service too: Qt's `QtActivity.dispatchKeyEve
       android:localeConfig="@xml/locales_config">
 
     <activity android:name=".MainActivity"            android:exported="true"
+              android:theme="@style/Theme.Unrecorded.Starting"
               android:launchMode="singleTask"         android:taskAffinity=""
               android:configChanges="…see above…"     android:windowSoftInputMode="adjustResize">
       <intent-filter> MAIN / LAUNCHER </intent-filter>
@@ -133,7 +134,9 @@ Two findings that apply to the real service too: Qt's `QtActivity.dispatchKeyEve
     </receiver>
 
     <provider android:name="androidx.core.content.FileProvider" android:exported="false"
-              android:grantUriPermissions="true" android:authorities="${applicationId}.share"/>
+              android:grantUriPermissions="true" android:authorities="${applicationId}.share">
+      <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/share_paths"/>  <!-- cache-path share/ only -->
+    </provider>
   </application>
 </manifest>
 ```
@@ -287,6 +290,36 @@ sequenceDiagram
   - A codec error on one track skips that track with the desktop's "corrupt track" message. Three in a row stop playback with a clear error.
 - **Loudness, limiter, gapless and crossfade:** unchanged; they sit above the decoder (ADR-0235, ADR-0247).
 
+## The phone UI's system calls: `AndroidUi` (14.2.6, ADR-0325)
+
+```mermaid
+flowchart LR
+    subgraph Kotlin["MainActivity + AndroidUi (main thread)"]
+        SNAP["snapshot: insets + cutout (dp), font scale,<br/>animator scale, TalkBack, dark mode,<br/>battery restriction, notifications, palette (API 31+)"]
+        CALLS["performHaptic · moveTaskToBack · pickFile ·<br/>share · setKeepScreenOn · setObscuredTouchFilter ·<br/>openSystemSettings · requestNotifications ·<br/>signingCertificateSha256"]
+        BACK["OnBackAnimationCallback (API 34+)"]
+    end
+    subgraph Cpp["MobilePlatformAndroid.cpp → MobilePlatform (GUI thread)"]
+        STATE["UpdateSystemState → Theme, ThemeManager, QML"]
+        API["haptic() · keepScreenOnFor() · shareText()/shareFile() · ..."]
+        GEST["backGestureStarted/Progressed/Cancelled"]
+    end
+    SNAP -- "nativeSystemState" --> STATE
+    BACK -- "nativeBackGesture" --> GEST
+    API -- "static JNI calls" --> CALLS
+```
+
+- **Start:** the natives live in Qt's UI library, which loads after `onCreate`. The C++ backend binds them (`registerNativeMethods`) and calls `AndroidUi.onNativeReady()`; only then does Kotlin push anything.
+- **Snapshot:** pushed on attach, resume (permissions may have changed), `onConfigurationChanged` (font scale, dark mode; `configChanges` keeps the activity), every layout pass (insets, cutout), a `ContentObserver` on `ANIMATOR_DURATION_SCALE` and the TalkBack listener; deduplicated, and logged as `ytm.ui state: api=… insets(t,b,l,r)=… font=… animator=… flags=… palette=…` (flags: 1 TalkBack, 2 dark, 4 battery-restricted, 8 notifications). Insets come from `rootWindowInsets` (system bars and the display cutout); Qt's own insets listener (its `SafeArea`) stays in place, and the shell takes the larger of the two.
+- **Haptics:** `View.performHapticFeedback` on the decor view, so the system's touch-feedback setting applies; logged as `ytm.ui haptic: constant=… performed=…`.
+- **Window flags:** `keepScreenOnFor(reason, on)` and `filterObscuredTouchesFor(reason, on)` count reasons in C++; Kotlin sets `FLAG_KEEP_SCREEN_ON` (full-screen lyrics while playing) and `filterTouchesWhenObscured` on the decor view and every child (any confirmation sheet).
+- **Share:** C++ refuses empty text, non-local or missing files, and types other than `image/*` and `text/*` (no HTML, no SVG). Kotlin copies the file under a random name into `cache/share/` (at most 20 MB; files older than 1 h are removed at attach), and shares it through the `FileProvider` with `FLAG_GRANT_READ_URI_PERMISSION` and `ClipData` on that one intent.
+- **Settings pages:** `battery` (`ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS`, the list; never the direct request, which Play restricts), `notifications` and `app`. `requestNotifications()` asks for `POST_NOTIFICATIONS` on API 33+ while Android still shows the dialog, and opens the app's notification settings otherwise.
+- **Predictive back (ADR-0327):** registered in `onResume` after Qt's own callback, so it wins; the commit is sent to the activity as the Back key, the same path as Qt's.
+- **Splash (ADR-0328):** `Theme.Unrecorded.Starting` + `installSplashScreen()` (androidx core-splashscreen, so API 30 too), kept until `main()` calls `QAndroidApplication::hideSplashScreen` on the first frame, at most 3 s.
+- **Not on the phone:** `AiBridge` and `MigrationBridge` are left out of the Android UI module (their engine halves are compiled out, ADR-0262), so the assistant has no tools there and the Spotify client id key is refused.
+- **Tested on the emulators (2027-01-01, `tools/android/ui-check.ps1`, TESTING.md):** API 30 and API 37 each `RESULT ok` with 0 failures: cold start with the splash handed over on the first frame and the engine after the window; font scale 2.0, animator scale 0 and 0.5, dark and light mode reach `MobilePlatform`; the tall cutout (API 30: top inset 24 → 48 dp; API 37: its punch hole is already as deep, 48 dp, and the inset covers it); dynamic colour off on API 30, and on API 37 a new system palette changes the colours read (`accent500` #598154 → #D5423A); six haptic kinds reach `performHapticFeedback` (`performed=true`) and an unknown kind is refused; keep-screen-on set and cleared in `dumpsys window`; the obscured-touch filter; the share sheet for text and for a PNG through the FileProvider, HTML and remote URLs refused; a document picked in DocumentsUI comes back as a copy in `cache/picked/`; the battery list; notifications (the settings page on API 30, the permission dialog on API 37); the certificate; `moveTaskToBack`; predictive back on API 37 (started, cancelled, invoked). An emulator can't show how a haptic feels or which colours a real wallpaper gives.
+
 ## Links and sharing
 
 | Input | Handling |
@@ -321,8 +354,8 @@ sequenceDiagram
 | Autostart | none (Android 15 forbids mediaPlayback from boot) |
 | Keep-awake | wake lock + Wi-Fi lock while playing; `FLAG_KEEP_SCREEN_ON` on the lyrics screen |
 | Track-change notification | none (the media notification updates; ADR-0262) |
-| Haptics, dynamic colour, insets, predictive back | `AndroidUi` JNI singleton (MOBILE_UX.md) |
-| Share | Android share sheet |
+| Haptics, dynamic colour, insets, predictive back | `AndroidUi` (Kotlin) and `MobilePlatformAndroid.cpp` (ADR-0325, section above) |
+| Share | Android share sheet (`MobilePlatform.shareText`/`shareFile`, ADR-0325) |
 | Downloads | user-initiated data transfer job (API 34+), with a progress notification; on API 30 to 33, a `dataSync` foreground service limited to the active download batch |
 | Update check | notify-only (opens the GitHub release in the browser); `play` flavour has it compiled out (ADR-0261) |
 

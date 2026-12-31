@@ -85,7 +85,7 @@ If popups never open, pages stay on their placeholder or `windowShown` never com
 
 Assert behaviour, not positioner geometry: Column/Row lay out only when the window renders a frame.
 
-**Phone shell (14.5).** `tst_mobile_components.qml` and `tst_mobile_shell.qml` test the phone components and shell at 412×915 dp with made-up content (`MDemoContent`, `MDemoPlayer`) and a simulated platform (`MobilePlatform.simulate`, reset in `cleanup()`). They cover per-tab back stacks, the Back order, size classes, insets, predictive back, sheets (drag, detents, focus in and out), the 48 dp hit-area walk, and no clipped text at 200 % font. Lessons from writing them:
+**Phone shell (14.5).** `tst_mobile_components.qml` and `tst_mobile_shell.qml` test the phone components and shell at 412×915 dp with made-up content (`MDemoContent`, `MDemoPlayer`) and a simulated platform (`MobilePlatform.simulate`, reset in `cleanup()`). They cover per-tab back stacks, the Back order, size classes, insets, predictive back, sheets (drag, detents, focus in and out), the 48 dp hit-area walk, and no clipped text at 200 % font. `tst_mobile_firstrun.qml` covers the first run (14.5.7): the three steps, Back, Skip, sign-in success and failure, the data choices written to Settings, the tips that follow the system, and the shell only after it is done. Lessons from writing them:
 - Drag with the helpers `slowDrag` and `fling`. Synthetic events have tiny timestamps, so `centroid.velocity` is meaningless; components measure speed on the wall clock (`MVelocity`). Map points to the TestCase once: an item that moves under the pointer feeds back into the drag.
 - `tryCompare` evaluates its expected value once. For geometry that settles, use `tryVerify(() => near(...))`.
 - `MPageStack` syncs on the next turn. Wait with `settled(shell)`, which also covers a pending sync. Wait for the first frame (`waitForRendering`) before reading positions, and for a sliding panel to finish before clicking in it.
@@ -330,6 +330,32 @@ What differs from the desktop run:
 - **ytm-cli** runs offline: `android_cli_version`, `android_cli_paths` and `android_cli_scrub` (a recorded fixture through the scrubber into the run's scratch home, `@HOME@`).
 - **Crypto known-answer vectors** (`CryptoVectors.*`, `ConnectCrypto.*`) run unchanged against the OpenSSL backend; so do the 4 GiB refusals, which found a missing size check in the POSIX AES-GCM and HMAC (fixed: they refuse inputs over 4 GiB like Windows).
 - The search benchmark has an optimised twin, `Optimised.SearchEngine.FiftyThousandTracksUnderBudget` (`ytm_search_bench_tests`, -O2 NDEBUG), for the PERFORMANCE.md number. The emulator is not the reference phone.
+
+## Phone UI on the emulator (14.2.6, 14.5.7)
+
+No phone is ever used: every check of the phone UI's system calls runs on the API 30 and API 37 emulators. `tools/android/ui-check.ps1` drives the debug APK through logcat (tags `ytm.ui`, `ytm.uicheck`, `ytm.host`), `dumpsys`, uiautomator and screenshots. Airplane mode is on for the whole run, and the script reads every setting it changes first and puts it back in `finally` (font scale, animator scale, night mode, the cutout overlay, the system palette, the navigation mode, airplane mode, stay-awake).
+
+```mermaid
+flowchart LR
+    S[ui-check.ps1] -->|settings / cmd overlay / uimode| E[Emulator]
+    S -->|am instrument -e actions| U[UiCheck instrumentation<br/>debug APK only]
+    U -->|nativeRun| M[MobilePlatform<br/>GUI thread]
+    M -->|JNI| A[AndroidUi.kt]
+    A -->|logcat ytm.ui| S
+    E -->|onConfigurationChanged| A
+```
+
+```powershell
+.\tools\android\ui-check.ps1 -Serial emulator-5570 -Apk <apk> [-Out build\ui-check]   # then -Serial emulator-5572
+# -> build\ui-check\<serial>\ui-check.txt (PASS/FAIL lines, RESULT), logcat.txt, screenshots
+```
+
+- **Start:** a cold start after `pm clear` logs `splash: released` (Qt's first frame), MobilePlatform's first `native state:` line, then `engine: created` (the engine after the window, ADR-0210); the screenshot shows the first run.
+- **System state:** font scale 2.0, animator scale 0 and 0.5, dark and light mode, and the tall cutout overlay must each change the `native state:` line (`font=`, `animator=`/`animations=`, `dark=`, `insets=`). On API 31+ a new `theme_customization_overlay_packages` palette must change `accent500=` and show `dynamicColour=1 systemTheme=1`; on API 30 both stay 0.
+- **Calls:** `UiCheck` (`app/android/package/debug/src/.../selftest/UiCheck.kt`, not in release builds) runs a closed list of actions through `MobilePlatform` on the GUI thread (`MobilePlatformAndroid.cpp`, `RunUiCheck`): haptics (each kind's constant and `performed=true` in the log; an unknown kind is refused), keep-screen-on (`FLAG_KEEP_SCREEN_ON` in `dumpsys window`, set and cleared), the obscured-touch filter, the share sheet for text and for a PNG through the FileProvider (the chooser on top, the file staged under a random name), refused shares (HTML, a remote URL), the document picker (a file in Downloads picked in DocumentsUI by uiautomator and copied to `cache/picked/`), the battery list and the notification permission or settings, the signing certificate, and leaving with `moveTaskToBack`.
+- **Predictive back (API 34+):** with gesture navigation, a short edge swipe that comes back logs `back: started` and `back: cancelled`; a long one logs `back: invoked`.
+
+What an emulator can't show: how a haptic feels (the call and the View's answer are checked, not the motor), and the colours a real wallpaper on a given phone would give (the palette path is checked with the system's own palette overlay).
 
 ## Concurrency tests
 

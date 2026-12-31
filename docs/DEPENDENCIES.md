@@ -16,6 +16,26 @@ flowchart LR
     G --> H[Re-check every milestone]
 ```
 
+## Audit 2026-12-31: androidx core-splashscreen (Phase 14.5.7, ADR-0328)
+
+**Result: one direct dependency and three transitive ones, all from Google Maven; OSV reports no advisory for any of them; every file matches the SHA-1 Google publishes.** Nothing was installed on a phone.
+
+**Why:** the system splash on Android 11 and 12+ with one code path (`installSplashScreen` in `MainActivity`, held until Qt's first frame). The framework `SplashScreen` API exists only from API 31, so without the library Android 11 would show a blank window.
+
+| Component | Pin | How it comes in | Checks |
+|---|---|---|---|
+| `androidx.core:core-splashscreen` | **1.2.0** | `build.gradle`, direct | newest release on Google Maven (`maven-metadata.xml` latest = release = 1.2.0, 2026-12-31); OSV querybatch (Maven): none |
+| `androidx.appcompat:appcompat-resources` | 1.7.0 | core-splashscreen's POM | OSV: none. 1.7.1 exists (bug fixes only, no advisory); left at the version the library asks for. Watch item |
+| `androidx.vectordrawable:vectordrawable` | 1.1.0 | appcompat-resources | OSV: none |
+| `androidx.vectordrawable:vectordrawable-animated` | 1.1.0 | appcompat-resources | OSV: none |
+
+Kotlin stdlib (the library asks for 2.0.21) and `androidx.annotation` 1.8.1 resolve to the versions already audited below (Kotlin stays 2.4.21).
+
+| Check | Result |
+|---|---|
+| Gradle dependency verification | `verification-metadata.xml` regenerated as BUILD.md says (`--write-verification-metadata sha256`, offline, after one online build): **4 components added, nothing else changed**; `assembleDebug` passes with it in place |
+| Provenance | `tools/verify-gradle-cache.py` over the shared Gradle cache: 736 of 737 files OK (252 on Google Maven, 484 on Maven Central), including every file of the four components. The one unvouched file, `lifecycle-runtime-android` 2.8.0, is not in our metadata (another worktree's build put it in the shared cache) |
+
 ## Audit 2026-12-30: Android app Gradle and Kotlin dependencies (Phase 14.2.1, ADR-0289)
 
 **Result: one advisory in the Kotlin toolchain is fixed by pinning Kotlin 2.4.21; 49 advisories (distinct GHSA ids) in AGP's build tooling are fixed by forcing patched releases; after that, OSV reports 0 advisories across all 278 resolved components.** Nothing was installed on a phone.
