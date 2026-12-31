@@ -103,11 +103,12 @@ namespace unsignedhx {
     /**
      * @brief Resolves and downloads a whole track through the same ranged, self-refreshing
      *        fetcher playback uses (prefetch, 5.6.2).
+     * @param Quality Format preference (v22: prefetch uses the stream quality, downloads the download quality).
      * @param MaxBytes Refuse tracks larger than this (a 1-hour mix at 256k is about 115 MB).
      * @note Blocking and cancellable via Token. Low priority: call from the prefetch thread only.
      */
     Result<DownloadedTrack> DownloadStream(StreamResolver& Resolver, HttpClient& Http, const std::string& VideoId, const std::stop_token& Token,
-                                           std::uint64_t MaxBytes = 200ull * 1024 * 1024);
+                                           AudioQuality Quality = AudioQuality::Auto, std::uint64_t MaxBytes = 200ull * 1024 * 1024);
 
     /** @brief Known, long-lived track the canary resolves by default. */
     inline constexpr const char* CanaryVideoId = "dQw4w9WgXcQ";

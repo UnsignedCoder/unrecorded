@@ -29,6 +29,12 @@ namespace unsignedhx {
         bool bFinished = false;
         /** Last failure message of the batch, if any. */
         std::string Error;
+        /**
+         * v22: the network policy holds the queue (mobile data with "Download using mobile data"
+         * off, or offline); the remaining tracks wait for Wi-Fi. Sent when the hold starts or ends
+         * while tracks are queued; VideoId is empty then.
+         */
+        bool bWaitingForNetwork = false;
     };
 
     /**
@@ -70,7 +76,16 @@ namespace unsignedhx {
         bool IsDownloaded(const std::string& VideoId) const;
         /** @brief True if the track is queued or downloading right now. */
         bool IsPending(const std::string& VideoId) const;
-        /** @brief Blocks until the queue is empty (tests only). */
+        /**
+         * @brief v22 network policy (ADR-0343): true = don't start downloads. A download in flight
+         *        is cancelled and goes back to the front of the queue (not counted as failed); the
+         *        queue resumes on SetHeld(false). The worker sends a progress event with
+         *        bWaitingForNetwork whenever the hold changes while tracks are queued.
+         */
+        void SetHeld(bool bHold);
+        /** @brief The last SetHeld. */
+        bool IsHeld() const;
+        /** @brief Blocks until the queue is empty (tests only; never returns while held with tracks queued). */
         void WaitIdle();
 
     private:
@@ -96,6 +111,14 @@ namespace unsignedhx {
         std::string Current;
         /** Counters of the current batch. */
         DownloadProgress Batch;
+        /** SetHeld(true): the worker doesn't start downloads. */
+        bool bHeld = false;
+        /** The hold changed with tracks queued: the worker sends a bWaitingForNetwork event. */
+        bool bHoldNotice = false;
+        /** Cancels the running download (SetHeld). */
+        std::stop_source JobCancel;
+        /** The running download was cancelled by SetHeld: re-queue it instead of failing it. */
+        bool bJobHeld = false;
 
         /** Last: joined first in destruction, before the state above goes away. */
         std::jthread Worker;

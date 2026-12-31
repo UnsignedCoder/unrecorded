@@ -17,7 +17,7 @@ NativeBackend::NativeBackend(StreamResolver& InResolver, HttpClient& InHttp, Pla
     : Resolver(InResolver), Http(InHttp), Quality(InQuality), Output(std::move(InOptions)) {}
 
 Result<void> NativeBackend::Load(const std::string& VideoId) {
-    Result<OpenedStream> Opened = OpenStream(Resolver, Http, VideoId, Quality);
+    Result<OpenedStream> Opened = OpenStream(Resolver, Http, VideoId, Quality.load());
     if (!Opened) {
         return std::unexpected(Opened.error());
     }
@@ -76,7 +76,7 @@ void NativeBackend::Stop() {
 
 Result<std::unique_ptr<PreparedTrack>> NativeBackend::PrepareNext(const std::string& VideoId) {
     // Touches only the resolver, the HTTP client and a new decoder: safe beside the playing track.
-    Result<OpenedStream> Opened = OpenStream(Resolver, Http, VideoId, Quality);
+    Result<OpenedStream> Opened = OpenStream(Resolver, Http, VideoId, Quality.load());
     if (!Opened) {
         return std::unexpected(Opened.error());
     }

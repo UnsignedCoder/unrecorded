@@ -39,6 +39,8 @@ namespace unsignedhx {
     class NetworkMonitor {
     public:
         using ChangeCallback = std::function<void(bool bOnline)>;
+        /** @brief Called after any change of online, kind or Data Saver (v22, the network policy, ADR-0342). */
+        using ConditionsCallback = std::function<void()>;
 
         /** @brief Tag for the host-driven constructor. */
         struct HostDriven {
@@ -57,6 +59,8 @@ namespace unsignedhx {
         bool IsOnline() const { return bOnline.load(); }
         bool IsHostDriven() const { return bHostDriven; }
         void SetChangeCallback(ChangeCallback Callback);
+        /** @brief Called (after the change callback) whenever online, the kind or Data Saver changes. */
+        void SetConditionsCallback(ConditionsCallback Callback);
         /** @brief A request failed with NetworkUnavailable: re-check now (polling mode; the host's callback is authoritative otherwise). */
         void ReportNetworkFailure();
         /** @brief A new state from the platform (host-driven mode). Calls the change callback if it differs. */
@@ -75,7 +79,9 @@ namespace unsignedhx {
         static bool QueryOnline();
 
     private:
-        void Update(bool bNow);
+        /** @return true if the online state flipped (the change callback has run). */
+        bool Update(bool bNow);
+        void NotifyConditions();
         std::atomic<bool> bOnline{true};
         std::atomic<bool> bForceCheck{false};
         /** Host-driven: the default network is not metered. Polling mode keeps true. */
@@ -85,6 +91,7 @@ namespace unsignedhx {
         bool bHostDriven = false;
         std::mutex CallbackMutex;
         ChangeCallback OnChange;
+        ConditionsCallback OnConditions;
         std::chrono::milliseconds Interval{0};
         std::jthread Poller;
     };

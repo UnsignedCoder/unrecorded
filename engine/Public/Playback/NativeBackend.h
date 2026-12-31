@@ -63,6 +63,10 @@ namespace unsignedhx {
 
         /** @brief Turns loudness normalisation on or off from the next Load (settings, 7.12.2). Thread-safe. */
         void SetNormalization(bool bEnabled) { bNormalize.store(bEnabled); }
+        /** @brief The quality for the next Load / PrepareNext (the network policy, v22). Thread-safe. */
+        void SetQuality(AudioQuality InQuality) { Quality.store(InQuality); }
+        /** @brief The quality new streams resolve at. */
+        AudioQuality GetQuality() const { return Quality.load(); }
         /** @brief True if loudness normalisation is on. */
         bool IsNormalizing() const { return bNormalize.load(); }
 
@@ -77,8 +81,8 @@ namespace unsignedhx {
         StreamResolver& Resolver;
         /** Media requests. */
         HttpClient& Http;
-        /** Quality setting for every Load. */
-        AudioQuality Quality;
+        /** Quality for every Load (set from the policy thread, read on Load). */
+        std::atomic<AudioQuality> Quality;
         /** Decode + output. */
         Player Output;
         /** Last loaded stream. */
