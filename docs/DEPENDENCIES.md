@@ -16,6 +16,20 @@ flowchart LR
     G --> H[Re-check every milestone]
 ```
 
+## Audit 2027-01-01: androidx.webkit for sign-in and the fallback player (Phase 14.4, ADR-0351)
+
+**Result: `androidx.webkit:webkit` 1.18.0 added; no advisory; hashes match Google Maven; nothing else enters the APK.** Nothing was installed on a phone.
+
+| Check | Result |
+|---|---|
+| Version | **1.18.0**, the newest 1.18.x on Google Maven (`maven-metadata.xml`, 2027-01-01). Used for `WebViewCompat.addDocumentStartJavaScript`, `addWebMessageListener`, `WebViewFeature` and, in the debug self-test only, `ProxyController` |
+| Dependencies | the POM asks for `androidx.annotation:annotation` 1.8.1, `annotation-experimental` 1.3.0, `androidx.core:core` 1.1.0 and `org.jspecify:jspecify` 1.0.0; Gradle resolves all four to versions the app already ships (core 1.17.0, annotation-experimental 1.4.1, annotation 1.8.1, jspecify 1.0.0), so the runtime classpath gains only webkit itself |
+| CVE | OSV querybatch (Maven) for webkit 1.18.0, annotation-experimental 1.3.0 and core 1.1.0: **0**. GitHub Advisory Database, ecosystem Maven, `androidx.webkit`: **0** |
+| Provenance | SHA-1 of the `.aar`, `.pom` and `.module` equal to the `.sha1` Google Maven publishes next to them; `tools/verify-gradle-cache.py` after the build: webkit's three files verified against dl.google.com (737 files in the shared cache: 736 OK; the one unvouched file, `lifecycle-runtime-android` 2.8.0, isn't in this app's resolve and comes from another branch's build) |
+| Gradle dependency verification | `app/android/package/gradle/verification-metadata.xml`: SHA-256 `f15a0bd7d51f4bb8dffdd3a2cf5829f9a7de9ad4ba2682fa85d619032050581f` (aar) and `c7bde0832bf18b6213bf0b015cf36c9962d532ff777ae6962b55f3db43c3b5cc` (module), written by Gradle's `--write-verification-metadata sha256` and checked against the hashes above; only the webkit component was added |
+
+**Watch items:** re-check with the other AndroidX rows at each Android audit; move to the newest patch of the line when one ships.
+
 ## Audit 2026-12-30: Android app Gradle and Kotlin dependencies (Phase 14.2.1, ADR-0289)
 
 **Result: one advisory in the Kotlin toolchain is fixed by pinning Kotlin 2.4.21; 49 advisories (distinct GHSA ids) in AGP's build tooling are fixed by forcing patched releases; after that, OSV reports 0 advisories across all 278 resolved components.** Nothing was installed on a phone.
