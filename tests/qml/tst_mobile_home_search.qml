@@ -186,7 +186,11 @@ TestCase {
         tryVerify(() => error.visible, 5000)
         verify(home.source.error !== "")
         ytmFixtures.install({ cached: [] }) // back online
-        mouseClick(findChild(home, "shelfRetry"))
+        // The error state slides and fades in: tap Try again once it has stopped moving.
+        const retry = findChild(home, "shelfRetry")
+        let last = ""
+        tryVerify(() => { const p = retry.mapToItem(shell, 0, 0); const k = `${p.x},${p.y},${error.opacity}`; const still = k === last; last = k; return still && error.opacity === 1 }, 3000)
+        mouseClick(retry)
         loaded(home.source)
         verify(!error.visible)
     }

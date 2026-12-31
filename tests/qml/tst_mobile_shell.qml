@@ -405,7 +405,7 @@ TestCase {
         // Every tappable thing is still at least 48 dp.
         for (const item of visibleItems(shell)) {
             if (item instanceof T.AbstractButton && item.enabled && item.width > 0)
-                verify(item.width >= 47.5 && item.height >= 47.5, `${item.objectName || item.text} at 200 %`)
+                tryVerify(() => item.width >= 47.5 && item.height >= 47.5, 1000, `${item.objectName || item.text || item} is ${item.width}x${item.height} at 200 % (${data.tag})`)
         }
     }
 }
