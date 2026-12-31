@@ -307,7 +307,7 @@ Android compile checks, both on the Windows desktop (docs/BUILD.md "Android comp
 
 ## Engine tests on the emulator (14.1.9)
 
-The `android-x64-debug` preset builds `ytm_engine_tests`, `ytm_drift_meter_tests`, `ytm_search_bench_tests`, `ytm_aac_decoder_check` and `ytm-cli`. ctest runs each test on a running x86_64 emulator through `tools/android/adb-run.ps1` (the preset's `CMAKE_CROSSCOMPILING_EMULATOR`); the gtest lists are discovered on the emulator when ctest starts (`DISCOVERY_MODE PRE_TEST`), since the build machine can't run the binary. Emulators only: every script refuses a physical device, and `YTM_ANDROID_SERIAL` (or `-Serial`) must name an `emulator-NNNN`.
+The `android-x64-debug` preset builds `ytm_engine_tests`, `ytm_drift_meter_tests`, `ytm_search_bench_tests`, `ytm_aac_decoder_check` and `ytm-cli`. ctest runs each test on a running x86_64 emulator through `tools/android/adb-run.ps1` (the preset's `CMAKE_CROSSCOMPILING_EMULATOR`); the gtest lists are discovered on the emulator when ctest starts (`DISCOVERY_MODE PRE_TEST`), since the build machine can't run the binary. Emulators only: every script refuses a physical device, and `YTM_ANDROID_SERIAL` (or `-Serial`) must name an `emulator-NNNN`. The one exception is a dedicated test phone: set `YTM_ANDROID_TEST_DEVICE` to its exact serial (and `YTM_ANDROID_SERIAL` to the same) to run the arm64 build on it. Never set it for a personal phone.
 
 ```powershell
 . .\tools\dev-shell-android.ps1

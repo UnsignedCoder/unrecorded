@@ -47,6 +47,9 @@ $script:YtmCheckedSerials = @{}
 <# Throws unless Serial is emulator-NNNN with NNNN a console port a local emulator listens on.
    The port table is read again when this process last saw the serial over 30 s ago. #>
 function Assert-YtmEmulatorSerial([string]$Serial) {
+    # Opt-in for one named test phone: YTM_ANDROID_TEST_DEVICE must equal the serial exactly.
+    # Never set it for a personal phone.
+    if ($env:YTM_ANDROID_TEST_DEVICE -and $Serial -ceq $env:YTM_ANDROID_TEST_DEVICE) { return }
     if ($Serial -notmatch '^emulator-(\d{4})$') {
         throw "Refusing serial '$Serial': these scripts only talk to an emulator (emulator-NNNN), never to a physical device."
     }
@@ -83,6 +86,7 @@ function Get-YtmAdbOutput([string]$Serial, [string[]]$AdbArgs) {
 
 <# Second check, once the device answers: the system says it is an emulator (qemu). #>
 function Assert-YtmEmulatorDevice([string]$Serial) {
+    if ($env:YTM_ANDROID_TEST_DEVICE -and $Serial -ceq $env:YTM_ANDROID_TEST_DEVICE) { return }
     # An empty answer is adb failing (it happens under load or while the adb server reconnects),
     # not a "no": ask again a few times. Any other answer than 1 still refuses at once.
     for ($attempt = 1; $attempt -le 4; $attempt++) {
