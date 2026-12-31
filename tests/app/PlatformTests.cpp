@@ -15,6 +15,8 @@
 #include "app/Public/Platform/LinkRouter.h"
 #include "app/Public/Platform/MediaSessionState.h"
 #include "app/Public/Platform/WindowsIntegration.h"
+#include "app/Public/Bridge/BridgeSupport.h"
+#include "engine/Public/Playback/PlaybackSessionState.h"
 
 #ifdef Q_OS_WIN
 #include <windows.h>
@@ -367,6 +369,28 @@ private slots:
     }
 
     // --- 9.1 / 9.4 state mapping ---
+
+    /**
+     * 14.3.1 (ADR-0330): Android's media session maps the engine snapshot with
+     * PlaybackSessionState, the Qt-free twin of MediaSessionState. Both give the same status for
+     * every player state, as the PlayerBridge names it.
+     */
+    void PlaybackSessionStateMatchesMediaSessionState() {
+        const QVariantMap Track{{"videoId", "dQw4w9WgXcQ"}, {"title", "Song"}};
+        for (const PlayerState State : {PlayerState::Idle, PlayerState::Loading, PlayerState::Buffering, PlayerState::Playing, PlayerState::Paused,
+                                        PlayerState::Ended, PlayerState::Error}) {
+            PlaybackSnapshot Snapshot;
+            QueueItem Item;
+            Item.Song.VideoId = "dQw4w9WgXcQ";
+            Snapshot.Current = Item;
+            Snapshot.State = State;
+            const auto Desktop = MediaSessionState::FromPlayer(Convert::StateName(State), Track, 0, 0);
+            const auto Android = PlaybackSessionState::FromSnapshot(Snapshot, false, false);
+            QCOMPARE(static_cast<int>(Android.PlaybackStatus), static_cast<int>(Desktop.PlaybackStatus));
+        }
+        QCOMPARE(static_cast<int>(PlaybackSessionState::FromSnapshot({}, false, false).PlaybackStatus),
+                 static_cast<int>(MediaSessionState::FromPlayer("idle", {}, 0, 0).PlaybackStatus));
+    }
 
     /** Player states map to SMTC status, taskbar progress, keep-awake and the tooltip. */
     void MediaSessionStateMapping() {

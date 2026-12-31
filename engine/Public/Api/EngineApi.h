@@ -101,6 +101,12 @@ namespace unsignedhx {
          * switch and a missing library always sync. SetLibrarySyncInterval() changes it live.
          */
         int LibrarySyncIntervalMinutes = 60;
+        /**
+         * v21: asked right before the native player opens or restarts its audio output
+         * (PlayerOptions::OutputGate); false keeps it closed. Android passes EngineHost's
+         * foreground-service gate (ADR-0331). Null (the desktop) = always allowed.
+         */
+        std::function<bool()> OutputGate;
     };
 
     /** @brief The one-time history import as the UI sees it (v6). The continuation token stays in the engine. */

@@ -42,4 +42,12 @@ namespace unsignedhx {
 #else
         true;
 #endif
+
+    /**
+     * @brief Whether Player::Pause stops the output stream (and Play restarts it). On Android a
+     *        started AAudio stream holds the audio HAL's wake lock even while it plays silence, so
+     *        a paused player must not keep it running (ADR-0331). The desktop keeps the WASAPI
+     *        stream running, as before.
+     */
+    inline constexpr bool bStopStreamWhenPaused = !bOutputDeviceChoice;
 } // namespace unsignedhx

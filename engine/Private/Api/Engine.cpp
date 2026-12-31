@@ -964,7 +964,7 @@ Result<std::unique_ptr<Engine>> Engine::Create(const EngineOptions& Options, std
     I.QueueFile.Rebind(StartFiles.Queue, [&I](const std::filesystem::path& File) { I.LoadQueue(File); });
 
     I.Native = std::make_unique<NativeBackend>(
-        I.Resolver, I.Http, PlayerOptions{.bNullOutput = Options.bNullAudio, .DeviceId = Options.OutputDeviceId, .bExclusive = Options.bExclusiveAudio},
+        I.Resolver, I.Http, PlayerOptions{.bNullOutput = Options.bNullAudio, .DeviceId = Options.OutputDeviceId, .bExclusive = Options.bExclusiveAudio, .OutputGate = Options.OutputGate},
         Options.Quality);
     I.Native->SetNormalization(Options.bNormalizeLoudness);
     I.Native->GetPlayer().SetCrossfade(std::chrono::seconds{std::clamp(Options.CrossfadeSeconds, 0, 12)});

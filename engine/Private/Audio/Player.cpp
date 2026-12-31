@@ -256,6 +256,10 @@ void Player::StartDevice(const PcmFormat& Format) {
     if (Options.bManualOutput) {
         return; // the owner calls RenderAudio itself
     }
+    if (!Options.bNullOutput && !OutputAllowed()) {
+        SetState(PlayerState::Error);
+        return;
+    }
     auto* Bundle = new DeviceBundle();
     ma_device_config Config = ma_device_config_init(ma_device_type_playback);
     Config.playback.format = ma_format_f32;
@@ -398,12 +402,33 @@ Result<void> Player::Load(std::unique_ptr<IAudioDecoder> InDecoder) {
     return {};
 }
 
+bool Player::OutputAllowed() const {
+    if (!Options.OutputGate || Options.bManualOutput) {
+        return true;
+    }
+    if (Options.OutputGate()) {
+        return true;
+    }
+    YTM_LOG(LogAudio, Warning, "Audio output not opened: the platform refused it (no foreground media service)");
+    return false;
+}
+
 void Player::Play() {
     if (!Ring) {
         return;
     }
     if (State.load() == PlayerState::Ended) {
         Seek(std::chrono::milliseconds{0});
+    }
+    if constexpr (bStopStreamWhenPaused) {
+        // Restart the stream Pause stopped, through the gate again (ADR-0331).
+        if (auto* Bundle = static_cast<DeviceBundle*>(Device); Bundle && ma_device_is_started(&Bundle->Device) == MA_FALSE) {
+            if (!OutputAllowed() || ma_device_start(&Bundle->Device) != MA_SUCCESS) {
+                YTM_LOG(LogAudio, Error, "Audio output could not restart after a pause");
+                SetState(PlayerState::Paused);
+                return;
+            }
+        }
     }
     bOutputRunning.store(true, std::memory_order_release);
     SetState(PlayerState::Playing);
@@ -414,6 +439,13 @@ void Player::Pause() {
         return;
     }
     bOutputRunning.store(false, std::memory_order_release);
+    if constexpr (bStopStreamWhenPaused) {
+        // Android (ADR-0331): a started AAudio stream keeps the audio HAL and its wake lock busy
+        // with silence, so a pause stops it; the ring and position stay as they are.
+        if (auto* Bundle = static_cast<DeviceBundle*>(Device); Bundle && !Options.bNullOutput) {
+            ma_device_stop(&Bundle->Device);
+        }
+    }
     SetState(PlayerState::Paused);
 }
 

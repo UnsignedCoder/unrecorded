@@ -78,6 +78,7 @@ add_executable(ytm_engine_tests
         engine/Playback/FallbackBackendTests.cpp
         engine/Playback/PlaybackReporterTests.cpp
         engine/Playback/PlaybackControllerTests.cpp
+        engine/Playback/PlaybackSessionStateTests.cpp
         engine/Playback/TrackTransitionTests.cpp
         engine/Api/EngineApiTests.cpp
         engine/Api/EngineLayoutTests.cpp

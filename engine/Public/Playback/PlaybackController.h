@@ -199,6 +199,13 @@ namespace unsignedhx {
          *        sending device out with it while the user's volume stays what it was. v18.
          */
         void SetFadeGain(float Gain);
+        /**
+         * @brief Audio-focus ducking (Android, ADR-0254, ADR-0332): an amplitude factor on top of the
+         *        volume and the fade, 0..1 (1 = none; NaN = none). Kept across loads. v21.
+         */
+        void SetDuckGain(float Gain);
+        /** @brief The duck last set (1 = none). Thread-safe. v21. */
+        float GetDuckGain() const { return DuckGainValue.load(); }
         /** @brief Switches the backend used for the next load (startup decision finished, canary changed). */
         void SetBackendChoice(BackendChoice Choice);
         /** @brief Output device of the native backend (empty = system default); switches mid-track. v3. */
@@ -403,6 +410,11 @@ namespace unsignedhx {
         float Volume = 1.0f;
         /** Connect handoff fade (worker thread only). */
         float FadeGain = 1.0f;
+        /** Audio-focus duck (worker thread only); DuckGainValue mirrors it for GetDuckGain. */
+        float DuckGain = 1.0f;
+        std::atomic<float> DuckGainValue{1.0f};
+        /** Worker: what the active backend's SetVolume gets (volume x fade x duck). */
+        float EffectiveVolume() const;
 
         // --- Worker queue ---
         mutable std::mutex Mutex;
