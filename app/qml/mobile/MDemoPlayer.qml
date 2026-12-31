@@ -78,7 +78,7 @@ QtObject {
         index = Math.max(0, Math.min(from, queue.length - 1))
         hasTrack = queue.length > 0
         playing = true
-        progress = 0
+        position = 0
         lastContext = context || ""
     }
     function togglePause() { playing = !playing }
