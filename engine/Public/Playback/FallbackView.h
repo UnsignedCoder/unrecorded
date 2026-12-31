@@ -19,11 +19,21 @@ namespace unsignedhx {
      * on the page. The view enforces the navigation and request allowlists itself and delivers
      * page messages to FallbackViewHost::OnPageMessage with their source.
      */
+    /** @brief What IFallbackView::Open managed. */
+    enum class FallbackViewOpen : std::uint8_t {
+        /** The WebView exists (new or already open). */
+        Opened,
+        /** Not now: the app is in the background or the activity is gone. */
+        Unavailable,
+        /** The system WebView lacks document-start scripts or web message listeners (too old). */
+        Outdated,
+    };
+
     class IFallbackView {
     public:
         virtual ~IFallbackView() = default;
-        /** Creates the WebView if needed. False if it can't exist now (app in the background, no WebView features). */
-        virtual bool Open() = 0;
+        /** Creates the WebView if needed. */
+        virtual FallbackViewOpen Open() = 0;
         /** Top-level navigation (always a music.youtube.com watch URL built by the engine). */
         virtual void Navigate(const std::string& Url) = 0;
         /** A command for the controller script (a fixed JSON shape built by the engine). */

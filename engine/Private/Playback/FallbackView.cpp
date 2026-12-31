@@ -118,8 +118,13 @@ Result<void> WebViewFallbackDriver::Start() {
     if (!Host.IsForeground()) {
         return MakeError(ErrorCode::InvalidState, "the fallback player plays only while the app is on screen");
     }
-    if (!View->Open()) {
-        return MakeError(ErrorCode::Unknown, "the fallback player's WebView could not be opened");
+    switch (View->Open()) {
+    case FallbackViewOpen::Opened:
+        break;
+    case FallbackViewOpen::Outdated:
+        return MakeError(ErrorCode::WebViewOutdated, "the fallback player needs a newer Android System WebView");
+    case FallbackViewOpen::Unavailable:
+        return MakeError(ErrorCode::InvalidState, "the fallback player's WebView could not be opened");
     }
     Host.SetSinks([this](const FallbackProtocol::PageEvent& Event) { OnEvent(Event); }, [this](const bool bForeground) { OnForeground(bForeground); });
     bStarted = true;

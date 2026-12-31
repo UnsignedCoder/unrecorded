@@ -18,15 +18,15 @@ using namespace std::chrono_literals;
 namespace {
     class FakeView final : public IFallbackView {
     public:
-        bool bCanOpen = true;
+        FallbackViewOpen OpenResult = FallbackViewOpen::Opened;
         int Opens = 0;
         int Closes = 0;
         std::vector<std::string> Navigations;
         std::vector<std::string> Posts;
 
-        bool Open() override {
+        FallbackViewOpen Open() override {
             ++Opens;
-            return bCanOpen;
+            return OpenResult;
         }
         void Navigate(const std::string& Url) override { Navigations.push_back(Url); }
         void PostToPage(const std::string& Json) override { Posts.push_back(Json); }
@@ -109,14 +109,19 @@ TEST(WebViewFallbackDriver, StartNeedsAViewAndTheForeground) {
         EXPECT_EQ(View->Opens, 0);
     }
     Host.SetForeground(true);
-    View->bCanOpen = false;
+    View->OpenResult = FallbackViewOpen::Outdated;
     {
         WebViewFallbackDriver Driver(Host);
-        EXPECT_EQ(Driver.Start().error().Code, ErrorCode::Unknown) << "the WebView lacks the features";
+        EXPECT_EQ(Driver.Start().error().Code, ErrorCode::WebViewOutdated) << "the WebView lacks the features";
         EXPECT_EQ(Driver.Load(VideoId).error().Code, ErrorCode::InvalidState);
     }
+    View->OpenResult = FallbackViewOpen::Unavailable;
+    {
+        WebViewFallbackDriver Driver(Host);
+        EXPECT_EQ(Driver.Start().error().Code, ErrorCode::InvalidState) << "the activity went away meanwhile";
+    }
     EXPECT_EQ(View->Closes, 0) << "never started, nothing to close";
-    View->bCanOpen = true;
+    View->OpenResult = FallbackViewOpen::Opened;
     {
         WebViewFallbackDriver Driver(Host);
         EXPECT_TRUE(Driver.Start());
