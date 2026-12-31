@@ -23,6 +23,8 @@ namespace unsignedhx::android {
 
 /** HostSelfTest.cpp: binds the debug-only self-test natives when that class is in the APK. */
 void RegisterHostSelfTestNatives(JNIEnv* Env);
+/** This thread's JNIEnv, attaching a native thread on first use (WebJni.cpp shares it, so one key detaches). */
+JNIEnv* AttachedThreadEnv();
 
 namespace {
 
@@ -309,6 +311,8 @@ jmethodID StaticMethod(JNIEnv* Env, const char* Name, const char* Signature) {
 } // namespace
 
 std::shared_ptr<IAndroidHost> GetAndroidHost() { return Instance; }
+
+JNIEnv* AttachedThreadEnv() { return ThreadEnv(); }
 
 bool RegisterAndroidHostNatives(JavaVM* TheVm, JNIEnv* Env) {
     Vm = TheVm;

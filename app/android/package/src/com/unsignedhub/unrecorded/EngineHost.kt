@@ -22,6 +22,7 @@ object EngineHost {
             nativeInit(app.filesDir.absolutePath, app.noBackupFilesDir.absolutePath, app.cacheDir.absolutePath)
             loaded = true
             AndroidHost.onLibraryLoaded()
+            WebBridge.onLibraryLoaded(app)
         }
         Log.i(TAG, "initialised: ${status()}")
     }
