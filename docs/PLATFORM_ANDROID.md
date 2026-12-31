@@ -121,14 +121,14 @@ Two findings that apply to the real service too: Qt's `QtActivity.dispatchKeyEve
 
     <service android:name=".PlaybackService" android:exported="true"
              android:foregroundServiceType="mediaPlayback">
-      <intent-filter> androidx.media3.session.MediaSessionService </intent-filter>
+      <intent-filter> androidx.media3.session.MediaSessionService, android.media.browse.MediaBrowserService </intent-filter>
     </service>
 
     <service android:name=".JsBoxService" android:exported="false"
              android:isolatedProcess="true" android:useAppZygote="true"
              android:process=":jsbox"/>
 
-    <receiver android:name="androidx.media3.session.MediaButtonReceiver" android:exported="true">
+    <receiver android:name=".MediaButtonReceiver" android:exported="true">  <!-- extends Media3's; known media keys only -->
       <intent-filter> android.intent.action.MEDIA_BUTTON </intent-filter>
     </receiver>
 
@@ -190,8 +190,41 @@ sequenceDiagram
   - Started only from a foreground user action, or from a media button, which the system allows.
   - Android 15+ forbids starting a mediaPlayback service from `BOOT_COMPLETED`, so there's no autostart (ADR-0262).
   - Media3 stops being foreground 10 minutes after pause.
-- **Locks:** a partial `WakeLock` and a `WifiLock` (`WIFI_MODE_FULL_LOW_LATENCY` only while streaming in the foreground, `WIFI_MODE_FULL_HIGH_PERF` otherwise) are held only while Playing or Buffering, and released on pause.
+- **Locks:** a partial `WakeLock` and a `WifiLock` (`WIFI_MODE_FULL_HIGH_PERF`, which API 34+ holds as a low-latency lock), both named `unrecorded:playback`, are held only while the engine wants playback (Playing, or Buffering to play), and released on pause (ADR-0335).
 - **Android Auto (later):** `PlaybackService` becomes a `MediaLibraryService` with a browse tree (Home shelves, Library playlists, Downloads) and search.
+
+**As built (14.3, ADR-0330 to ADR-0336):**
+
+| Piece | File | What it does |
+|---|---|---|
+| `PlaybackService` | `package/src/.../PlaybackService.kt` | `MediaSessionService`; builds the session in `onCreate` and `addSession`s it; `onConnect` allowlist; Like, Close (and the debug fixture command) as custom commands; locks, focus and the noisy receiver follow the engine; reports its foreground state to the output gate; `setForegroundServiceTimeoutMs(600_000)` |
+| `EnginePlayer` | `EnginePlayer.kt` | `SimpleBasePlayer` over `EngineSession`'s snapshot; one-song timeline; commands complete when the engine shows them; `wrap()` sends Next/Previous to the engine |
+| `EngineSession` | `EngineSession.kt`, `native/PlaybackJni.cpp` | the natives: snapshot as JSON (`PlaybackSessionState` + like), commands, duck gain, thumbnails, foreground state; up-calls `onNativeChanged` and `onForegroundWanted` |
+| `AudioFocus` | `AudioFocus.kt` | request/abandon, duck to 0.2 through the engine, pause on transient loss and resume if we were playing, pause and abandon on loss |
+| `MediaButtonReceiver` | `MediaButtonReceiver.kt` | known media keys only, rebuilt intent to Media3's receiver |
+| `ThumbnailBitmapLoader` | `ThumbnailBitmapLoader.kt` | artwork from the engine's `ThumbnailCache`, https only, bounded |
+| `QtLifetime` | `QtLifetime.kt` | the 14.2.0 spike's Qt switches, always on (ADR-0292, ADR-0336) |
+| Output gate | `native/EngineHost.cpp`, `engine/.../Player.cpp` | AAudio opens only while the service is foreground; the stream stops on pause (ADR-0331) |
+| Fixture mode (debug) | `native/PlaybackFixtures.cpp`, `MainActivity.kt` | offline tones in the audio cache, dead proxy, `DEBUG_FIXTURES`, `DEBUG_PLAY`, `DEBUG_JAM` (ADR-0334) |
+| Test helpers (debug) | `package/debug/src/.../selftest/SessionProbe.kt`, `FocusProbe.kt` | a Media3 `MediaController` test; a second focus client in `:focusprobe` |
+
+**Verified on the emulators, 2026-12-31** (`tools/android/playback-check.ps1`, every check on API 30 and API 37; fixture tracks only, no network):
+
+| Check | How |
+|---|---|
+| Notification, session, title, artwork | `dumpsys notification --noredact`, `dumpsys media_session` (title, `PLAYING`, Like and Close custom actions) |
+| Foreground before output (Android 17 rule) | Play then Home at once: playing, service `isForeground=true`, `output gate open` logged before `AAudioStream_requestStart` |
+| Media buttons | play, pause, next, previous: `cmd media_session dispatch` on API 37, `input keyevent` on API 30 (the dispatch command crashes Media3 1.11.2 there, ADR-0333); `input keyevent` `MEDIA_PLAY_PAUSE`, `HEADSETHOOK`, `MEDIA_PLAY` on both |
+| Test controller | `am instrument … selftest.SessionProbe`: commands offered, play, pause, seek, position advances, next, previous, Like toggles and restores |
+| Focus | `FocusProbe`: `GAIN_TRANSIENT_MAY_DUCK` ducks and keeps playing, `GAIN_TRANSIENT` pauses then resumes, `GAIN` pauses with no resume and we leave the focus stack (`dumpsys audio`) |
+| Headphones unplugged | `AUDIO_BECOMING_NOISY` sent as the system (adb root, then unroot): pauses |
+| Screen off and Doze | `KEYCODE_SLEEP` 30 s, then `deviceidle force-idle` 30 s: still playing, wake and Wi-Fi locks held; paused with the screen off (a media key on API 37, the noisy broadcast on API 30, which doesn't route injected keys while the screen is off): wake lock released |
+| Jam with the screen off (14.3.6) | API 37 guest, desktop `ytm-cli jam-client` host, local server through `adb reverse`: 6 min 43 s screen-off playing, 9 song changes, drift median 23 ms, p95 56 ms, max 103 ms (ADR-0336; procedure in TESTING.md) |
+| Locks | `dumpsys power` "Wake Locks" and `dumpsys wifi` "Locks held": present while playing, gone while paused |
+| Process killed, then a media button | the system restarts the service; a play media button resumes the cued song |
+| Foreground stop after pause | `-FgsTimeout`: paused 10 min 30 s, the service has left the foreground |
+
+**Not emulated** (no emulator can show these; there is no phone testing): a real Bluetooth headset or car head unit over AVRCP (the session side is what `dispatch` and the test controller drive), a phone call taking focus (the call path is the platform's; the focus change it causes is what `FocusProbe` sends), OEM battery managers that kill foreground services, and the sound itself through a real output.
 
 ## Login, fallback and cookies (14.4, ADR-0258)
 
