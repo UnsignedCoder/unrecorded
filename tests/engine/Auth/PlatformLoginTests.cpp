@@ -131,24 +131,37 @@ TEST(PlatformLogin, OnlyOneRunAtATime) {
     EXPECT_EQ(Pending.get().error().Code, ErrorCode::Cancelled);
 }
 
-TEST(PlatformLogin, StopTokenCancelsTheWait) {
+TEST(PlatformLogin, StopTokenCancelsTheWaitAndClosesTheScreen) {
     PlatformLogin Login;
     Login.SetLauncher([](PlatformLoginMode) { return true; });
+    std::atomic<int> Closes{0};
+    Login.SetCloser([&] { ++Closes; });
     std::stop_source Source;
     auto Pending = RunAsync(Login, Source.get_token());
     ASSERT_TRUE(WaitUntilWaiting(Login));
     Source.request_stop();
     EXPECT_EQ(Pending.get().error().Code, ErrorCode::Cancelled);
     EXPECT_FALSE(Login.IsWaiting());
+    EXPECT_EQ(Closes.load(), 1) << "sign-out while the screen is open closes it";
+
+    // The user backing out closes the screen themselves: no second close.
+    auto Again = RunAsync(Login);
+    ASSERT_TRUE(WaitUntilWaiting(Login));
+    Login.Cancel();
+    EXPECT_EQ(Again.get().error().Code, ErrorCode::Cancelled);
+    EXPECT_EQ(Closes.load(), 1);
 }
 
-TEST(PlatformLogin, TimesOut) {
+TEST(PlatformLogin, TimesOutAndClosesTheScreen) {
     PlatformLogin Login;
     Login.SetLauncher([](PlatformLoginMode) { return true; });
+    int Closes = 0;
+    Login.SetCloser([&] { ++Closes; });
     const auto Result = Login.Run(false, {}, 30ms);
     ASSERT_FALSE(Result);
     EXPECT_EQ(Result.error().Code, ErrorCode::Timeout);
     EXPECT_FALSE(Login.IsWaiting());
+    EXPECT_EQ(Closes, 1);
 }
 
 TEST(PlatformLogin, CookiesFileImportUsesTheDesktopParserOnce) {

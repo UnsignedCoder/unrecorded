@@ -1223,15 +1223,16 @@ void Engine::RestoreAccount(const std::string& Key, Completion<void> Done) {
     });
 }
 
-void Engine::SignIn(Completion<AccountInfo> Done) {
+void Engine::SignIn(Completion<AccountInfo> Done, const bool bAddAccount) {
     Impl& I = *Pimpl;
     std::scoped_lock LoginLock(I.LoginMutex);
     if (I.LoginThread.joinable()) {
         I.LoginThread.join(); // a previous window already closed
     }
     // The login window needs its own STA thread with a message loop; never the GUI thread.
-    I.LoginThread = std::jthread([&I, Done = std::move(Done)](std::stop_token Token) {
-        Result<CookieJar> Jar = RunInteractiveLogin(LoginOptions{.ProfileDirectory = Paths::GetLocalDir() / "webview2-login", .StopToken = Token});
+    I.LoginThread = std::jthread([&I, Done = std::move(Done), bAddAccount](std::stop_token Token) {
+        Result<CookieJar> Jar =
+            RunInteractiveLogin(LoginOptions{.ProfileDirectory = Paths::GetLocalDir() / "webview2-login", .StopToken = Token, .bAddAccount = bAddAccount});
         if (Jar && Token.stop_requested()) {
             Jar = MakeError(ErrorCode::Cancelled, "sign-out requested while signing in"); // never resurrect the session
         }

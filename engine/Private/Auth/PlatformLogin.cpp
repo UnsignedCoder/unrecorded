@@ -47,6 +47,7 @@ struct PlatformLogin::State {
     std::condition_variable_any Changed;
     Launcher Launch;
     ProfileWiper Wipe;
+    Closer Close;
     bool bCookiesFileNext = false;
     /** A Run is waiting (only one at a time). */
     bool bWaiting = false;
@@ -72,6 +73,11 @@ void PlatformLogin::SetLauncher(Launcher InLauncher) {
 void PlatformLogin::SetProfileWiper(ProfileWiper InWiper) {
     std::scoped_lock Lock(S->Mutex);
     S->Wipe = std::move(InWiper);
+}
+
+void PlatformLogin::SetCloser(Closer InCloser) {
+    std::scoped_lock Lock(S->Mutex);
+    S->Close = std::move(InCloser);
 }
 
 void PlatformLogin::RequestCookiesFileNext() {
@@ -118,22 +124,24 @@ Result<CookieJar> PlatformLogin::Run(const bool bAddAccount, const std::stop_tok
         return MakeError(ErrorCode::Unknown, "the sign-in screen could not be opened");
     }
     std::unique_lock Lock(S->Mutex);
-    const bool bDone = S->Changed.wait_for(Lock, Stop, Timeout, [this] { return S->Delivered.has_value() || S->bCancelled; });
+    (void)S->Changed.wait_for(Lock, Stop, Timeout, [this] { return S->Delivered.has_value() || S->bCancelled; });
     S->bWaiting = false;
-    if (S->Delivered) {
-        CookieJar Jar = std::move(*S->Delivered);
-        S->Delivered.reset();
-        if (Stop.stop_requested()) {
-            return MakeError(ErrorCode::Cancelled, "sign-out requested while signing in");
-        }
-        YTM_LOG(LogAuth, Info, "Platform sign-in delivered a session ({} cookies)", Jar.Size()); // names and values never
-        return Jar;
+    const bool bUserCancelled = S->bCancelled;
+    std::optional<CookieJar> Jar = std::move(S->Delivered);
+    S->Delivered.reset();
+    Closer Close = S->Close;
+    Lock.unlock();
+    if (Jar && !Stop.stop_requested()) {
+        YTM_LOG(LogAuth, Info, "Platform sign-in delivered a session ({} cookies)", Jar->Size()); // names and values never
+        return std::move(*Jar);
     }
-    if (S->bCancelled || Stop.stop_requested()) {
+    if (!Jar && !bUserCancelled && Close) {
+        Close(); // the engine stopped waiting (sign-out, timeout) while the screen is still open
+    }
+    if (Jar || bUserCancelled || Stop.stop_requested()) {
         YTM_LOG(LogAuth, Info, "Platform sign-in cancelled");
-        return MakeError(ErrorCode::Cancelled, "sign-in cancelled");
+        return MakeError(ErrorCode::Cancelled, Jar ? "sign-out requested while signing in" : "sign-in cancelled");
     }
-    (void)bDone;
     YTM_LOG(LogAuth, Warning, "Platform sign-in timed out");
     return MakeError(ErrorCode::Timeout, "sign-in timed out");
 }

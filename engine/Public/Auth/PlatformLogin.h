@@ -47,6 +47,8 @@ namespace unsignedhx {
         using Launcher = std::function<bool(PlatformLoginMode Mode)>;
         /** Wipes the WebView profile (cookies, storage, cache, `app_webview/`); true if it is gone. */
         using ProfileWiper = std::function<bool()>;
+        /** Closes the sign-in screen when the engine stops waiting (sign-out, timeout). */
+        using Closer = std::function<void()>;
 
         PlatformLogin();
         ~PlatformLogin();
@@ -60,6 +62,8 @@ namespace unsignedhx {
         void SetLauncher(Launcher InLauncher);
         /** @brief Registers (or clears) the platform's profile wiper. */
         void SetProfileWiper(ProfileWiper InWiper);
+        /** @brief Registers (or clears) what closes the screen when a Run ends without a delivery or Cancel. */
+        void SetCloser(Closer InCloser);
 
         /**
          * @brief Makes the next Run open the cookies.txt picker instead of the WebView (the UI's
@@ -74,7 +78,7 @@ namespace unsignedhx {
          * @param Timeout How long to wait at most.
          * @return The session; InvalidState if no launcher is registered or a Run already waits;
          *         Unknown if the launcher failed; Cancelled if the user backed out or Stop fired;
-         *         Timeout.
+         *         Timeout. On Stop and Timeout the registered closer closes the screen.
          */
         Result<CookieJar> Run(bool bAddAccount, std::stop_token Stop, std::chrono::milliseconds Timeout);
 
