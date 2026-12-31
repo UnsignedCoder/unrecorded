@@ -1253,6 +1253,72 @@ private slots:
         QVERIFY(Store.Load(Dir.filePath("settings.json").toStdWString()));
         QCOMPARE(Store.Get<bool>("downloads.wifi_only", true), false);
         QCOMPARE(Store.Get<std::string>("network.mobile_quality", ""), std::string("low"));
+        // The first-run flow's flag (ADR-0329): off until finished, a bool only.
+        QCOMPARE(Bridge.value("mobile.first_run_done").toBool(), false);
+        QVERIFY(!Bridge.setValue("mobile.first_run_done", QStringLiteral("done")).isEmpty());
+        QCOMPARE(Bridge.setValue("mobile.first_run_done", true), QString());
+        QCOMPARE(Bridge.value("mobile.first_run_done").toBool(), true);
+    }
+
+    // ADR-0325: window flags are reference-counted by reason, shares are checked before the
+    // system sees them, settings pages are a closed list, and reset releases everything.
+    void MobilePlatformWindowFlagsSharesAndSettingsPages() {
+        MobilePlatform& P = MobilePlatform::Instance();
+        QVERIFY(P.simulate({{"reset", true}}));
+        QSignalSpy Flags(&P, &MobilePlatform::windowFlagsChanged);
+        QVERIFY(!P.IsKeepScreenOn());
+        P.keepScreenOnFor(QStringLiteral("lyrics"), true);
+        P.keepScreenOnFor(QStringLiteral("jam"), true);
+        P.keepScreenOnFor(QStringLiteral("lyrics"), true); // the same reason twice counts once
+        QVERIFY(P.IsKeepScreenOn());
+        QCOMPARE(Flags.count(), 1);
+        P.keepScreenOnFor(QStringLiteral("lyrics"), false);
+        QVERIFY(P.IsKeepScreenOn()); // Jam still wants it
+        P.keepScreenOnFor(QStringLiteral("jam"), false);
+        QVERIFY(!P.IsKeepScreenOn());
+        QCOMPARE(Flags.count(), 2);
+        P.filterObscuredTouchesFor(QStringLiteral("confirm"), true);
+        QVERIFY(P.IsObscuredTouchFilter());
+        QVERIFY(P.simulate({{"reset", true}}));
+        QVERIFY(!P.IsObscuredTouchFilter());
+
+        QSignalSpy Shared(&P, &MobilePlatform::shared);
+        QVERIFY(!P.shareText(QStringLiteral("   ")));
+        QCOMPARE(Shared.count(), 0);
+        QVERIFY(!P.shareText(QStringLiteral(" https://music.youtube.com/watch?v=x "))); // no share sheet on the desktop
+        QCOMPARE(P.GetLastShare().value("kind").toString(), QStringLiteral("text"));
+        QCOMPARE(P.GetLastShare().value("text").toString(), QStringLiteral("https://music.youtube.com/watch?v=x"));
+        QCOMPARE(P.GetLastShare().value("shown").toBool(), false);
+        QVERIFY(!P.shareText(QString(5000, QLatin1Char('a'))));
+        QCOMPARE(P.GetLastShare().value("text").toString().size(), 4000);
+        QTemporaryDir Dir;
+        const QString Card = Dir.filePath("card.png");
+        {
+            QFile F(Card);
+            QVERIFY(F.open(QIODevice::WriteOnly));
+            F.write("png");
+        }
+        QVERIFY(!P.shareFile(QUrl(QStringLiteral("https://example.invalid/card.png")), QStringLiteral("image/png")));
+        QVERIFY(!P.shareFile(QUrl::fromLocalFile(Card), QStringLiteral("text/html")));
+        QVERIFY(!P.shareFile(QUrl::fromLocalFile(Card), QStringLiteral("image/svg+xml")));
+        QVERIFY(!P.shareFile(QUrl::fromLocalFile(Dir.filePath("missing.png")), QStringLiteral("image/png")));
+        QCOMPARE(Shared.count(), 2); // the refused files left no trace
+        QVERIFY(!P.shareFile(QUrl::fromLocalFile(Card), QStringLiteral(" Image/PNG "), QStringLiteral("Lyrics")));
+        QCOMPARE(P.GetLastShare().value("kind").toString(), QStringLiteral("file"));
+        QCOMPARE(P.GetLastShare().value("file").toString(), Card);
+        QCOMPARE(P.GetLastShare().value("mimeType").toString(), QStringLiteral("image/png"));
+        QCOMPARE(Shared.count(), 3);
+
+        QVERIFY(!P.openSystemSettings(QStringLiteral("developer"))); // not on the list
+        QVERIFY(!P.openSystemSettings(QStringLiteral("battery")));   // on the list, no system on the desktop
+        QVERIFY(!P.IsBatteryOptimized());
+        QVERIFY(P.IsNotificationsAllowed());
+        QVERIFY(P.simulate({{"batteryOptimized", true}, {"notificationsAllowed", false}}));
+        QVERIFY(P.IsBatteryOptimized());
+        QVERIFY(!P.IsNotificationsAllowed());
+        QVERIFY(P.simulate({{"reset", true}}));
+        QVERIFY(!P.IsBatteryOptimized());
+        QVERIFY(P.GetLastShare().isEmpty());
     }
 
     // ADR-0150 / ADR-0152: the motion and sidebar keys are allowlisted, validated and applied live.

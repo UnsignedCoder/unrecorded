@@ -161,11 +161,14 @@ TestCase {
     function test_destructiveActionsAskFirst() {
         const shell = makeShell()
         let ran = 0
+        verify(!MobilePlatform.obscuredTouchFilter)
         shell.confirmSheet.ask({ title: "Clear the audio cache?", body: "Songs you played are deleted.", acceptText: "Clear", destructive: true, onAccepted: () => ran++ })
         verify(shell.confirmSheet.opened)
+        verify(MobilePlatform.obscuredTouchFilter, "no tapjacking while a confirmation is open (ADR-0325)")
         sheetSettled(shell.confirmSheet)
         mouseClick(findChild(shell.confirmSheet, "confirmCancel"))
         verify(!shell.confirmSheet.opened)
+        verify(!MobilePlatform.obscuredTouchFilter)
         compare(ran, 0)
         shell.confirmSheet.ask({ title: "Clear?", acceptText: "Clear", onAccepted: () => ran++ })
         keyClick(Qt.Key_Escape)

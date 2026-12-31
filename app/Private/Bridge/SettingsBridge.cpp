@@ -165,6 +165,8 @@ const std::vector<SettingsBridge::Spec>& SettingsBridge::Specs() {
         {"downloads.quality", K::String, QStringLiteral("normal"), 0, 0, {QStringLiteral("normal"), QStringLiteral("high")}},
         // Settings > Haptics (MOBILE_UX.md "Haptics"): applied live to MobilePlatform.
         {"mobile.haptics", K::Bool, true},
+        // The phone's first-run flow (14.5.7, ADR-0329) was finished or skipped: it isn't shown again.
+        {"mobile.first_run_done", K::Bool, false},
     };
     return All;
 }

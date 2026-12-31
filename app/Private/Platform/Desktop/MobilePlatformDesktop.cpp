@@ -15,13 +15,17 @@ namespace {
         bool PickFile(const QStringList&, qint64) override { return false; }
         /** The desktop isn't an APK: About shows the release's published fingerprint instead. */
         QString SigningCertificateSha256() const override { return {}; }
+        void SetKeepScreenOn(bool) override {}
+        void SetObscuredTouchFilter(bool) override {}
+        /** No share sheet here: callers copy the link to the clipboard instead. */
+        bool Share(const QString&, const QString&, const QString&, const QString&) override { return false; }
+        bool OpenSystemSettings(const QString&) override { return false; }
+        bool RequestNotifications() override { return false; }
     };
 } // namespace
 
 std::unique_ptr<IMobilePlatformBackend> CreateMobilePlatformBackend() {
-    // TODO(14.3/14.5.0): Private/Platform/Android/MobilePlatformAndroid.cpp calls the JNI
-    // AndroidUi (View.performHapticFeedback, Activity.moveTaskToBack, ACTION_OPEN_DOCUMENT copied
-    // into the cache, PackageManager signing info); pick it in CMake for Android.
+    // Android builds use Private/Platform/Android/MobilePlatformAndroid.cpp instead (CMake, ADR-0325).
     return std::make_unique<DesktopMobilePlatformBackend>();
 }
 

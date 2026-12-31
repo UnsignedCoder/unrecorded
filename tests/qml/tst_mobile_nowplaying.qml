@@ -368,9 +368,16 @@ TestCase {
         verify(np.lyricsScreen.opened)
         compare(MOverlays.top, np.lyricsScreen)
         tryCompare(findChild(np.lyricsScreen, "lyricsPanel"), "opacity", 1)
+        // The screen stays on while lyrics play (ADR-0325), not while paused.
+        shell.player.playing = false
+        verify(!MobilePlatform.keepScreenOn)
+        shell.player.togglePause()
+        verify(shell.player.playing)
+        verify(MobilePlatform.keepScreenOn)
         // Back closes the lyrics, then Now Playing.
         shell.goBack()
         verify(!np.lyricsScreen.opened)
+        verify(!MobilePlatform.keepScreenOn)
         verify(np.opened)
     }
 
