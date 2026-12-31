@@ -234,8 +234,11 @@ void TestJsBoxService(const std::shared_ptr<IAndroidHost>& Host, Report& R) {
     R.Check(Alive && *Alive == "alive", "the box stays usable after the interrupt", Why(Alive));
 
     (void)Box.Load("function bomb(){var a=[];while(true){a.push(new Array(1e6).fill(7))}}");
-    const Result<std::string> Bomb = Box.Call("bomb", {}, 10'000ms);
-    R.Check(!Bomb && Bomb.error().Code == ErrorCode::ParseError, "a memory bomb hits the 256 MB heap cap (a JS error, the box lives)", Why(Bomb));
+    // Generous deadline: filling 256 MB takes about 1 s on a quiet emulator but several on a loaded host.
+    // A cap that didn't hold would still fail here (Timeout or IoError, not ParseError).
+    Start = std::chrono::steady_clock::now();
+    const Result<std::string> Bomb = Box.Call("bomb", {}, 30'000ms);
+    R.Check(!Bomb && Bomb.error().Code == ErrorCode::ParseError, "a memory bomb hits the 256 MB heap cap (a JS error, the box lives)", std::format("{} ms, {}", MsSince(Start), Why(Bomb)));
     (void)Box.Load("function ok(){return 'recovered'}");
     const Result<std::string> Recovered = Box.Call("ok", {});
     R.Check(Recovered && *Recovered == "recovered", "the box recovers after the memory bomb", Why(Recovered));
