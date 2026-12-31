@@ -24,6 +24,7 @@ add_executable(ytm_engine_tests
         engine/Core/FsNoThrowTests.cpp
         engine/Core/AwaitCompletionTests.cpp
         engine/Diagnostics/DiagnosticsTests.cpp
+        engine/Diagnostics/CrashTraceTests.cpp
         engine/Auth/AccountIdentityTests.cpp
         engine/Auth/AccountDirectoryTests.cpp
         engine/Auth/AccountFilesTests.cpp
