@@ -247,9 +247,9 @@ Result<Tombstone> ParseTombstone(const std::span<const std::uint8_t> In) {
             case 16: {
                 if (Wire != 2 || Threads.size() >= 4096) return true;
                 std::uint32_t Key = 0;
-                Bytes Value;
-                if (!ParseThreadEntry(Span, Key, Value)) return false;
-                Threads.emplace_back(Key, Value);
+                Bytes Entry;
+                if (!ParseThreadEntry(Span, Key, Entry)) return false;
+                Threads.emplace_back(Key, Entry);
                 return true;
             }
             default: return true;
