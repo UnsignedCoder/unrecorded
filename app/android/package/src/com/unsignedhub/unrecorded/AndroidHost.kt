@@ -3,23 +3,32 @@ package com.unsignedhub.unrecorded
 import android.app.ActivityManager
 import android.app.ApplicationExitInfo
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.ServiceConnection
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
+import android.os.IBinder
+import android.os.Parcel
+import android.os.ParcelFileDescriptor
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyInfo
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.security.keystore.StrongBoxUnavailableException
 import android.util.Log
+import java.io.File
 import java.security.KeyStore
 import java.security.UnrecoverableKeyException
 import java.security.cert.X509Certificate
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -73,6 +82,7 @@ object AndroidHost {
             if (started) return
             app = context.applicationContext
             started = true
+            installJsBoxSolver(app)
             maybeWatch()
         }
     }
@@ -269,6 +279,134 @@ object AndroidHost {
         store.aliases().toList().count { it.startsWith(prefix) }
     } catch (e: Exception) {
         -1
+    }
+
+    // --- JS sandbox (14.1.6, ADR-0255, ADR-0338) ---------------------------------------------
+
+    /** attachJsBox: the isolated service didn't connect in time (the other codes are JsBoxService.ATTACH_*). */
+    const val JSBOX_BIND_TIMEOUT = 4
+    private const val JSBOX_BIND_TIMEOUT_S = 10L
+
+    /** One binding per instance name; each is its own `:jsbox` process. */
+    private class JsBoxBinding : ServiceConnection {
+        val connected = CountDownLatch(1)
+        @Volatile var binder: IBinder? = null
+
+        override fun onServiceConnected(name: ComponentName, service: IBinder) {
+            binder = service
+            connected.countDown()
+        }
+
+        override fun onNullBinding(name: ComponentName) = connected.countDown()
+
+        // The box died (watchdog, memory, seccomp, low-memory kill): unbind so it isn't restarted.
+        // The engine sees its socket close and binds a new instance on the next call.
+        override fun onServiceDisconnected(name: ComponentName) = dropJsBox(this)
+
+        override fun onBindingDied(name: ComponentName) = dropJsBox(this)
+    }
+
+    private val jsBoxes = HashMap<String, JsBoxBinding>()
+    private val jsBoxExecutor by lazy { Executors.newSingleThreadExecutor { Thread(it, "ytm.jsbox.bind") } }
+
+    /**
+     * Binds JsBoxService as the isolated instance [instance] and hands it [fd] (the engine's
+     * socketpair end; owned from here on, closed on every path). Blocks up to 10 s for the bind.
+     * Returns JsBoxService.ATTACH_* or [JSBOX_BIND_TIMEOUT].
+     */
+    @JvmStatic
+    fun attachJsBox(instance: String, fd: Int): Int {
+        val pfd = try {
+            ParcelFileDescriptor.adoptFd(fd)
+        } catch (e: Exception) {
+            return JsBoxService.ATTACH_REFUSED
+        }
+        pfd.use {
+            val binding = JsBoxBinding()
+            synchronized(jsBoxes) {
+                if (instance.isEmpty() || jsBoxes.containsKey(instance)) return JsBoxService.ATTACH_REFUSED
+                jsBoxes[instance] = binding
+            }
+            val bound = try {
+                app.bindIsolatedService(Intent(app, JsBoxService::class.java), Context.BIND_AUTO_CREATE, instance, jsBoxExecutor, binding)
+            } catch (e: Exception) {
+                Log.e(TAG, "bindIsolatedService failed: ${e.javaClass.simpleName}: ${e.message}")
+                false
+            }
+            if (!bound) {
+                detachJsBox(instance)
+                return JsBoxService.ATTACH_FAILED
+            }
+            if (!binding.connected.await(JSBOX_BIND_TIMEOUT_S, TimeUnit.SECONDS)) {
+                detachJsBox(instance)
+                return JSBOX_BIND_TIMEOUT
+            }
+            val service = binding.binder
+            if (service == null) {
+                detachJsBox(instance)
+                return JsBoxService.ATTACH_FAILED
+            }
+            val data = Parcel.obtain()
+            val reply = Parcel.obtain()
+            try {
+                data.writeInterfaceToken(JsBoxService.DESCRIPTOR)
+                data.writeFileDescriptor(pfd.fileDescriptor) // a dup crosses; ours closes with `use`
+                service.transact(JsBoxService.ATTACH, data, reply, 0)
+                reply.readException()
+                val status = reply.readInt()
+                if (status != JsBoxService.ATTACH_OK && status != JsBoxService.ATTACH_NO_FILTER) detachJsBox(instance)
+                return status
+            } catch (e: Exception) {
+                Log.e(TAG, "jsbox attach failed: ${e.javaClass.simpleName}")
+                detachJsBox(instance)
+                return JsBoxService.ATTACH_FAILED
+            } finally {
+                data.recycle()
+                reply.recycle()
+            }
+        }
+    }
+
+    /** Unbinds [instance]; the process ends once its socket closes. Unknown names are ignored. */
+    @JvmStatic
+    fun detachJsBox(instance: String) {
+        val binding = synchronized(jsBoxes) { jsBoxes.remove(instance) } ?: return
+        unbindQuietly(binding)
+    }
+
+    private fun dropJsBox(binding: JsBoxBinding) {
+        val known = synchronized(jsBoxes) { jsBoxes.entries.removeIf { it.value === binding } }
+        if (known) unbindQuietly(binding)
+    }
+
+    private fun unbindQuietly(binding: JsBoxBinding) {
+        binding.connected.countDown()
+        try {
+            app.unbindService(binding)
+        } catch (e: IllegalArgumentException) {
+            // Already unbound.
+        }
+    }
+
+    /**
+     * Copies the vetted solver (yt-dlp-ejs, APK assets/ejs) to `noBackupFilesDir/jsbox/ejs`, where
+     * CipherSolver::DefaultSolverDir() looks; CipherSolver checks both files' SHA-256 before use.
+     */
+    private fun installJsBoxSolver(context: Context) {
+        try {
+            val dir = File(context.noBackupFilesDir, "jsbox/ejs")
+            if (!dir.isDirectory && !dir.mkdirs()) return
+            for (name in arrayOf("core.min.js", "lib.min.js", "LICENSE")) {
+                val bytes = context.assets.open("ejs/$name").use { it.readBytes() }
+                val target = File(dir, name)
+                if (target.isFile && target.length() == bytes.size.toLong() && target.readBytes().contentEquals(bytes)) continue
+                val temp = File(dir, "$name.tmp")
+                temp.writeBytes(bytes)
+                if (!temp.renameTo(target)) temp.delete()
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "solver install failed: ${e.javaClass.simpleName}")
+        }
     }
 
     // --- Diagnostics --------------------------------------------------------------------------

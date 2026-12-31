@@ -35,6 +35,7 @@
         android:extractNativeLibs="false"
         android:enableOnBackInvokedCallback="true"
         android:localeConfig="@xml/locales_config"
+        android:zygotePreloadName=".JsBoxZygotePreload"
         tools:targetApi="33">
 
         <activity
@@ -80,6 +81,15 @@
             android:name=".PlaybackService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
+
+        <!-- The JS sandbox (ADR-0255, ADR-0337): YouTube's player JS in its own isolated UID with
+             no permissions, forked from the app zygote, seccomp baseline on top. -->
+        <service
+            android:name=".JsBoxService"
+            android:exported="false"
+            android:isolatedProcess="true"
+            android:useAppZygote="true"
+            android:process=":jsbox" />
 
         <receiver
             android:name=".MediaButtonReceiver"

@@ -4,15 +4,18 @@
 #   3. starts selftest-tls-server.py on 127.0.0.1 (the emulator's 10.0.2.2) and sets a global HTTP
 #      proxy setting so DefaultProxy has something to report (our curl ignores it: the self-test
 #      never hands it to SystemProxy);
-#   4. runs `am instrument -w .../.selftest.HostSelfTest` and saves its report and logcat;
-#   5. always removes the user CA and the proxy setting and returns adbd to non-root.
+#   4. runs `am instrument -w .../.selftest.HostSelfTest` and saves its report and logcat; with
+#      -PlayerFixture (a recorded base_<id>.js next to its base_<id>.pairs.json, from
+#      `ytm-cli record-player`) the JS sandbox's signature/n-param checks run on it (14.1.6);
+#   5. always removes the user CA, the proxy setting and the fixture, and returns adbd to non-root.
 # Only emulators (AndroidEmulatorCommon.ps1); adb always gets -s. Nothing leaves the machine.
-#   tools\android\host-selftest.ps1 -Serial emulator-5570 -Apk <debug apk> [-Out build\selftest]
+#   tools\android\host-selftest.ps1 -Serial emulator-5570 -Apk <debug apk> [-Out build\selftest] [-PlayerFixture <base_<id>.js>]
 param(
     [string]$Serial = "",
     [string]$Apk = "",
     [string]$Out = "build/selftest",
-    [int]$Port = 8443
+    [int]$Port = 8443,
+    [string]$PlayerFixture = ""
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'AndroidEmulatorCommon.ps1')
@@ -69,6 +72,18 @@ try {
     Shell @('am', 'force-stop', $pkg) | Out-Null
     Shell @('run-as', $pkg, 'cp', '/data/local/tmp/ytm-user-ca.der', 'files/selftest-user-ca.der') | Out-Null
 
+    # The recorded player, where the app can read it (never committed: local/fixtures is gitignored).
+    $playerArgs = @()
+    if ($PlayerFixture) {
+        $pairs = $PlayerFixture -replace '\.js$', '.pairs.json'
+        if (-not (Test-Path $PlayerFixture) -or -not (Test-Path $pairs)) { throw "player fixture $PlayerFixture or $pairs missing" }
+        Push $PlayerFixture '/data/local/tmp/ytm-player.js'
+        Push $pairs '/data/local/tmp/ytm-player.pairs.json'
+        Shell @('run-as', $pkg, 'cp', '/data/local/tmp/ytm-player.js', 'files/selftest-player.js') | Out-Null
+        Shell @('run-as', $pkg, 'cp', '/data/local/tmp/ytm-player.pairs.json', 'files/selftest-player.pairs.json') | Out-Null
+        $playerArgs = @('-e', 'playerJs', "/data/data/$pkg/files/selftest-player.js", '-e', 'playerPairs', "/data/data/$pkg/files/selftest-player.pairs.json")
+    }
+
     # 3. The TLS server and a proxy setting.
     $server = Start-Process -FilePath python -ArgumentList @('-I', (Join-Path $PSScriptRoot 'selftest-tls-server.py'), $Port, "$srv.pem", "$srv.key") `
         -PassThru -WindowStyle Hidden -RedirectStandardError (Join-Path $out 'tls-server.log')
@@ -77,14 +92,14 @@ try {
 
     # 4. The self-test.
     Invoke-YtmAdb $serial @('logcat', '-c') | Out-Null
-    $report = Shell @('am', 'instrument', '-w',
+    $instrument = @('am', 'instrument', '-w',
         '-e', 'userCa', "/data/data/$pkg/files/selftest-user-ca.der",
         '-e', 'tlsUrl', "https://10.0.2.2:$Port/",
-        '-e', 'proxy', '10.0.2.2:3128',
-        "$pkg/.selftest.HostSelfTest")
+        '-e', 'proxy', '10.0.2.2:3128') + $playerArgs + @("$pkg/.selftest.HostSelfTest")
+    $report = Shell $instrument
     $utf8 = New-Object Text.UTF8Encoding $false
     [IO.File]::WriteAllText((Join-Path $out 'selftest-report.txt'), (($report -join "`n") + "`n"), $utf8)
-    $log = Get-YtmAdbOutput $serial @('logcat', '-d', '-s', 'ytm.selftest:*', 'ytm.host:*', 'ytm.jni:*', 'AndroidRuntime:E', 'DEBUG:*')
+    $log = Get-YtmAdbOutput $serial @('logcat', '-d', '-s', 'ytm.selftest:*', 'ytm.host:*', 'ytm.jni:*', 'ytm.jsbox:*', 'ytm.engine:*', 'AndroidRuntime:E', 'DEBUG:*')
     [IO.File]::WriteAllText((Join-Path $out 'selftest-logcat.txt'), (($log -join "`n") + "`n"), $utf8)
     $report | ForEach-Object { Write-Host $_ }
 }
@@ -94,8 +109,8 @@ finally {
     try {
         Shell @('settings', 'put', 'global', 'http_proxy', ':0') | Out-Null   # ":0" is how Android clears it
         Shell @('settings', 'delete', 'global', 'http_proxy') | Out-Null
-        Shell @('rm', '-f', $userCaFile, '/data/local/tmp/ytm-user-ca.pem', '/data/local/tmp/ytm-user-ca.der') | Out-Null
-        Shell @('run-as', $pkg, 'rm', '-f', 'files/selftest-user-ca.der') | Out-Null
+        Shell @('rm', '-f', $userCaFile, '/data/local/tmp/ytm-user-ca.pem', '/data/local/tmp/ytm-user-ca.der', '/data/local/tmp/ytm-player.js', '/data/local/tmp/ytm-player.pairs.json') | Out-Null
+        Shell @('run-as', $pkg, 'rm', '-f', 'files/selftest-user-ca.der', 'files/selftest-player.js', 'files/selftest-player.pairs.json') | Out-Null
         Invoke-YtmAdb $serial @('unroot') | Out-Null
         Invoke-YtmAdb $serial @('wait-for-device') | Out-Null
     } finally { $ErrorActionPreference = $previous }
