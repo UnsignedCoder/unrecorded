@@ -7,7 +7,14 @@
 #include <cstdint>
 #include <string>
 
+#include "engine/Public/Core/Result.h"
+
 #define YTM_HOST_API __attribute__((visibility("default")))
+
+namespace unsignedhx {
+class Engine;
+struct EngineOptions;
+} // namespace unsignedhx
 
 namespace unsignedhx::android {
 
@@ -39,6 +46,18 @@ public:
     /** The spike's stand-in for playback: a quiet 440 Hz tone through AAudio, owned by the host. */
     bool StartTone();
     void StopTone();
+
+    /**
+     * The process's engine, created on the first call with these options and the Android host
+     * (GetAndroidHost); later calls return the same engine and ignore their options. Blocks while
+     * another thread is creating it. The engine lives until the process dies, so the UI and the
+     * playback service share one (ADR-0253, ADR-0326). A failed creation is returned and retried
+     * by the next call.
+     */
+    Result<Engine*> AcquireEngine(const EngineOptions& Options);
+
+    /** The engine if AcquireEngine has created it, else null. */
+    Engine* GetEngine() const;
 
     HostStatus Status() const;
     std::string StatusLine() const;

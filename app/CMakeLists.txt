@@ -44,10 +44,8 @@ qt_add_qml_module(ytm_ui
             Private/Bridge/JamBridge.cpp           Public/Bridge/JamBridge.h
             Private/Bridge/ConnectBridge.cpp       Public/Bridge/ConnectBridge.h
             Private/Bridge/UpdateBridge.cpp        Public/Bridge/UpdateBridge.h
-            Private/Bridge/MigrationBridge.cpp     Public/Bridge/MigrationBridge.h
             Private/Bridge/AssistantBridge.cpp     Public/Bridge/AssistantBridge.h
             Private/Models/LinerNotesModel.cpp     Public/Models/LinerNotesModel.h
-            Private/Bridge/AiBridge.cpp            Public/Bridge/AiBridge.h
             Private/Models/VariantListModel.cpp    Public/Models/VariantListModel.h
             Private/Models/PageModels.cpp          Public/Models/PageModels.h
             Private/Models/SearchModels.cpp        Public/Models/SearchModels.h
@@ -346,9 +344,20 @@ qt_add_shaders(ytm_ui "ytm_ui_shaders"
         FILES shaders/meshgradient.frag shaders/brandmark.frag
               # Visualizer background styles (UI polish 2026-11-27, ADR-0161): one uniform block, build-time only.
               shaders/visualizer_aurora.frag shaders/visualizer_bars.frag shaders/visualizer_radial.frag shaders/visualizer_waves.frag)
-# The phone shell's system calls (ADR-0281): the Android backend comes with the toolchain (14.3);
-# everything else (the desktop preview, the QML tests) gets the no-op one.
-target_sources(ytm_ui PRIVATE Private/Platform/Desktop/MobilePlatformDesktop.cpp)
+# AI access over MCP and the Spotify move are desktop-only (ADR-0262): their engine halves are
+# compiled out on Android, so the APK's UI leaves their bridges out too (ADR-0326).
+if (NOT ANDROID)
+    target_sources(ytm_ui PRIVATE
+            Private/Bridge/MigrationBridge.cpp     Public/Bridge/MigrationBridge.h
+            Private/Bridge/AiBridge.cpp            Public/Bridge/AiBridge.h)
+endif ()
+# The phone shell's system calls (ADR-0281): the JNI AndroidUi on Android (ADR-0325); everything
+# else (the desktop preview, the QML tests) gets the no-op one.
+if (ANDROID)
+    target_sources(ytm_ui PRIVATE Private/Platform/Android/MobilePlatformAndroid.cpp)
+else ()
+    target_sources(ytm_ui PRIVATE Private/Platform/Desktop/MobilePlatformDesktop.cpp)
+endif ()
 # The Windows share sheet (8.6.2) is platform code; other systems get a stub.
 if (WIN32)
     target_sources(ytm_ui PRIVATE Private/Lyrics/Platform/Win/ShareSheetWin.cpp)
@@ -386,13 +395,41 @@ if (WIN32)
     # C++/WinRT headers from the Windows SDK are large; /bigobj for the one file that uses them.
     set_source_files_properties(Private/Platform/Win/SmtcSession.cpp PROPERTIES COMPILE_OPTIONS "/bigobj")
 endif ()
-target_link_libraries(ytm_ui PUBLIC ytm_engine Qt6::Quick Qt6::Network)
+if (ANDROID)
+    # One engine per process (ADR-0286, ADR-0326): the UI links to libytm_engine.so (target from
+    # app/android), never a second static copy; it takes only the engine's headers and definitions.
+    target_link_libraries(ytm_ui PUBLIC "$<COMPILE_ONLY:ytm_engine>" ytm_engine_shared Qt6::Quick Qt6::Network log)
+else ()
+    target_link_libraries(ytm_ui PUBLIC ytm_engine Qt6::Quick Qt6::Network)
+endif ()
 if (WIN32)
     # M9-08: WindowChrome's dwmapi.dll isn't a KnownDLL; delay-loaded from System32 like the engine's (engine/CMakeLists.txt).
     target_link_options(ytm_ui INTERFACE /DELAYLOAD:dwmapi.dll)
 endif ()
 if (MSVC)
     target_compile_options(ytm_ui PRIVATE /wd4702)
+endif ()
+
+# Brand images for the tray, the window icon and the startup animation (png is built into QtGui).
+qt_add_resources(ytm_ui "ytm_brand"
+        PREFIX "/qt/qml/YtmDesktop"
+        FILES
+            resources/brand/unrecorded.svg
+            # The share card's logo mark (8.5, ADR-0178), in the card's ink.
+            resources/brand/unrecorded-mono.svg
+            resources/brand/unrecorded-mono-white.svg
+            resources/brand/icon-256.png
+            resources/brand/tray-16.png
+            resources/brand/tray-20.png
+            resources/brand/tray-24.png
+            resources/brand/tray-32.png
+            resources/brand/tray-40.png
+            resources/brand/tray-48.png
+            resources/brand/tray-64.png)
+
+# Android: only the UI module; app/android links it into the APK's Qt library (ADR-0326).
+if (ANDROID)
+    return()
 endif ()
 
 qt_add_executable(ytm-desktop WIN32 Private/Main.cpp)
@@ -425,22 +462,6 @@ if (WIN32)
     target_sources(ytm-desktop PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/Unrecorded.rc)
     set_property(SOURCE ${CMAKE_CURRENT_BINARY_DIR}/Unrecorded.rc APPEND PROPERTY OBJECT_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/resources/brand/unrecorded.ico)
 endif ()
-# Brand images for the tray, the window icon and the startup animation (png is built into QtGui).
-qt_add_resources(ytm_ui "ytm_brand"
-        PREFIX "/qt/qml/YtmDesktop"
-        FILES
-            resources/brand/unrecorded.svg
-            # The share card's logo mark (8.5, ADR-0178), in the card's ink.
-            resources/brand/unrecorded-mono.svg
-            resources/brand/unrecorded-mono-white.svg
-            resources/brand/icon-256.png
-            resources/brand/tray-16.png
-            resources/brand/tray-20.png
-            resources/brand/tray-24.png
-            resources/brand/tray-32.png
-            resources/brand/tray-40.png
-            resources/brand/tray-48.png
-            resources/brand/tray-64.png)
 
 # Deploy Qt next to the exe after every build, exactly as the installer will. HardenProcess()
 # removes PATH and the CWD from DLL search, so a dev run must not depend on Qt's bin folder

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The share FileProvider's only root (PLATFORM_ANDROID.md "Exports", ADR-0325): cache/share/,
+     where AndroidUi.share stages files under random names and deletes them after an hour. -->
+<paths>
+    <cache-path name="share" path="share/" />
+</paths>

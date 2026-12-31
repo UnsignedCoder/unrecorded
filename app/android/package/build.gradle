@@ -77,6 +77,8 @@ dependencies {
     // Qt's own Java code uses it (Qt 6.12.1 template pin); see docs/DEPENDENCIES.md.
     //noinspection GradleDependency
     implementation 'androidx.core:core:1.17.0'
+    // The system splash on Android 11 and 12+ alike (14.5.7, ADR-0328); see docs/DEPENDENCIES.md.
+    implementation 'androidx.core:core-splashscreen:1.2.0'
 }
 
 android {

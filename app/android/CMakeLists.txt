@@ -2,7 +2,8 @@
 #  - libytm_engine.so (target ytm_engine_shared): the static engine wrapped whole, plus EngineHost
 #    and the JNI glue. UnrecordedApplication loads it before Qt, so the engine outlives the
 #    activity (ADR-0253, ADR-0286).
-#  - libUnrecorded_<abi>.so (target Unrecorded): Qt's main() and the QML UI; it links to the first.
+#  - libUnrecorded_<abi>.so (target Unrecorded): Qt's main() and the QML UI (the static ytm_ui
+#    module); it links to the first, so the process has one engine (ADR-0326).
 # The APK: cmake --build --preset android-x64-debug --target Unrecorded_make_apk (or android-debug
 # for arm64). Kotlin glue, the manifest and the Gradle files are in package/ (Qt's
 # QT_ANDROID_PACKAGE_SOURCE_DIR, copied over Qt's template by androiddeployqt).
@@ -27,11 +28,10 @@ target_link_libraries(ytm_engine_shared
 # System.loadLibrary), and the library is 16 KB page-aligned (ADR-0260, target 37).
 target_link_options(ytm_engine_shared PRIVATE "LINKER:--no-undefined" "LINKER:-z,max-page-size=16384")
 
+# The UI is the desktop's QML module (ytm_ui, "YtmDesktop", app/CMakeLists.txt) in its phone form:
+# main() loads MMain.qml from it (ADR-0326). androiddeployqt scans app/qml for the Qt QML
+# modules to package.
 qt_add_executable(Unrecorded ui/main.cpp)
-qt_add_qml_module(Unrecorded
-        URI Unrecorded
-        VERSION 1.0
-        QML_FILES ui/Main.qml)
 
 set_target_properties(Unrecorded PROPERTIES
         QT_ANDROID_PACKAGE_NAME "com.unsignedhub.unrecorded"
@@ -42,7 +42,8 @@ set_target_properties(Unrecorded PROPERTIES
         QT_ANDROID_COMPILE_SDK_VERSION "android-37.0"
         QT_ANDROID_VERSION_NAME "${PROJECT_VERSION}"
         QT_ANDROID_VERSION_CODE 1
-        QT_ANDROID_PACKAGE_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/package")
+        QT_ANDROID_PACKAGE_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/package"
+        QT_QML_ROOT_PATH "${PROJECT_SOURCE_DIR}/app/qml")
 
-target_link_libraries(Unrecorded PRIVATE ytm_compile_options Qt6::Quick ytm_engine_shared)
+target_link_libraries(Unrecorded PRIVATE ytm_compile_options Qt6::Quick ytm_engine_shared ytm_ui ytm_uiplugin)
 target_link_options(Unrecorded PRIVATE "LINKER:-z,max-page-size=16384")

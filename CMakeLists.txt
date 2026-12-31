@@ -18,6 +18,7 @@ option(YTM_BUILD_CLI   "Build ytm-cli" ON)
 option(YTM_RELEASE_BUILD "Stamp the plain version, without the -dev+<sha> suffix" OFF)
 # Android toolchain smoke test (ROADMAP 14.0): a minimal Qt Quick APK, no engine.
 option(YTM_BUILD_ANDROID_HELLO "Build the app-android-hello APK (Android presets only)" OFF)
+option(YTM_BUILD_ANDROID_APP "Build the Unrecorded APK (Android presets only)" ON)
 
 # Shared warning/conformance flags for every first-party target.
 add_library(ytm_compile_options INTERFACE)
@@ -55,15 +56,17 @@ if (YTM_BUILD_TESTS)
     add_subdirectory(tests)
 endif ()
 
-if (YTM_BUILD_APP)
+# The Android APK uses the same UI module (ytm_ui) for the phone shell (ADR-0326); app/CMakeLists
+# builds only that module there.
+if (YTM_BUILD_APP OR (ANDROID AND YTM_BUILD_ANDROID_APP))
     add_subdirectory(app)
 endif ()
 
 if (ANDROID AND YTM_BUILD_ANDROID_HELLO)
     add_subdirectory(tools/android-hello)
 endif ()
-# The Android app (ROADMAP 14.2): libytm_engine.so, the Qt UI library and the APK.
-option(YTM_BUILD_ANDROID_APP "Build the Unrecorded APK (Android presets only)" ON)
+# The Android app (ROADMAP 14.2): libytm_engine.so, the Qt UI library and the APK (the option is
+# declared above, before app/).
 if (ANDROID AND YTM_BUILD_ANDROID_APP)
     add_subdirectory(app/android)
 endif ()

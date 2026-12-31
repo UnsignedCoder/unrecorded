@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The brand mark from app/resources/brand/unrecorded.svg (tools/brand/make_brand.py), scaled into
+     the splash icon's safe circle (2/3 of the 240 dp icon). 240 dp is the size the splash screen
+     API asks for, over lint's 200 dp vector limit; it is drawn once per cold start. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    xmlns:tools="http://schemas.android.com/tools"
+    tools:ignore="VectorRaster"
+    android:width="240dp"
+    android:height="240dp"
+    android:viewportWidth="256"
+    android:viewportHeight="256">
+    <group android:pivotX="128" android:pivotY="128" android:scaleX="0.6" android:scaleY="0.6">
+        <path android:pathData="M82.43,51.07A86,86 0,1 0,173.57 51.07" android:strokeWidth="15" android:strokeLineCap="round" android:fillColor="#00000000">
+            <aapt:attr name="android:strokeColor">
+                <gradient android:type="linear" android:startX="40" android:startY="40" android:endX="216" android:endY="216" android:startColor="#2EC4B6" android:endColor="#7B5CFF" />
+            </aapt:attr>
+        </path>
+        <path android:pathData="M99.36,70.14A61,61 0,1 0,156.64 70.14" android:strokeWidth="15" android:strokeLineCap="round" android:fillColor="#00000000">
+            <aapt:attr name="android:strokeColor">
+                <gradient android:type="linear" android:startX="40" android:startY="40" android:endX="216" android:endY="216" android:startColor="#2EC4B6" android:endColor="#7B5CFF" />
+            </aapt:attr>
+        </path>
+        <path android:pathData="M114.51,90.62A36,36 0,1 0,141.49 90.62" android:strokeWidth="15" android:strokeLineCap="round" android:fillColor="#00000000">
+            <aapt:attr name="android:strokeColor">
+                <gradient android:type="linear" android:startX="40" android:startY="40" android:endX="216" android:endY="216" android:startColor="#2EC4B6" android:endColor="#7B5CFF" />
+            </aapt:attr>
+        </path>
+        <path android:pathData="M115,124a13,13 0,1 0,26 0a13,13 0,1 0,-26 0z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:type="linear" android:startX="40" android:startY="40" android:endX="216" android:endY="216" android:startColor="#2EC4B6" android:endColor="#7B5CFF" />
+            </aapt:attr>
+        </path>
+    </group>
+</vector>

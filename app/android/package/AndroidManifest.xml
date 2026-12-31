@@ -45,6 +45,7 @@
             android:configChanges="orientation|uiMode|screenLayout|screenSize|smallestScreenSize|layoutDirection|locale|fontScale|fontWeightAdjustment|keyboard|keyboardHidden|navigation|mcc|mnc|density"
             android:windowSoftInputMode="adjustResize"
             android:screenOrientation="unspecified"
+            android:theme="@style/Theme.Unrecorded.Starting"
             tools:ignore="UnusedAttribute">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -88,5 +89,17 @@
                 <action android:name="android.intent.action.MEDIA_BUTTON" />
             </intent-filter>
         </receiver>
+
+        <!-- The share sheet's files (ADR-0325): not exported, cache/share/ only (res/xml/share_paths.xml),
+             read access granted per intent to the chosen app. Our only content provider. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.share"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/share_paths" />
+        </provider>
     </application>
 </manifest>
