@@ -245,7 +245,7 @@ sequenceDiagram
   - User-added CAs are never trusted.
 - **Network Security Config** (applies to the WebViews and any Java networking): no cleartext, system trust anchors only, no user anchors, even in debug builds (debug may add a `debug-overrides` entry for a local test CA only).
 - **Proxy:** `ConnectivityManager.getDefaultProxy()` (a global or per-network HTTP proxy) is passed to curl. PAC URLs are not evaluated, and we fall back to direct, logged.
-- **Network kind:** `registerDefaultNetworkCallback` gives online/offline, `NOT_METERED`, `VALIDATED`, plus Data Saver from `getRestrictBackgroundStatus()`. These feed `NetworkKind` and the quality and download policy (ADR-0263).
+- **Network kind:** `registerDefaultNetworkCallback` gives online/offline, `NOT_METERED`, `VALIDATED`, plus Data Saver from `getRestrictBackgroundStatus()`. These feed `NetworkKind` and the quality and download policy (ADR-0263; the engine's table is ADR-0342, the download hold ADR-0343). On the emulator: `adb shell svc wifi disable` (mobile data only, metered) and `adb shell cmd netpolicy set restrict-background true` (Data Saver).
 - **Jam and Connect:** the curl WebSocket API. The served leaf certificate comes from `CURLINFO_CERTINFO` for the identity binding (ADR-0190).
 - **Tested (14.1.3, `tools/android/host-selftest.ps1`, API 30 emulator):** `systemCaRoots()` returned 138 DER roots and not the user CA the script installs; curl with those roots refuses a server signed by that user CA ("SSL peer certificate ... was not OK"), and accepts it as a control when the CA is added. A global `http_proxy` reaches curl's terms through `SystemProxy`.
 
