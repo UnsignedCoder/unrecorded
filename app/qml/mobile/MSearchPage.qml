@@ -371,7 +371,8 @@ MPage {
                         subtitle: qsTr("In your library") + " \u2022 " + (modelData.artistsText || (modelData.artists || []).map(a => a.name).join(", "))
                         artworkUrl: modelData.thumbnail || ""
                         artworkTint: MTokens.tintFor(modelData.videoId || modelData.title || "")
-                        onClicked: {
+                        trackId: modelData.videoId || ""
+                        onActivated: {
                             field.done()
                             page.playRequested([modelData], 0, qsTr("Your library"))
                         }

@@ -127,6 +127,9 @@ QtObject {
         const s = songs[i]
         return { videoId: s.videoId, title: s.title, artistsText: s.artist, thumbnail: "", bytes: [4.1, 5.3, 3.9, 3.6, 3.2, 3.4][n] * 1048576, durationLabel: label(s.length), tint: s.tint }
     })
+    /** Actions.downloadQueue and downloadSummary for the fixtures (empty until a scenario fills them). */
+    property var downloadQueue: []
+    property var downloadSummary: ({})
     /** Actions.setDownloaded(track, false) for the fixtures. */
     function removeDownload(videoId) { downloads = downloads.filter(d => d.videoId !== videoId) }
     function restoreDownload(row, at) {

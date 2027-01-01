@@ -182,13 +182,13 @@ MPage {
                 subtitle: swipe.model.artistsText || ""
                 trailingText: swipe.model.timeLabel || ""
                 artworkUrl: swipe.model.thumbnail || ""
-                dimmed: swipe.model.playable === false
+                trackId: swipe.model.videoId || ""
                 leftPadding: page.sideMargin
                 a11yActions: [
                     { name: qsTr("More options"), run: () => page.menuRequested(page.history.get(swipe.index), null) },
                     { name: qsTr("Remove from history"), run: () => swipe.remove() }
                 ]
-                onClicked: page.history.playAt(swipe.index)
+                onActivated: page.history.playAt(swipe.index)
                 onMoreRequested: anchor => page.menuRequested(page.history.get(swipe.index), anchor)
             }
         }

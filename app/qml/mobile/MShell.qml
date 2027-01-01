@@ -18,7 +18,7 @@ FocusScope {
     property var demo: MDemoContent {}
     property string accountName: ""
     /** Offline (EngineBridge.online); the preview and tests can set it. Drives the banner (14.6.8). */
-    property bool offline: !EngineBridge.online
+    property bool offline: MOffline.active
 
     readonly property string sizeClass: MTokens.sizeClass(width)
     readonly property bool compact: sizeClass === "compact"

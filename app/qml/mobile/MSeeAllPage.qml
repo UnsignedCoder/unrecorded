@@ -142,7 +142,8 @@ MPage {
                     artworkUrl: modelData.thumbnail || ""
                     artworkTint: modelData.tint || Theme.surfaceRaised
                     trailingText: modelData.durationLabel || ""
-                    onClicked: page.playTracks(shelf.tracks, index, shelf.shelfTitle)
+                    trackId: modelData.videoId || ""
+                    onActivated: page.playTracks(shelf.tracks, index, shelf.shelfTitle)
                     onMoreRequested: anchor => page.menuRequested(modelData, anchor)
                 }
             }

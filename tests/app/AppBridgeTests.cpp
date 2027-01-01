@@ -39,6 +39,7 @@
 #include "app/Public/Platform/SystemAccessibility.h"
 #include "app/Public/Models/PageModels.h"
 #include "app/Public/Models/SearchModels.h"
+#include "engine/Public/Api/EngineApi.h"
 #include "engine/Public/Library/SearchEngine.h"
 #include "engine/Public/Library/LibraryCache.h"
 #include "engine/Public/Library/LibraryEdits.h"
@@ -49,6 +50,7 @@
 #include "engine/Public/Core/Settings.h"
 #include "engine/Public/Library/LibraryCache.h"
 #include "engine/Public/Queue/QueueModel.h"
+#include "tests/common/FakeDownloadSource.h"
 
 using namespace unsignedhx;
 
@@ -2095,6 +2097,68 @@ private slots:
         Actions.SetPlaylistsForTests({QVariantMap{{"playlistId", "PL1"}, {"title", "Mine"}}});
         QCOMPARE(Playlists.count(), 1);
         QCOMPARE(Actions.GetEditablePlaylists().size(), 1);
+    }
+
+    // --- 14.7.2 downloads ---
+
+    void DownloadsWithoutAnEngineAreEmpty() {
+        ActionBridge Actions(nullptr);
+        QVERIFY(Actions.downloadStatus("dQw4w9WgXcQ").isEmpty());
+        QVERIFY(Actions.GetDownloadQueue().isEmpty());
+        QCOMPARE(Actions.GetDownloadSummary().value("pending").toInt(), 0);
+        Actions.retryDownloads();
+        Actions.cancelDownloads();
+        Actions.removeAllDownloads();
+        QVERIFY(Actions.GetDownloads().isEmpty());
+    }
+
+    void DownloadsShowTheirStateUntilTheyAreRemoved() {
+        const QTemporaryDir Home;
+        const QByteArray Before = qgetenv("YTM_DESKTOP_HOME");
+        qputenv("YTM_DESKTOP_HOME", Home.path().toUtf8());
+        const auto Restore = qScopeGuard([&Before] {
+            if (Before.isNull()) {
+                qunsetenv("YTM_DESKTOP_HOME");
+            } else {
+                qputenv("YTM_DESKTOP_HOME", Before);
+            }
+        });
+        EngineOptions Options{.bNullAudio = true, .bRunCanary = false, .bAllowFallback = false};
+        Options.bDownloadsSuspended = true;
+        Options.DownloadOpener = [](const std::string& Id, const std::stop_token&) -> Result<DownloadSource> {
+            if (Id == "brokenTrk01") {
+                return MakeError(ErrorCode::NotFound, "gone");
+            }
+            return Testing::SourceOf(std::vector<std::uint8_t>(300'000, 7));
+        };
+        auto Made = Engine::Create(Options);
+        QVERIFY(Made.has_value());
+        ActionBridge Actions(Made->get());
+        QSignalSpy Toasts(&Actions, &ActionBridge::toast);
+        Actions.setDownloaded(QVariantMap{{"videoId", "workingTrk1"}, {"title", "Works"}, {"artistsText", "Ann"}}, true);
+        Actions.setDownloaded(QVariantMap{{"videoId", "brokenTrk01"}, {"title", "Breaks"}}, true);
+        QCOMPARE(Toasts.count(), 2);
+        QTRY_COMPARE(Actions.GetDownloadQueue().size(), 2);
+        QCOMPARE(Actions.GetDownloadQueue().first().toMap().value("title").toString(), QStringLiteral("Works"));
+        QCOMPARE(Actions.GetDownloadQueue().first().toMap().value("artistsText").toString(), QStringLiteral("Ann"));
+        QCOMPARE(Actions.downloadStatus("workingTrk1").value("state").toString(), QStringLiteral("queued"));
+        QCOMPARE(Actions.GetDownloadSummary().value("pending").toInt(), 2);
+
+        const int Activity = Actions.GetDownloadActivity();
+        (*Made)->SetDownloadsSuspended(false);
+        QTRY_VERIFY(Actions.isDownloaded("workingTrk1"));
+        QTRY_COMPARE(Actions.downloadStatus("brokenTrk01").value("state").toString(), QStringLiteral("failed"));
+        QVERIFY(Actions.GetDownloadActivity() > Activity);
+        QCOMPARE(Actions.downloadStatus("workingTrk1").value("state").toString(), QStringLiteral("downloaded"));
+        QTRY_COMPARE(Actions.GetDownloadQueue().size(), 1); // the failed one stays until it is retried or dropped
+        QTRY_COMPARE(Actions.GetDownloads().size(), 1);
+        QCOMPARE(Actions.GetDownloads().first().toMap().value("title").toString(), QStringLiteral("Works"));
+        QTRY_COMPARE(Toasts.count(), 4); // each download asked for alone says how it ended
+
+        Actions.removeAllDownloads();
+        QTRY_VERIFY(Actions.GetDownloads().isEmpty());
+        QTRY_VERIFY(Actions.GetDownloadQueue().isEmpty());
+        QVERIFY(Actions.downloadStatus("workingTrk1").isEmpty());
     }
 
     // --- 7.12 settings ---

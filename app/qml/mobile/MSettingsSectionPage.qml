@@ -326,16 +326,13 @@ MPage {
                 title: qsTr("Remove all downloads")
                 subtitle: Actions.downloads.length === 0 ? qsTr("Nothing downloaded")
                           : qsTr("%n songs", "", Actions.downloads.length) + (AppSettings.cacheInfo.available ? " · " + page.formatBytes(AppSettings.cacheInfo.pinnedBytes) : "")
-                enabled: Actions.downloads.length > 0
+                enabled: Actions.downloads.length + Actions.downloadQueue.length > 0
                 onClicked: page.confirmRequested({
                     title: qsTr("Remove all downloads?"),
                     body: qsTr("Downloaded songs are deleted from this phone and won't play offline. Your library and playlists stay."),
                     acceptText: qsTr("Remove"),
                     destructive: true,
-                    onAccepted: () => {
-                        for (const d of Actions.downloads.slice())
-                            Actions.setDownloaded({ videoId: d.videoId, title: d.title }, false)
-                    }
+                    onAccepted: () => Actions.removeAllDownloads()
                 })
             }
             MSettingsHeader { text: qsTr("Storage"); sideMargin: page.sideMargin }

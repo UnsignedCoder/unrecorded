@@ -21,6 +21,9 @@ ContextMenu {
     /** The playing track's rating lives in PlayerBridge (it includes this session's changes). */
     readonly property bool isCurrent: videoId !== "" && videoId === PlayerBridge.videoId
     readonly property bool liked: isCurrent ? PlayerBridge.like === "like" : track.like === "like"
+    /** "queued", "downloading", "downloaded", "failed" or "". */
+    property string downloadState: Actions.downloadActivity >= 0 ? (Actions.downloadStatus(videoId).state || "") : ""
+    readonly property bool downloading: downloadState === "queued" || downloadState === "downloading"
     readonly property bool downloaded: Actions.downloadsRevision >= 0 && Actions.isDownloaded(videoId)
     readonly property bool unavailable: track.available === false || (PlayerBridge.unavailableRevision >= 0 && PlayerBridge.isUnavailable(videoId))
 
@@ -85,10 +88,10 @@ ContextMenu {
         }
     }
     MenuItem {
-        text: menu.downloaded ? qsTr("Remove download") : qsTr("Download")
-        iconName: menu.downloaded ? "downloaded" : "download"
-        enabled: menu.downloaded || (EngineBridge.signedIn && !menu.unavailable)
-        onTriggered: Actions.setDownloaded(menu.track, !menu.downloaded)
+        text: menu.downloaded ? qsTr("Remove download") : menu.downloading ? qsTr("Cancel download") : menu.downloadState === "failed" ? qsTr("Retry download") : qsTr("Download")
+        iconName: menu.downloaded ? "downloaded" : menu.downloading ? "close" : "download"
+        enabled: menu.downloaded || menu.downloading || (EngineBridge.signedIn && !menu.unavailable)
+        onTriggered: Actions.setDownloaded(menu.track, !menu.downloaded && !menu.downloading)
     }
     MenuSeparator {}
     MenuItem {

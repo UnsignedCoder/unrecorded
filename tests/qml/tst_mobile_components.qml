@@ -498,6 +498,43 @@ TestCase {
     }
 
     // --- Haptics ---
+    // --- 14.7.2: the download ring ---
+    Component { id: ringComp; MDownloadRing {} }
+    Component { id: songRowComp; MListRow { width: 412; title: "Paper Lanterns"; trackId: "fixtureTrk1" } }
+    function test_downloadRingStates() {
+        const ring = createTemporaryObject(ringComp, tc)
+        verify(!ring.visible)
+        compare(ring.implicitWidth, 0)
+        const spy = spyOn(ring, "retryRequested")
+        ring.status = "queued"
+        compare(ring.spoken, "Waiting to download")
+        ring.status = "downloading"
+        ring.progress = 0.999
+        compare(ring.spoken, "Downloading, 99 %", "100 only when it is there")
+        waitForRendering(ring)
+        mouseClick(ring)
+        compare(spy.count, 0)
+        ring.status = "downloaded"
+        compare(ring.spoken, "Downloaded")
+        ring.status = "failed"
+        compare(ring.spoken, "Download failed")
+        compare(ring.implicitWidth, MTokens.touchTarget)
+        ring.width = ring.implicitWidth
+        ring.height = ring.implicitHeight
+        mouseClick(ring)
+        compare(spy.count, 1)
+    }
+    function test_songRowSpeaksItsDownloadAndTapsActivate() {
+        const row = createTemporaryObject(songRowComp, tc)
+        const spy = spyOn(row, "activated")
+        compare(row.Accessible.description, "")
+        verify(!findChild(row, "rowDownload").active)
+        row.download = { state: "downloading", progress: 0.5 }
+        compare(row.Accessible.description, "Downloading, 50 %")
+        row.clicked()
+        compare(spy.count, MOffline.active ? 0 : 1)
+    }
+
     function test_longPressHapticAndScreenReaderSilence() {
         const row = createTemporaryObject(rowComp, tc)
         const before = MobilePlatform.hapticCount

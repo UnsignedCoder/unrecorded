@@ -28,6 +28,11 @@ namespace {
         return Empty;
     }
 
+    /** What the downloads list shows for a track, also offline. */
+    DownloadTrack ToDownloadTrack(const Track& T) {
+        return {.VideoId = T.VideoId, .Title = T.Title, .Artists = S(Convert::ArtistsText(T.Artists)), .Thumbnail = T.ThumbnailUrl};
+    }
+
     bool Matches(const QString& Haystack, const QStringList& Tokens) {
         return std::ranges::all_of(Tokens, [&](const QString& Token) { return Haystack.contains(Token); });
     }
@@ -66,8 +71,8 @@ CollectionPageModel::CollectionPageModel(QObject* Parent) : VariantListModel(Col
         }
         Now->EditPlaylist(S(PlaylistId), Edits, std::move(Done));
     };
-    Downloads.Download = [](const std::vector<std::string>& Ids) {
-        if (Engine* Now = AppContext::GetEngine()) { Now->DownloadTracks(Ids); }
+    Downloads.Download = [](const std::vector<DownloadTrack>& Tracks) {
+        if (Engine* Now = AppContext::GetEngine()) { Now->QueueDownloads(Tracks); }
     };
     Downloads.Remove = [](const std::vector<std::string>& Ids, std::function<void(Result<void>)> Done) {
         Engine* Now = AppContext::GetEngine();
@@ -268,14 +273,14 @@ void CollectionPageModel::OnAppended(const QString& InKey, const int From, const
         emit countChanged();
     }
     // Downloads: count the new tracks only, and queue them if a download of this list is running.
-    std::vector<std::string> ToDownload;
+    std::vector<DownloadTrack> ToDownload;
     int NewlyPinned = 0;
     for (int I = From; I < End; ++I) {
         const Track& T = All[static_cast<std::size_t>(I)];
         const bool bPinned = Downloads.IsDownloaded && Downloads.IsDownloaded(T.VideoId);
         NewlyPinned += bPinned ? 1 : 0;
         if (bDownloadFollow && !bPinned && T.bIsAvailable && !T.VideoId.empty()) {
-            ToDownload.push_back(T.VideoId);
+            ToDownload.push_back(ToDownloadTrack(T));
         }
     }
     if (!ToDownload.empty() && Downloads.Download) {
@@ -682,21 +687,21 @@ void CollectionPageModel::download() {
         emit toast(tr("Sign in to download music for offline listening."));
         return;
     }
-    std::vector<std::string> Ids;
+    std::vector<DownloadTrack> Wanted;
     for (const Track& T : AllTracks()) {
         if (T.bIsAvailable && !T.VideoId.empty() && !(Downloads.IsDownloaded && Downloads.IsDownloaded(T.VideoId))) {
-            Ids.push_back(T.VideoId);
+            Wanted.push_back(ToDownloadTrack(T));
         }
     }
     const bool bStillLoading = IsLoadingAll();
     bDownloadFollow = bStillLoading; // later batches are queued as they arrive
-    if (Ids.empty()) {
+    if (Wanted.empty()) {
         return;
     }
-    Downloads.Download(Ids);
+    Downloads.Download(Wanted);
     RefreshDownloads();
-    emit toast(bStillLoading ? tr("Downloading %1 tracks; the rest follow as the playlist loads").arg(Ids.size())
-                             : tr("Downloading %n track(s)", nullptr, static_cast<int>(Ids.size())));
+    emit toast(bStillLoading ? tr("Downloading %1 tracks; the rest follow as the playlist loads").arg(Wanted.size())
+                             : tr("Downloading %n track(s)", nullptr, static_cast<int>(Wanted.size())));
 }
 
 void CollectionPageModel::removeDownload() {

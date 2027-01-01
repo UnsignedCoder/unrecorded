@@ -44,6 +44,18 @@ namespace {
         }
         return Edits;
     }
+
+    /** The state names QML sees; empty = no download. */
+    QString StateName(const DownloadState State) {
+        switch (State) {
+        case DownloadState::Queued: return QStringLiteral("queued");
+        case DownloadState::Downloading: return QStringLiteral("downloading");
+        case DownloadState::Downloaded: return QStringLiteral("downloaded");
+        case DownloadState::Failed: return QStringLiteral("failed");
+        case DownloadState::None: break;
+        }
+        return {};
+    }
 } // namespace
 
 ActionBridge::ActionBridge(Engine* InEngine, QObject* Parent) : QObject(Parent), EngineRef(InEngine) {
@@ -52,6 +64,15 @@ ActionBridge::ActionBridge(Engine* InEngine, QObject* Parent) : QObject(Parent),
     }
     RefreshPlaylists();
     refreshDownloads();
+    DownloadsTimer.setSingleShot(true);
+    DownloadsTimer.setInterval(150); // queueing a playlist or cancelling it changes many at once
+    connect(&DownloadsTimer, &QTimer::timeout, this, [this] { refreshDownloads(); });
+    Subscriptions.push_back(EngineRef->Events().Subscribe<Events::DownloadItemChanged>([this, Self = QPointer<QObject>(this)](const Events::DownloadItemChanged& E) {
+        PostToGui(Self, [this, Item = E.Item] { OnDownloadItem(Item); });
+    }));
+    Subscriptions.push_back(EngineRef->Events().Subscribe<Events::DownloadProgressChanged>([this, Self = QPointer<QObject>(this)](const Events::DownloadProgressChanged&) {
+        PostToGui(Self, [this] { DownloadsTimer.start(); }); // the batch counters, or the wait for Wi-Fi
+    }));
     Subscriptions.push_back(EngineRef->Events().Subscribe<Events::LibraryUpdated>([this, Self = QPointer<QObject>(this)](const Events::LibraryUpdated&) {
         PostToGui(Self, [this] {
             RefreshPlaylists();
@@ -233,20 +254,124 @@ void ActionBridge::setDownloaded(const QVariantMap& Track, const bool bDownloade
     if (!IsValidVideoId(Id) || !EngineRef) {
         return;
     }
+    const QString Title = Track.value(QStringLiteral("title")).toString();
     if (bDownloaded) {
-        KnownTracks.insert(Id, Track);
-        emit toast(tr("Downloading %1…").arg(Track.value(QStringLiteral("title")).toString()));
+        Announce.insert(Id, Title);
+        EngineRef->QueueDownloads({DownloadTrack{.VideoId = S(Id),
+                                                 .Title = S(Title),
+                                                 .Artists = S(Track.value(QStringLiteral("artistsText")).toString()),
+                                                 .Thumbnail = S(Track.value(QStringLiteral("thumbnail")).toString())}});
+        const bool bWaits = EngineRef->GetDownloadSummary().Batch.bWaitingForNetwork;
+        emit toast(bWaits ? tr("%1 will download once you're on an allowed network").arg(Title) : tr("Downloading %1…").arg(Title));
+        return;
     }
-    EngineRef->SetDownloaded(S(Id), bDownloaded, [this, Self = QPointer<QObject>(this), bDownloaded, Title = Track.value(QStringLiteral("title")).toString()](Result<void> R) {
-        PostToGui(Self, [this, bDownloaded, Title, bOk = R.has_value(), Code = R ? 0 : static_cast<int>(R.error().Code), M = R ? QString() : Q(R.error().Message)] {
+    Announce.remove(Id);
+    const bool bFinished = EngineRef->IsDownloaded(S(Id));
+    EngineRef->SetDownloaded(S(Id), false, [this, Self = QPointer<QObject>(this), Title, bFinished](Result<void> R) {
+        PostToGui(Self, [this, Title, bFinished, bOk = R.has_value(), Code = R ? 0 : static_cast<int>(R.error().Code), M = R ? QString() : Q(R.error().Message)] {
             refreshDownloads();
             if (!bOk) {
-                ToastError(bDownloaded ? tr("download") : tr("remove the download"), Code, M);
+                ToastError(tr("remove the download"), Code, M);
                 return;
             }
-            emit toast(bDownloaded ? tr("Downloaded %1").arg(Title) : tr("Removed the download of %1").arg(Title));
+            emit toast(bFinished ? tr("Removed the download of %1").arg(Title) : tr("Cancelled the download of %1").arg(Title));
         });
     });
+}
+
+QVariantMap ActionBridge::downloadStatus(const QString& VideoId) const {
+    if (!EngineRef || VideoId.isEmpty()) {
+        return {};
+    }
+    const DownloadItem Item = EngineRef->GetDownloadItem(S(VideoId));
+    if (Item.State == DownloadState::None) {
+        return {};
+    }
+    const double Progress = Item.TotalBytes > 0 ? static_cast<double>(Item.DoneBytes) / static_cast<double>(Item.TotalBytes) : 0.0;
+    return {{QStringLiteral("state"), StateName(Item.State)}, {QStringLiteral("progress"), std::clamp(Progress, 0.0, 1.0)}, {QStringLiteral("error"), Q(Item.Error)}};
+}
+
+void ActionBridge::retryDownloads() {
+    if (EngineRef) {
+        EngineRef->RetryDownloads();
+    }
+}
+
+void ActionBridge::cancelDownloads() {
+    Announce.clear();
+    if (EngineRef) {
+        EngineRef->CancelDownloads();
+        emit toast(tr("Downloads cancelled"));
+    }
+}
+
+void ActionBridge::removeAllDownloads() {
+    Announce.clear();
+    if (!EngineRef) {
+        return;
+    }
+    EngineRef->RemoveAllDownloads([this, Self = QPointer<QObject>(this)](Result<void> R) {
+        PostToGui(Self, [this, bOk = R.has_value(), Code = R ? 0 : static_cast<int>(R.error().Code), M = R ? QString() : Q(R.error().Message)] {
+            refreshDownloads();
+            if (!bOk) {
+                ToastError(tr("remove the downloads"), Code, M);
+                return;
+            }
+            emit toast(tr("All downloads removed"));
+        });
+    });
+}
+
+void ActionBridge::OnDownloadItem(const std::optional<DownloadItem>& Item) {
+    ++DownloadActivity;
+    emit downloadActivityChanged();
+    if (!Item) {
+        LastItem.clear();
+        DownloadsTimer.start();
+        return;
+    }
+    const QString Key = StateName(Item->State) + QLatin1Char(' ') + Q(Item->Track.VideoId);
+    if (Item->State == DownloadState::Downloading && Key == LastItem) {
+        return; // bytes only: the rings read them, the lists stay
+    }
+    LastItem = Key;
+    DownloadsTimer.start();
+    if (Item->State == DownloadState::Downloaded || Item->State == DownloadState::Failed) {
+        if (const auto It = Announce.constFind(Q(Item->Track.VideoId)); It != Announce.constEnd()) {
+            const QString Title = *It;
+            Announce.erase(It);
+            emit toast(Item->State == DownloadState::Downloaded ? tr("Downloaded %1").arg(Title)
+                                                                : tr("Couldn't download %1: %2").arg(Title, Q(Item->Error)));
+        }
+    }
+}
+
+void ActionBridge::RefreshDownloadQueue() {
+    QVariantList Rows;
+    for (const DownloadItem& Item : EngineRef->GetDownloadItems()) {
+        const QString Id = Q(Item.Track.VideoId);
+        Rows.push_back(QVariantMap{
+            {QStringLiteral("videoId"), Id},
+            {QStringLiteral("title"), Item.Track.Title.empty() ? Id : Q(Item.Track.Title)},
+            {QStringLiteral("artistsText"), Q(Item.Track.Artists)},
+            {QStringLiteral("thumbnail"), Q(Item.Track.Thumbnail)},
+            {QStringLiteral("state"), StateName(Item.State)},
+            {QStringLiteral("error"), Q(Item.Error)},
+        });
+    }
+    const DownloadSummary Summary = EngineRef->GetDownloadSummary();
+    const QVariantMap Map{
+        {QStringLiteral("pending"), Summary.Pending},
+        {QStringLiteral("failed"), Summary.Failed},
+        {QStringLiteral("done"), Summary.Batch.Done},
+        {QStringLiteral("total"), Summary.Batch.Total},
+        {QStringLiteral("waitingForNetwork"), Summary.Batch.bWaitingForNetwork},
+    };
+    if (Rows != DownloadQueue || Map != DownloadSummaryMap) {
+        DownloadQueue = std::move(Rows);
+        DownloadSummaryMap = Map;
+        emit downloadQueueChanged();
+    }
 }
 
 void ActionBridge::refreshDownloads() {
@@ -254,9 +379,11 @@ void ActionBridge::refreshDownloads() {
         return;
     }
     const AudioCacheInfo Info = EngineRef->GetAudioCacheInfo();
-    // Titles: tracks downloaded this session, else the library snapshot. Never stored on disk.
-    QHash<QString, QVariantMap> Titles = KnownTracks;
-    if (const std::shared_ptr<const LibrarySnapshot> Library = EngineRef->GetLibrary()) {
+    // v24: the sealed inventory keeps each download's title. Older downloads and plain `DownloadTracks`
+    // ids have none: the library snapshot may know them.
+    QHash<QString, QVariantMap> Titles;
+    const std::shared_ptr<const LibrarySnapshot> Library = EngineRef->GetLibrary();
+    if (Library && std::ranges::any_of(Info.Downloads, [](const CacheEntry& E) { return E.Title.empty(); })) {
         for (const Playlist& P : Library->Playlists) {
             for (const Track& T : P.Tracks) {
                 const QString Id = Q(T.VideoId);
@@ -275,15 +402,18 @@ void ActionBridge::refreshDownloads() {
         Rows.push_back(QVariantMap{
             {QStringLiteral("videoId"), Id},
             {QStringLiteral("bytes"), static_cast<qulonglong>(E.Bytes)},
-            {QStringLiteral("title"), Known.value(QStringLiteral("title"), Id)},
-            {QStringLiteral("artistsText"), Known.value(QStringLiteral("artistsText"))},
-            {QStringLiteral("thumbnail"), Known.value(QStringLiteral("thumbnail"))},
+            {QStringLiteral("title"), E.Title.empty() ? Known.value(QStringLiteral("title"), Id) : QVariant(Q(E.Title))},
+            {QStringLiteral("artistsText"), E.Title.empty() ? Known.value(QStringLiteral("artistsText")) : QVariant(Q(E.Artists))},
+            {QStringLiteral("thumbnail"), E.Title.empty() ? Known.value(QStringLiteral("thumbnail")) : QVariant(Q(E.Thumbnail))},
         });
     }
     Downloads = Rows;
     DownloadedIds = Ids;
     ++DownloadsRevision;
     emit downloadsChanged();
+    ++DownloadActivity; // pins and removals change the rings too
+    emit downloadActivityChanged();
+    RefreshDownloadQueue();
 }
 
 bool ActionBridge::copyShareLink(const QString& Kind, const QString& Id) {

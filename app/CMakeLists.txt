@@ -28,7 +28,7 @@ qt_add_library(ytm_ui STATIC)
 # Player view state (7.1 to 7.13), shared by the player bar, Now Playing, queue and mini player.
 set_source_files_properties(qml/player/PlayerUi.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 # Phone tokens and the open-overlay stack (14.5.1, 14.5.3).
-set_source_files_properties(qml/mobile/MTokens.qml qml/mobile/MOverlays.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+set_source_files_properties(qml/mobile/MTokens.qml qml/mobile/MOverlays.qml qml/mobile/MOffline.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 qt_add_qml_module(ytm_ui
         URI YtmDesktop
         VERSION 1.0
@@ -219,6 +219,8 @@ qt_add_qml_module(ytm_ui
             qml/mobile/MNavigator.qml
             qml/mobile/MNowPlaying.qml
             qml/mobile/MOverlays.qml
+            qml/mobile/MOffline.qml
+            qml/mobile/MDownloadRing.qml
             qml/mobile/MPage.qml
             qml/mobile/MPageStack.qml
             qml/mobile/MPlayerSource.qml

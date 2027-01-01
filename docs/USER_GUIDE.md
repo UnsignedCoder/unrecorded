@@ -321,7 +321,7 @@ Themes and skins in depth: [ui/THEMING_AND_SKINS.md](ui/THEMING_AND_SKINS.md).
 
 ## Offline and downloads
 
-- **Downloading:** right-click a song and choose **Download**. Downloaded songs play without a connection, and the player bar says "Downloaded". Manage them in **Settings > Storage**.
+- **Downloading:** right-click a song and choose **Download**. Downloaded songs play without a connection, and the player bar says "Downloaded". Manage them in **Settings > Storage**. A download that was interrupted continues where it stopped, also after a restart.
 - **The cache:** songs you've played are kept for a while so they start instantly next time. The cache stays within the size you set, and **Clear cache** empties it without touching downloads.
 - **Encrypted:** downloads and cached music are stored encrypted on your PC. They play only in Unrecorded on this PC; they aren't music files you can copy elsewhere.
 - **Offline:** without a connection, your library and history still open from your PC. Downloaded and cached songs play; songs that need the internet are greyed out.
