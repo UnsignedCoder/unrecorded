@@ -69,7 +69,7 @@ if (NOT DEPS_INCLUDE AND EXISTS ${REPO}/build/android-debug/vcpkg_installed/arm6
     set(DEPS_INCLUDE ${REPO}/build/android-debug/vcpkg_installed/arm64-android-ytm/include)
 endif ()
 if (NOT DEPS_INCLUDE)
-    foreach (_skip IN LISTS YTM_ENGINE_SEAM_SOURCES_POSIX_DEPS PORTABLE_DEPS)
+    foreach (_skip IN LISTS YTM_ENGINE_SEAM_SOURCES_POSIX_DEPS YTM_ENGINE_SEAM_SOURCES_ANDROID_DEPS PORTABLE_DEPS)
         list(REMOVE_ITEM FILES ${_skip})
         message(STATUS "skip  engine/${_skip} (no Android vcpkg headers; pass -DDEPS_INCLUDE)")
     endforeach ()

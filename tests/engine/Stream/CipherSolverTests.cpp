@@ -119,6 +119,59 @@ TEST(CipherSolver, FIXTURE_RecordedPlayersSolveToRecordedOutputs) {
     }
 }
 
+// 14.1.6: code loaded into a box dies with it. After the box is replaced (here a host timeout; on
+// Android also the 60 s idle unbind) Solve puts the solver and the cached player back by itself;
+// without a disk cache it says so and the next PreparePlayer starts over.
+TEST(CipherSolver, FIXTURE_SolveSurvivesAReplacedBox) {
+#ifdef NDEBUG
+    GTEST_SKIP() << "release boxes have no stall op";
+#endif
+    const std::filesystem::path Dir = YTM_LOCAL_FIXTURES_DIR;
+    std::filesystem::path JsPath;
+    std::error_code Ec;
+    for (const auto& Entry : std::filesystem::directory_iterator(Dir, Ec)) {
+        const std::string Name = Entry.path().filename().string();
+        if (Name.starts_with("base_") && Name.ends_with(".js") && std::filesystem::exists(Dir / (Name.substr(0, Name.size() - 3) + ".pairs.json"))) {
+            JsPath = Entry.path();
+            break;
+        }
+    }
+    if (JsPath.empty()) {
+        GTEST_SKIP() << "no recorded player (run: ytm-cli record-player)";
+    }
+    const std::string Name = JsPath.filename().string();
+    const std::string PlayerId = Name.substr(5, Name.size() - 8);
+    std::ifstream JsFile(JsPath, std::ios::binary);
+    const std::string Js{std::istreambuf_iterator<char>(JsFile), std::istreambuf_iterator<char>()};
+    std::ifstream PairsFile(Dir / ("base_" + PlayerId + ".pairs.json"), std::ios::binary);
+    const auto Pairs = nlohmann::json::parse(PairsFile);
+    std::vector<std::string> N;
+    for (const auto& [In, Out] : Pairs.at("n").items()) { N.push_back(In); }
+
+    const auto Cache = Testing::TestTempDir("ytm-replaced-box-cache");
+    std::filesystem::remove_all(Cache, Ec);
+    JsSandbox Box(JsboxDir() / "ytm-jsbox.exe");
+    CipherSolver Solver(Box, JsboxDir() / "ejs", Cache);
+    ASSERT_TRUE(Solver.PreparePlayer(PlayerId, Js));
+    const std::uint64_t First = Box.CurrentBox();
+    ASSERT_FALSE(Box.StallForTest(std::chrono::seconds(30), std::chrono::milliseconds(200))) << "the host gives up on the wedged box";
+    EXPECT_EQ(Box.CurrentBox(), 0u);
+    auto Solved = Solver.Solve({}, N);
+    ASSERT_TRUE(Solved) << Solved.error().ToString();
+    EXPECT_NE(Box.CurrentBox(), First);
+    for (const auto& [In, Out] : Pairs.at("n").items()) { EXPECT_EQ(Solved->N.at(In), Out.get<std::string>()); }
+
+    CipherSolver Uncached(Box, JsboxDir() / "ejs");
+    ASSERT_TRUE(Uncached.PreparePlayer(PlayerId, Js));
+    ASSERT_FALSE(Box.StallForTest(std::chrono::seconds(30), std::chrono::milliseconds(200)));
+    const auto Lost = Uncached.Solve({}, N);
+    ASSERT_FALSE(Lost);
+    EXPECT_EQ(Lost.error().Code, ErrorCode::InvalidState);
+    EXPECT_FALSE(Uncached.IsPrepared(PlayerId));
+    ASSERT_TRUE(Uncached.PreparePlayer(PlayerId, Js));
+    EXPECT_TRUE(Uncached.Solve({}, N));
+}
+
 // M6 security pass: player code runs in the same JS context as our glue and can redefine
 // ytmSolve/JSON. Hostile reply shapes must be errors, never a crash (nlohmann value()/at()
 // throw), and a poisoned prepared player (and its disk cache) must be dropped so a restart

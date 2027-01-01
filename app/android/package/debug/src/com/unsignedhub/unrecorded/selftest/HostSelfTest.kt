@@ -10,7 +10,9 @@ import com.unsignedhub.unrecorded.EngineHost
 /**
  * The AndroidHost self-test (ROADMAP 14.2.2, 14.1.3; ADR-0293), debug builds only. A plain
  * Instrumentation, so no test library is added to the build: `am instrument -w -e userCa <path>
- * -e tlsUrl <url> -e proxy <host:port> com.unsignedhub.unrecorded/.selftest.HostSelfTest`.
+ * -e tlsUrl <url> -e proxy <host:port> [-e playerJs <base.js> -e playerPairs <pairs.json>]
+ * com.unsignedhub.unrecorded/.selftest.HostSelfTest`. The player fixture drives the JS sandbox's
+ * signature/n-param checks (14.1.6); without it they are skipped.
  * The checks run in native code (HostSelfTest.cpp) against the real C++ AndroidHost; this class
  * adds the AndroidCAStore check that needs Java, and reports the result to `am instrument`.
  */
@@ -39,7 +41,8 @@ class HostSelfTest : Instrumentation() {
                 ok = ok && pass
                 report.append(if (pass) "PASS" else "FAIL").append(" AndroidCAStore lists the user-installed CA under user: ($users)\n")
             }
-            val native = nativeRun(userCa, args.getString("tlsUrl") ?: "", args.getString("proxy") ?: "")
+            val native = nativeRun(userCa, args.getString("tlsUrl") ?: "", args.getString("proxy") ?: "",
+                args.getString("playerJs") ?: "", args.getString("playerPairs") ?: "")
             report.append(native)
             ok = ok && native.trimEnd().endsWith("RESULT ok")
         } catch (e: Throwable) {
@@ -54,6 +57,6 @@ class HostSelfTest : Instrumentation() {
     private companion object {
         const val TAG = "ytm.selftest"
 
-        @JvmStatic external fun nativeRun(userCaPath: String, tlsUrl: String, expectProxy: String): String
+        @JvmStatic external fun nativeRun(userCaPath: String, tlsUrl: String, expectProxy: String, playerJs: String, playerPairs: String): String
     }
 }

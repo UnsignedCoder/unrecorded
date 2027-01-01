@@ -13,11 +13,14 @@
 #include <functional>
 #include <string>
 
+#include "engine/Public/Core/Result.h"
+
 #define YTM_HOST_API __attribute__((visibility("default")))
 
 namespace unsignedhx {
 class Engine;
-}
+struct EngineOptions;
+} // namespace unsignedhx
 
 namespace unsignedhx::android {
 
@@ -50,12 +53,21 @@ public:
     void NoteMainExited();
 
     /**
-     * The Engine, created on first use with the AndroidHost and the output gate; null if creation
-     * failed (logged) or the directories aren't set yet. Thread-safe; lives until the process ends.
+     * The process's engine, created on the first call with these options and the Android host
+     * (GetAndroidHost); later calls return the same engine and ignore their options. Blocks while
+     * another thread is creating it. The engine lives until the process dies, so the UI and the
+     * playback service share one (ADR-0253, ADR-0326). Whatever the options, the host adds the
+     * output gate (ADR-0331) and, in fixture mode, the offline host (ADR-0334). A failed creation
+     * is returned and retried by the next call.
      */
-    Engine* GetEngine();
-    /** The Engine if it exists, without creating it. */
-    Engine* PeekEngine() const;
+    Result<Engine*> AcquireEngine(const EngineOptions& Options);
+    /**
+     * The engine, created with default options if nothing in the process made it yet (the media
+     * service started before any UI); null if creation failed (logged).
+     */
+    Engine* EnsureEngine();
+    /** The engine if it exists, else null (never creates it). */
+    Engine* GetEngine() const;
 
     /**
      * Debug builds only (ADR-0334): before the Engine exists, seals locally made test tracks into

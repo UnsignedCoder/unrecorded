@@ -68,6 +68,14 @@ QtObject {
     })
     property int skips: 0
 
+    // --- Sleep timer: the requests are shown as if the engine had taken them (no countdown) ---
+    property string sleepTimerMode: "off"
+    property real sleepTimerRemaining: 0
+    readonly property bool sleepTimerActive: sleepTimerMode !== "off"
+    function startSleepTimer(minutes) { sleepTimerMode = "duration"; sleepTimerRemaining = minutes * 60000 }
+    function sleepAtEndOfTrack() { sleepTimerMode = "endOfTrack"; sleepTimerRemaining = Math.max(0, duration - position) }
+    function cancelSleepTimer() { sleepTimerMode = "off"; sleepTimerRemaining = 0 }
+
     /** What the pages last asked to play (tests read it). */
     property string lastContext: ""
     /** Plays track maps from the pages: they become the demo queue. */

@@ -24,6 +24,7 @@ add_executable(ytm_engine_tests
         engine/Core/FsNoThrowTests.cpp
         engine/Core/AwaitCompletionTests.cpp
         engine/Diagnostics/DiagnosticsTests.cpp
+        engine/Diagnostics/CrashTraceTests.cpp
         engine/Auth/AccountIdentityTests.cpp
         engine/Auth/AccountDirectoryTests.cpp
         engine/Auth/AccountFilesTests.cpp
@@ -31,7 +32,9 @@ add_executable(ytm_engine_tests
         engine/Auth/SecretProtectorTests.cpp
         engine/Auth/WebView2RuntimeTests.cpp
         engine/Auth/LoginProfileTests.cpp
+        engine/Auth/PlatformLoginTests.cpp
         engine/Net/HttpClientTests.cpp
+        engine/Net/NetworkPolicyTests.cpp
         engine/InnerTube/InnerTubeTests.cpp
         engine/InnerTube/ParserTests.cpp
         engine/InnerTube/PagesV3Tests.cpp
@@ -76,9 +79,11 @@ add_executable(ytm_engine_tests
         engine/Stream/StreamResolverTests.cpp
         engine/Stream/StreamSourceTests.cpp
         engine/Playback/FallbackBackendTests.cpp
+        engine/Playback/FallbackViewTests.cpp
         engine/Playback/PlaybackReporterTests.cpp
         engine/Playback/PlaybackControllerTests.cpp
         engine/Playback/PlaybackSessionStateTests.cpp
+        engine/Playback/SleepTimerTests.cpp
         engine/Playback/TrackTransitionTests.cpp
         engine/Api/EngineApiTests.cpp
         engine/Api/EngineLayoutTests.cpp
@@ -107,7 +112,9 @@ add_executable(ytm_engine_tests
         engine/Migration/MatcherPlannerTests.cpp
         engine/Migration/MigrationServiceTests.cpp
 )
-target_link_libraries(ytm_engine_tests PRIVATE ytm_engine GTest::gtest GTest::gtest_main unofficial::sqlite3::sqlite3)
+# Own main(): LIVE_* tests run only with YTM_TESTS_USE_REAL_PROFILE=1, whatever the filter (common/LiveTestMain.cpp).
+target_link_libraries(ytm_engine_tests PRIVATE ytm_engine GTest::gtest unofficial::sqlite3::sqlite3)
+target_sources(ytm_engine_tests PRIVATE common/LiveTestMain.cpp)
 # Never the real profile unless YTM_TESTS_USE_REAL_PROFILE=1 (the win-debug-live preset; tests/common/TestHomeGuard.cpp).
 target_sources(ytm_engine_tests PRIVATE common/TestHomeGuard.cpp)
 

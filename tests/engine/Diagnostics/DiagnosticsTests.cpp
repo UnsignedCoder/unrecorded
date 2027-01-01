@@ -338,3 +338,45 @@ TEST(DiagnosticBundle, CollectsRedactedLogsAndCrashReports) {
     EXPECT_FALSE(DiagnosticBundle::Write(Request));
     std::filesystem::remove_all(Root, Ec);
 }
+
+TEST(DiagnosticBundle, MergesAndroidCrashDirNewestFirst) {
+    // Android keeps the Java crash writer's and the exit-info reader's reports in files/crash
+    // (ADR-0322); they join the logs folder's, by name (= time), and are redacted the same way.
+    const std::filesystem::path Root = Testing::TestTempDir("ytm-bundle-crashdir");
+    std::error_code Ec;
+    std::filesystem::remove_all(Root, Ec);
+    std::filesystem::create_directories(Root / "logs");
+    std::filesystem::create_directories(Root / "crash");
+    std::filesystem::create_directories(Root / "out");
+    WriteFile(Root / "logs" / "crash-20261201-100000.txt", "native from logs\n");
+    WriteFile(Root / "crash" / "crash-20261231-235959-java.txt", "java crash at /data/user/0/com.unsignedhub.unrecorded/files Cookie: SID=abc\n");
+    WriteFile(Root / "crash" / "crash-20261230-120000-exit-native.txt", "exit\n");
+    WriteFile(Root / "crash" / "exit-seen", "123");
+    DiagnosticBundle::Request Request;
+    Request.LogsDir = Root / "logs";
+    Request.CrashDir = Root / "crash";
+    Request.OutputFolder = Root / "out";
+    Result<std::filesystem::path> Written = DiagnosticBundle::Write(Request);
+    ASSERT_TRUE(Written) << Written.error().ToString();
+    const auto Files = ReadZip(ReadFile(*Written));
+    EXPECT_TRUE(Files.contains("crashes/crash-20261201-100000.txt"));
+    ASSERT_TRUE(Files.contains("crashes/crash-20261231-235959-java.txt"));
+    EXPECT_TRUE(Files.contains("crashes/crash-20261230-120000-exit-native.txt"));
+    EXPECT_FALSE(Files.contains("crashes/exit-seen"));
+    const std::string& Java = Files.at("crashes/crash-20261231-235959-java.txt");
+    ExpectGone(Java, {"SID=abc", "com.unsignedhub.unrecorded/files"});
+    EXPECT_NE(Java.find("<app-data>"), std::string::npos) << Java;
+
+    // The same folder twice is read once.
+    Request.CrashDir = Request.LogsDir;
+    std::filesystem::remove_all(Root / "out", Ec);
+    std::filesystem::create_directories(Root / "out");
+    Written = DiagnosticBundle::Write(Request);
+    ASSERT_TRUE(Written);
+    int Crashes = 0;
+    for (const auto& [Name, Data] : ReadZip(ReadFile(*Written))) {
+        Crashes += Name.starts_with("crashes/") ? 1 : 0;
+    }
+    EXPECT_EQ(Crashes, 1);
+    std::filesystem::remove_all(Root, Ec);
+}

@@ -14,7 +14,7 @@
 
 #include <nlohmann/json.hpp>
 
-#include "engine/Public/Core/Json.h"
+#include "engine/Private/Stream/JsBoxReply.h"
 #include "engine/Public/Core/LogCategories.h"
 
 namespace unsignedhx {
@@ -79,31 +79,8 @@ namespace {
             }
         }
     }
-    /** One reply line from the box, type-checked: the box is hostile once player code runs in it. */
-    struct BoxReply {
-        bool bOk = false;
-        std::string Value;
-        std::string Error;
-    };
-    BoxReply ParseBoxReply(const std::string& Line) {
-        BoxReply Out;
-        Result<nlohmann::json> Json = ParseJson(Line, JsonLimits{.MaxDepth = 4, .MaxBytes = 16 * 1024 * 1024});
-        if (!Json || !Json->is_object()) {
-            Out.Error = "malformed reply";
-            return Out;
-        }
-        const auto Ok = Json->find("ok");
-        Out.bOk = Ok != Json->end() && Ok->is_boolean() && Ok->get<bool>();
-        if (const auto Result = Json->find("result"); Result != Json->end() && Result->is_string()) {
-            Out.Value = Result->get<std::string>();
-        }
-        if (const auto Error = Json->find("error"); Error != Json->end() && Error->is_string()) {
-            Out.Error = Error->get<std::string>().substr(0, 500);
-        } else if (!Out.bOk) {
-            Out.Error = "?";
-        }
-        return Out;
-    }
+    /** One reply line from the box, type-checked: the box is hostile once player code runs in it (JsBoxReply.h). */
+    JsBoxReply::Parsed ParseBoxReply(const std::string& Line) { return JsBoxReply::Parse(Line); }
 } // namespace
 
 struct JsSandbox::Impl {
@@ -137,6 +114,7 @@ void JsSandbox::Kill() {
         TerminateJobObject(Pimpl->Job, 1); // closing the job (KILL_ON_JOB_CLOSE) would also do it
     }
     Pimpl.reset();
+    RunningBox = 0;
 }
 
 Result<void> JsSandbox::EnsureStarted() {
@@ -284,6 +262,7 @@ Result<void> JsSandbox::EnsureStarted() {
     CloseHandle(Info.hThread);
     State->Process = Info.hProcess;
     Pimpl = std::move(State);
+    RunningBox = ++BoxStarts;
     YTM_LOG(LogStream, Debug, "JS sandbox started (AppContainer, no capabilities, job-confined)");
     return {};
 }
@@ -366,7 +345,7 @@ Result<void> JsSandbox::Load(const std::string& Source, const std::chrono::milli
     if (!Reply) {
         return std::unexpected(Reply.error());
     }
-    const BoxReply Parsed = ParseBoxReply(*Reply);
+    const JsBoxReply::Parsed Parsed = ParseBoxReply(*Reply);
     if (!Parsed.bOk) {
         return MakeError(ErrorCode::ParseError, "JS load failed: " + Parsed.Error);
     }
@@ -380,11 +359,25 @@ Result<std::string> JsSandbox::Call(const std::string& Function, const std::vect
     if (!Reply) {
         return std::unexpected(Reply.error());
     }
-    const BoxReply Parsed = ParseBoxReply(*Reply);
+    const JsBoxReply::Parsed Parsed = ParseBoxReply(*Reply);
     if (!Parsed.bOk) {
         return MakeError(ErrorCode::ParseError, "JS call failed: " + Parsed.Error);
     }
     return Parsed.Value;
+}
+
+Result<void> JsSandbox::StallForTest(const std::chrono::milliseconds Sleep, const std::chrono::milliseconds Timeout) {
+    std::scoped_lock Lock(Mutex);
+    const nlohmann::json Request = {{"id", ++NextId}, {"op", "stall"}, {"ms", Sleep.count()}, {"timeout_ms", Timeout.count()}};
+    Result<std::string> Reply = Roundtrip(Request.dump(), Timeout);
+    if (!Reply) {
+        return std::unexpected(Reply.error());
+    }
+    const JsBoxReply::Parsed Parsed = ParseBoxReply(*Reply);
+    if (!Parsed.bOk) {
+        return MakeError(ErrorCode::ParseError, "stall refused: " + Parsed.Error);
+    }
+    return {};
 }
 
 Result<std::uint32_t> JsSandbox::GetChildIntegrityRid() {
@@ -469,6 +462,10 @@ Result<JsSandbox::Isolation> JsSandbox::Inspect() {
     }
     return Out;
 }
+
+// The desktop box is a child process: no platform host, and the job lives as long as the engine.
+void JsSandbox::SetPlatformHost(std::shared_ptr<IAndroidHost>) {}
+void JsSandbox::SetIdleTimeout(std::chrono::milliseconds) {}
 
 Result<void> JsSandbox::Reset() {
     std::scoped_lock Lock(Mutex);

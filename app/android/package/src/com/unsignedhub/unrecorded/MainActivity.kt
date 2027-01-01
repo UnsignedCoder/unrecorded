@@ -3,10 +3,13 @@ package com.unsignedhub.unrecorded
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.ApplicationInfo
+import android.content.res.Configuration
 import android.os.Bundle
+import android.os.SystemClock
 import android.util.Log
 import android.view.KeyEvent
 import androidx.annotation.OptIn
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
@@ -25,6 +28,13 @@ class MainActivity : QtActivity() {
     private var controller: ListenableFuture<MediaController>? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // The system splash (ADR-0328) stays until Qt's first frame (hideSplashScreen below), at most
+        // SPLASH_MAX_MS. Installed before super.onCreate: it sets the post-splash theme, which also
+        // keeps Qt from choosing its own.
+        val splashStart = SystemClock.uptimeMillis()
+        installSplashScreen().setKeepOnScreenCondition {
+            !AndroidUi.splashReleased && SystemClock.uptimeMillis() - splashStart < SPLASH_MAX_MS
+        }
         EngineHost.initialise(this)
         EngineHost.attach("activity")
         val before = EngineHost.status()
@@ -35,13 +45,54 @@ class MainActivity : QtActivity() {
             super.onCreate(savedInstanceState)
             return
         }
+        // Debug fixture mode (ADR-0334) must be on before Qt's main() creates the engine for the UI,
+        // so a cold start with DEBUG_FIXTURES or DEBUG_JAM seeds the tracks here, on this thread
+        // (seconds, debug builds only). A running engine can't switch; the handler below says so.
+        if (debuggable() && intent?.action in FIXTURE_ACTIONS && !before.contains("engine=on") &&
+            EngineSession.fixturesAvailable()) {
+            Log.i(TAG, "fixtures before the engine: ${EngineSession.enableFixtures()}")
+        }
         super.onCreate(savedInstanceState)
+        AndroidUi.attach(this)
+        FallbackPlayer.attach(this)
         handleIntent(intent)
+        LinkIntents.handle(this, intent, savedInstanceState)
+        if (savedInstanceState == null) Diagnostics.handleDebugIntent(this, intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        AndroidUi.onResume(this) // after Qt's, so the predictive back callback is on top (ADR-0327)
+    }
+
+    override fun onPause() {
+        AndroidUi.onPause(this)
+        super.onPause()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        AndroidUi.onConfigurationChanged()
+    }
+
+    @Deprecated("Activity result API: Qt's activity has no ActivityResultRegistry")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (AndroidUi.onActivityResult(this, requestCode, resultCode, data)) return
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
+    }
+
+    /** Qt's first frame (main.cpp calls QAndroidApplication::hideSplashScreen): the system splash goes. */
+    override fun hideSplashScreen(duration: Int) {
+        AndroidUi.releaseSplash()
+        super.hideSplashScreen(duration)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleIntent(intent)
+        LinkIntents.handle(this, intent, null)
+        Diagnostics.handleDebugIntent(this, intent)
     }
 
     /**
@@ -54,12 +105,25 @@ class MainActivity : QtActivity() {
         return super.dispatchKeyEvent(event)
     }
 
+    /** The fallback player plays only while the app is visible (ADR-0258, ADR-0349). */
+    override fun onStart() {
+        super.onStart()
+        FallbackPlayer.setVisible(this, true)
+    }
+
+    override fun onStop() {
+        FallbackPlayer.setVisible(this, false)
+        super.onStop()
+    }
+
     override fun onDestroy() {
         controller?.let(MediaController::releaseFuture)
         controller = null
         var keep = !isChangingConfigurations
         Log.i(TAG, "onDestroy (finishing=$isFinishing, keepProcess=$keep): ${EngineHost.status()}")
+        FallbackPlayer.detach(this)
         if (keep) keep = QtLifetime.retainQt(this)
+        AndroidUi.detach(this)
         super.onDestroy()
         if (keep) QtLifetime.terminateQt(this)
     }
@@ -73,7 +137,7 @@ class MainActivity : QtActivity() {
      */
     private fun handleIntent(intent: Intent?) {
         if (intent == null) return
-        val debug = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+        val debug = debuggable()
         when {
             intent.getBooleanExtra(QtLifetime.EXTRA_RESUME, false) -> withController { it.play() }
             debug && intent.action == ACTION_DEBUG_PLAY -> withController { it.play() }
@@ -96,6 +160,8 @@ class MainActivity : QtActivity() {
         }
     }
 
+    private fun debuggable() = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+
     private fun withController(action: (MediaController) -> Unit) {
         val future = controller ?: MediaController.Builder(this, SessionToken(this, ComponentName(this, PlaybackService::class.java)))
             .buildAsync().also { controller = it }
@@ -110,6 +176,7 @@ class MainActivity : QtActivity() {
 
     private companion object {
         const val TAG = "ytm.main"
+        const val SPLASH_MAX_MS = 3000L
         val MEDIA_KEYS = setOf(KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE,
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_STOP, KeyEvent.KEYCODE_MEDIA_NEXT,
             KeyEvent.KEYCODE_MEDIA_PREVIOUS, KeyEvent.KEYCODE_MEDIA_REWIND, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD,
@@ -118,5 +185,6 @@ class MainActivity : QtActivity() {
         const val ACTION_DEBUG_FIXTURES = "com.unsignedhub.unrecorded.action.DEBUG_FIXTURES"
         const val ACTION_DEBUG_JAM = "com.unsignedhub.unrecorded.action.DEBUG_JAM"
         const val ACTION_DEBUG_JAM_LEAVE = "com.unsignedhub.unrecorded.action.DEBUG_JAM_LEAVE"
+        val FIXTURE_ACTIONS = setOf(ACTION_DEBUG_FIXTURES, ACTION_DEBUG_JAM)
     }
 }

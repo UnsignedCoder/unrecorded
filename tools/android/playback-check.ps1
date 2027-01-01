@@ -123,9 +123,8 @@ Shell @('wm', 'dismiss-keyguard') | Out-Null
 Invoke-YtmAdb $serial @('logcat', '-c') | Out-Null
 Note "serial=$serial sdk=$sdk"
 
-# 1. Play from a foreground action.
-Shell @('am', 'start', '-W', '-n', "$pkg/.MainActivity") | Out-Null
-Start-Sleep 4
+# 1. Play from a foreground action. The first start carries DEBUG_FIXTURES: since the UI creates
+# the engine at once (ADR-0326), fixture mode has to be on before that (ADR-0334).
 Check 'fixture playback starts (session PLAYING)' (FixturePlay)
 $first = SessionTitle
 Check "the session shows the fixture title ($first)" ($first -like 'Fixture tone*')
@@ -161,7 +160,7 @@ Key 'pause'
 Check 'dispatch pause' (WaitState 2)
 Start-Sleep 1
 Check 'no wake lock while paused' (WaitFor { -not (WakeLock) })
-Check 'no Wi-Fi lock while paused' (WaitFor { -not (WifiLock) })
+Check 'no Wi-Fi lock while paused' (WaitFor { -not (WifiLock) } 10) # dumpsys wifi can lag the release by seconds
 Key 'play'
 Check 'dispatch play' (WaitState 3)
 Check 'the wake lock is back while playing' (WaitFor { WakeLock })

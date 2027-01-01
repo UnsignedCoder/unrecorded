@@ -24,7 +24,7 @@ flowchart TB
 ## Layout and naming
 
 - `tests/engine/<Feature>/<Thing>Tests.cpp` mirrors `engine/Public/<Feature>/`.
-- `TEST(Suite, BehaviourInPlainWords)`. Name a test **`LIVE_…`** if it touches the network or the real account. `gtest_discover_tests` labels those `live`, and the default preset excludes them.
+- `TEST(Suite, BehaviourInPlainWords)`. Name a test **`LIVE_…`** if it touches the network or the real account. `gtest_discover_tests` labels those `live`, and the default preset excludes them. `ytm_engine_tests` has its own `main()` (`tests/common/LiveTestMain.cpp`) that also drops every `LIVE_*` test from the gtest filter unless `YTM_TESTS_USE_REAL_PROFILE=1` is set, so a broad `--gtest_filter` or a `ctest --rerun-failed` that lost `-LE` can't reach YouTube.
 - Tests never touch the real `%APPDATA%` (ADR-0214). `tests/common/TestHomeGuard.cpp` is linked into every test runner and runs before `main()`: unless `YTM_DESKTOP_HOME` is already set (a deliberate choice) or `YTM_TESTS_USE_REAL_PROFILE=1` is set for a deliberate live run (selecting `LIVE_` tests alone is not enough), it points `YTM_DESKTOP_HOME` at a home of the process's own, `<root>\p<pid>`, created empty and removed at exit (`YTM_TESTS_KEEP_HOME=1` keeps it). Scratch fixtures go in the same home through `Testing::TestTempDir(name)` (`tests/common/TestTempDir.h`), never a shared `%TEMP%` path. ctest sets `<root>` with `YTM_TEST_HOME_ROOT=<build>/…/test-home`; by hand it is `%TEMP%\ytm-tests-home`. Homes left by a crashed process are pruned by the next run (junctions are unlinked, never followed). ctest runs every gtest case as its own process in parallel, so before this one case's `queue.json`, settings or page cache could land in another's (`EngineApi.QueueSurvivesARestart` and `ytm_page_frame_tests` failed under the full parallel run and passed alone).
 
 ```mermaid
@@ -81,11 +81,13 @@ If popups never open, pages stay on their placeholder or `windowShown` never com
 
 **Crash test (9.9).** `CrashReporter.WritesAReportForEachKindOfCrash` re-runs `ytm_engine_tests` as a child (`--gtest_filter=CrashReporter.CrashChild --gtest_catch_exceptions=0`, mode and folder in `YTM_CRASH_TEST_MODE` / `YTM_CRASH_TEST_DIR`) with error dialogs off, crashes it four ways and checks each `crash-*.txt`. The app has no crash command.
 
+**Links and Android crashes (14.2.4, 14.2.5).** `ytm_link_tests` runs `LinkIntake` and `LinkInbox` on the desktop: the strict VIEW path, link extraction from shared text, search suggestions, the cold-start inbox, every file in `tests/fuzz/corpus/links` (one link or shared text per file; add a file for each new case) and 20 000 seeded mutations of them, checking that every accepted link also parses in `LinkRouter`. `CrashTraceTests` (in `ytm_engine_tests`) builds tombstones with a small protobuf writer and mutates them 5 000 times. `tst_mobile_links.qml` checks that only page links act without a tap. On the emulator (debug APK, no phone): `adb shell am start -a android.intent.action.VIEW -d 'unrecorded://…'`, `am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT '…'`, and `am start -n com.unsignedhub.unrecorded/.MainActivity -a com.unsignedhub.unrecorded.action.TEST_CRASH --es kind java|native`; after a restart, Settings > About counts the reports in `files/crash` (`run-as com.unsignedhub.unrecorded ls files/crash`). `ui-check.ps1` opens the bundle's share sheet through the UiCheck `diagnostics` action.
+
 **Live a11y probe.** A UI Automation script (`System.Windows.Automation` from PowerShell) can list the running app's focusable elements and their names, and press Tab by posting `WM_KEYDOWN` to the app's own window (nothing goes to the window in front). Always start the app with a throwaway `YTM_DESKTOP_HOME` and close it afterwards.
 
 Assert behaviour, not positioner geometry: Column/Row lay out only when the window renders a frame.
 
-**Phone shell (14.5).** `tst_mobile_components.qml` and `tst_mobile_shell.qml` test the phone components and shell at 412×915 dp with made-up content (`MDemoContent`, `MDemoPlayer`) and a simulated platform (`MobilePlatform.simulate`, reset in `cleanup()`). They cover per-tab back stacks, the Back order, size classes, insets, predictive back, sheets (drag, detents, focus in and out), the 48 dp hit-area walk, and no clipped text at 200 % font. Lessons from writing them:
+**Phone shell (14.5).** `tst_mobile_components.qml` and `tst_mobile_shell.qml` test the phone components and shell at 412×915 dp with made-up content (`MDemoContent`, `MDemoPlayer`) and a simulated platform (`MobilePlatform.simulate`, reset in `cleanup()`). They cover per-tab back stacks, the Back order, size classes, insets, predictive back, sheets (drag, detents, focus in and out), the 48 dp hit-area walk, and no clipped text at 200 % font. `tst_mobile_firstrun.qml` covers the first run (14.5.7): the three steps, Back, Skip, sign-in success and failure, the data choices written to Settings, the tips that follow the system, and the shell only after it is done. Lessons from writing them:
 - Drag with the helpers `slowDrag` and `fling`. Synthetic events have tiny timestamps, so `centroid.velocity` is meaningless; components measure speed on the wall clock (`MVelocity`). Map points to the TestCase once: an item that moves under the pointer feeds back into the drag.
 - `tryCompare` evaluates its expected value once. For geometry that settles, use `tryVerify(() => near(...))`.
 - `MPageStack` syncs on the next turn. Wait with `settled(shell)`, which also covers a pending sync. Wait for the first frame (`waitForRendering`) before reading positions, and for a sliding panel to finish before clicking in it.
@@ -292,7 +294,7 @@ Each scenario prints its checks and writes `chaos/results/<name>.json`. `gateway
 The engine's platform classes have one portable header and a `.cpp` per platform (`engine/PlatformSources.cmake`). Host-side tests for the seams:
 
 - `PortableHeaders.PublicEngineHeadersHaveNoWindowsTypes` reads every header under `engine/Public` outside `Platform/Win` and fails on `wchar_t`, `std::wstring`, wide literals, `<windows.h>` and Win32 types (ADR-0265).
-- `AndroidHost.*` and `NetworkMonitor.HostDrivenReportsOnlyChanges` drive the engine through `tests/engine/Api/FakeAndroidHost.h`, the in-memory `IAndroidHost` (its "Keystore" is a test double, not cryptography). Later Android ports (Keystore 14.1.2, CA roots 14.1.3) test against it.
+- `AndroidHost.*` and `NetworkMonitor.HostDrivenReportsOnlyChanges` drive the engine through `tests/engine/Api/FakeAndroidHost.h`, the in-memory `IAndroidHost` (its "Keystore" is a test double, not cryptography). Later Android ports (Keystore 14.1.2, CA roots 14.1.3) test against it. `NetworkPolicy.*` (the policy table, the conditions callback, the downloader hold, the engine on a metered network and under Data Saver) and `SleepTimer.*` (a fake clock: fade curve, pause, end of track, cancel) use it too; `tst_player.qml` and `tst_mobile_nowplaying.qml` cover the sleep timer's desktop and phone UI with no engine.
 - `PathsRoots.*`, `SafeFsHandle.*`, `SecureMemory.*`: the portable APIs of Paths, SafeFs and SecureMemory, written so they also run on POSIX.
 
 **Jam transport conformance** (14.1.7, ADR-0275): `JamTransportConformance/*` in `ytm_engine_tests` (fast suite, no label) runs the same tests against every `IJamTransport` built for the host: `WinHttp` and `Curl` on Windows, `Curl` elsewhere. `SetUpTestSuite` starts `tests/engine/Jam/ws-conformance-server.mjs` (Node built-ins only, no `npm ci`) on 127.0.0.1 with ephemeral ports. The server makes a throwaway ECDSA CA and leaf for 127.0.0.1 at start-up and hands the CA PEM and both SHA-256s to the tests over stdout; it exits when its stdin closes. The suite covers REST headers, bodies, status codes, redirects, the body cap and timeouts; the loopback-only rule for http/ws; WebSocket echo, fragments around a ping, automatic pongs, 1 MB messages, the 1009/1003/1005/1006 close codes, a client close code reaching the server, Abort from another thread, sends while receiving, back-pressure from a stalled server, a refused upgrade and a connect timeout; TLS refusal of an untrusted certificate and (curl only, since WinHTTP needs the CA in the Windows store) the leaf SHA-256 from `CURLINFO_CERTINFO`. Without `node` on PATH the suite skips. Keep both transports green when changing either one.
@@ -330,6 +332,48 @@ What differs from the desktop run:
 - **ytm-cli** runs offline: `android_cli_version`, `android_cli_paths` and `android_cli_scrub` (a recorded fixture through the scrubber into the run's scratch home, `@HOME@`).
 - **Crypto known-answer vectors** (`CryptoVectors.*`, `ConnectCrypto.*`) run unchanged against the OpenSSL backend; so do the 4 GiB refusals, which found a missing size check in the POSIX AES-GCM and HMAC (fixed: they refuse inputs over 4 GiB like Windows).
 - The search benchmark has an optimised twin, `Optimised.SearchEngine.FiftyThousandTracksUnderBudget` (`ytm_search_bench_tests`, -O2 NDEBUG), for the PERFORMANCE.md number. The emulator is not the reference phone.
+- **The JS sandbox** (14.1.6, ADR-0339). `JsSandboxTests` and `CipherSolverTests` stay Windows-only in ctest: a bare executable can't bind the isolated `JsBoxService`. Their Android counterparts run inside the app, in the debug-only `HostSelfTest` instrumentation, against the real service: run `tools\android\host-selftest.ps1 -Serial <emulator> -Apk <debug apk> -PlayerFixture local\fixtures\base_<id>.js` once per image (API 30 and 37). It checks the box's isolation through `Inspect()` (isolated UID, `Seccomp: 2` with our own filter, `socket()` fails with `EPERM`, no access to the app's data), the limits and deadline, the host timeout and rebind, the idle unbind, the watchdog, and the recorded player's signature and n outputs (pushed for the run and removed after; without `-PlayerFixture` those checks are skipped with a note). No live YouTube traffic.
+
+## Sign-in and fallback WebView tests on the emulator (14.4, ADR-0348)
+
+`selftest.WebSelfTest` (debug APK only) drives the real `LoginActivity`, `FallbackPlayer` and `WebProfile` through the engine's own entry points (`RunInteractiveLogin`, `DeleteLoginProfile`, `WebViewFallbackDriver`). It never loads Google: a debug-only responder answers accounts.google.com and music.youtube.com with made-up pages from `app/android/package/debug/assets/selftest/` after the real allowlists have accepted the request, and the WebView's proxy points at 127.0.0.1:9, so anything else fails on the device. No test signs in.
+
+```powershell
+. .\tools\dev-shell-android.ps1
+.\tools\android\login-selftest.ps1 -Serial emulator-5572 -Apk <android-x64-debug>\app\android\android-build\build\outputs\apk\debug\android-build-debug.apk
+```
+
+The script takes the shared emulator lock (`C:\wt\emu-locks\<serial>`, waits while another run holds it), installs the APK, runs the instrumentation, saves the report and logcat to `-Out`, and fails on any `FAIL` line, a missing `RESULT ok`, or a made-up session value (`selftest-fake-…`) anywhere in logcat. What it checks: the guard (an activity with no sign-in waiting closes and loads nothing), Cancel, add-account mode, sign-out during sign-in, the WebView settings, `FLAG_SECURE`, filtered touches, no JS bridge in the page, hostile links and http blocked, the session through JNI into `CredentialStore` and back, the cookies.txt picker (a wrong file first, then a right one; no persisted URI permission), the fallback bridge (origin and main-frame gate, the desktop parser dropping a malformed message, play, position, duration, seek, cubic volume, an ad, navigation off music.youtube.com refused, background pauses, Play refused in the background, nothing resumes by itself), the wipe (the scan finds the made-up session in the profile's files before, nowhere after, and the cookie database is gone) and a sign-in after the wipe.
+
+Results on 2027-01-01: **API 37** (WebView 145) 60 checks pass; **API 30** (WebView 83) 35 pass: that WebView has no document-start scripts, so the fallback refuses with `WebViewOutdated` (checked) and the bridge checks don't run there. The API 30 image has no Play Store to update its WebView; real API 30 phones get updates.
+
+`selftest.LoginSpike` is not a test: it is the 14.4.0 spike a person runs with `tools/android/login-spike.ps1` (AUTH.md).
+
+## Phone UI on the emulator (14.2.6, 14.5.7)
+
+No phone is ever used: every check of the phone UI's system calls runs on the API 30 and API 37 emulators. `tools/android/ui-check.ps1` drives the debug APK through logcat (tags `ytm.ui`, `ytm.uicheck`, `ytm.host`), `dumpsys`, uiautomator and screenshots. Airplane mode is on for the whole run, and the script reads every setting it changes first and puts it back in `finally` (font scale, animator scale, night mode, the cutout overlay, the system palette, the navigation mode, airplane mode, stay-awake).
+
+```mermaid
+flowchart LR
+    S[ui-check.ps1] -->|settings / cmd overlay / uimode| E[Emulator]
+    S -->|am instrument -e actions| U[UiCheck instrumentation<br/>debug APK only]
+    U -->|nativeRun| M[MobilePlatform<br/>GUI thread]
+    M -->|JNI| A[AndroidUi.kt]
+    A -->|logcat ytm.ui| S
+    E -->|onConfigurationChanged| A
+```
+
+```powershell
+.\tools\android\ui-check.ps1 -Serial emulator-5570 -Apk <apk> [-Out build\ui-check]   # then -Serial emulator-5572
+# -> build\ui-check\<serial>\ui-check.txt (PASS/FAIL lines, RESULT), logcat.txt, screenshots
+```
+
+- **Start:** a cold start after `pm clear` logs `splash: released` (Qt's first frame), MobilePlatform's first `native state:` line, then `engine: created` (the engine after the window, ADR-0210); the screenshot shows the first run.
+- **System state:** font scale 2.0, animator scale 0 and 0.5, dark and light mode, and the tall cutout overlay must each change the `native state:` line (`font=`, `animator=`/`animations=`, `dark=`, `insets=`). On API 31+ a new `theme_customization_overlay_packages` palette must change `accent500=` and show `dynamicColour=1 systemTheme=1`; on API 30 both stay 0.
+- **Calls:** `UiCheck` (`app/android/package/debug/src/.../selftest/UiCheck.kt`, not in release builds) runs a closed list of actions through `MobilePlatform` on the GUI thread (`MobilePlatformAndroid.cpp`, `RunUiCheck`): haptics (each kind's constant and `performed=true` in the log; an unknown kind is refused), keep-screen-on (`FLAG_KEEP_SCREEN_ON` in `dumpsys window`, set and cleared), the obscured-touch filter, the share sheet for text and for a PNG through the FileProvider (the chooser on top, the file staged under a random name), refused shares (HTML, a remote URL), the document picker (a file in Downloads picked in DocumentsUI by uiautomator and copied to `cache/picked/`), the battery list and the notification permission or settings, the signing certificate, and leaving with `moveTaskToBack`.
+- **Predictive back (API 34+):** with gesture navigation, a short edge swipe that comes back logs `back: started` and `back: cancelled`; a long one logs `back: invoked`.
+
+What an emulator can't show: how a haptic feels (the call and the View's answer are checked, not the motor), and the colours a real wallpaper on a given phone would give (the palette path is checked with the system's own palette overlay).
 
 ## Playback service checks on the emulator (14.3)
 

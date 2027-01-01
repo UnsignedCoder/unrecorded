@@ -161,11 +161,14 @@ TestCase {
     function test_destructiveActionsAskFirst() {
         const shell = makeShell()
         let ran = 0
+        verify(!MobilePlatform.obscuredTouchFilter)
         shell.confirmSheet.ask({ title: "Clear the audio cache?", body: "Songs you played are deleted.", acceptText: "Clear", destructive: true, onAccepted: () => ran++ })
         verify(shell.confirmSheet.opened)
+        verify(MobilePlatform.obscuredTouchFilter, "no tapjacking while a confirmation is open (ADR-0325)")
         sheetSettled(shell.confirmSheet)
         mouseClick(findChild(shell.confirmSheet, "confirmCancel"))
         verify(!shell.confirmSheet.opened)
+        verify(!MobilePlatform.obscuredTouchFilter)
         compare(ran, 0)
         shell.confirmSheet.ask({ title: "Clear?", acceptText: "Clear", onAccepted: () => ran++ })
         keyClick(Qt.Key_Escape)
@@ -358,6 +361,10 @@ TestCase {
         MobilePlatform.simulate({ signingCertificate: "AB:CD:EF:01:23:45:67:89:AB" })
         verify(findChild(page, "aboutCertificate").visible)
         compare(findChild(page, "aboutCertificate").text, "AB:CD:EF:01 23:45:67:89 AB")
+        // The diagnostic bundle is the phone's (ADR-0323); the desktop has Help > Diagnostics.
+        verify(!findChild(page, "aboutShareDiagnostics").visible, "no phone bundle off Android")
+        verify(!MobilePlatform.shareDiagnosticBundle())
+        compare(MobilePlatform.crashReports().length, 0)
     }
 
     // --- 14.6.8: banners ---

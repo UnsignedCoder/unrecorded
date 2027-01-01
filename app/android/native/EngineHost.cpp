@@ -15,6 +15,7 @@
 #include "app/android/native/AndroidHost.h"
 #include "app/android/native/PlaybackFixtures.h"
 #include "engine/Public/Api/EngineApi.h"
+#include "engine/Public/Core/Logger.h"
 #include "engine/Public/Core/Paths.h"
 
 namespace unsignedhx::android {
@@ -75,6 +76,9 @@ void EngineHost::InitialiseDirs(const std::string& FilesDir, const std::string& 
     S->FilesDir = FilesDir;
     S->bDirsSet = true;
     S->bFixtures = fixtures::IsEnabled(FilesDir);
+    // The rotating log the diagnostic bundle reads (ADR-0322); logcat keeps getting Warning+ via LogSink.
+    if (!Logger::GetLogger().EnableFileOutput(Paths::GetLogsDir()))
+        __android_log_print(ANDROID_LOG_WARN, Tag, "file log not enabled");
 }
 
 void EngineHost::Attach(const char* Who) {
@@ -94,9 +98,7 @@ void EngineHost::NoteMainExited() {
     __android_log_print(ANDROID_LOG_INFO, Tag, "Qt main() returned: exit %d in pid %d", Exits, static_cast<int>(getpid()));
 }
 
-Engine* EngineHost::PeekEngine() const { return S->TheEngine.load(); }
-
-Engine* EngineHost::GetEngine() {
+Result<Engine*> EngineHost::AcquireEngine(const EngineOptions& Options) {
     if (Engine* Existing = S->TheEngine.load()) return Existing;
     std::lock_guard Create(S->CreateLock);
     if (Engine* Existing = S->TheEngine.load()) return Existing;
@@ -104,39 +106,47 @@ Engine* EngineHost::GetEngine() {
     {
         std::lock_guard Guard(S->Lock);
         if (!S->bDirsSet) {
-            __android_log_print(ANDROID_LOG_ERROR, Tag, "GetEngine before InitialiseDirs");
-            return nullptr;
+            __android_log_print(ANDROID_LOG_ERROR, Tag, "engine: requested before InitialiseDirs");
+            return MakeError(ErrorCode::InvalidState, "EngineHost: directories not set");
         }
         bFixtures = S->bFixtures;
     }
     std::shared_ptr<IAndroidHost> Platform = GetAndroidHost();
     if (!Platform) {
-        __android_log_print(ANDROID_LOG_ERROR, Tag, "GetEngine before the AndroidHost was bound");
-        return nullptr;
+        __android_log_print(ANDROID_LOG_ERROR, Tag, "engine: requested before the AndroidHost was bound");
+        return MakeError(ErrorCode::InvalidState, "EngineHost: no AndroidHost");
     }
-    EngineOptions Options;
-    // No WebView fallback player on Android yet (14.4.4): native only.
-    Options.bAllowFallback = false;
+    EngineOptions Final = Options;
     // ADR-0331: the AAudio stream opens only while the media service is in the foreground.
-    Options.OutputGate = [this] { return WaitForForeground(GateTimeout); };
+    Final.OutputGate = [this] { return WaitForForeground(GateTimeout); };
     if (bFixtures) {
-        // ADR-0334: local tracks only, never the network.
-        Options.bRunCanary = false;
+        // ADR-0334: local tracks only, never the network (no canary, no fallback WebView either).
+        Final.bRunCanary = false;
+        Final.bAllowFallback = false;
         Platform = fixtures::WrapOffline(std::move(Platform));
     }
     const std::int64_t Started = MonotonicMs();
-    Result<std::unique_ptr<Engine>> Made = Engine::Create(Options, std::move(Platform));
+    Result<std::unique_ptr<Engine>> Made = Engine::Create(Final, std::move(Platform));
     if (!Made) {
-        __android_log_print(ANDROID_LOG_ERROR, Tag, "Engine::Create failed: %s", Made.error().ToString().c_str());
-        return nullptr;
+        __android_log_print(ANDROID_LOG_ERROR, Tag, "engine: create failed: %s", Made.error().ToString().c_str());
+        return std::unexpected(Made.error());
     }
     S->Owned = std::move(*Made);
     S->TheEngine.store(S->Owned.get());
-    __android_log_print(ANDROID_LOG_INFO, Tag, "engine created in %lld ms%s", static_cast<long long>(MonotonicMs() - Started),
+    __android_log_print(ANDROID_LOG_INFO, Tag, "engine: created in %lld ms%s", static_cast<long long>(MonotonicMs() - Started),
                         bFixtures ? " (fixture mode: offline)" : "");
     return S->Owned.get();
 }
 
+Engine* EngineHost::EnsureEngine() {
+    if (Engine* Existing = S->TheEngine.load()) return Existing;
+    // Nothing in the process made it yet (a media button or the system's resumption started the
+    // service before any UI): the defaults. The UI's settings-based options then find this one.
+    const Result<Engine*> Made = AcquireEngine(EngineOptions{});
+    return Made ? *Made : nullptr;
+}
+
+Engine* EngineHost::GetEngine() const { return S->TheEngine.load(); }
 bool EngineHost::EnableFixtures() {
     if (!fixtures::Available()) return false;
     std::string FilesDir;
@@ -167,7 +177,7 @@ bool EngineHost::PlayFixtures() {
         std::lock_guard Guard(S->Lock);
         if (!S->bFixtures) return false;
     }
-    Engine* E = GetEngine();
+    Engine* E = EnsureEngine();
     if (!E) return false;
     // Repeat all: the three short tones loop for as long as a test needs playback (14.3.6).
     E->Queue().SetRepeat(RepeatMode::All);

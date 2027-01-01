@@ -24,6 +24,10 @@ MBottomSheet {
             run()
     }
     onClosed: Qt.callLater(() => { if (!sheet.opened) sheet.request = null })
+    // A confirmation is the tapjacking target (PLATFORM_ANDROID.md "Tapjacking"): while one is
+    // open, touches that pass under another app's window are dropped (ADR-0325).
+    onOpenedChanged: MobilePlatform.filterObscuredTouchesFor("confirm", opened)
+    Component.onDestruction: MobilePlatform.filterObscuredTouchesFor("confirm", false)
 
     MText {
         x: MTokens.space.xl

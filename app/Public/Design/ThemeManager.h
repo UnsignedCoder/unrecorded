@@ -18,7 +18,7 @@ namespace unsignedhx {
      * @brief Built-in and user themes: list, apply, import, edit live, save, delete (plan 6.6).
      *
      * Built-ins: Default Dark, AMOLED, Nord, Catppuccin Mocha and the light Daylight (ADR-0315)
-     * (`:/.../resources/themes`). User themes live in `%APPDATA%/.../themes/*.ytmtheme`.
+     * (`:/.../resources/themes`). User themes are the `.ytmtheme` files in `%APPDATA%/.../themes/`.
      *
      * Follow the system (ADR-0316): with `followSystem` on, the theme follows the system's light
      * or dark mode: `lightThemeId` in light mode (Daylight, or System colours where the phone

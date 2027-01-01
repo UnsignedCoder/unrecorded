@@ -26,6 +26,7 @@ Item {
         trackMenu.track = track
         trackMenu.removeAction = extras && typeof extras.remove === "function" ? extras.remove : null
         trackMenu.removeText = extras && extras.removeText ? extras.removeText : ""
+        trackMenu.sleepTimerAction = extras && typeof extras.sleepTimer === "function" ? extras.sleepTimer : null
         contextSheet.openFor(trackMenu, item, { title: track.title || "", subtitle: track.artistsText || "", artwork: track.thumbnail || "" })
     }
     function openCard(card, item, x, y) {

@@ -16,9 +16,11 @@ class UnrecordedApplication : QtApplication() {
             Log.i(TAG, "process ${Application.getProcessName()}: no engine")
             return
         }
+        Diagnostics.installCrashWriter(this) // first: a crash during start-up is the one worth having
         QtLifetime.applyProcessSwitches()
         AndroidHost.start(this) // the context, before the library: engine threads may call it at once
         EngineHost.initialise(this)
+        Diagnostics.recordExitReasons(this) // needs the library (CrashTrace); runs on its own thread
     }
 
     private companion object {

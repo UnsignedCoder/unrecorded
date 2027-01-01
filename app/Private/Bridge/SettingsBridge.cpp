@@ -1,6 +1,8 @@
 #include "app/Public/Bridge/SettingsBridge.h"
 
+#ifndef Q_OS_ANDROID
 #include "app/Public/Bridge/MigrationBridge.h"
+#endif
 
 #include <QClipboard>
 #include <QDesktopServices>
@@ -79,7 +81,8 @@ namespace {
 const std::vector<SettingsBridge::Spec>& SettingsBridge::Specs() {
     using K = Spec::Kind;
     static const std::vector<Spec> All{
-        {"playback.quality", K::String, QStringLiteral("auto"), 0, 0, {QStringLiteral("auto"), QStringLiteral("normal"), QStringLiteral("low")}, true},
+        // Live since v22 (Engine::SetNetworkPolicy): new streams use it, the track playing keeps its own.
+        {"playback.quality", K::String, QStringLiteral("auto"), 0, 0, {QStringLiteral("auto"), QStringLiteral("normal"), QStringLiteral("low")}},
         // TODO: the native engine decodes AAC only today; an "opus" preference takes effect once StreamResolver picks Opus itags.
         {"playback.codec", K::String, QStringLiteral("auto"), 0, 0, {QStringLiteral("auto"), QStringLiteral("aac"), QStringLiteral("opus")}, true},
         {"playback.normalize", K::Bool, true},
@@ -153,9 +156,9 @@ const std::vector<SettingsBridge::Spec>& SettingsBridge::Specs() {
         {"visualizer.intensity", K::Int, 70, 0, 100},
         // What full-screen surfaces (Now Playing, full-screen lyrics) draw behind themselves.
         {"visualizer.fullscreen_background", K::String, QStringLiteral("visualizer"), 0, 0, {QStringLiteral("visualizer"), QStringLiteral("cover")}},
-        // The phone (14.6.6, MOBILE_UX.md "Network-aware quality", ADR-0263, ADR-0318). Stored now;
-        // the engine's network policy (14.7.1, Engine API v21) and the download jobs (14.7.2) read
-        // them. `playback.quality` above is the Wi-Fi (unmetered) quality on the phone.
+        // The phone (14.6.6, MOBILE_UX.md "Network-aware quality", ADR-0263, ADR-0318). The engine's
+        // network policy (14.7.1, Engine API v22, ADR-0342) applies them live (NetworkPolicyFrom).
+        // `playback.quality` above is the Wi-Fi (unmetered) quality; mobile "auto" = same as Wi-Fi.
         {"network.mobile_quality", K::String, QStringLiteral("normal"), 0, 0,
          {QStringLiteral("low"), QStringLiteral("normal"), QStringLiteral("high"), QStringLiteral("auto")}},
         {"network.mobile_prefetch", K::Bool, false},
@@ -163,6 +166,8 @@ const std::vector<SettingsBridge::Spec>& SettingsBridge::Specs() {
         {"downloads.quality", K::String, QStringLiteral("normal"), 0, 0, {QStringLiteral("normal"), QStringLiteral("high")}},
         // Settings > Haptics (MOBILE_UX.md "Haptics"): applied live to MobilePlatform.
         {"mobile.haptics", K::Bool, true},
+        // The phone's first-run flow (14.5.7, ADR-0329) was finished or skipped: it isn't shown again.
+        {"mobile.first_run_done", K::Bool, false},
     };
     return All;
 }
@@ -214,9 +219,53 @@ QString SettingsBridge::ValidateJamServerUrl(const QString& Url) {
     return {};
 }
 
+namespace {
+    AudioQuality ParseQuality(const QString& Text) {
+        if (Text == QLatin1String("normal")) {
+            return AudioQuality::Normal;
+        }
+        if (Text == QLatin1String("low")) {
+            return AudioQuality::Low;
+        }
+        if (Text == QLatin1String("high")) {
+            return AudioQuality::High;
+        }
+        return AudioQuality::Auto;
+    }
+} // namespace
+
+bool SettingsBridge::IsPhoneBuild() {
+#ifdef Q_OS_ANDROID
+    return true;
+#else
+    return false;
+#endif
+}
+
+NetworkPolicySettings SettingsBridge::NetworkPolicyFrom(const QString& WifiQuality, const QString& MobileQuality, const bool bMobilePrefetch,
+                                                        const bool bWifiOnly, const QString& DownloadQuality, const bool bPhone) {
+    NetworkPolicySettings Out;
+    Out.UnmeteredQuality = ParseQuality(WifiQuality);
+    // "auto" on mobile data is "Same as on Wi-Fi" in Settings, not a quality of its own.
+    Out.MeteredQuality = MobileQuality == QLatin1String("auto") ? Out.UnmeteredQuality : ParseQuality(MobileQuality);
+    Out.bMeteredPrefetch = bMobilePrefetch;
+    Out.bDownloadsUnmeteredOnly = bWifiOnly;
+    if (bPhone) {
+        Out.DownloadQuality = DownloadQuality == QLatin1String("high") ? AudioQuality::High : AudioQuality::Normal;
+    }
+    return Out;
+}
+
 void SettingsBridge::ApplyToEngineOptions(const Settings& Store, EngineOptions& Options) {
-    const QString Quality = Sanitised(*Find(QStringLiteral("playback.quality")), ReadSpec(Store, *Find(QStringLiteral("playback.quality")))).toString();
-    Options.Quality = Quality == QLatin1String("normal") ? AudioQuality::Normal : Quality == QLatin1String("low") ? AudioQuality::Low : AudioQuality::Auto;
+    const auto Read = [&Store](const char* Key) { return Sanitised(*Find(QLatin1String(Key)), ReadSpec(Store, *Find(QLatin1String(Key)))); };
+    const NetworkPolicySettings Policy =
+        NetworkPolicyFrom(Read("playback.quality").toString(), Read("network.mobile_quality").toString(), Read("network.mobile_prefetch").toBool(),
+                          Read("downloads.wifi_only").toBool(), Read("downloads.quality").toString(), IsPhoneBuild());
+    Options.Quality = Policy.UnmeteredQuality;
+    Options.MeteredQuality = Policy.MeteredQuality;
+    Options.bMeteredPrefetch = Policy.bMeteredPrefetch;
+    Options.bDownloadsUnmeteredOnly = Policy.bDownloadsUnmeteredOnly;
+    Options.DownloadQuality = Policy.DownloadQuality;
     Options.bExclusiveAudio = Store.Get<bool>("playback.exclusive", false);
     Options.bNormalizeLoudness = Store.Get<bool>("playback.normalize", true);
     Options.CrossfadeSeconds = std::clamp(Store.Get<int>("playback.crossfade_seconds", 0), 0, 12);
@@ -341,9 +390,15 @@ QString SettingsBridge::setValue(const QString& Key, const QVariant& Value) {
             }
             if (Key == QLatin1String("migration.spotify_client_id")) {
                 const QString Id = Text.trimmed().toLower();
+#ifdef Q_OS_ANDROID
+                if (!Id.isEmpty()) {
+                    return tr("Moving from Spotify runs on the desktop"); // compiled out on Android (ADR-0262)
+                }
+#else
                 if (!Id.isEmpty() && !MigrationBridge::isValidClientId(Id)) {
                     return tr("A Spotify client id is 32 characters, 0-9 and a-f");
                 }
+#endif
                 Clean = Id;
                 break;
             }
@@ -438,6 +493,16 @@ void SettingsBridge::ApplyLive(const QString& Key, const QVariant& Value) {
     }
     if (Key == QLatin1String("library.sync_interval_minutes")) {
         EngineRef->SetLibrarySyncInterval(Value.toInt()); // counted from the last sync; 0 = manual only
+        return;
+    }
+    if (Key == QLatin1String("playback.quality") || Key == QLatin1String("network.mobile_quality") || Key == QLatin1String("network.mobile_prefetch") ||
+        Key == QLatin1String("downloads.wifi_only") || Key == QLatin1String("downloads.quality")) {
+        // v22 (ADR-0342): the engine re-decides quality, prefetch and downloads for the current network.
+        EngineRef->SetNetworkPolicy(NetworkPolicyFrom(Values.value(QStringLiteral("playback.quality")).toString(),
+                                                      Values.value(QStringLiteral("network.mobile_quality")).toString(),
+                                                      Values.value(QStringLiteral("network.mobile_prefetch")).toBool(),
+                                                      Values.value(QStringLiteral("downloads.wifi_only")).toBool(),
+                                                      Values.value(QStringLiteral("downloads.quality")).toString(), IsPhoneBuild()));
         return;
     }
     if (Key == QLatin1String("playback.output_device")) {

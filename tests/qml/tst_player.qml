@@ -23,6 +23,10 @@ TestCase {
         PlayerUi.router = router
         PlayerUi.nowPlayingOpen = false
         PlayerUi.queueOpen = false
+        PlayerBridge.cancelSleepTimer()
+    }
+    function cleanup() {
+        PlayerBridge.cancelSleepTimer()
     }
 
     function test_formatTime() {
@@ -94,5 +98,65 @@ TestCase {
         const t = createTemporaryObject(transportComp, tc)
         compare(t.children.length, 5) // shuffle, previous, play, next, repeat
         verify(t.implicitWidth > 0)
+    }
+
+    // --- The sleep timer (14.8.3, ADR-0346): the moon, the time left and the menu ---
+    function menuEntry(menu, name) {
+        for (let i = 0; i < menu.count; ++i) {
+            const item = menu.itemAt(i)
+            if (item && item.objectName === name)
+                return item
+        }
+        return null
+    }
+
+    function test_sleepTimerShowsTheTimeLeft() {
+        const bar = createTemporaryObject(barComp, tc)
+        const button = findChild(bar, "playerSleepTimer")
+        const label = findChild(bar, "playerSleepRemaining")
+        verify(button && label)
+        verify(!button.active)
+        verify(!label.visible)
+        compare(bar.sleepLabel, "")
+        PlayerBridge.startSleepTimer(15)
+        verify(PlayerBridge.sleepTimerActive)
+        compare(PlayerBridge.sleepTimerMode, "duration")
+        compare(PlayerBridge.sleepTimerRemaining, 15 * 60000)
+        verify(button.active)
+        compare(label.text, "15:00")
+        compare(button.toolTip, "Sleep timer: 15:00")
+        PlayerBridge.sleepAtEndOfTrack()
+        compare(PlayerBridge.sleepTimerMode, "endOfTrack")
+        compare(label.text, "End of song")
+        PlayerBridge.cancelSleepTimer()
+        verify(!PlayerBridge.sleepTimerActive)
+        verify(!button.active)
+        compare(bar.sleepLabel, "")
+    }
+
+    function test_sleepTimerClampsTheLength() {
+        PlayerBridge.startSleepTimer(0)
+        compare(PlayerBridge.sleepTimerRemaining, 60000)
+        PlayerBridge.startSleepTimer(100000)
+        compare(PlayerBridge.sleepTimerRemaining, 24 * 3600000)
+    }
+
+    function test_sleepMenuStartsAndTurnsOffTheTimer() {
+        const bar = createTemporaryObject(barComp, tc)
+        const menu = findChild(bar, "sleepMenu")
+        verify(menu)
+        for (const m of [5, 10, 15, 30, 45, 60, 90, 120])
+            verify(menuEntry(menu, "sleepMenu_" + m), m + " minutes")
+        verify(menuEntry(menu, "sleepMenu_endOfTrack"))
+        const off = menuEntry(menu, "sleepMenu_off")
+        verify(!off.shown, "nothing to turn off")
+        menuEntry(menu, "sleepMenu_30").triggered()
+        compare(PlayerBridge.sleepTimerRemaining, 30 * 60000)
+        verify(off.shown)
+        menuEntry(menu, "sleepMenu_endOfTrack").triggered()
+        compare(PlayerBridge.sleepTimerMode, "endOfTrack")
+        off.triggered()
+        verify(!PlayerBridge.sleepTimerActive)
+        verify(!off.shown)
     }
 }

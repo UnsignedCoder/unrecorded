@@ -52,17 +52,22 @@ namespace {
         return Out;
     }
 
-    /** crash-*.txt, newest first (the names sort by time). */
-    std::vector<std::filesystem::path> CrashReports(const std::filesystem::path& Dir) {
+    /** crash-*.txt from each folder, newest first (the names sort by time). */
+    std::vector<std::filesystem::path> CrashReports(const std::filesystem::path& Dir, const std::filesystem::path& Extra) {
         std::vector<std::filesystem::path> Out;
         std::error_code Ec;
-        FsNoThrow::ForEachEntry(Dir, [&](const std::filesystem::directory_entry& Entry) {
-            const std::string Name = FsNoThrow::ToUtf8(Entry.path().filename());
-            if (Entry.is_regular_file(Ec) && Name.starts_with("crash-") && Name.ends_with(".txt")) {
-                Out.push_back(Entry.path());
+        for (const std::filesystem::path* Folder : {&Dir, &Extra}) {
+            if (Folder->empty() || (Folder == &Extra && Extra == Dir)) {
+                continue;
             }
-        });
-        std::ranges::sort(Out, std::greater<>());
+            FsNoThrow::ForEachEntry(*Folder, [&](const std::filesystem::directory_entry& Entry) {
+                const std::string Name = FsNoThrow::ToUtf8(Entry.path().filename());
+                if (Entry.is_regular_file(Ec) && Name.starts_with("crash-") && Name.ends_with(".txt")) {
+                    Out.push_back(Entry.path());
+                }
+            });
+        }
+        std::ranges::sort(Out, [](const std::filesystem::path& A, const std::filesystem::path& B) { return A.filename() > B.filename(); });
         if (Out.size() > DiagnosticBundle::MaxCrashReports) {
             Out.resize(DiagnosticBundle::MaxCrashReports);
         }
@@ -123,7 +128,7 @@ Result<std::filesystem::path> DiagnosticBundle::Write(const Request& In) {
         }
         Included.push_back(Name);
     }
-    for (const std::filesystem::path& Report : CrashReports(In.LogsDir)) {
+    for (const std::filesystem::path& Report : CrashReports(In.LogsDir, In.CrashDir)) {
         const std::string Name = "crashes/" + FsNoThrow::ToUtf8(Report.filename());
         if (Result<void> Added = Zip.Add(Name, Redactor.Redact(ReadAll(Report))); !Added) {
             return std::unexpected(Added.error());

@@ -786,6 +786,54 @@ private slots:
         QCOMPARE(Bridge.GetLike(), QStringLiteral("like"));
     }
 
+    void PlayerBridgeRoutesTheSleepTimerAndShowsTheEngineState() {
+        std::vector<std::pair<QString, long long>> Requests;
+        PlayerBridge::Hooks H;
+        H.SetSleepTimer = [&](const QString& Mode, std::chrono::milliseconds Length) { Requests.emplace_back(Mode, Length.count()); };
+        PlayerBridge Bridge(nullptr, {}, H);
+        QSignalSpy Changed(&Bridge, &PlayerBridge::sleepTimerChanged);
+        QSignalSpy Toasts(&Bridge, &PlayerBridge::toast);
+
+        // Requests go to the hook (the engine in the app); the state waits for the engine's answer.
+        Bridge.startSleepTimer(15);
+        Bridge.startSleepTimer(0);     // clamped to 1 minute
+        Bridge.startSleepTimer(10000); // clamped to 24 hours
+        Bridge.sleepAtEndOfTrack();
+        Bridge.cancelSleepTimer();
+        QCOMPARE(Requests.size(), size_t{5});
+        QCOMPARE(Requests[0], std::make_pair(QStringLiteral("duration"), 15LL * 60000));
+        QCOMPARE(Requests[1].second, 60000LL);
+        QCOMPARE(Requests[2].second, 24LL * 3600000);
+        QCOMPARE(Requests[3].first, QStringLiteral("endOfTrack"));
+        QCOMPARE(Requests[4].first, QStringLiteral("off"));
+        QVERIFY(!Bridge.IsSleepTimerActive());
+        QCOMPARE(Changed.count(), 0);
+
+        // The engine's state shows as is; a repeat changes nothing.
+        using namespace std::chrono_literals;
+        const SleepTimerState Running{.Mode = SleepTimerMode::Duration, .Remaining = 8s, .Length = 60s, .bFading = true};
+        Bridge.ApplySleepTimer(Running, false);
+        Bridge.ApplySleepTimer(Running, false);
+        QCOMPARE(Changed.count(), 1);
+        QVERIFY(Bridge.IsSleepTimerActive());
+        QCOMPARE(Bridge.GetSleepTimerMode(), QStringLiteral("duration"));
+        QCOMPARE(Bridge.GetSleepTimerRemaining(), qint64{8000});
+        QVERIFY(Bridge.IsSleepTimerFading());
+        QCOMPARE(Toasts.count(), 0);
+
+        // It fired: off, and a toast says why the music stopped.
+        Bridge.ApplySleepTimer({}, true);
+        QVERIFY(!Bridge.IsSleepTimerActive());
+        QCOMPARE(Bridge.GetSleepTimerMode(), QStringLiteral("off"));
+        QCOMPARE(Toasts.count(), 1);
+        QCOMPARE(Toasts.at(0).at(0).toString(), QStringLiteral("Sleep timer: paused"));
+
+        Bridge.ApplySleepTimer(SleepTimerState{.Mode = SleepTimerMode::EndOfTrack, .Remaining = 30s}, false);
+        QCOMPARE(Bridge.GetSleepTimerMode(), QStringLiteral("endOfTrack"));
+        Bridge.ApplySleepTimer({}, true);
+        QCOMPARE(Toasts.at(1).at(0).toString(), QStringLiteral("Sleep timer: stopped at the end of the song"));
+    }
+
     void PlayerBridgeDrivesShuffleRepeatAndSavesTheQueue() {
         QueueModel Queue;
         Queue.SetQueue({MakeTrack("aaaaaaaaaaa", "A"), MakeTrack("bbbbbbbbbbb", "B"), MakeTrack("aaaaaaaaaaa", "A again")}, 0,
@@ -1253,6 +1301,114 @@ private slots:
         QVERIFY(Store.Load(Dir.filePath("settings.json").toStdWString()));
         QCOMPARE(Store.Get<bool>("downloads.wifi_only", true), false);
         QCOMPARE(Store.Get<std::string>("network.mobile_quality", ""), std::string("low"));
+        // The first-run flow's flag (ADR-0329): off until finished, a bool only.
+        QCOMPARE(Bridge.value("mobile.first_run_done").toBool(), false);
+        QVERIFY(!Bridge.setValue("mobile.first_run_done", QStringLiteral("done")).isEmpty());
+        QCOMPARE(Bridge.setValue("mobile.first_run_done", true), QString());
+        QCOMPARE(Bridge.value("mobile.first_run_done").toBool(), true);
+    }
+
+    // ADR-0325: window flags are reference-counted by reason, shares are checked before the
+    // system sees them, settings pages are a closed list, and reset releases everything.
+    void MobilePlatformWindowFlagsSharesAndSettingsPages() {
+        MobilePlatform& P = MobilePlatform::Instance();
+        QVERIFY(P.simulate({{"reset", true}}));
+        QSignalSpy Flags(&P, &MobilePlatform::windowFlagsChanged);
+        QVERIFY(!P.IsKeepScreenOn());
+        P.keepScreenOnFor(QStringLiteral("lyrics"), true);
+        P.keepScreenOnFor(QStringLiteral("jam"), true);
+        P.keepScreenOnFor(QStringLiteral("lyrics"), true); // the same reason twice counts once
+        QVERIFY(P.IsKeepScreenOn());
+        QCOMPARE(Flags.count(), 1);
+        P.keepScreenOnFor(QStringLiteral("lyrics"), false);
+        QVERIFY(P.IsKeepScreenOn()); // Jam still wants it
+        P.keepScreenOnFor(QStringLiteral("jam"), false);
+        QVERIFY(!P.IsKeepScreenOn());
+        QCOMPARE(Flags.count(), 2);
+        P.filterObscuredTouchesFor(QStringLiteral("confirm"), true);
+        QVERIFY(P.IsObscuredTouchFilter());
+        QVERIFY(P.simulate({{"reset", true}}));
+        QVERIFY(!P.IsObscuredTouchFilter());
+
+        QSignalSpy Shared(&P, &MobilePlatform::shared);
+        QVERIFY(!P.shareText(QStringLiteral("   ")));
+        QCOMPARE(Shared.count(), 0);
+        QVERIFY(!P.shareText(QStringLiteral(" https://music.youtube.com/watch?v=x "))); // no share sheet on the desktop
+        QCOMPARE(P.GetLastShare().value("kind").toString(), QStringLiteral("text"));
+        QCOMPARE(P.GetLastShare().value("text").toString(), QStringLiteral("https://music.youtube.com/watch?v=x"));
+        QCOMPARE(P.GetLastShare().value("shown").toBool(), false);
+        QVERIFY(!P.shareText(QString(5000, QLatin1Char('a'))));
+        QCOMPARE(P.GetLastShare().value("text").toString().size(), 4000);
+        QTemporaryDir Dir;
+        const QString Card = Dir.filePath("card.png");
+        {
+            QFile F(Card);
+            QVERIFY(F.open(QIODevice::WriteOnly));
+            F.write("png");
+        }
+        QVERIFY(!P.shareFile(QUrl(QStringLiteral("https://example.invalid/card.png")), QStringLiteral("image/png")));
+        QVERIFY(!P.shareFile(QUrl::fromLocalFile(Card), QStringLiteral("text/html")));
+        QVERIFY(!P.shareFile(QUrl::fromLocalFile(Card), QStringLiteral("image/svg+xml")));
+        QVERIFY(!P.shareFile(QUrl::fromLocalFile(Dir.filePath("missing.png")), QStringLiteral("image/png")));
+        QCOMPARE(Shared.count(), 2); // the refused files left no trace
+        QVERIFY(!P.shareFile(QUrl::fromLocalFile(Card), QStringLiteral(" Image/PNG "), QStringLiteral("Lyrics")));
+        QCOMPARE(P.GetLastShare().value("kind").toString(), QStringLiteral("file"));
+        QCOMPARE(P.GetLastShare().value("file").toString(), Card);
+        QCOMPARE(P.GetLastShare().value("mimeType").toString(), QStringLiteral("image/png"));
+        QCOMPARE(Shared.count(), 3);
+
+        QVERIFY(!P.openSystemSettings(QStringLiteral("developer"))); // not on the list
+        QVERIFY(!P.openSystemSettings(QStringLiteral("battery")));   // on the list, no system on the desktop
+        QVERIFY(!P.shareDiagnosticBundle()); // the phone's bundle (ADR-0323); the desktop has Help > Diagnostics
+        QVERIFY(P.crashReports().isEmpty());
+        QVERIFY(!P.IsBatteryOptimized());
+        QVERIFY(P.IsNotificationsAllowed());
+        QVERIFY(P.simulate({{"batteryOptimized", true}, {"notificationsAllowed", false}}));
+        QVERIFY(P.IsBatteryOptimized());
+        QVERIFY(!P.IsNotificationsAllowed());
+        QVERIFY(P.simulate({{"reset", true}}));
+        QVERIFY(!P.IsBatteryOptimized());
+        QVERIFY(P.GetLastShare().isEmpty());
+    }
+
+    // v22 (ADR-0342): the five keys become the engine's network policy, at startup and live.
+    void PhoneDataSettingsBecomeTheNetworkPolicy() {
+        // Defaults: Wi-Fi Auto, mobile Normal, no mobile prefetch, downloads on Wi-Fi only.
+        NetworkPolicySettings P = SettingsBridge::NetworkPolicyFrom("auto", "normal", false, true, "normal", true);
+        QCOMPARE(P.UnmeteredQuality, AudioQuality::Auto);
+        QCOMPARE(P.MeteredQuality, AudioQuality::Normal);
+        QVERIFY(!P.bMeteredPrefetch);
+        QVERIFY(P.bDownloadsUnmeteredOnly);
+        QVERIFY(P.DownloadQuality == AudioQuality::Normal);
+        // Mobile "auto" is "Same as on Wi-Fi"; "high" is an explicit High (not capped by Data Saver).
+        QCOMPARE(SettingsBridge::NetworkPolicyFrom("low", "auto", false, true, "normal", true).MeteredQuality, AudioQuality::Low);
+        QCOMPARE(SettingsBridge::NetworkPolicyFrom("auto", "high", true, false, "high", true).MeteredQuality, AudioQuality::High);
+        P = SettingsBridge::NetworkPolicyFrom("normal", "low", true, false, "high", true);
+        QCOMPARE(P.UnmeteredQuality, AudioQuality::Normal);
+        QVERIFY(P.bMeteredPrefetch);
+        QVERIFY(!P.bDownloadsUnmeteredOnly);
+        QVERIFY(P.DownloadQuality == AudioQuality::High);
+        // The desktop keeps downloading at the engine's Auto, as before v22.
+        QVERIFY(!SettingsBridge::NetworkPolicyFrom("auto", "normal", false, true, "high", false).DownloadQuality.has_value());
+
+        QTemporaryDir Dir;
+        const std::filesystem::path File = Dir.filePath("settings.json").toStdWString();
+        {
+            SettingsBridge Bridge(File, nullptr);
+            QCOMPARE(Bridge.setValue("network.mobile_quality", QStringLiteral("high")), QString());
+            QCOMPARE(Bridge.setValue("network.mobile_prefetch", true), QString());
+            QCOMPARE(Bridge.setValue("downloads.wifi_only", false), QString());
+            QCOMPARE(Bridge.setValue("playback.quality", QStringLiteral("low")), QString());
+        }
+        Settings Saved;
+        QVERIFY(Saved.Load(File));
+        EngineOptions Options;
+        SettingsBridge::ApplyToEngineOptions(Saved, Options);
+        QCOMPARE(Options.Quality, AudioQuality::Low);
+        QCOMPARE(Options.MeteredQuality, AudioQuality::High);
+        QVERIFY(Options.bMeteredPrefetch);
+        QVERIFY(!Options.bDownloadsUnmeteredOnly);
+        QCOMPARE(Options.DownloadQuality.has_value(), SettingsBridge::IsPhoneBuild());
     }
 
     // ADR-0150 / ADR-0152: the motion and sidebar keys are allowlisted, validated and applied live.
@@ -2002,7 +2158,8 @@ private slots:
         QVERIFY(Bridge.setValue("jam.server_url", "  wss://jam.example.org/room  ").isEmpty());
         QVERIFY(Bridge.setValue("cache.max_mb", 512).isEmpty());
         QCOMPARE(Changed.count(), 6);
-        QVERIFY(Bridge.needsRestart("playback.quality"));
+        QVERIFY(!Bridge.needsRestart("playback.quality")); // live since v22 (Engine::SetNetworkPolicy)
+        QVERIFY(Bridge.needsRestart("playback.exclusive"));
         QVERIFY(!Bridge.needsRestart("playback.crossfade_seconds"));
         QVERIFY(Bridge.choices("startup.page").contains("library"));
 

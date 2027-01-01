@@ -28,15 +28,18 @@ add_library(ytm_engine STATIC
         Private/Cache/DetailPageCache.cpp
         Private/Cache/ArtworkIdentity.cpp
         Private/Stream/CipherSolver.cpp
+        Private/Stream/JsBoxReply.cpp
         Private/Stream/StreamResolver.cpp
         Private/Stream/StreamSource.cpp
 
         Private/Playback/NativeBackend.cpp
         Private/Playback/FallbackProtocol.cpp
+        Private/Playback/FallbackView.cpp
         Private/Playback/BackendPolicy.cpp
         Private/Playback/PlaybackReporter.cpp
         Private/Playback/PlaybackController.cpp
         Private/Playback/PlaybackSessionState.cpp
+        Private/Playback/SleepTimer.cpp
         Private/Playback/TrackTransition.cpp
 
         Private/Api/Engine.cpp
@@ -44,6 +47,7 @@ add_library(ytm_engine STATIC
         Private/Net/HttpClient.cpp
         Private/Net/SystemProxy.cpp
         Private/Net/NetworkMonitor.cpp
+        Private/Net/NetworkPolicy.cpp
         Private/Net/PlatformNetConfig.cpp
         Private/Crypto/KeystoreEnvelope.cpp
         # --- Auth ---
@@ -54,6 +58,7 @@ add_library(ytm_engine STATIC
         Private/Auth/SapisidHash.cpp
         Private/Auth/CredentialStore.cpp
         Private/Auth/LoginPolicy.cpp
+        Private/Auth/PlatformLogin.cpp
         # --- InnerTube ---
         Private/InnerTube/ContextBootstrap.cpp
         Private/InnerTube/InnerTubeClient.cpp
@@ -153,6 +158,8 @@ add_library(ytm_engine STATIC
         Private/Diagnostics/BundleRedactor.cpp
         Private/Diagnostics/ZipWriter.cpp
         Private/Diagnostics/DiagnosticBundle.cpp
+        # Android exit traces (tombstones, ANR dumps) for the bundle (14.2.5, ADR-0322)
+        Private/Diagnostics/CrashTrace.cpp
 )
 
 # The platform halves of the portable classes (ADR-0251).

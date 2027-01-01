@@ -87,8 +87,8 @@ Result<OpenedStream> OpenStream(StreamResolver& Resolver, HttpClient& Http, cons
 }
 
 Result<DownloadedTrack> DownloadStream(StreamResolver& Resolver, HttpClient& Http, const std::string& VideoId, const std::stop_token& Token,
-                                       const std::uint64_t MaxBytes) {
-    Result<OpenedStream> Opened = OpenStream(Resolver, Http, VideoId);
+                                       const AudioQuality Quality, const std::uint64_t MaxBytes) {
+    Result<OpenedStream> Opened = OpenStream(Resolver, Http, VideoId, Quality);
     if (!Opened) {
         return std::unexpected(Opened.error());
     }

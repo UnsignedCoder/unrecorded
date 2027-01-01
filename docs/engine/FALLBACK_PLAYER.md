@@ -126,6 +126,10 @@ The profile is **not** split into an ephemeral fallback profile: the fallback ex
 - `WebView2Runtime.*`: version parsing (channel suffixes, malformed and overflowing parts), numeric (not lexical) comparison, the minimum, and that `CheckInstalled` agrees with the pure check on this machine.
 - `FallbackBackend.LIVE_PlaysPausesAndSeeks`: real YouTube Music, muted. Waits through any ad, then checks duration, seek accuracy and that pause holds.
 
+## Android (14.4.4, ADR-0349)
+
+The same page protocol, a different host: `WebViewFallbackDriver` implements `IFallbackBackend` over the WebView `FallbackPlayer.kt` keeps in `MainActivity` (1 x 1, transparent) while the app is on screen. The controller script is the one above, injected with `addDocumentStartJavaScript` for `https://music.youtube.com` only; messages come through `addWebMessageListener("unrecorded", …)` as JSON strings (the script wraps `window.unrecorded` into the `chrome.webview` shape). `FallbackViewHost` takes a message only from the main frame of exactly that origin and only if `ParsePageMessage` accepts it. Requests and navigations go through the same allowlists. Foreground only (ADR-0008): going to the background pauses, Play is refused there, and coming back doesn't resume by itself. A WebView without document-start scripts or message listeners gives `WebViewOutdated`. Tests: `FallbackViewHost.*`, `WebViewFallbackDriver.*` and `FallbackProtocol.ControllerScriptUsesTheAndroidStringChannel` on the desktop, and the emulator self-test (TESTING.md "Sign-in and fallback WebView tests").
+
 ## Open questions
 
 - YTM's "Video paused. Continue watching?" prompt after long idle listening: not handled yet. The page pauses, and the engine sees Paused while it wants Playing. Decide whether to surface it in the UI or answer it.

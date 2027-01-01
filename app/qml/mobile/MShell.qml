@@ -94,6 +94,44 @@ FocusScope {
         }
     }
 
+    /**
+     * ⋮ on an account in the account sheet (14.4.2): make it the default (1.7.4: the account
+     * Unrecorded opens at every start) or clear that, and remove it from Unrecorded (after a confirm).
+     */
+    function openAccountActions(row, anchor) {
+        const a = account.accounts[row]
+        if (!a)
+            return
+        const options = []
+        if (a.isDefault === true)
+            options.push({ value: "clearDefault", label: qsTr("Clear default"), description: qsTr("Unrecorded opens the account you used last.") })
+        else if (a.canBeDefault === true)
+            options.push({ value: "setDefault", label: qsTr("Set as default"), description: qsTr("Unrecorded opens %1 at every start while it is signed in.").arg(a.name) })
+        if (a.canRemove === true)
+            options.push({ value: "remove", label: qsTr("Remove from Unrecorded"), description: qsTr("Its library copy, queue and history on this phone are deleted.") })
+        if (options.length === 0)
+            return
+        choice.ask({
+            title: a.name,
+            options: options,
+            value: "",
+            onChosen: value => {
+                if (value === "setDefault")
+                    EngineBridge.setDefaultAccount(row)
+                else if (value === "clearDefault")
+                    EngineBridge.clearDefaultAccount()
+                else if (value === "remove")
+                    confirm.ask({
+                        title: qsTr("Remove %1?").arg(a.name),
+                        body: qsTr("%1 leaves Unrecorded: it won't be in the account list, and its library copy, queue and listening history on this phone are deleted. You stay in the account you're using.\n\nGoogle can't sign out of a single account, so it stays signed in to this phone's session until you sign out of all accounts. You can add it back from the account list.").arg(a.name),
+                        acceptText: qsTr("Remove"),
+                        destructive: true,
+                        onAccepted: () => EngineBridge.removeAccount(row)
+                    }, anchor)
+            }
+        }, anchor)
+    }
+
     focus: true
     Accessible.role: Accessible.Pane
     Accessible.name: qsTr("Unrecorded")
@@ -371,7 +409,9 @@ FocusScope {
         sideMargin: shell.sideMargin
         pull: mini.expandDrag
         onQueueRequested: origin => queue.openAt(origin)
-        onMenuRequested: anchor => shell.openMenuFor(shell.player.track, anchor)
+        // Now Playing's ⋮ also offers the sleep timer (14.8.3).
+        onMenuRequested: anchor => menus.openTrack(shell.player.track, anchor, 0, 0, { sleepTimer: () => sleepTimer.open(anchor) })
+        onSleepTimerRequested: anchor => sleepTimer.open(anchor)
         onContextRequested: shell.openPlayingFrom()
         onSessionRequested: kind => {
             nowPlaying.dismiss()
@@ -411,6 +451,12 @@ FocusScope {
         bottomInset: shell.insetBottom
         accountName: shell.accountName
         onChosen: key => shell.openAccountEntry(key)
+        onSwitchRequested: row => { account.dismiss(); EngineBridge.switchAccount(row) }
+        onAccountActionsRequested: (row, anchor) => shell.openAccountActions(row, anchor)
+        onSignInRequested: { account.dismiss(); EngineBridge.signIn() }
+        onAddAccountRequested: { account.dismiss(); EngineBridge.addAccount() }
+        onImportCookiesRequested: { account.dismiss(); EngineBridge.importCookies() }
+        onRestoreRequested: row => EngineBridge.restoreAccount(row)
     }
     MThemeSheet {
         id: themes
@@ -425,6 +471,14 @@ FocusScope {
     }
     MChoiceSheet {
         id: choice
+        topInset: shell.insetTop
+        bottomInset: shell.insetBottom
+    }
+    // Links and shared text from other apps (14.2.4): pages at once, sheets for anything that acts.
+    MLinkIntake { id: linkIntake; objectName: "linkIntake"; shell: shell }
+    MSleepTimerSheet {
+        id: sleepTimer
+        player: shell.player
         topInset: shell.insetTop
         bottomInset: shell.insetBottom
     }

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- ShareFileProvider's only roots (PLATFORM_ANDROID.md "Exports", ADR-0325, ADR-0323):
+     cache/share/, where AndroidUi.share stages files under random names, and cache/diagnostics/,
+     where Diagnostics.shareBundle writes the redacted bundle. Both are cleared after an hour. -->
+<paths>
+    <cache-path name="share" path="share/" />
+    <cache-path name="diagnostics" path="diagnostics/" />
+</paths>

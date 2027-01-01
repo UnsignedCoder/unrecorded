@@ -16,6 +16,6 @@ namespace unsignedhx::android {
 YTM_HOST_API std::shared_ptr<IAndroidHost> GetAndroidHost();
 
 /** This thread's JNIEnv, attaching a native thread on first use (detached when it exits); null before JNI_OnLoad. */
-JNIEnv* AttachedEnv();
+JNIEnv* AttachedThreadEnv();
 
 } // namespace unsignedhx::android

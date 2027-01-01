@@ -57,6 +57,10 @@ PlayerBridge::PlayerBridge(Engine* InEngine, QObject* Parent) : QObject(Parent),
     Subscriptions.push_back(Bus.Subscribe<Events::QueueChanged>([this, Self = QPointer<QObject>(this)](const Events::QueueChanged&) {
         PostToGui(Self, [this] { RefreshQueueState(); });
     }));
+    ApplySleepTimer(EngineRef->GetSleepTimer(), false);
+    Subscriptions.push_back(Bus.Subscribe<Events::SleepTimerChanged>([this, Self = QPointer<QObject>(this)](const Events::SleepTimerChanged& E) {
+        PostToGui(Self, [this, State = E.State, bEnded = E.bEnded] { ApplySleepTimer(State, bEnded); });
+    }));
 }
 
 PlayerBridge::PlayerBridge(QueueModel* InQueue, std::filesystem::path InSettingsFile, Hooks InHooks, QObject* Parent)
@@ -289,6 +293,66 @@ void PlayerBridge::seek(const qint64 PositionMs) {
 void PlayerBridge::stop() {
     if (EngineRef) {
         EngineRef->Playback().Stop();
+    }
+}
+
+// --- Sleep timer (v22, ADR-0346) ---
+
+QString PlayerBridge::GetSleepTimerMode() const {
+    switch (Sleep.Mode) {
+        case SleepTimerMode::Duration: return QStringLiteral("duration");
+        case SleepTimerMode::EndOfTrack: return QStringLiteral("endOfTrack");
+        case SleepTimerMode::Off: break;
+    }
+    return QStringLiteral("off");
+}
+
+void PlayerBridge::startSleepTimer(const int Minutes) {
+    RequestSleepTimer(QStringLiteral("duration"), std::chrono::minutes{std::clamp(Minutes, 1, 24 * 60)});
+}
+
+void PlayerBridge::sleepAtEndOfTrack() {
+    RequestSleepTimer(QStringLiteral("endOfTrack"), std::chrono::milliseconds{0});
+}
+
+void PlayerBridge::cancelSleepTimer() {
+    RequestSleepTimer(QStringLiteral("off"), std::chrono::milliseconds{0});
+}
+
+void PlayerBridge::RequestSleepTimer(const QString& Mode, const std::chrono::milliseconds Length) {
+    if (EngineRef) {
+        if (Mode == QLatin1String("duration")) {
+            EngineRef->SetSleepTimer(Length);
+        } else if (Mode == QLatin1String("endOfTrack")) {
+            EngineRef->SetSleepTimerEndOfTrack();
+        } else {
+            EngineRef->CancelSleepTimer();
+        }
+        return; // Events::SleepTimerChanged brings the new state
+    }
+    if (Actions.SetSleepTimer) {
+        Actions.SetSleepTimer(Mode, Length);
+        return;
+    }
+    // No engine (QML tests, previews): show the request as if the engine had taken it.
+    SleepTimerState Local;
+    if (Mode == QLatin1String("duration")) {
+        Local = SleepTimerState{.Mode = SleepTimerMode::Duration, .Remaining = Length, .Length = Length};
+    } else if (Mode == QLatin1String("endOfTrack")) {
+        Local = SleepTimerState{.Mode = SleepTimerMode::EndOfTrack,
+                                .Remaining = std::max(std::chrono::milliseconds{0}, Snapshot.Duration - Snapshot.Position)};
+    }
+    ApplySleepTimer(Local, false);
+}
+
+void PlayerBridge::ApplySleepTimer(const SleepTimerState& State, const bool bEnded) {
+    const bool bWasEndOfTrack = Sleep.Mode == SleepTimerMode::EndOfTrack;
+    if (State != Sleep) {
+        Sleep = State;
+        emit sleepTimerChanged();
+    }
+    if (bEnded) {
+        emit toast(bWasEndOfTrack ? tr("Sleep timer: stopped at the end of the song") : tr("Sleep timer: paused"));
     }
 }
 

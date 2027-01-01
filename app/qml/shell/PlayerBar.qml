@@ -29,6 +29,12 @@ Rectangle {
         AppSettings.refreshOutputDevices()
         deviceMenu.popup(deviceButton, 0, -deviceMenu.implicitHeight - Theme.spacing.s)
     }
+    function openSleepMenu() {
+        sleepMenu.popup(sleepButton, 0, -sleepMenu.implicitHeight - Theme.spacing.s)
+    }
+    /** The sleep timer's time left as the bar shows it ("End of song" or m:ss). */
+    readonly property string sleepLabel: !PlayerBridge.sleepTimerActive ? ""
+        : PlayerBridge.sleepTimerMode === "endOfTrack" ? qsTr("End of song") : PlayerUi.formatTime(PlayerBridge.sleepTimerRemaining)
 
     // The edge between the page and the bar (ADR-0151): a hairline, not a border.
     Rectangle { width: parent.width; height: 1; color: Theme.hairline }
@@ -252,6 +258,26 @@ Rectangle {
             anchors.verticalCenter: parent.verticalCenter
             width: 40; height: 40
         }
+        // The sleep timer (14.8.3, ADR-0346): a moon, and the time left while it runs.
+        IconButton {
+            id: sleepButton
+            objectName: "playerSleepTimer"
+            anchors.verticalCenter: parent.verticalCenter
+            visible: !bar.remote
+            iconName: "sleep-timer"
+            iconSize: 20
+            active: PlayerBridge.sleepTimerActive
+            toolTip: PlayerBridge.sleepTimerActive ? qsTr("Sleep timer: %1").arg(bar.sleepLabel) : qsTr("Sleep timer")
+            onClicked: bar.openSleepMenu()
+        }
+        Label {
+            objectName: "playerSleepRemaining"
+            anchors.verticalCenter: parent.verticalCenter
+            visible: !bar.remote && PlayerBridge.sleepTimerActive
+            role: "caption"
+            secondary: !PlayerBridge.sleepTimerFading
+            text: bar.sleepLabel
+        }
         IconButton {
             anchors.verticalCenter: parent.verticalCenter
             iconName: "queue"
@@ -282,6 +308,32 @@ Rectangle {
         for (let i = 0; i < rows.length; ++i)
             if (rows[i].id === id) return rows[i].name
         return id === "" ? qsTr("System default") : qsTr("Saved device")
+    }
+    ContextMenu {
+        id: sleepMenu
+        objectName: "sleepMenu"
+        width: 240
+        MenuItem { objectName: "sleepMenu_5"; text: qsTr("5 minutes"); onTriggered: PlayerBridge.startSleepTimer(5) }
+        MenuItem { objectName: "sleepMenu_10"; text: qsTr("10 minutes"); onTriggered: PlayerBridge.startSleepTimer(10) }
+        MenuItem { objectName: "sleepMenu_15"; text: qsTr("15 minutes"); onTriggered: PlayerBridge.startSleepTimer(15) }
+        MenuItem { objectName: "sleepMenu_30"; text: qsTr("30 minutes"); onTriggered: PlayerBridge.startSleepTimer(30) }
+        MenuItem { objectName: "sleepMenu_45"; text: qsTr("45 minutes"); onTriggered: PlayerBridge.startSleepTimer(45) }
+        MenuItem { objectName: "sleepMenu_60"; text: qsTr("1 hour"); onTriggered: PlayerBridge.startSleepTimer(60) }
+        MenuItem { objectName: "sleepMenu_90"; text: qsTr("1 h 30 min"); onTriggered: PlayerBridge.startSleepTimer(90) }
+        MenuItem { objectName: "sleepMenu_120"; text: qsTr("2 hours"); onTriggered: PlayerBridge.startSleepTimer(120) }
+        MenuSeparator {}
+        MenuItem {
+            objectName: "sleepMenu_endOfTrack"
+            text: qsTr("End of song")
+            onTriggered: PlayerBridge.sleepAtEndOfTrack()
+        }
+        MenuItem {
+            objectName: "sleepMenu_off"
+            text: qsTr("Turn off timer")
+            iconName: "close"
+            shown: PlayerBridge.sleepTimerActive
+            onTriggered: PlayerBridge.cancelSleepTimer()
+        }
     }
     ContextMenu {
         id: deviceMenu

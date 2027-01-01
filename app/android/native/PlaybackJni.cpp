@@ -81,7 +81,7 @@ PlaybackSessionState Describe(Engine& E) {
 
 void CallStatic(jmethodID Method) {
     if (!SessionClass || !Method) return;
-    JNIEnv* Env = AttachedEnv();
+    JNIEnv* Env = AttachedThreadEnv();
     if (!Env) return;
     Env->CallStaticVoidMethod(SessionClass, Method);
     if (Env->ExceptionCheck()) {
@@ -92,7 +92,7 @@ void CallStatic(jmethodID Method) {
 
 /** Calls onNativeChanged when the session would show something new. Runs on engine threads. */
 void MaybeNotify(bool bForce) {
-    Engine* E = EngineHost::Get().PeekEngine();
+    Engine* E = EngineHost::Get().GetEngine();
     if (!E) return;
     const PlaybackSessionState St = Describe(*E);
     const std::string Key = std::to_string(static_cast<int>(St.PlaybackStatus)) + '|' + std::to_string(static_cast<int>(St.Raw)) + '|' +
@@ -126,7 +126,7 @@ std::string ToUtf8(JNIEnv* Env, jstring Text) {
     return Out;
 }
 
-Engine* Ready() { return EngineHost::Get().GetEngine(); }
+Engine* Ready() { return EngineHost::Get().EnsureEngine(); }
 
 bool InFixtureMode() { return EngineHost::Get().Status().bFixtures; }
 
@@ -150,7 +150,7 @@ jboolean NativeStart(JNIEnv*, jclass) {
 
 jstring NativeSnapshot(JNIEnv* Env, jclass) {
     nlohmann::json Out = nlohmann::json::object();
-    Engine* E = EngineHost::Get().PeekEngine();
+    Engine* E = EngineHost::Get().GetEngine();
     Out["engine"] = E != nullptr;
     Out["fixtures"] = InFixtureMode();
     if (E) {
@@ -200,7 +200,7 @@ void NativePlay(JNIEnv*, jclass) {
 }
 
 void NativePause(JNIEnv*, jclass) {
-    if (Engine* E = EngineHost::Get().PeekEngine()) E->Playback().SetPaused(true);
+    if (Engine* E = EngineHost::Get().GetEngine()) E->Playback().SetPaused(true);
 }
 
 void NativeNext(JNIEnv*, jclass) {
@@ -216,7 +216,7 @@ void NativeSeek(JNIEnv*, jclass, const jlong PositionMs) {
 }
 
 void NativeStop(JNIEnv*, jclass) {
-    if (Engine* E = EngineHost::Get().PeekEngine()) E->Playback().Stop();
+    if (Engine* E = EngineHost::Get().GetEngine()) E->Playback().Stop();
 }
 
 jboolean NativeToggleLike(JNIEnv*, jclass) {
@@ -250,11 +250,11 @@ jboolean NativeToggleLike(JNIEnv*, jclass) {
 }
 
 void NativeSetDuckGain(JNIEnv*, jclass, const jfloat Gain) {
-    if (Engine* E = EngineHost::Get().PeekEngine()) E->Playback().SetDuckGain(Gain);
+    if (Engine* E = EngineHost::Get().GetEngine()) E->Playback().SetDuckGain(Gain);
 }
 
 jbyteArray NativeThumbnail(JNIEnv* Env, jclass, jstring Url, const jint SizePx) {
-    Engine* E = EngineHost::Get().PeekEngine();
+    Engine* E = EngineHost::Get().GetEngine();
     if (!E) return nullptr;
     const std::string Text = ToUtf8(Env, Url);
     if (Text.empty()) return nullptr;
@@ -321,7 +321,7 @@ void JamStatusLoop() {
     const auto Start = std::chrono::steady_clock::now();
     for (;;) {
         std::this_thread::sleep_for(std::chrono::seconds{10});
-        Engine* E = EngineHost::Get().PeekEngine();
+        Engine* E = EngineHost::Get().GetEngine();
         if (!E) continue;
         const JamClientSnapshot J = E->Jam().GetSnapshot();
         const PlaybackSnapshot P = E->Playback().GetSnapshot();
@@ -355,7 +355,7 @@ jboolean NativeJamJoin(JNIEnv* Env, jclass, jstring Server, jstring Token) {
 }
 
 void NativeJamLeave(JNIEnv*, jclass) {
-    if (Engine* E = EngineHost::Get().PeekEngine()) E->Jam().Leave();
+    if (Engine* E = EngineHost::Get().GetEngine()) E->Jam().Leave();
 }
 
 const JNINativeMethod SessionMethods[] = {

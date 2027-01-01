@@ -16,6 +16,40 @@ flowchart LR
     G --> H[Re-check every milestone]
 ```
 
+## Audit 2027-01-01: androidx.webkit for sign-in and the fallback player (Phase 14.4, ADR-0351)
+
+**Result: `androidx.webkit:webkit` 1.18.0 added; no advisory; hashes match Google Maven; nothing else enters the APK.** Nothing was installed on a phone.
+
+| Check | Result |
+|---|---|
+| Version | **1.18.0**, the newest 1.18.x on Google Maven (`maven-metadata.xml`, 2027-01-01). Used for `WebViewCompat.addDocumentStartJavaScript`, `addWebMessageListener`, `WebViewFeature` and, in the debug self-test only, `ProxyController` |
+| Dependencies | the POM asks for `androidx.annotation:annotation` 1.8.1, `annotation-experimental` 1.3.0, `androidx.core:core` 1.1.0 and `org.jspecify:jspecify` 1.0.0; Gradle resolves all four to versions the app already ships (core 1.17.0, annotation-experimental 1.4.1, annotation 1.8.1, jspecify 1.0.0), so the runtime classpath gains only webkit itself |
+| CVE | OSV querybatch (Maven) for webkit 1.18.0, annotation-experimental 1.3.0 and core 1.1.0: **0**. GitHub Advisory Database, ecosystem Maven, `androidx.webkit`: **0** |
+| Provenance | SHA-1 of the `.aar`, `.pom` and `.module` equal to the `.sha1` Google Maven publishes next to them; `tools/verify-gradle-cache.py` after the build: webkit's three files verified against dl.google.com (737 files in the shared cache: 736 OK; the one unvouched file, `lifecycle-runtime-android` 2.8.0, isn't in this app's resolve and comes from another branch's build) |
+| Gradle dependency verification | `app/android/package/gradle/verification-metadata.xml`: SHA-256 `f15a0bd7d51f4bb8dffdd3a2cf5829f9a7de9ad4ba2682fa85d619032050581f` (aar) and `c7bde0832bf18b6213bf0b015cf36c9962d532ff777ae6962b55f3db43c3b5cc` (module), written by Gradle's `--write-verification-metadata sha256` and checked against the hashes above; only the webkit component was added |
+
+**Watch items:** re-check with the other AndroidX rows at each Android audit; move to the newest patch of the line when one ships.
+
+## Audit 2026-12-31: androidx core-splashscreen (Phase 14.5.7, ADR-0328)
+
+**Result: one direct dependency and three transitive ones, all from Google Maven; OSV reports no advisory for any of them; every file matches the SHA-1 Google publishes.** Nothing was installed on a phone.
+
+**Why:** the system splash on Android 11 and 12+ with one code path (`installSplashScreen` in `MainActivity`, held until Qt's first frame). The framework `SplashScreen` API exists only from API 31, so without the library Android 11 would show a blank window.
+
+| Component | Pin | How it comes in | Checks |
+|---|---|---|---|
+| `androidx.core:core-splashscreen` | **1.2.0** | `build.gradle`, direct | newest release on Google Maven (`maven-metadata.xml` latest = release = 1.2.0, 2026-12-31); OSV querybatch (Maven): none |
+| `androidx.appcompat:appcompat-resources` | 1.7.0 | core-splashscreen's POM | OSV: none. 1.7.1 exists (bug fixes only, no advisory); left at the version the library asks for. Watch item |
+| `androidx.vectordrawable:vectordrawable` | 1.1.0 | appcompat-resources | OSV: none |
+| `androidx.vectordrawable:vectordrawable-animated` | 1.1.0 | appcompat-resources | OSV: none |
+
+Kotlin stdlib (the library asks for 2.0.21) and `androidx.annotation` 1.8.1 resolve to the versions already audited below (Kotlin stays 2.4.21).
+
+| Check | Result |
+|---|---|
+| Gradle dependency verification | `verification-metadata.xml` regenerated as BUILD.md says (`--write-verification-metadata sha256`, offline, after one online build): **4 components added, nothing else changed**; `assembleDebug` passes with it in place |
+| Provenance | `tools/verify-gradle-cache.py` over the shared Gradle cache: 736 of 737 files OK (252 on Google Maven, 484 on Maven Central), including every file of the four components. The one unvouched file, `lifecycle-runtime-android` 2.8.0, is not in our metadata (another worktree's build put it in the shared cache) |
+
 ## Audit 2026-12-31: Media3 session for the playback service (ROADMAP 14.3.1, ADR-0254, ADR-0330)
 
 **Result: `androidx.media3:media3-session` 1.11.2 added. Its tree pulled in Guava 33.3.1-android, which has one advisory, so Guava is constrained to 33.8.0-android. After that, OSV reports 0 advisories on all 36 runtime components.** Nothing was installed on a phone.
@@ -29,7 +63,7 @@ flowchart LR
 | Gradle dependency verification | the new components' SHA-256 entries were generated with `--write-verification-metadata sha256` and copied into `app/android/package/gradle/verification-metadata.xml` (15 components added, none changed or removed; 293 in all). `assembleDebug --offline` passes with it. |
 | Use | `PlaybackService` (`MediaSessionService`), `EnginePlayer` (`SimpleBasePlayer`), `MediaButtonReceiver`, `ThumbnailBitmapLoader`; the debug `SessionProbe` uses `MediaController`. There's no ExoPlayer and no network data source, so Media3 never fetches anything: artwork comes from the engine's `ThumbnailCache`, https only. |
 
-**Watch items:** drop the Guava constraint when a Media3 release pins a fixed Guava. The local Jam server used for the 14.3.6 run (`server/jam`, `npm ci --omit=dev`) reports `ws` 8.23.0 under four DoS advisories (GHSA-rx28-c24h-x234, -w7p6-25gg-jppr, -8862-65x6-997w, -25qv-j4h4-x525, fixed in 8.23.4). That pin belongs to the Jam server, not to 14.3, so it's left for its owner. The run listened on 127.0.0.1 only.
+**Watch items:** drop the Guava constraint when a Media3 release pins a fixed Guava. The local Jam server used for the 14.3.6 run (`server/jam`, `npm ci --omit=dev`) had `ws` 8.23.0 under four DoS advisories (GHSA-rx28-c24h-x234, -w7p6-25gg-jppr, -8862-65x6-997w, -25qv-j4h4-x525); fixed in 5b988b0 (ws 8.23.4, "Audit 2027-01-01: `server/jam` ws 8.23.0 → 8.23.4"). The run listened on 127.0.0.1 only.
 
 ## Audit 2026-12-30: Android app Gradle and Kotlin dependencies (Phase 14.2.1, ADR-0289)
 
@@ -489,3 +523,7 @@ Windows integration (9.1 to 9.6) uses only Win32, Qt and the C++/WinRT projectio
 ### Migration and sync (2026-11-28, ADR-0191 to ADR-0195)
 
 No new dependency. PKCE uses CNG (`BCryptGenRandom`, SHA-256 via `Hash::Sha256`), the OAuth loopback listener uses Winsock (`ws2_32`, a KnownDLL that libcurl already links, so the M9-08 delay-load list is unchanged), Spotify calls use the existing libcurl `HttpClient` (now with PUT and DELETE), JSON the existing nlohmann_json through `ParseJson` limits.
+
+### Audit 2027-01-01: `server/jam` ws 8.23.0 → 8.23.4
+
+OSV lists four advisories for ws 8.23.0 (GHSA-rx28-c24h-x234, GHSA-w7p6-25gg-jppr, GHSA-8862-65x6-997w, GHSA-25qv-j4h4-x525), all fixed in **8.23.4**. Gate: 8.23.4 is the newest release on the registry; OSV reports nothing for it; same registry package and maintainer; `npm audit`: 0 vulnerabilities; lockfile integrity `sha512-fCvBW950sCPQdxt9hnxMvBNfEuoVX+yoX47AfFV1lrNkH2UVa51ek9M44MbNYqJ8yL6akB3JNdzSYGjeDv3DMw==`. Installed with `--save-exact --ignore-scripts`; the server suite passes (162 pass, 14 skipped, 0 fail). No deployed server was touched: a redeploy picks it up.

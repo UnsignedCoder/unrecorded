@@ -951,3 +951,180 @@ TEST(PlaybackController, ASkipDuringTheTransitionWinsOverTheTrackChange) {
     EXPECT_EQ(Log.Kinds(), (std::vector<K>{K::Started, K::Ended, K::Started}));
     EXPECT_EQ(Log.Of(K::Ended)[0].Reason, InstanceEndReason::Skipped);
 }
+
+// --- v22: sleep timer gain and stop-after-track (ADR-0344, ADR-0345), prefetch policy (ADR-0342) ---
+
+TEST(PlaybackController, SleepGainMultipliesWithTheVolumeAndTheHandoffFade) {
+    QueueModel Queue;
+    Queue.SetQueue(Tracks({"aaaaaaaaaaa", "bbbbbbbbbbb"}), 0, {});
+    FakeBackend Native("native");
+    PlaybackController C(Queue, {.Native = &Native});
+    C.SetVolume(0.8f);
+    C.PlayCurrent();
+    C.WaitIdle();
+    C.SetSleepGain(0.25f);
+    C.WaitIdle();
+    EXPECT_FLOAT_EQ(Native.GetVolumes().back(), 0.2f);
+    C.SetFadeGain(0.5f);
+    C.WaitIdle();
+    EXPECT_FLOAT_EQ(Native.GetVolumes().back(), 0.1f);
+    C.SetSleepGain(2.0f); // clamped to 1
+    C.WaitIdle();
+    EXPECT_FLOAT_EQ(Native.GetVolumes().back(), 0.4f);
+    C.SetFadeGain(1.0f);
+    C.SetSleepGain(0.5f);
+    Native.FinishTrack(); // the next track starts at the same gain
+    C.WaitIdle();
+    EXPECT_EQ(C.GetSnapshot().Current->Song.VideoId, "bbbbbbbbbbb");
+    EXPECT_FLOAT_EQ(Native.GetVolumes().back(), 0.4f);
+}
+
+// v23: an audio-focus duck during the sleep timer's fade multiplies it (ADR-0332, ADR-0344): the
+// fade keeps going under the duck, and the duck ending returns to the fade's level, not the volume.
+TEST(PlaybackController, DuckGainComposesWithTheSleepFade) {
+    QueueModel Queue;
+    Queue.SetQueue(Tracks({"aaaaaaaaaaa"}), 0, {});
+    FakeBackend Native("native");
+    PlaybackController C(Queue, {.Native = &Native});
+    C.SetVolume(0.8f);
+    C.PlayCurrent();
+    C.WaitIdle();
+    C.SetSleepGain(0.5f);
+    C.SetDuckGain(0.2f);
+    C.WaitIdle();
+    const float Both = Native.GetVolumes().back();
+    EXPECT_NEAR(Both * Both * Both, 0.4f * 0.4f * 0.4f * 0.2f, 1e-6f);
+    C.SetSleepGain(0.25f); // the fade goes on under the duck
+    C.WaitIdle();
+    const float Later = Native.GetVolumes().back();
+    EXPECT_NEAR(Later * Later * Later, 0.2f * 0.2f * 0.2f * 0.2f, 1e-6f);
+    C.SetDuckGain(1.0f); // focus back: the fade's level, not the full volume
+    C.WaitIdle();
+    EXPECT_FLOAT_EQ(Native.GetVolumes().back(), 0.2f);
+    C.SetSleepGain(1.0f); // the timer cancelled while ducked, then the duck: each undoes only itself
+    C.SetDuckGain(0.2f);
+    C.WaitIdle();
+    const float DuckOnly = Native.GetVolumes().back();
+    EXPECT_NEAR(DuckOnly * DuckOnly * DuckOnly, 0.8f * 0.8f * 0.8f * 0.2f, 1e-6f);
+    C.SetDuckGain(1.0f);
+    C.WaitIdle();
+    EXPECT_FLOAT_EQ(Native.GetVolumes().back(), 0.8f);
+}
+
+TEST(PlaybackController, StopAfterTrackCompletesTheTrackDropsTheQueuedOneAndCuesTheNext) {
+    QueueModel Queue;
+    Queue.SetQueue(Tracks({"aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc"}), 0, {});
+    FakeBackend Native("native");
+    Native.bTransitions = true;
+    InstanceLog Log;
+    std::atomic<int> Fired{0};
+    PlaybackController C(Queue, {.Native = &Native, .OnInstance = Log.Sink()});
+    C.SetStoppedAfterTrackCallback([&] { ++Fired; });
+    PlayUntil(C, Native, 195s); // gapless: b is queued in the player
+    ASSERT_EQ(Native.GetQueued(), "bbbbbbbbbbb");
+
+    C.SetStopAfterTrack(true);
+    C.WaitIdle();
+    EXPECT_TRUE(C.IsStopAfterTrack());
+    EXPECT_FALSE(Native.GetQueued().has_value()) << "nothing may start after this track";
+    EXPECT_EQ(C.GetTransitionPlan(), TransitionPlan::JamActive) << "planned like a Jam: no automatic next track";
+
+    Native.FinishTrack();
+    C.WaitIdle();
+    EXPECT_EQ(Fired.load(), 1);
+    EXPECT_FALSE(C.IsStopAfterTrack()) << "one-shot";
+    EXPECT_EQ(Native.GetLoads(), (std::vector<std::string>{"aaaaaaaaaaa"})) << "b is not loaded";
+    PlaybackSnapshot S = C.GetSnapshot();
+    ASSERT_TRUE(S.Current);
+    EXPECT_EQ(S.Current->Song.VideoId, "bbbbbbbbbbb") << "the next song waits, cued";
+    EXPECT_EQ(S.State, PlayerState::Paused);
+    EXPECT_EQ(S.Position, 0ms);
+    using K = PlaybackInstanceEvent::Kind;
+    EXPECT_EQ(Log.Kinds(), (std::vector<K>{K::Started, K::Ended}));
+    EXPECT_EQ(Log.Of(K::Ended)[0].Reason, InstanceEndReason::Completed) << "the play counts as heard to the end";
+
+    C.TogglePause(); // play resumes with the cued song
+    C.WaitIdle();
+    EXPECT_EQ(Native.GetLoads(), (std::vector<std::string>{"aaaaaaaaaaa", "bbbbbbbbbbb"}));
+    EXPECT_EQ(C.GetSnapshot().State, PlayerState::Playing);
+    Native.FinishTrack(); // not armed any more: advances as usual
+    C.WaitIdle();
+    EXPECT_EQ(C.GetSnapshot().Current->Song.VideoId, "ccccccccccc");
+    EXPECT_EQ(Fired.load(), 1);
+}
+
+TEST(PlaybackController, StopAfterTheLastTrackGoesIdleAndDisarmingAdvancesAgain) {
+    QueueModel Queue;
+    Queue.SetQueue(Tracks({"aaaaaaaaaaa", "bbbbbbbbbbb"}), 0, {});
+    FakeBackend Native("native");
+    PlaybackController C(Queue, {.Native = &Native});
+    C.PlayCurrent();
+    C.WaitIdle();
+    C.SetStopAfterTrack(true);
+    C.SetStopAfterTrack(false); // the timer was cancelled
+    Native.FinishTrack();
+    C.WaitIdle();
+    EXPECT_EQ(C.GetSnapshot().Current->Song.VideoId, "bbbbbbbbbbb");
+    EXPECT_EQ(C.GetSnapshot().State, PlayerState::Playing);
+    C.SetStopAfterTrack(true);
+    Native.FinishTrack(); // the last track
+    C.WaitIdle();
+    EXPECT_FALSE(C.GetSnapshot().Current.has_value());
+    EXPECT_EQ(C.GetSnapshot().State, PlayerState::Idle);
+}
+
+TEST(PlaybackController, PrefetchFollowsThePolicyAndACancelledDownloadIsNotAFailure) {
+    YTM_SKIP_WITHOUT_SECRET_STORAGE();
+    auto Cache = TempCache("ytm-controller-prefetch-policy");
+    ASSERT_TRUE(Cache);
+    QueueModel Queue;
+    Queue.SetQueue(Tracks({"current0000", "next1111111", "next2222222"}), 0, {});
+    FakeBackend Native("native");
+    std::mutex M;
+    std::condition_variable_any Cv;
+    bool bBlocking = true;
+    bool bStarted = false;
+    std::vector<std::string> Downloads;
+    auto Download = [&](const std::string& Id, const std::stop_token& Token) -> Result<DownloadedTrack> {
+        std::unique_lock Lock(M);
+        Downloads.push_back(Id);
+        if (bBlocking) {
+            bStarted = true;
+            Cv.notify_all();
+            Cv.wait(Lock, Token, [] { return false; }); // until cancelled
+            return MakeError(ErrorCode::Cancelled, "cancelled");
+        }
+        return DownloadedTrack{FakeFile, 140};
+    };
+    PlaybackController C(Queue, {.Native = &Native, .Cache = Cache.get(), .Download = Download, .PrefetchCount = 2});
+
+    // Mobile data: nothing is fetched ahead.
+    C.SetPrefetchAllowed(false);
+    EXPECT_FALSE(C.IsPrefetchAllowed());
+    C.PlayCurrent();
+    C.WaitIdle();
+    {
+        std::scoped_lock Lock(M);
+        EXPECT_TRUE(Downloads.empty());
+    }
+    // Wi-Fi: prefetch starts; mobile data again mid-download: cancelled.
+    C.SetPrefetchAllowed(true);
+    {
+        std::unique_lock Lock(M);
+        ASSERT_TRUE(Cv.wait_for(Lock, 5s, [&] { return bStarted; }));
+    }
+    C.SetPrefetchAllowed(false);
+    C.WaitIdle(); // returns: the plan is empty and the download was cancelled
+    EXPECT_FALSE(Cache->IsCached("next1111111"));
+    // Wi-Fi again: the cancelled track is fetched (it isn't marked failed).
+    {
+        std::scoped_lock Lock(M);
+        bBlocking = false;
+    }
+    C.SetPrefetchAllowed(true);
+    C.WaitIdle();
+    EXPECT_TRUE(Cache->IsCached("next1111111"));
+    EXPECT_TRUE(Cache->IsCached("next2222222"));
+    std::scoped_lock Lock(M);
+    EXPECT_EQ(std::count(Downloads.begin(), Downloads.end(), "next1111111"), 2);
+}
