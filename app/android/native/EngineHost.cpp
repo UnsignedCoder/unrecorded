@@ -13,6 +13,8 @@
 #include <mutex>
 #include <numbers>
 
+#include "app/android/native/AndroidHost.h"
+#include "engine/Public/Api/EngineApi.h"
 #include "engine/Public/Core/Logger.h"
 #include "engine/Public/Core/Paths.h"
 
@@ -95,6 +97,8 @@ struct EngineHost::State {
     std::string StartedBy;
     bool bDirsSet = false;
     Tone TheTone;
+    std::mutex EngineLock; ///< held while the engine is created (seconds), apart from Lock
+    std::atomic<Engine*> TheEngine{nullptr}; ///< leaked with the host (see Get)
 };
 
 EngineHost::EngineHost() : S(new State) {
@@ -147,6 +151,24 @@ void EngineHost::StopTone() {
     std::lock_guard Guard(S->Lock);
     S->TheTone.Stop();
 }
+
+Result<Engine*> EngineHost::AcquireEngine(const EngineOptions& Options) {
+    std::lock_guard Guard(S->EngineLock);
+    if (Engine* Existing = S->TheEngine.load()) {
+        return Existing;
+    }
+    const std::int64_t Start = MonotonicMs();
+    Result<std::unique_ptr<Engine>> Created = Engine::Create(Options, GetAndroidHost());
+    if (!Created) {
+        __android_log_print(ANDROID_LOG_ERROR, Tag, "engine: create failed: %s", Created.error().ToString().c_str());
+        return std::unexpected(Created.error());
+    }
+    S->TheEngine.store(Created->release());
+    __android_log_print(ANDROID_LOG_INFO, Tag, "engine: created in %lld ms", static_cast<long long>(MonotonicMs() - Start));
+    return S->TheEngine.load();
+}
+
+Engine* EngineHost::GetEngine() const { return S->TheEngine.load(); }
 
 HostStatus EngineHost::Status() const {
     std::lock_guard Guard(S->Lock);

@@ -109,6 +109,7 @@ Two findings that apply to the real service too: Qt's `QtActivity.dispatchKeyEve
       android:localeConfig="@xml/locales_config">
 
     <activity android:name=".MainActivity"            android:exported="true"
+              android:theme="@style/Theme.Unrecorded.Starting"
               android:launchMode="singleTask"         android:taskAffinity=""
               android:configChanges="…see above…"     android:windowSoftInputMode="adjustResize">
       <intent-filter> MAIN / LAUNCHER </intent-filter>
@@ -132,8 +133,10 @@ Two findings that apply to the real service too: Qt's `QtActivity.dispatchKeyEve
       <intent-filter> android.intent.action.MEDIA_BUTTON </intent-filter>
     </receiver>
 
-    <provider android:name="androidx.core.content.FileProvider" android:exported="false"
-              android:grantUriPermissions="true" android:authorities="${applicationId}.share"/>
+    <provider android:name=".ShareFileProvider" android:exported="false"
+              android:grantUriPermissions="true" android:authorities="${applicationId}.share">
+      <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/share_paths"/>  <!-- cache-path share/ and diagnostics/ only -->
+    </provider>
   </application>
 </manifest>
 ```
@@ -147,7 +150,7 @@ Two findings that apply to the real service too: Qt's `QtActivity.dispatchKeyEve
   - Every `PendingIntent` is `FLAG_IMMUTABLE` with an explicit component. One exception, API 30 only: the media session's media-button `PendingIntent` (`setMediaButtonReceiver`) is `FLAG_MUTABLE` with an explicit component, because the system adds the `KeyEvent` with `fillIn`; an immutable one arrives with no key (seen in the 14.2.0 spike). API 31+ uses `setMediaButtonBroadcastReceiver(ComponentName)` and no `PendingIntent`. `MediaButtonReceiver` reads only the key code from it.
   - `taskAffinity=""` on every activity plus `singleTask` on the main one blocks task hijacking (StrandHogg; minSdk 30 is past the Android 10 platform fix).
 - **Media controllers:** `PlaybackService.onConnect` accepts the system UI, `ControllerInfo.isTrusted()` callers (Bluetooth, Assistant, the system media resumption) and our own package. Others get the session's default read-only commands: no custom commands, no "play from search/URI".
-- **No content provider other than the share `FileProvider`.** It shares only `cacheDir/share/`, which the share-card flow writes to, and it's cleaned after 1 hour. Read permission is granted only per-intent to the share target (no "Dirty Stream" surface: we never receive files through our own provider, and imports come from `ACTION_OPEN_DOCUMENT` streams, never from a sender-chosen file name).
+- **No content provider other than the share `FileProvider`** (`ShareFileProvider`, ADR-0325, ADR-0323; the debug APK's test-only providers aside). It shares only `cacheDir/share/`, which the share-card flow writes to, and `cacheDir/diagnostics/`, where the diagnostic bundle goes. Both are cleaned after 1 hour. Read permission is granted only per-intent to the share target (no "Dirty Stream" surface: we never receive files through our own provider, and imports come from `ACTION_OPEN_DOCUMENT` streams, never from a sender-chosen file name).
 - **`android:extractNativeLibs="false"`:** libraries load straight from the APK, 16 KB-aligned (ADR-0260). That also satisfies target-37's read-only `System.load` rule.
 
 ## Media session, notification, focus and buttons (14.3, ADR-0254)
@@ -299,6 +302,36 @@ sequenceDiagram
   - A codec error on one track skips that track with the desktop's "corrupt track" message. Three in a row stop playback with a clear error.
 - **Loudness, limiter, gapless and crossfade:** unchanged; they sit above the decoder (ADR-0235, ADR-0247).
 
+## The phone UI's system calls: `AndroidUi` (14.2.6, ADR-0325)
+
+```mermaid
+flowchart LR
+    subgraph Kotlin["MainActivity + AndroidUi (main thread)"]
+        SNAP["snapshot: insets + cutout (dp), font scale,<br/>animator scale, TalkBack, dark mode,<br/>battery restriction, notifications, palette (API 31+)"]
+        CALLS["performHaptic · moveTaskToBack · pickFile ·<br/>share · setKeepScreenOn · setObscuredTouchFilter ·<br/>openSystemSettings · requestNotifications ·<br/>signingCertificateSha256"]
+        BACK["OnBackAnimationCallback (API 34+)"]
+    end
+    subgraph Cpp["MobilePlatformAndroid.cpp → MobilePlatform (GUI thread)"]
+        STATE["UpdateSystemState → Theme, ThemeManager, QML"]
+        API["haptic() · keepScreenOnFor() · shareText()/shareFile() · ..."]
+        GEST["backGestureStarted/Progressed/Cancelled"]
+    end
+    SNAP -- "nativeSystemState" --> STATE
+    BACK -- "nativeBackGesture" --> GEST
+    API -- "static JNI calls" --> CALLS
+```
+
+- **Start:** the natives live in Qt's UI library, which loads after `onCreate`. The C++ backend binds them (`registerNativeMethods`) and calls `AndroidUi.onNativeReady()`; only then does Kotlin push anything.
+- **Snapshot:** pushed on attach, resume (permissions may have changed), `onConfigurationChanged` (font scale, dark mode; `configChanges` keeps the activity), every layout pass (insets, cutout), a `ContentObserver` on `ANIMATOR_DURATION_SCALE` and the TalkBack listener; deduplicated, and logged as `ytm.ui state: api=… insets(t,b,l,r)=… font=… animator=… flags=… palette=…` (flags: 1 TalkBack, 2 dark, 4 battery-restricted, 8 notifications). Insets come from `rootWindowInsets` (system bars and the display cutout); Qt's own insets listener (its `SafeArea`) stays in place, and the shell takes the larger of the two.
+- **Haptics:** `View.performHapticFeedback` on the decor view, so the system's touch-feedback setting applies; logged as `ytm.ui haptic: constant=… performed=…`.
+- **Window flags:** `keepScreenOnFor(reason, on)` and `filterObscuredTouchesFor(reason, on)` count reasons in C++; Kotlin sets `FLAG_KEEP_SCREEN_ON` (full-screen lyrics while playing) and `filterTouchesWhenObscured` on the decor view and every child (any confirmation sheet).
+- **Share:** C++ refuses empty text, non-local or missing files, and types other than `image/*` and `text/*` (no HTML, no SVG). Kotlin copies the file under a random name into `cache/share/` (at most 20 MB; files older than 1 h are removed at attach), and shares it through the `FileProvider` with `FLAG_GRANT_READ_URI_PERMISSION` and `ClipData` on that one intent.
+- **Settings pages:** `battery` (`ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS`, the list; never the direct request, which Play restricts), `notifications` and `app`. `requestNotifications()` asks for `POST_NOTIFICATIONS` on API 33+ while Android still shows the dialog, and opens the app's notification settings otherwise.
+- **Predictive back (ADR-0327):** registered in `onResume` after Qt's own callback, so it wins; the commit is sent to the activity as the Back key, the same path as Qt's.
+- **Splash (ADR-0328):** `Theme.Unrecorded.Starting` + `installSplashScreen()` (androidx core-splashscreen, so API 30 too), kept until `main()` calls `QAndroidApplication::hideSplashScreen` on the first frame, at most 3 s.
+- **Not on the phone:** `AiBridge` and `MigrationBridge` are left out of the Android UI module (their engine halves are compiled out, ADR-0262), so the assistant has no tools there and the Spotify client id key is refused.
+- **Tested on the emulators (2027-01-01, `tools/android/ui-check.ps1`, TESTING.md):** API 30 and API 37 each `RESULT ok` with 0 failures: cold start with the splash handed over on the first frame and the engine after the window; font scale 2.0, animator scale 0 and 0.5, dark and light mode reach `MobilePlatform`; the tall cutout (API 30: top inset 24 → 48 dp; API 37: its punch hole is already as deep, 48 dp, and the inset covers it); dynamic colour off on API 30, and on API 37 a new system palette changes the colours read (`accent500` #598154 → #D5423A); six haptic kinds reach `performHapticFeedback` (`performed=true`) and an unknown kind is refused; keep-screen-on set and cleared in `dumpsys window`; the obscured-touch filter; the share sheet for text and for a PNG through the FileProvider, HTML and remote URLs refused; a document picked in DocumentsUI comes back as a copy in `cache/picked/`; the battery list; notifications (the settings page on API 30, the permission dialog on API 37); the certificate; `moveTaskToBack`; predictive back on API 37 (started, cancelled, invoked). An emulator can't show how a haptic feels or which colours a real wallpaper gives. A later API 30 rerun, with the final script after the emulator had rebooted, passed everything except the cutout step. That emulator applied no cutout from the overlay at all: `dumpsys window` showed an empty `DisplayCutout`, so the app correctly kept 24 dp. Rerun it on a freshly booted ytm-api30 before relying on that step.
+
 ## Links and sharing
 
 | Input | Handling |
@@ -309,7 +342,7 @@ sequenceDiagram
 | Share out (song, playlist, lyrics card) | `Intent.createChooser(ACTION_SEND)`: text links as `text/plain`; share cards as a PNG through the `FileProvider` with a per-intent read grant |
 | Clipboard | "Copy link" writes plain text; we never read the clipboard on our own. Pairing codes and the Jam join token copied to the clipboard are marked `ClipDescription.EXTRA_IS_SENSITIVE` (API 33+), so the system's clipboard preview hides them |
 
-**As built (14.2.4, ADR-0320):** `LinkIntents.kt` takes VIEW (`unrecorded:` only) and SEND (`text/plain`, at most 8 KB) in `MainActivity.onCreate` (not on a restore or a launch from recents) and `onNewIntent`, keeps up to 4 until Qt's `main()` drains them, and logs only the source and length. `AndroidLinks.cpp` hands them to `LinkInbox`, which decides with `LinkIntake` (`app/Private/Platform/`): VIEW goes to `LinkRouter` whole; SEND finds the first `https://`, `http://` or `unrecorded://` that starts a word, trims trailing punctuation and routes it; text without a link of ours becomes a search suggestion (controls removed, at most 200 characters). The inbox keeps actions until the shell calls `ready()` (cold start). `MLinkIntake.qml` in `MShell` opens pages at once (album, artist, playlist) and asks with a sheet for everything else: "Play this song?", "Join this Jam?" (prefilled; joins only on a tap), "Search for this?". A refused link shows a snackbar. Until the shell runs on the phone, the placeholder page shows the last action.
+**As built (14.2.4, ADR-0320):** `LinkIntents.kt` takes VIEW (`unrecorded:` only) and SEND (`text/plain`, at most 8 KB) in `MainActivity.onCreate` (not on a restore or a launch from recents) and `onNewIntent`, keeps up to 4 until Qt's `main()` drains them, and logs only the source and length. `AndroidLinks.cpp` hands them to `LinkInbox`, which decides with `LinkIntake` (`app/Private/Platform/`): VIEW goes to `LinkRouter` whole; SEND finds the first `https://`, `http://` or `unrecorded://` that starts a word, trims trailing punctuation and routes it; text without a link of ours becomes a search suggestion (controls removed, at most 200 characters). The inbox keeps actions until the shell calls `ready()` (cold start). `MLinkIntake.qml` in `MShell` opens pages at once (album, artist, playlist) and asks with a sheet for everything else: "Play this song?", "Join this Jam?" (prefilled; joins only on a tap), "Search for this?". A refused link shows a snackbar. Since the APK runs the shell (ADR-0326), `main()` binds `AndroidLinks` before the window loads. Links then wait in the inbox through the startup animation and the first run, and `MLinkIntake` takes them once the shell exists.
 
 ## Tapjacking, overlays and screenshots
 
@@ -318,7 +351,7 @@ sequenceDiagram
 
 ## Crash handling and diagnostics
 
-**As built (14.2.5, ADR-0322 to ADR-0324):** `Diagnostics.kt` installs the Java crash writer first in `UnrecordedApplication.onCreate` (main process) and reads `getHistoricalProcessExitReasons` on a worker thread after the engine library loads: every exit newer than the last one seen (`noBackupFilesDir/exit-seen`) that is a crash, native crash, ANR, low-memory kill, signal, init failure or excessive-resource kill becomes `files/crash/crash-<time>-exit-<reason>.txt`. Native-crash tombstones (protobuf, API 31+; Android 11 keeps none) and ANR traces go through `CrashTrace` (`engine/Private/Diagnostics/`, a bounded parser): signal, fault address, abort message (URL queries removed) and the crashing thread's frames with build IDs; for an ANR only the `main` thread. The newest 20 reports are kept. "Share diagnostic bundle" runs `DiagnosticBundle` (the desktop's, which now also reads `files/crash`) into `cache/diagnostics/` and opens `Intent.createChooser` with a `DiagnosticsFileProvider` URI (authority `<package>.diagnostics`, that folder only, not exported, read grant per intent); bundles older than an hour are deleted. The file log in `files/logs` is on from `EngineHost::InitialiseDirs`. Debug builds: `am start -n com.unsignedhub.unrecorded/.MainActivity -a com.unsignedhub.unrecorded.action.TEST_CRASH --es kind java|native` and `...action.SHARE_DIAGNOSTICS`. The unstripped libraries are copied to `<build>/symbols/<abi>/` on every build (BUILD.md).
+**As built (14.2.5, ADR-0322 to ADR-0324):** `Diagnostics.kt` installs the Java crash writer first in `UnrecordedApplication.onCreate` (main process) and reads `getHistoricalProcessExitReasons` on a worker thread after the engine library loads: every exit newer than the last one seen (`noBackupFilesDir/exit-seen`) that is a crash, native crash, ANR, low-memory kill, signal, init failure or excessive-resource kill becomes `files/crash/crash-<time>-exit-<reason>.txt`. Native-crash tombstones (protobuf, API 31+; Android 11 keeps none) and ANR traces go through `CrashTrace` (`engine/Private/Diagnostics/`, a bounded parser): signal, fault address, abort message (URL queries removed) and the crashing thread's frames with build IDs; for an ANR only the `main` thread. The newest 20 reports are kept. "Share diagnostic bundle" runs `DiagnosticBundle` (the desktop's, which now also reads `files/crash`) into `cache/diagnostics/` and opens `Intent.createChooser` with a `ShareFileProvider` URI (authority `<package>.share`, shared with `AndroidUi.share`; roots `cache/share/` and `cache/diagnostics/` only, not exported, read grant per intent; merged 2027-01-01, ADR-0323, ADR-0325). Settings > About shows "Share diagnostic bundle" and the number of crash reports (`MobilePlatform.shareDiagnosticBundle`, `crashReports`); bundles older than an hour are deleted. The file log in `files/logs` is on from `EngineHost::InitialiseDirs`. Debug builds: `am start -n com.unsignedhub.unrecorded/.MainActivity -a com.unsignedhub.unrecorded.action.TEST_CRASH --es kind java|native` and `...action.SHARE_DIAGNOSTICS`. The unstripped libraries are copied to `<build>/symbols/<abi>/` on every build (BUILD.md).
 
 - **Native crashes:**
   - Android's tombstones (`ApplicationExitInfo.getTraceInputStream` for native crashes, API 30+) are read at the next start.
@@ -337,8 +370,8 @@ sequenceDiagram
 | Autostart | none (Android 15 forbids mediaPlayback from boot) |
 | Keep-awake | wake lock + Wi-Fi lock while playing; `FLAG_KEEP_SCREEN_ON` on the lyrics screen |
 | Track-change notification | none (the media notification updates; ADR-0262) |
-| Haptics, dynamic colour, insets, predictive back | `AndroidUi` JNI singleton (MOBILE_UX.md) |
-| Share | Android share sheet |
+| Haptics, dynamic colour, insets, predictive back | `AndroidUi` (Kotlin) and `MobilePlatformAndroid.cpp` (ADR-0325, section above) |
+| Share | Android share sheet (`MobilePlatform.shareText`/`shareFile`, ADR-0325) |
 | Downloads | user-initiated data transfer job (API 34+), with a progress notification; on API 30 to 33, a `dataSync` foreground service limited to the active download batch |
 | Update check | notify-only (opens the GitHub release in the browser); `play` flavour has it compiled out (ADR-0261) |
 

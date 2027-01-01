@@ -91,8 +91,15 @@ FocusScope {
     }
 
     anchors.fill: parent
-    Component.onDestruction: if (opened) Qt.callLater(MOverlays.prune)
+    Component.onDestruction: {
+        MobilePlatform.keepScreenOnFor("lyrics", false)
+        if (opened)
+            Qt.callLater(MOverlays.prune)
+    }
     visible: opened || panel.opacity > 0
+    // Full-screen lyrics keep the screen on while the song plays (ADR-0325), like a karaoke screen.
+    readonly property bool keepsScreenOn: opened && player !== null && player.playing === true
+    onKeepsScreenOnChanged: MobilePlatform.keepScreenOnFor("lyrics", keepsScreenOn)
     z: 95
     Keys.onEscapePressed: event => { root.dismiss(); event.accepted = true }
 

@@ -32,7 +32,7 @@ import kotlin.system.exitProcess
  *    and an ANR's main thread are summarised by CrashTrace in libytm_engine.so.
  *  - [shareBundle]: the redacted zip (DiagnosticBundle, as on the desktop) in
  *    `cache/diagnostics/`, offered through the system share sheet with a per-intent read grant
- *    from [DiagnosticsFileProvider]. Bundles older than an hour are deleted.
+ *    from [ShareFileProvider]. Bundles older than an hour are deleted.
  */
 object Diagnostics {
     private const val TAG = "ytm.diag"
@@ -213,7 +213,7 @@ object Diagnostics {
             ?.forEach { it.delete() }
     }
 
-    /** File names in files/crash, newest first, one per line (the placeholder page and tests). */
+    /** File names in files/crash, newest first, one per line (Settings > About through MobilePlatform.crashReports, and tests). */
     @JvmStatic
     fun reportNames(context: Context): String =
         crashDir(context).listFiles { f -> f.name.startsWith("crash-") && f.name.endsWith(".txt") }
@@ -279,7 +279,7 @@ object Diagnostics {
                     Toast.makeText(app, "Couldn't make the diagnostic bundle", Toast.LENGTH_LONG).show()
                     return@post
                 }
-                val uri = FileProvider.getUriForFile(app, "${app.packageName}.diagnostics", File(zip))
+                val uri = FileProvider.getUriForFile(app, "${app.packageName}.share", File(zip))
                 val send = Intent(Intent.ACTION_SEND)
                     .setType("application/zip")
                     .putExtra(Intent.EXTRA_STREAM, uri)
@@ -328,6 +328,3 @@ object Diagnostics {
     @JvmStatic private external fun nativeWriteBundle(outDir: String, crashDir: String, about: Array<String>): String
     @JvmStatic private external fun nativeCrashForTest()
 }
-
-/** The share-sheet provider for diagnostic bundles: `cache/diagnostics/` only, never exported, read grants per intent. */
-class DiagnosticsFileProvider : FileProvider()

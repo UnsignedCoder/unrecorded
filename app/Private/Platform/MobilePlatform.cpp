@@ -4,6 +4,7 @@
 #include <utility>
 
 #include <QColor>
+#include <QFileInfo>
 #include <QQmlEngine>
 
 #include "app/Public/Design/Theme.h"
@@ -204,6 +205,21 @@ bool MobilePlatform::simulate(const QVariantMap& Values) {
         const QColor Seed(Values.value("seed").toString());
         Next.Palette = Seed.isValid() ? DynamicColourTheme::TonesFromSeed(Seed) : DynamicColourTheme::Palette{};
     }
+    if (Values.contains("batteryOptimized")) {
+        Next.bBatteryOptimized = Values.value("batteryOptimized").toBool();
+    }
+    if (Values.contains("notificationsAllowed")) {
+        Next.bNotificationsAllowed = Values.value("notificationsAllowed").toBool();
+    }
+    if (Values.value("reset").toBool()) {
+        const bool bFlags = !KeepScreenOnReasons.isEmpty() || !ObscuredFilterReasons.isEmpty();
+        KeepScreenOnReasons.clear();
+        ObscuredFilterReasons.clear();
+        LastShare.clear();
+        if (bFlags) {
+            emit windowFlagsChanged();
+        }
+    }
     UpdateSystemState(Next);
     // A simulated phone (the preview, QML tests on the desktop form factor) drives "follow the
     // system" too; a real desktop's mode comes from Qt's colour scheme (ADR-0316).
@@ -220,5 +236,81 @@ void MobilePlatform::SetHapticsEnabled(const bool bEnabled) {
     bHapticsEnabled = bEnabled;
     emit changed();
 }
+
+void MobilePlatform::DeliverBackGesture(const BackPhase Phase, const qreal Progress, const bool bFromLeftEdge) {
+    switch (Phase) {
+        case BackPhase::Started: emit backGestureStarted(bFromLeftEdge); break;
+        case BackPhase::Progressed: emit backGestureProgressed(std::clamp(Progress, 0.0, 1.0)); break;
+        case BackPhase::Cancelled: emit backGestureCancelled(); break;
+    }
+}
+
+bool MobilePlatform::Toggle(QSet<QString>& Reasons, const QString& Reason, const bool bOn) {
+    const bool bBefore = !Reasons.isEmpty();
+    const QString Key = Reason.isEmpty() ? QStringLiteral("default") : Reason.left(40);
+    if (bOn) {
+        Reasons.insert(Key);
+    } else {
+        Reasons.remove(Key);
+    }
+    return bBefore != !Reasons.isEmpty();
+}
+
+void MobilePlatform::keepScreenOnFor(const QString& Reason, const bool bOn) {
+    if (!Toggle(KeepScreenOnReasons, Reason, bOn)) {
+        return;
+    }
+    Backend->SetKeepScreenOn(IsKeepScreenOn());
+    emit windowFlagsChanged();
+}
+
+void MobilePlatform::filterObscuredTouchesFor(const QString& Reason, const bool bOn) {
+    if (!Toggle(ObscuredFilterReasons, Reason, bOn)) {
+        return;
+    }
+    Backend->SetObscuredTouchFilter(IsObscuredTouchFilter());
+    emit windowFlagsChanged();
+}
+
+bool MobilePlatform::shareText(const QString& Text, const QString& Subject) {
+    const QString Clean = Text.trimmed().left(4000);
+    if (Clean.isEmpty()) {
+        return false;
+    }
+    const bool bShown = Backend->Share(Clean, Subject.left(200), QString(), QStringLiteral("text/plain"));
+    LastShare = {{QStringLiteral("kind"), QStringLiteral("text")}, {QStringLiteral("text"), Clean}, {QStringLiteral("shown"), bShown}};
+    emit shared();
+    return bShown;
+}
+
+bool MobilePlatform::shareFile(const QUrl& File, const QString& MimeType, const QString& Subject) {
+    // Only our own local files, and only types a share target treats as data (no APKs, no HTML).
+    const QString Type = MimeType.trimmed().toLower();
+    const bool bTypeOk = (Type.startsWith(QLatin1String("image/")) || Type.startsWith(QLatin1String("text/"))) && !Type.contains(QLatin1String("html")) &&
+                         !Type.contains(QLatin1String("svg"));
+    if (!bTypeOk || !File.isLocalFile() || !QFileInfo(File.toLocalFile()).isFile()) {
+        return false;
+    }
+    const bool bShown = Backend->Share(QString(), Subject.left(200), File.toLocalFile(), Type);
+    LastShare = {{QStringLiteral("kind"), QStringLiteral("file")},
+                 {QStringLiteral("file"), File.toLocalFile()},
+                 {QStringLiteral("mimeType"), Type},
+                 {QStringLiteral("shown"), bShown}};
+    emit shared();
+    return bShown;
+}
+
+bool MobilePlatform::openSystemSettings(const QString& Page) {
+    if (Page != QLatin1String("battery") && Page != QLatin1String("notifications") && Page != QLatin1String("app")) {
+        return false;
+    }
+    return Backend->OpenSystemSettings(Page);
+}
+
+bool MobilePlatform::requestNotifications() { return Backend->RequestNotifications(); }
+
+bool MobilePlatform::shareDiagnosticBundle() { return Backend->ShareDiagnosticBundle(); }
+
+QStringList MobilePlatform::crashReports() const { return Backend->CrashReports(); }
 
 } // namespace unsignedhx

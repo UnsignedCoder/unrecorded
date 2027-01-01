@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- DiagnosticsFileProvider (ADR-0323): the share sheet can read diagnostic bundles and nothing else. -->
-<paths>
-    <cache-path name="diagnostics" path="diagnostics/" />
-</paths>

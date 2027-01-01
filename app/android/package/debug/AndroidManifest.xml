@@ -1,11 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Merged into debug builds only (build.gradle's debug source set): the AndroidHost self-test,
-     run with `am instrument -w` by tools/android/host-selftest.ps1 (ADR-0293). -->
+     run with `am instrument -w` by tools/android/host-selftest.ps1 (ADR-0293), and the phone UI's
+     test hook, run by tools/android/ui-check.ps1 (ADR-0325). -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <instrumentation
         android:name="com.unsignedhub.unrecorded.selftest.HostSelfTest"
         android:targetPackage="com.unsignedhub.unrecorded"
         android:label="AndroidHost self-test" />
+    <instrumentation
+        android:name="com.unsignedhub.unrecorded.selftest.UiCheck"
+        android:targetPackage="com.unsignedhub.unrecorded"
+        android:label="Phone UI check" />
     <!-- The WebView self-test and the 14.4.0 sign-in spike (ADR-0348): tools/android/login-selftest.ps1
          and tools/android/login-spike.ps1. -->
     <instrumentation

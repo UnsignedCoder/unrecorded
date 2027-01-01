@@ -46,6 +46,7 @@
             android:configChanges="orientation|uiMode|screenLayout|screenSize|smallestScreenSize|layoutDirection|locale|fontScale|fontWeightAdjustment|keyboard|keyboardHidden|navigation|mcc|mnc|density"
             android:windowSoftInputMode="adjustResize"
             android:screenOrientation="unspecified"
+            android:theme="@style/Theme.Unrecorded.Starting"
             tools:ignore="UnusedAttribute">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -110,16 +111,17 @@
             </intent-filter>
         </receiver>
 
-        <!-- Diagnostic bundles for the share sheet (ADR-0323): cache/diagnostics/ only, never
-             exported; the receiving app gets a read grant for one URI through the intent. -->
+        <!-- The share sheet's files (ADR-0325, ADR-0323): one provider, not exported, read access
+             granted per intent to the chosen app. Its roots (res/xml/share_paths.xml) are
+             cache/share/ (AndroidUi.share) and cache/diagnostics/ (Diagnostics.shareBundle) only. -->
         <provider
-            android:name=".DiagnosticsFileProvider"
-            android:authorities="${applicationId}.diagnostics"
+            android:name=".ShareFileProvider"
+            android:authorities="${applicationId}.share"
             android:exported="false"
             android:grantUriPermissions="true">
             <meta-data
                 android:name="android.support.FILE_PROVIDER_PATHS"
-                android:resource="@xml/diagnostics_paths" />
+                android:resource="@xml/share_paths" />
         </provider>
     </application>
 </manifest>

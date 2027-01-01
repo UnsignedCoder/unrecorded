@@ -45,7 +45,7 @@ namespace {
     QString IconPath(const char* Name) { return QStringLiteral(":/qt/qml/YtmDesktop/qml/design/icons/%1.svg").arg(QLatin1String(Name)); }
 
     /** An SVG icon rasterised once at Size px, tinted with Colour. */
-    QImage Rasterise(const char* Name, const int Size, const QColor& Colour) {
+    [[maybe_unused]] QImage Rasterise(const char* Name, const int Size, const QColor& Colour) {
         QImageReader Reader(IconPath(Name), "svg");
         Reader.setScaledSize(QSize(Size, Size));
         QImage Image = Reader.read().convertToFormat(QImage::Format_ARGB32_Premultiplied);
@@ -64,7 +64,7 @@ namespace {
      * (small sizes use the simplified two-groove mark). The closest size at or above Size is
      * scaled down; nothing is drawn at runtime.
      */
-    QImage TrayImage(const int Size) {
+    [[maybe_unused]] QImage TrayImage(const int Size) {
         int Pick = 64;
         for (const int Candidate : {16, 20, 24, 32, 40, 48, 64}) {
             if (Candidate >= Size) {
@@ -80,7 +80,7 @@ namespace {
         return Pick == Size ? Image : Image.scaled(Size, Size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
     }
 
-    QString StatusName(const int Status) {
+    [[maybe_unused]] QString StatusName(const int Status) {
         switch (Status) {
             case 0: return QStringLiteral("off");
             case 1: return QStringLiteral("needsClientId");
@@ -476,6 +476,7 @@ void WindowsIntegration::FetchArtwork(const QString& Url, const QString& VideoId
                 Win->Smtc->SetArtwork(Png.toStdString());
             }
 #else
+            (void)this;
             (void)VideoId;
             (void)Png;
 #endif
@@ -686,9 +687,14 @@ QVariantMap WindowsIntegration::chordFromKey(const int Key, const int Modifiers)
 }
 
 void WindowsIntegration::showNotice(const QString& Title, const QString& Text) {
+#ifdef Q_OS_WIN
     if (Win && Win->Tray) {
         Win->Tray->ShowMessage(Title.left(63).toStdWString(), Text.left(255).toStdWString());
     }
+#else
+    Q_UNUSED(Title);
+    Q_UNUSED(Text);
+#endif
 }
 
 void WindowsIntegration::showWindow() {

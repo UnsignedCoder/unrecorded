@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The system splash (ROADMAP 14.5.7, ADR-0328): androidx core-splashscreen, so Android 11 shows
+     the same as 12+. The background is the default theme's (Theme.cpp "background"), the icon is
+     the brand mark (app/resources/brand/unrecorded.svg). MainActivity keeps it until Qt's first
+     frame; QML's own startup animation (StartupSplash) then takes over. -->
+<resources>
+    <color name="splash_background">#0E0E10</color>
+
+    <style name="Theme.Unrecorded.Starting" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/splash_background</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/splash_icon</item>
+        <item name="postSplashScreenTheme">@style/Theme.Unrecorded</item>
+    </style>
+
+    <!-- Qt's own default (QtActivityBase picks DeviceDefault.DayNight when no theme is set). -->
+    <style name="Theme.Unrecorded" parent="@android:style/Theme.DeviceDefault.DayNight">
+        <item name="android:windowBackground">@color/splash_background</item>
+    </style>
+</resources>

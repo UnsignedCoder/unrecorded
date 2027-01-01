@@ -5,7 +5,9 @@
 #include <QQmlEngine>
 #include <QUrl>
 
+#ifndef Q_OS_ANDROID
 #include "app/Public/Bridge/AiBridge.h"
+#endif
 #include "app/Public/Bridge/BridgeSupport.h"
 #include "engine/Public/Api/EngineApi.h"
 #include "engine/Public/Assistant/AssistantService.h"
@@ -30,16 +32,23 @@ AssistantBridge* AssistantBridge::create(QQmlEngine* QmlEngine, QJSEngine*) {
     Engine* E = AppContext::GetEngine();
     auto* Bridge = new AssistantBridge(E ? &E->Assistant() : nullptr);
     QQmlEngine::setObjectOwnership(Bridge, QQmlEngine::JavaScriptOwnership);
+#ifndef Q_OS_ANDROID
     if (E && QmlEngine) {
         // The one tool layer (ADR-0122): the `Ai` singleton owns the app's ToolRegistry and
         // ConsentGate; make sure it exists, then hand its registry to the assistant.
         AiBridge* Ai = QmlEngine->singletonInstance<AiBridge*>("YtmDesktop", "Ai");
         Bridge->AttachTools(Ai);
     }
+#else
+    Q_UNUSED(QmlEngine); // the tools live with the desktop-only MCP layer (ADR-0262): no tools on the phone
+#endif
     return Bridge;
 }
 
 void AssistantBridge::AttachTools(AiBridge* Ai) {
+#ifdef Q_OS_ANDROID
+    Q_UNUSED(Ai);
+#else
     const AiBridge::SharedParts Parts = AiBridge::Shared();
     if (!Service || !Ai || !Parts.Registry) {
         return;
@@ -49,6 +58,7 @@ void AssistantBridge::AttachTools(AiBridge* Ai) {
     SetToolsAttached(true);
     // The registry goes away with the Ai singleton: detach first so no turn can use it after.
     connect(Ai, &QObject::destroyed, this, [this] { DetachTools(); });
+#endif
 }
 
 void AssistantBridge::DetachTools() {

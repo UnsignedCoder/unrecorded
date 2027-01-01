@@ -2,6 +2,7 @@
 #include <memory>
 
 #include <QObject>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 #include <QUrl>
@@ -16,8 +17,9 @@ class QJSEngine;
 namespace unsignedhx {
     /**
      * @brief The native calls behind MobilePlatform (ADR-0281). One implementation per platform:
-     *        `Private/Platform/Desktop/MobilePlatformDesktop.cpp` does nothing; the Android one
-     *        (JNI `AndroidUi`, ADR-0252) is added with the toolchain (ROADMAP 14.3, 14.5.0).
+     *        `Private/Platform/Desktop/MobilePlatformDesktop.cpp` does nothing;
+     *        `Private/Platform/Android/MobilePlatformAndroid.cpp` calls the Kotlin `AndroidUi`
+     *        singleton over JNI (ROADMAP 14.2.6, ADR-0325).
      */
     class IMobilePlatformBackend {
     public:
@@ -45,6 +47,40 @@ namespace unsignedhx {
          * @return Empty off Android.
          */
         virtual QString SigningCertificateSha256() const = 0;
+        /** @brief `FLAG_KEEP_SCREEN_ON` on the activity's window (the lyrics screen while playing). */
+        virtual void SetKeepScreenOn(bool bOn) = 0;
+        /**
+         * @brief `filterTouchesWhenObscured` on Qt's views: touches that pass through another
+         *        app's overlay are dropped while a sensitive sheet is open (tapjacking).
+         */
+        virtual void SetObscuredTouchFilter(bool bOn) = 0;
+        /**
+         * @brief The system share sheet (`Intent.createChooser(ACTION_SEND)`).
+         * @param Text The text (a link) to share; may be empty when a file is shared.
+         * @param Subject EXTRA_SUBJECT (optional).
+         * @param FilePath A local file to share through the FileProvider, or empty. The Android
+         *        side copies it into `cacheDir/share/` first (only that folder is shared) and
+         *        grants the chosen app read access for this one intent.
+         * @param MimeType The file's type ("image/png"); "text/plain" for text.
+         * @return False when there is no share sheet (the desktop) or it couldn't open.
+         */
+        virtual bool Share(const QString& Text, const QString& Subject, const QString& FilePath, const QString& MimeType) = 0;
+        /**
+         * @brief Opens one of the system's settings pages for this app.
+         * @param Page "battery" (battery optimisation), "notifications" or "app" (app info).
+         * @return False when there is no such page here (the desktop).
+         */
+        virtual bool OpenSystemSettings(const QString& Page) = 0;
+        /** @brief Asks for POST_NOTIFICATIONS (API 33+; the settings page when already refused). @return False off Android. */
+        virtual bool RequestNotifications() = 0;
+        /**
+         * @brief Writes the redacted diagnostic bundle on a worker thread and opens the share sheet
+         *        with it (Diagnostics.shareBundle, 14.2.5, ADR-0323).
+         * @return False where there is no bundle to share this way (the desktop has its own menu item).
+         */
+        virtual bool ShareDiagnosticBundle() = 0;
+        /** @brief The crash and exit reports' file names in files/crash, newest first; empty off Android. */
+        virtual QStringList CrashReports() const = 0;
     };
 
     /** @brief The backend for this build's platform (defined in the platform's implementation file). */
@@ -103,6 +139,16 @@ namespace unsignedhx {
         Q_PROPERTY(QString signingCertificateSha256 READ GetSigningCertificateSha256 NOTIFY changed)
         /** A pickFile() is waiting for its answer. */
         Q_PROPERTY(bool pickingFile READ IsPickingFile NOTIFY pickingFileChanged)
+        /** Some screen asked to keep the display on (keepScreenOnFor). */
+        Q_PROPERTY(bool keepScreenOn READ IsKeepScreenOn NOTIFY windowFlagsChanged)
+        /** Touches through other apps' overlays are filtered (filterObscuredTouchesFor). */
+        Q_PROPERTY(bool obscuredTouchFilter READ IsObscuredTouchFilter NOTIFY windowFlagsChanged)
+        /** The system may restrict us in the background (battery optimisation on: the first-run tip). */
+        Q_PROPERTY(bool batteryOptimized READ IsBatteryOptimized NOTIFY changed)
+        /** The app may post notifications (download progress; API 33+ asks). */
+        Q_PROPERTY(bool notificationsAllowed READ IsNotificationsAllowed NOTIFY changed)
+        /** The last share asked for: { kind: "text"|"file", text, file, mimeType, shown } (tests and the preview). */
+        Q_PROPERTY(QVariantMap lastShare READ GetLastShare NOTIFY shared)
 
     public:
         /** @brief The system's state as the platform reports it. */
@@ -124,7 +170,14 @@ namespace unsignedhx {
             bool bDarkMode = true;
             /** The system_accent/neutral palettes (empty below API 31). */
             DynamicColourTheme::Palette Palette;
+            /** PowerManager: not on the "ignore battery optimisations" list. */
+            bool bBatteryOptimized = false;
+            /** NotificationManager.areNotificationsEnabled(). */
+            bool bNotificationsAllowed = true;
         };
+
+        /** @brief A step of the system's predictive back gesture (Android 14+). */
+        enum class BackPhase { Started, Progressed, Cancelled };
 
         static MobilePlatform* create(QQmlEngine* QmlEngine, QJSEngine* JsEngine);
         /** @brief The process-wide instance (QML's singleton is this one). */
@@ -164,11 +217,51 @@ namespace unsignedhx {
         /** @brief The largest document pickFile hands over (theme files are capped at 64 KB, ThemeManager). */
         static constexpr qint64 MaxPickedBytes = 64 * 1024;
         /**
+         * @brief The system's predictive back gesture (the JNI layer, GUI thread): emits
+         *        backGestureStarted / backGestureProgressed / backGestureCancelled. A commit arrives
+         *        as the Back key, as on Android 13 and older.
+         */
+        void DeliverBackGesture(BackPhase Phase, qreal Progress, bool bFromLeftEdge);
+
+        /**
+         * @brief Keeps the screen on while any reason holds (FLAG_KEEP_SCREEN_ON).
+         * @param Reason Who asks ("lyrics"); each reason is switched on and off on its own.
+         * @param bOn Hold or release.
+         */
+        Q_INVOKABLE void keepScreenOnFor(const QString& Reason, bool bOn);
+        /**
+         * @brief Filters touches that pass through another app's overlay while any reason holds
+         *        (sign-in, pairing confirmation, sign out, delete downloads; PLATFORM_ANDROID.md "Tapjacking").
+         */
+        Q_INVOKABLE void filterObscuredTouchesFor(const QString& Reason, bool bOn);
+        /**
+         * @brief Opens the system share sheet with a text (a link).
+         * @return False where there is no share sheet (the desktop): copy to the clipboard instead.
+         */
+        Q_INVOKABLE bool shareText(const QString& Text, const QString& Subject = QString());
+        /**
+         * @brief Shares a local file (a share card) through the FileProvider.
+         * @param File A local file URL of an existing file; anything else is refused (lastShare unchanged).
+         * @param MimeType "image/png" and the like; types outside image/ and text/ are refused.
+         * @return False where there is no share sheet or the file was refused.
+         */
+        Q_INVOKABLE bool shareFile(const QUrl& File, const QString& MimeType, const QString& Subject = QString());
+        /** @brief Opens a system settings page: "battery", "notifications" or "app". @return False off Android. */
+        Q_INVOKABLE bool openSystemSettings(const QString& Page);
+        /** @brief Asks for the notification permission (API 33+), else opens the settings page. */
+        Q_INVOKABLE bool requestNotifications();
+        /** @brief Settings > About's "Share diagnostic bundle" (ADR-0323). @return False off Android. */
+        Q_INVOKABLE bool shareDiagnosticBundle();
+        /** @brief The crash reports kept on the phone (file names, newest first); read when About opens. */
+        Q_INVOKABLE QStringList crashReports() const;
+        /**
          * @brief Desktop preview and tests: overrides parts of the system state. Keys: insetTop,
          *        insetBottom, insetLeft, insetRight, fontScale, animatorScale, screenReader,
          *        apiLevel, darkMode, seed (a #RRGGBB colour → an approximate palette; "" clears it),
          *        signingCertificate (text for About), pickedFile (the next pickFile() answers with
-         *        this file URL; "" answers "cancelled"), reset (true → back to the defaults first).
+         *        this file URL; "" answers "cancelled"), batteryOptimized, notificationsAllowed,
+         *        reset (true → back to the defaults first; also releases keep-screen-on and the
+         *        overlay filter, and forgets lastShare).
          * @param Values The keys to change; others keep their value.
          * @return False on Android (the system is the only source there).
          */
@@ -191,6 +284,11 @@ namespace unsignedhx {
         QString GetSigningCertificateSha256() const;
         bool IsPickingFile() const { return !PickPurpose.isEmpty(); }
         int GetHapticCount() const { return HapticCount; }
+        bool IsKeepScreenOn() const { return !KeepScreenOnReasons.isEmpty(); }
+        bool IsObscuredTouchFilter() const { return !ObscuredFilterReasons.isEmpty(); }
+        bool IsBatteryOptimized() const { return State.bBatteryOptimized; }
+        bool IsNotificationsAllowed() const { return State.bNotificationsAllowed; }
+        QVariantMap GetLastShare() const { return LastShare; }
 
     signals:
         void changed();
@@ -217,6 +315,10 @@ namespace unsignedhx {
         void filePicked(const QString& purpose, const QUrl& file);
         /** pickingFile changed. */
         void pickingFileChanged();
+        /** keepScreenOn or obscuredTouchFilter changed. */
+        void windowFlagsChanged();
+        /** shareText/shareFile accepted a share (lastShare holds what and whether a sheet opened). */
+        void shared();
 
     private:
         explicit MobilePlatform(QObject* Parent = nullptr);
@@ -234,5 +336,11 @@ namespace unsignedhx {
         /** simulate(): the next pickFile answers with this (a file URL, or "" = cancelled). */
         bool bSimulatedPick = false;
         QString SimulatedPick;
+        /** Who holds the screen on / the overlay filter. */
+        QSet<QString> KeepScreenOnReasons;
+        QSet<QString> ObscuredFilterReasons;
+        QVariantMap LastShare;
+        /** Adds or removes Reason; true when the set went from empty to not or back. */
+        static bool Toggle(QSet<QString>& Reasons, const QString& Reason, bool bOn);
     };
 } // namespace unsignedhx

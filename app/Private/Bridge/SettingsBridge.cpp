@@ -1,6 +1,8 @@
 #include "app/Public/Bridge/SettingsBridge.h"
 
+#ifndef Q_OS_ANDROID
 #include "app/Public/Bridge/MigrationBridge.h"
+#endif
 
 #include <QClipboard>
 #include <QDesktopServices>
@@ -164,6 +166,8 @@ const std::vector<SettingsBridge::Spec>& SettingsBridge::Specs() {
         {"downloads.quality", K::String, QStringLiteral("normal"), 0, 0, {QStringLiteral("normal"), QStringLiteral("high")}},
         // Settings > Haptics (MOBILE_UX.md "Haptics"): applied live to MobilePlatform.
         {"mobile.haptics", K::Bool, true},
+        // The phone's first-run flow (14.5.7, ADR-0329) was finished or skipped: it isn't shown again.
+        {"mobile.first_run_done", K::Bool, false},
     };
     return All;
 }
@@ -386,9 +390,15 @@ QString SettingsBridge::setValue(const QString& Key, const QVariant& Value) {
             }
             if (Key == QLatin1String("migration.spotify_client_id")) {
                 const QString Id = Text.trimmed().toLower();
+#ifdef Q_OS_ANDROID
+                if (!Id.isEmpty()) {
+                    return tr("Moving from Spotify runs on the desktop"); // compiled out on Android (ADR-0262)
+                }
+#else
                 if (!Id.isEmpty() && !MigrationBridge::isValidClientId(Id)) {
                     return tr("A Spotify client id is 32 characters, 0-9 and a-f");
                 }
+#endif
                 Clean = Id;
                 break;
             }

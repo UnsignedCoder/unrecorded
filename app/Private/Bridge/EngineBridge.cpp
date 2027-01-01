@@ -9,7 +9,9 @@
 #include "app/Public/Bridge/BridgeSupport.h"
 #include "engine/Public/Auth/AccountDirectory.h"
 #include "engine/Public/Auth/PlatformLogin.h"
+#ifdef _WIN32
 #include "engine/Public/Platform/Win/WebView2Runtime.h"
+#endif
 #include "engine/Public/Core/Paths.h"
 #include "engine/Public/Core/Settings.h"
 #include "engine/Public/Core/Version.h"
@@ -442,7 +444,11 @@ void EngineBridge::rateTrack(const QString& VideoId, const QString& Rating) {
 }
 
 QString EngineBridge::GetWebViewMinimumVersion() const {
+#ifdef _WIN32
     return QString::fromStdWString(std::wstring(WebView2Runtime::MinimumVersion));
+#else
+    return {}; // the phone signs in through the system WebView (LoginActivity, 14.4)
+#endif
 }
 
 void EngineBridge::ReportSignInFailure(const ErrorCode Code, const QString& Message) {

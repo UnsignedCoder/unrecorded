@@ -35,7 +35,7 @@ namespace unsignedhx {
         Q_PROPERTY(int pending READ GetPending NOTIFY changed)
         /** The shell called ready(): actions are emitted as they arrive. */
         Q_PROPERTY(bool isReady READ IsReady NOTIFY changed)
-        /** The last action emitted (the Android placeholder page and tests show it). */
+        /** The last action emitted (tests and logs read it). */
         Q_PROPERTY(QVariantMap last READ GetLast NOTIFY changed)
         /** How many actions were emitted since start. */
         Q_PROPERTY(int delivered READ GetDelivered NOTIFY changed)

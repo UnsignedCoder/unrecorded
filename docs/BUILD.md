@@ -297,7 +297,7 @@ ctest --preset android-x64-debug -LE "live|jam" -j 3   # each test runs on the e
 
 ### The app APK and the lifetime spike (Phase 14.2)
 
-`app/android/` is the real app: `libytm_engine.so` (the engine plus `EngineHost`, ADR-0286), the Qt executable `Unrecorded`, and the Kotlin glue and manifest in `app/android/package/` (its `QT_ANDROID_PACKAGE_SOURCE_DIR`). It builds with any Android preset (`YTM_BUILD_ANDROID_APP`, ON by default):
+`app/android/` is the real app: `libytm_engine.so` (the engine plus `EngineHost`, ADR-0286), the Qt executable `Unrecorded` (the phone UI: `ytm_ui` from `app/`, ADR-0326), and the Kotlin glue and manifest in `app/android/package/` (its `QT_ANDROID_PACKAGE_SOURCE_DIR`). It builds with any Android preset (`YTM_BUILD_ANDROID_APP`, ON by default):
 
 ```powershell
 . .\tools\dev-shell-android.ps1
@@ -322,6 +322,12 @@ cmake --build build\android-x64-debug --target Unrecorded_make_apk
 # the app through the local transport; the store must hold nothing of the app.
 .\tools\android\backup-check.ps1 -Serial emulator-5570 [-Apk <apk>]
 # -> build\backup-check\backup-check.txt
+
+# The phone UI check (14.2.6, 14.5.7; TESTING.md "Phone UI on the emulator"): splash, first run, font and
+# animator scale, dark mode, cutout, palette, haptics, share, picker, keep-screen-on, predictive back.
+# Airplane mode during the run; every setting it changes is put back.
+.\tools\android\ui-check.ps1 -Serial emulator-5570 [-Apk <apk>]
+# -> build\ui-check\emulator-5570\ui-check.txt, logcat.txt and screenshots
 ```
 
 - **Gradle dependency verification (ADR-0289):** `app/android/package/gradle/verification-metadata.xml` is copied into the build by androiddeployqt, and Gradle then rejects any artifact whose SHA-256 isn't listed. After changing a dependency in `build.gradle`, delete the copy in `android-build/gradle/`, build once (online), then regenerate and copy it back:
