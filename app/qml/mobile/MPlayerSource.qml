@@ -34,6 +34,16 @@ QtObject {
     /** The lyrics follow the engine's clock (the demo player pins them to `position`). */
     readonly property bool lyricsFollowPosition: false
 
+    // --- Sleep timer (14.8.3, Engine API v22, ADR-0346) ---
+    readonly property bool sleepTimerActive: PlayerBridge.sleepTimerActive
+    /** "off", "duration" or "endOfTrack". */
+    readonly property string sleepTimerMode: PlayerBridge.sleepTimerMode
+    /** Time left, ms (end of track: of the song). */
+    readonly property real sleepTimerRemaining: PlayerBridge.sleepTimerRemaining
+    function startSleepTimer(minutes) { PlayerBridge.startSleepTimer(minutes) }
+    function sleepAtEndOfTrack() { PlayerBridge.sleepAtEndOfTrack() }
+    function cancelSleepTimer() { PlayerBridge.cancelSleepTimer() }
+
     // --- The queue (the sheet's list and its edits) ---
     /** Rows for the queue list (track roles; `current` marks the playing one). */
     readonly property QueueListModel queueModel: QueueListModel {

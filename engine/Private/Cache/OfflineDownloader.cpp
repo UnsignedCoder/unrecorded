@@ -67,6 +67,28 @@ bool OfflineDownloader::IsPending(const std::string& VideoId) const {
     return Pending.contains(VideoId);
 }
 
+void OfflineDownloader::SetHeld(const bool bHold) {
+    {
+        std::scoped_lock Lock(Mutex);
+        if (bHeld == bHold) {
+            return;
+        }
+        bHeld = bHold;
+        bHoldNotice = !Pending.empty();
+        if (bHold && !Current.empty()) {
+            bJobHeld = true;
+            JobCancel.request_stop();
+        }
+    }
+    YTM_LOG(LogCache, Info, "Offline downloads {}", bHold ? "wait for an allowed network" : "may run");
+    Wake.notify_all();
+}
+
+bool OfflineDownloader::IsHeld() const {
+    std::scoped_lock Lock(Mutex);
+    return bHeld;
+}
+
 void OfflineDownloader::WaitIdle() {
     std::unique_lock Lock(Mutex);
     Wake.wait(Lock, [this] { return Pending.empty(); });
@@ -75,27 +97,55 @@ void OfflineDownloader::WaitIdle() {
 void OfflineDownloader::Run(std::stop_token Token) {
     while (!Token.stop_requested()) {
         std::string VideoId;
+        std::stop_token JobToken;
         {
             std::unique_lock Lock(Mutex);
-            if (!Wake.wait(Lock, Token, [this] { return !Queue.empty(); })) {
+            if (!Wake.wait(Lock, Token, [this] { return (!Queue.empty() && !bHeld) || bHoldNotice; })) {
                 return; // stop requested
+            }
+            if (bHoldNotice) {
+                bHoldNotice = false;
+                DownloadProgress Notice = Batch;
+                Notice.VideoId.clear();
+                Notice.bWaitingForNetwork = bHeld;
+                Lock.unlock();
+                if (OnProgress) {
+                    OnProgress(Notice);
+                }
+                continue;
             }
             VideoId = Queue.front();
             Queue.pop_front();
             Current = VideoId;
+            JobCancel = std::stop_source{};
+            JobToken = JobCancel.get_token();
+            bJobHeld = false;
         }
+        // Shutdown cancels the job too.
+        const std::stop_callback OnShutdown(Token, [this] { JobCancel.request_stop(); });
 
         std::string Error;
         if (Cache.IsCached(VideoId)) {
             if (Result<void> Pinned = Cache.SetPinned(VideoId, true); !Pinned) {
                 Error = Pinned.error().Message;
             }
-        } else if (Result<DownloadedTrack> Track = Download(VideoId, Token); !Track) {
+        } else if (Result<DownloadedTrack> Track = Download(VideoId, JobToken); !Track) {
             Error = Track.error().Message;
         } else if (Result<void> Stored = Cache.Store(VideoId, Track->Bytes, Track->Itag, Track->LoudnessDb); !Stored) {
             Error = Stored.error().Message;
         } else if (Result<void> Pinned = Cache.SetPinned(VideoId, true); !Pinned) {
             Error = Pinned.error().Message;
+        }
+        {
+            std::scoped_lock Lock(Mutex);
+            if (bJobHeld && !Error.empty() && !Token.stop_requested()) {
+                // Cancelled by the network policy: it waits at the front of the queue.
+                bJobHeld = false;
+                Current.clear();
+                Queue.push_front(VideoId);
+                continue;
+            }
+            bJobHeld = false;
         }
         if (!Error.empty()) {
             YTM_LOG(LogCache, Warning, "Offline download of a track failed: {}", Error);

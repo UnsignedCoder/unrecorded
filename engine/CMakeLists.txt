@@ -38,6 +38,7 @@ add_library(ytm_engine STATIC
         Private/Playback/BackendPolicy.cpp
         Private/Playback/PlaybackReporter.cpp
         Private/Playback/PlaybackController.cpp
+        Private/Playback/SleepTimer.cpp
         Private/Playback/TrackTransition.cpp
 
         Private/Api/Engine.cpp
@@ -45,6 +46,7 @@ add_library(ytm_engine STATIC
         Private/Net/HttpClient.cpp
         Private/Net/SystemProxy.cpp
         Private/Net/NetworkMonitor.cpp
+        Private/Net/NetworkPolicy.cpp
         Private/Net/PlatformNetConfig.cpp
         Private/Crypto/KeystoreEnvelope.cpp
         # --- Auth ---

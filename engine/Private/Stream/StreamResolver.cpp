@@ -264,6 +264,7 @@ const AudioFormat* SelectFormat(const std::vector<AudioFormat>& Formats, const A
     std::vector<int> Preference;
     switch (Quality) {
     case AudioQuality::Auto:
+    case AudioQuality::High:
         Preference = {141, 140, 139};
         break;
     case AudioQuality::Normal:

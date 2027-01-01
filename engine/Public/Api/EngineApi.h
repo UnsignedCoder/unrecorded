@@ -36,7 +36,7 @@ namespace unsignedhx {
     class IAndroidHost;
 
     /** @brief Engine API level. Bumped on every change to this header or Events.h (ENGINE_API.md changelog). */
-    inline constexpr int EngineApiVersion = 21;
+    inline constexpr int EngineApiVersion = 22;
 
     /** @brief Completion of an async command. Runs on an engine worker thread, never the caller's. */
     template <typename T>
@@ -56,8 +56,16 @@ namespace unsignedhx {
 
     /** @brief How the engine starts. Defaults are what the app uses. */
     struct EngineOptions {
-        /** Audio quality for native playback. */
+        /** Audio quality for native playback (v22: on Wi-Fi / unmetered networks; the desktop is always unmetered). */
         AudioQuality Quality = AudioQuality::Auto;
+        /** v22: streaming quality on mobile data (`network.mobile_quality`, ADR-0342). SetNetworkPolicy() changes it live. */
+        AudioQuality MeteredQuality = AudioQuality::Normal;
+        /** v22: prefetch the next tracks on mobile data too (`network.mobile_prefetch`). Off under Data Saver regardless. */
+        bool bMeteredPrefetch = false;
+        /** v22: offline downloads only on Wi-Fi (`downloads.wifi_only`); on mobile data the queue waits. */
+        bool bDownloadsUnmeteredOnly = true;
+        /** v22: offline download quality (`downloads.quality`); nullopt = Auto (what the desktop always did). */
+        std::optional<AudioQuality> DownloadQuality;
         /** No audio device (tests, CI). */
         bool bNullAudio = false;
         /** WASAPI exclusive mode (4.3.4). */
@@ -458,6 +466,41 @@ namespace unsignedhx {
         void SetCrossfadeSeconds(int Seconds);
         /** @brief v20: gapless playback on or off, live (ADR-0247). Matters only with crossfade 0. */
         void SetGapless(bool bEnabled);
+
+        // --- Network policy (v22, ADR-0342, ADR-0343) ---
+        /**
+         * @brief The per-network settings, live: quality on Wi-Fi and on mobile data, prefetch on
+         *        mobile data, downloads only on Wi-Fi, download quality. EngineOptions sets them at
+         *        startup; Settings.UnmeteredQuality replaces EngineOptions::Quality.
+         *
+         * The engine re-decides (DecideNetworkPolicy) on every change of these or of the network
+         * (kind and Data Saver come from IAndroidHost; the desktop is always unmetered) and sends
+         * Events::NetworkPolicyChanged when the decision changes. New streams use the new quality;
+         * the track playing keeps its own. Prefetch and the download queue pause and resume.
+         */
+        void SetNetworkPolicy(const NetworkPolicySettings& Settings);
+        /** @brief The settings last set. */
+        NetworkPolicySettings GetNetworkPolicySettings() const;
+        /** @brief What the engine does on the current network. */
+        NetworkPolicyDecision GetNetworkPolicy() const;
+
+        // --- Sleep timer (v22, ADR-0344, ADR-0345) ---
+        /**
+         * @brief Pauses playback after Length (clamped to 1 s..24 h), fading out over the last
+         *        10 s through the engine gain (the volume setting doesn't move). Replaces a running
+         *        timer. Events::SleepTimerChanged reports the remaining time.
+         */
+        void SetSleepTimer(std::chrono::milliseconds Length);
+        /**
+         * @brief Stops when the current track ends, fading out over its last 10 s. The next item
+         *        of the queue stays cued (play resumes with it). Gapless and crossfade are off
+         *        until then. Replaces a running timer.
+         */
+        void SetSleepTimerEndOfTrack();
+        /** @brief Turns the sleep timer off and restores the gain. */
+        void CancelSleepTimer();
+        /** @brief The sleep timer now. */
+        SleepTimerState GetSleepTimer() const;
 
         // --- Assistant and Liner Notes (v10 on the assistant branch, plan 13.7, 13.8) ---
         /**

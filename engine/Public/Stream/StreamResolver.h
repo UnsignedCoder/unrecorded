@@ -25,6 +25,11 @@ namespace unsignedhx {
         Normal,
         /** ~48k HE-AAC (itag 139) where offered, else 128k. */
         Low,
+        /**
+         * v22: 256k AAC (itag 141) if offered, else 128k. The same formats as Auto, but an explicit
+         * choice, so Android's Data Saver doesn't cap it at Normal (NetworkPolicy.h, ADR-0342).
+         */
+        High,
     };
 
     /** @brief One audio format from `/player` streamingData.adaptiveFormats. */

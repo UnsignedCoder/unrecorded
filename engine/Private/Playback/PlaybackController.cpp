@@ -301,7 +301,7 @@ void PlaybackController::SetVolume(const float Linear) {
     Post([this, Linear] {
         Volume = std::clamp(Linear, 0.0f, 1.0f);
         if (Active) {
-            Active->SetVolume(Volume * FadeGain);
+            Active->SetVolume(OutputVolume());
         }
     });
 }
@@ -310,9 +310,35 @@ void PlaybackController::SetFadeGain(const float Gain) {
     Post([this, Gain] {
         FadeGain = std::clamp(Gain, 0.0f, 1.0f);
         if (Active) {
-            Active->SetVolume(Volume * FadeGain);
+            Active->SetVolume(OutputVolume());
         }
     });
+}
+
+void PlaybackController::SetSleepGain(const float Gain) {
+    Post([this, Gain] {
+        SleepGain = std::clamp(Gain, 0.0f, 1.0f);
+        if (Active) {
+            Active->SetVolume(OutputVolume());
+        }
+    });
+}
+
+void PlaybackController::SetStopAfterTrack(const bool bEnabled) {
+    bStopAfterTrack.store(bEnabled);
+    Post([this] { PlanNextTransition(); }); // drops a queued next track, or allows one again
+}
+
+void PlaybackController::SetStoppedAfterTrackCallback(std::function<void()> Callback) {
+    std::scoped_lock Lock(Mutex);
+    OnStoppedAfterTrack = std::move(Callback);
+}
+
+void PlaybackController::SetPrefetchAllowed(const bool bAllowed) {
+    if (bPrefetchAllowed.exchange(bAllowed) == bAllowed) {
+        return;
+    }
+    Post([this] { PlanPrefetch(); });
 }
 
 void PlaybackController::SetOutputDevice(std::string DeviceId) {
@@ -584,7 +610,7 @@ void PlaybackController::LoadAndPlay(std::optional<QueueItem> Item, int SkipsLef
         return;
     }
 
-    Active->SetVolume(Volume * FadeGain);
+    Active->SetVolume(OutputVolume());
     Active->SetPlaybackRate(PlaybackRate.load());
     bActiveRateControl.store(Active->SupportsRateControl());
     if (Options.StartAt.count() > 0) {
@@ -657,6 +683,10 @@ void PlaybackController::OnTrackEnded() {
         return; // the user already asked for something else; that request is queued
     }
     PendingCloseReason = InstanceEndReason::Completed;
+    if (bStopAfterTrack.exchange(false)) {
+        StopAfterTrack();
+        return;
+    }
     if (!bAutoAdvance.load()) {
         Publish(); // the Jam decides what plays next; the snapshot shows Ended
         return;
@@ -664,6 +694,38 @@ void PlaybackController::OnTrackEnded() {
     std::optional<QueueItem> Item = Queue.Next();
     const std::uint64_t Generation = PublishPending(Item);
     LoadAndPlay(std::move(Item), static_cast<int>(Queue.GetItems().size()), Generation, LoadOptions{});
+}
+
+void PlaybackController::StopAfterTrack() {
+    // Like Stop, but the finished play counts as Completed and the next item waits, cued at 0,
+    // so play resumes with it (sleep timer "end of track", ADR-0345).
+    CloseInstance(InstanceEndReason::Completed);
+    EndReporting();
+    if (Active) {
+        Active->Stop();
+    }
+    Active = nullptr;
+    Transition = {};
+    const std::optional<QueueItem> Next = Queue.Next();
+    std::function<void()> Callback;
+    {
+        std::scoped_lock Lock(Mutex);
+        bPendingLoad = false;
+        if (Next) {
+            Snapshot.Current = Next;
+            CuedPosition = std::chrono::milliseconds{0};
+        } else {
+            Snapshot.Current.reset();
+            CuedPosition.reset();
+        }
+        Callback = OnStoppedAfterTrack;
+    }
+    YTM_LOG(LogAudio, Info, "Stopped after the track (sleep timer)");
+    Publish();
+    PlanPrefetch();
+    if (Callback) {
+        Callback();
+    }
 }
 
 void PlaybackController::EmitInstance(PlaybackInstanceEvent Event) {
@@ -788,7 +850,10 @@ void PlaybackController::PlanPrefetch() {
     const std::vector<QueueItem> Items = Queue.GetItems();
     const std::size_t Current = Queue.GetCurrentIndex();
     std::vector<std::string> Plan;
-    for (std::size_t I = Current + 1; I < Items.size() && static_cast<int>(Plan.size()) < Deps.PrefetchCount; ++I) {
+    // The network policy may forbid prefetch (mobile data, Data Saver): an empty plan also
+    // cancels the download in flight below.
+    const std::size_t Want = bPrefetchAllowed.load() ? static_cast<std::size_t>(Deps.PrefetchCount) : 0;
+    for (std::size_t I = Current + 1; I < Items.size() && Plan.size() < Want; ++I) {
         const std::string& Id = Items[I].Song.VideoId;
         if (!Deps.Cache->IsCached(Id)) {
             Plan.push_back(Id);
@@ -874,7 +939,7 @@ void PlaybackController::PlanNextTransition() {
     const TransitionPlan Plan = PlanTransition(TransitionInputs{
         .bGapless = bGapless.load(),
         .Crossfade = std::chrono::milliseconds{CrossfadeMs.load()},
-        .bAutoAdvance = bAutoAdvance.load(),
+        .bAutoAdvance = bAutoAdvance.load() && !bStopAfterTrack.load(), // stop-after-track: nothing to hand over to
         .bActiveSupportsTransitions = Active == Deps.Native && Active->SupportsTransitions(),
         .bHasNext = Next.has_value(),
         .bNextCached = bNextCached,

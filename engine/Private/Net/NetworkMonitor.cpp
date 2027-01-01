@@ -21,7 +21,9 @@ NetworkMonitor::NetworkMonitor(const std::chrono::milliseconds PollInterval) : I
                 return;
             }
             bForceCheck.store(false);
-            Update(QueryOnline());
+            if (Update(QueryOnline())) {
+                NotifyConditions();
+            }
         }
     });
 }
@@ -39,21 +41,31 @@ void NetworkMonitor::SetChangeCallback(ChangeCallback Callback) {
     OnChange = std::move(Callback);
 }
 
+void NetworkMonitor::SetConditionsCallback(ConditionsCallback Callback) {
+    std::scoped_lock Lock(CallbackMutex);
+    OnConditions = std::move(Callback);
+}
+
 void NetworkMonitor::ReportNetworkFailure() {
     bForceCheck.store(true);
 }
 
 void NetworkMonitor::SetOnline(const bool bNow) {
-    Update(bNow);
+    if (Update(bNow)) {
+        NotifyConditions();
+    }
 }
 
 void NetworkMonitor::SetHostState(const bool bNowOnline, const bool bNowUnmetered, const bool bNowDataSaver) {
     const bool bWasUnmetered = bUnmetered.exchange(bNowUnmetered);
     const bool bWasDataSaver = bDataSaver.exchange(bNowDataSaver);
-    if (bWasUnmetered != bNowUnmetered || bWasDataSaver != bNowDataSaver) {
+    const bool bKindChanged = bWasUnmetered != bNowUnmetered || bWasDataSaver != bNowDataSaver;
+    if (bKindChanged) {
         YTM_LOG(LogNet, Info, "Network is {}{}", bNowUnmetered ? "unmetered" : "metered", bNowDataSaver ? ", Data Saver on" : "");
     }
-    Update(bNowOnline);
+    if (Update(bNowOnline) || bKindChanged) {
+        NotifyConditions();
+    }
 }
 
 NetworkKind NetworkMonitor::GetKind() const {
@@ -63,9 +75,9 @@ NetworkKind NetworkMonitor::GetKind() const {
     return bUnmetered.load() ? NetworkKind::Unmetered : NetworkKind::Metered;
 }
 
-void NetworkMonitor::Update(const bool bNow) {
+bool NetworkMonitor::Update(const bool bNow) {
     if (bOnline.exchange(bNow) == bNow) {
-        return;
+        return false;
     }
     YTM_LOG(LogNet, Info, "Network is now {}", bNow ? "online" : "offline");
     ChangeCallback Callback;
@@ -75,6 +87,18 @@ void NetworkMonitor::Update(const bool bNow) {
     }
     if (Callback) {
         Callback(bNow);
+    }
+    return true;
+}
+
+void NetworkMonitor::NotifyConditions() {
+    ConditionsCallback Callback;
+    {
+        std::scoped_lock Lock(CallbackMutex);
+        Callback = OnConditions;
+    }
+    if (Callback) {
+        Callback();
     }
 }
 

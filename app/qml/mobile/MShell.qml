@@ -409,7 +409,9 @@ FocusScope {
         sideMargin: shell.sideMargin
         pull: mini.expandDrag
         onQueueRequested: origin => queue.openAt(origin)
-        onMenuRequested: anchor => shell.openMenuFor(shell.player.track, anchor)
+        // Now Playing's ⋮ also offers the sleep timer (14.8.3).
+        onMenuRequested: anchor => menus.openTrack(shell.player.track, anchor, 0, 0, { sleepTimer: () => sleepTimer.open(anchor) })
+        onSleepTimerRequested: anchor => sleepTimer.open(anchor)
         onContextRequested: shell.openPlayingFrom()
         onSessionRequested: kind => {
             nowPlaying.dismiss()
@@ -474,6 +476,12 @@ FocusScope {
     }
     // Links and shared text from other apps (14.2.4): pages at once, sheets for anything that acts.
     MLinkIntake { id: linkIntake; objectName: "linkIntake"; shell: shell }
+    MSleepTimerSheet {
+        id: sleepTimer
+        player: shell.player
+        topInset: shell.insetTop
+        bottomInset: shell.insetBottom
+    }
     MMenuHost {
         id: menus
         anchors.fill: parent

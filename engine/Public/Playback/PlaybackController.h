@@ -199,6 +199,30 @@ namespace unsignedhx {
          *        sending device out with it while the user's volume stays what it was. v18.
          */
         void SetFadeGain(float Gain);
+        /**
+         * @brief The sleep timer's fade, 0..1 (1 = none), on top of the volume and the handoff
+         *        fade. v22 (SleepTimer, ADR-0344).
+         */
+        void SetSleepGain(float Gain);
+        /**
+         * @brief v22 sleep timer "end of track" (ADR-0345): when the current track ends naturally,
+         *        don't play the next one. The finished play closes as Completed, playback stops and
+         *        the queue's next item is cued at 0 (TogglePause plays it), or nothing shows at the
+         *        end of the queue. Gapless and crossfade are off while it is set, so the next track
+         *        is never queued. One-shot: it clears itself when it fires, then the callback runs.
+         */
+        void SetStopAfterTrack(bool bEnabled);
+        /** @brief True while SetStopAfterTrack(true) is waiting for the track to end. */
+        bool IsStopAfterTrack() const { return bStopAfterTrack.load(); }
+        /** @brief Called on the worker after a stop-after-track fired (the sleep timer ends then). */
+        void SetStoppedAfterTrackCallback(std::function<void()> Callback);
+        /**
+         * @brief v22 network policy (ADR-0342): false = no prefetch. The plan empties and a
+         *        download in flight is cancelled (not counted as failed); true re-plans.
+         */
+        void SetPrefetchAllowed(bool bAllowed);
+        /** @brief The last SetPrefetchAllowed (true by default). */
+        bool IsPrefetchAllowed() const { return bPrefetchAllowed.load(); }
         /** @brief Switches the backend used for the next load (startup decision finished, canary changed). */
         void SetBackendChoice(BackendChoice Choice);
         /** @brief Output device of the native backend (empty = system default); switches mid-track. v3. */
@@ -403,6 +427,18 @@ namespace unsignedhx {
         float Volume = 1.0f;
         /** Connect handoff fade (worker thread only). */
         float FadeGain = 1.0f;
+        /** Sleep timer fade (worker thread only). */
+        float SleepGain = 1.0f;
+        /** Worker: Volume * FadeGain * SleepGain. */
+        float OutputVolume() const { return Volume * FadeGain * SleepGain; }
+        /** Worker: the stop-after-track fired at a natural end. */
+        void StopAfterTrack();
+        /** See SetStopAfterTrack. */
+        std::atomic<bool> bStopAfterTrack{false};
+        /** See SetPrefetchAllowed. */
+        std::atomic<bool> bPrefetchAllowed{true};
+        /** Guarded by Mutex. */
+        std::function<void()> OnStoppedAfterTrack;
 
         // --- Worker queue ---
         mutable std::mutex Mutex;

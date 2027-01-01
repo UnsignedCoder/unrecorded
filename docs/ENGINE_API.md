@@ -2,7 +2,7 @@
 
 > **When to read this:** adding or changing a command or event that a UI uses, or syncing the `ui/web` branch after an API change.
 
-**Status:** **v1 frozen 2026-11-26, now v21** (`EngineApiVersion = 21`; v16 to v18 were taken by parallel branches, tag `engine-api-v1`). Headers: `engine/Public/Api/EngineApi.h` and `engine/Public/Api/Events.h`, plus the model, queue and playback types they use. Implementation: `engine/Private/Api/Engine.cpp`.
+**Status:** **v1 frozen 2026-11-26, now v22** (`EngineApiVersion = 22`; v16 to v18 were taken by parallel branches, tag `engine-api-v1`). Headers: `engine/Public/Api/EngineApi.h` and `engine/Public/Api/Events.h`, plus the model, queue and playback types they use. Implementation: `engine/Private/Api/Engine.cpp`.
 
 ## Contract shape
 
@@ -77,13 +77,13 @@ sequenceDiagram
 | Browse | `Browse(browseId)`, `BrowseContinuation(token)`, `GetCachedPage(browseId, params)` (v14, synchronous), `GetPlaylist(id)`, `GetAlbum(id)`, `GetArtist(channelId)`, each with `Completion<Page>` |
 | Search | `Search(query, chipParams)`, `GetSearchSuggestions(partial)`, `SearchLibrary(query, playlistId?)` (synchronous, local, under 5 ms) |
 | Library | `GetLibrary()` (immutable snapshot), `SyncLibrary(Completion<int>)` |
-| Playback | `PlayTracks(tracks, start, context)`, `PlayRadio(videoId)`, then `Playback()`: `PlayCurrent`, `PlayIndex`, `Next`, `Previous`, `TogglePause`, `Seek`, `Stop`, `SetVolume`, `GetSnapshot`, `IsPlayable` |
+| Playback | `PlayTracks(tracks, start, context)`, `PlayRadio(videoId)`, then `Playback()`: `PlayCurrent`, `PlayIndex`, `Next`, `Previous`, `TogglePause`, `Seek`, `Stop`, `SetVolume`, `GetSnapshot`, `IsPlayable`. v22: the sleep timer `SetSleepTimer`, `SetSleepTimerEndOfTrack`, `CancelSleepTimer`, `GetSleepTimer` |
 | Queue | `Queue()` (thread-safe `QueueModel`: `PlayNext`, `AddToQueue`, `Move`, `Remove`, `ClearUpcoming`, `SetShuffle`, `SetRepeat`, `GetItems`, `GetRevision`). Persisted to `queue.json` |
 | Mutations | `RateTrack`, `CreatePlaylist`, `DeletePlaylist`, `EditPlaylist(PlaylistEdit[])`, `SetSubscribed` |
 | Lyrics | `GetLyrics(videoId)`: plain YTM lyrics (v1). v4: `GetSyncedLyrics(videoId)` (provider chain + cache, `Lyrics::Document`), `SetLyricsOffset(videoId, ms)`, `SetLrclibEnabled(bool)`, `GetPlaybackPosition()` (sample clock, per frame) with `Lyrics::Locate` |
 | Images | `GetThumbnail(url, sizePx)` (allowlisted image hosts, disk + memory cache) |
 | History (v3) | `GetListeningHistory`, `DeleteHistoryPlay`, `ClearListeningHistory` (local, work signed out) |
-| Settings | The app owns `settings.json` (SettingsBridge). v3 adds `EngineOptions::OutputDeviceId / bNormalizeLoudness / CrossfadeSeconds` (read at startup) and live `SetLoudnessNormalization`, `SetCrossfadeSeconds`, `SetAudioCacheLimit`. v20 adds `bGapless` / `SetGapless` |
+| Settings | The app owns `settings.json` (SettingsBridge). v3 adds `EngineOptions::OutputDeviceId / bNormalizeLoudness / CrossfadeSeconds` (read at startup) and live `SetLoudnessNormalization`, `SetCrossfadeSeconds`, `SetAudioCacheLimit`. v20 adds `bGapless` / `SetGapless`. v22 adds the network policy: `EngineOptions::MeteredQuality / bMeteredPrefetch / bDownloadsUnmeteredOnly / DownloadQuality` and live `SetNetworkPolicy`, `GetNetworkPolicy` |
 | Offline (v3) | `GetAudioCacheInfo()` (size, folder, downloads; no file names; `PinnedBytes` since ADR-0240: downloads sit outside the size limit), `ClearAudioCache(done)` (downloads kept), `SetDownloaded(videoId, bool, done)` (fetches first if needed; NotSignedIn signed out), `IsDownloaded(videoId)` |
 | Jam | Not in v1 (Phase 10 adds it as v2) |
 | Migration (v17) | `Migration()` returns `MigrationService`: `ConnectSpotify`, `LoadFromSpotify`, `ImportExport`, `StartMigration`, `Pause`/`Resume`/`Cancel`, review (`GetReviewItems`, `ResolveReview`, `SearchForReview`, `ApplyReview`), sync (`PreviewSyncSetup`, `ConfirmSyncSetup`, `SetSyncEnabled`, `SyncNow`, `PreviewSyncNow`, `ResolvePending`, `UndoLastSync`). See `docs/engine/MIGRATION.md` |
@@ -99,6 +99,8 @@ sequenceDiagram
 | `PlaybackInstance` | PlaybackInstanceEvent (Started/Progress/Paused/Resumed/Seeked/Ended) | see the rows below |
 | `QueueChanged` | revision | the queue revision changed: every queue mutation (checked on every playback publish). `revision` backs AI optimistic concurrency |
 | `NetworkChanged` | bOnline | NetworkMonitor flips |
+| `NetworkPolicyChanged` (v22) | NetworkPolicyDecision (kind, Data Saver, stream quality, prefetch, downloads, download quality) | startup, and when the network kind, Data Saver, online state or the policy settings change the decision |
+| `SleepTimerChanged` (v22) | SleepTimerState (mode, remaining, length, fading), bEnded | start, cancel, each whole second of the remaining time, the fade, and the end |
 | `LibraryUpdated` | snapshot | warm start, then each sync that changed something (`library-updated`) |
 | `LibrarySyncProgress` | stage, done, total, finished, error | during SyncLibrary |
 | `PlaybackInstance`/Started | instance_id, item (track + source), backend source, media_ms | A new play instance begins (each replay or repeat-one gets a new id). **Implemented for v1** (AI_AND_MCP §5) |
@@ -124,6 +126,30 @@ sequenceDiagram
 ## Changelog
 
 > **Version numbers on parallel branches:** `phase/13-assistant` adds v10 on top of mainline v9; the numbers are reconciled when branches merge.
+
+### v22 (2026-12-31: the network policy and the sleep timer, ADR-0342 to ADR-0346, Phase 14.7.1 and 14.8.3)
+
+> Branch `phase/14-engine-v21`. ROADMAP called both features "v21", but v21 had already shipped with the platform host, so they share v22. Other branches may also take v22. Reconcile at merge.
+
+Additions, plus two behaviour changes.
+
+| Addition | What for |
+|---|---|
+| `AudioQuality::High` | An explicit "best available" (same formats as `Auto`) that Data Saver doesn't cap. `network.mobile_quality = high` |
+| `NetworkPolicySettings`, `NetworkConditions`, `NetworkPolicyDecision`, `DecideNetworkPolicy` (`engine/Public/Net/NetworkPolicy.h`) | The policy table (ADR-0342): quality, prefetch and downloads per network kind and Data Saver |
+| `EngineOptions::MeteredQuality` (Normal), `bMeteredPrefetch` (false), `bDownloadsUnmeteredOnly` (true), `DownloadQuality` (none: the stream quality) | The phone's settings at startup. `UnmeteredQuality` comes from the existing `Quality` |
+| `Engine::SetNetworkPolicy(settings)`, `GetNetworkPolicySettings()`, `GetNetworkPolicy()` | Live change, and what applies now |
+| `Events::NetworkPolicyChanged{Decision}` | The decision changed (network kind, Data Saver, online, or the settings) |
+| `SleepTimerMode`, `SleepTimerState` (`engine/Public/Playback/SleepTimer.h`) | Off, a duration or the end of the track; the remaining time, the length and whether it is fading |
+| `Engine::SetSleepTimer(length)` (1 s to 24 h, clamped), `SetSleepTimerEndOfTrack()`, `CancelSleepTimer()`, `GetSleepTimer()` | The sleep timer (ADR-0344, ADR-0345). Starting replaces a running timer |
+| `Events::SleepTimerChanged{State, bEnded}` | Start, cancel, each whole second of the remaining time, the fade starting, and the end (`bEnded` true when it paused or stopped the music) |
+
+Behaviour:
+
+- Streaming quality, prefetch and downloads follow the network (ADR-0342, ADR-0343). On Wi-Fi or Ethernet nothing changes. On a metered network (Android only: the desktop always reports unmetered) the stream uses `MeteredQuality`, prefetch is off unless `bMeteredPrefetch`, and Data Saver turns prefetch off and caps `Auto` at `Normal`. Downloads wait for an unmetered network unless `bDownloadsUnmeteredOnly` is false: queued ones hold (`DownloadProgress::bWaitingForNetwork`), a running one is cancelled and re-queued, and `SetDownloaded(id, true)` fails with `NetworkUnavailable` and a message. Prefetch now downloads at the stream quality (it used `Auto` before).
+- The sleep timer fades the output over its last 10 s through the controller's gain (`PlaybackController::SetSleepGain`, separate from volume and the Connect fade), then pauses. "End of track" lets the track finish (counted as Completed), skips the crossfade/gapless transition, stops, and cues the next queue item at 0:00.
+
+Engine-internal: `NetworkMonitor::SetConditionsCallback`, `NativeBackend::SetQuality`, `PlaybackController::SetPrefetchAllowed`/`SetStopAfterTrack`/`SetStoppedAfterTrackCallback`/`SetSleepGain`, `OfflineDownloader::SetHeld`, `DownloadStream(..., Quality)`. For `ui/web`: `setNetworkPolicy`, `setSleepTimer`, `setSleepTimerEndOfTrack`, `cancelSleepTimer` and the two events map one to one.
 
 ### v21 (2026-12-30: the platform host, ADR-0251, Phase 14.1)
 
@@ -380,6 +406,8 @@ Additions only (no signature changes), for the settings page and error UX (plan 
 
 | Version | Date | Change |
 |---|---|---|
+| v22 | 2026-12-31 | The network policy and the sleep timer (ADR-0342 to ADR-0346): `SetNetworkPolicy`, `NetworkPolicyChanged`, `AudioQuality::High`, `SetSleepTimer`/`SetSleepTimerEndOfTrack`/`CancelSleepTimer`, `SleepTimerChanged` |
+| v21 | 2026-12-30 | The platform host (ADR-0251): `Create(Options, IAndroidHost)`, `IsOnline` |
 | v20 | 2026-12-28 | Gapless and crossfade wired to the queue (ADR-0247): `EngineOptions::bGapless`, `Engine::SetGapless`; crossfade/gapless now take effect on the native player |
 | v19 | 2026-11-28 | Albums and artists on disk (ADR-0211): `GetCachedAlbum`, `GetCachedArtist`, `AlbumFromJson`, `ArtistFromJson`; `GetAlbum`/`GetArtist` store what they return |
 | v18 | 2026-11-28 | Unrecorded Connect (ADR-0200 to ADR-0205): `Connect()`, `ConnectChanged`/`ConnectNoticeRaised`/`ConnectVolumeRequested`, `PlaybackController::SetFadeGain`/`DropCue`, X25519, HKDF, QR |
