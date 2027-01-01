@@ -13,6 +13,7 @@
 #include "engine/Public/LinerNotes/LinerNotes.h"
 #include "engine/Public/Audio/SpectrumAnalyzer.h"
 #include "engine/Public/Cache/AudioCacheManager.h"
+#include "engine/Public/Cache/OfflineDownloader.h"
 #include "engine/Public/Core/EventBus.h"
 #include "engine/Public/Core/Result.h"
 #include "engine/Public/History/HistoryRecorder.h"
@@ -36,7 +37,7 @@ namespace unsignedhx {
     class IAndroidHost;
 
     /** @brief Engine API level. Bumped on every change to this header or Events.h (ENGINE_API.md changelog). */
-    inline constexpr int EngineApiVersion = 23;
+    inline constexpr int EngineApiVersion = 24;
 
     /** @brief Completion of an async command. Runs on an engine worker thread, never the caller's. */
     template <typename T>
@@ -66,6 +67,13 @@ namespace unsignedhx {
         bool bDownloadsUnmeteredOnly = true;
         /** v22: offline download quality (`downloads.quality`); nullopt = Auto (what the desktop always did). */
         std::optional<AudioQuality> DownloadQuality;
+        /**
+         * v24: downloads don't run until SetDownloadsSuspended(false). Android starts this way:
+         * there, downloads run only while a transfer job or a foreground service does (ADR-0355).
+         */
+        bool bDownloadsSuspended = false;
+        /** v24, tests and debug fixtures only: opens downloads instead of YouTube (no session needed). */
+        OfflineDownloader::OpenFn DownloadOpener;
         /** No audio device (tests, CI). */
         bool bNullAudio = false;
         /** WASAPI exclusive mode (4.3.4). */
@@ -369,7 +377,28 @@ namespace unsignedhx {
          *        progress as Events::DownloadProgressChanged). Needs a signed-in session.
          */
         void DownloadTracks(const std::vector<std::string>& VideoIds);
-        /** @brief Releases offline pins (files stay as ordinary, evictable cache). */
+        /**
+         * @brief v24: the same with each track's title, artists and cover, which the downloads list
+         *        then has offline and after a restart. The queue is saved (encrypted): unfinished
+         *        tracks continue on the next start from the bytes already on disk (ADR-0354).
+         *        States arrive as Events::DownloadItemChanged.
+         */
+        void QueueDownloads(const std::vector<DownloadTrack>& Tracks);
+        /** @brief v24: queues every failed download again. */
+        void RetryDownloads();
+        /** @brief v24: drops every queued and running download (finished ones are kept). */
+        void CancelDownloads();
+        /** @brief v24: cancels everything and deletes every download from disk. */
+        void RemoveAllDownloads(Completion<void> Done);
+        /** @brief v24: state of one track (None if it is no download). Cheap: rows ask for it. */
+        DownloadItem GetDownloadItem(const std::string& VideoId) const;
+        /** @brief v24: the running download, the queue in order, then the failed ones. */
+        std::vector<DownloadItem> GetDownloadItems() const;
+        /** @brief v24: counters and the running track, without copying the queue (notification). */
+        DownloadSummary GetDownloadSummary() const;
+        /** @brief v24: the platform pauses or allows downloads (EngineOptions::bDownloadsSuspended). */
+        void SetDownloadsSuspended(bool bSuspend);
+        /** @brief Releases offline pins and drops queued or failed ones (files stay as ordinary, evictable cache). */
         void RemoveDownloads(const std::vector<std::string>& VideoIds, Completion<void> Done);
         /** @brief True if the track is queued or downloading. */
         bool IsDownloadPending(const std::string& VideoId) const;
@@ -461,7 +490,9 @@ namespace unsignedhx {
          * @brief Makes a track an offline download (fetching it first if it isn't cached) or releases one.
          * @param VideoId 11-character video id.
          * @param bDownloaded True to pin, false to unpin (the file stays as ordinary, evictable cache).
-         * @param Done NotSignedIn if a download needs a session; InvalidState without a cache.
+         * @param Done NotSignedIn if a download needs a session; InvalidState without a cache. v24:
+         *             the track goes through the download queue, and Done runs when it is finished,
+         *             failed or cancelled.
          */
         void SetDownloaded(const std::string& VideoId, bool bDownloaded, Completion<void> Done);
         /** @brief True if VideoId is an offline download. */
@@ -481,7 +512,7 @@ namespace unsignedhx {
          *
          * The engine re-decides (DecideNetworkPolicy) on every change of these or of the network
          * (kind and Data Saver come from IAndroidHost; the desktop is always unmetered) and sends
-         * Events::NetworkPolicyChanged when the decision changes. New streams use the new quality;
+         * Events::NetworkPolicyChanged when the decision changes (v24: and when the settings do). New streams use the new quality;
          * the track playing keeps its own. Prefetch and the download queue pause and resume.
          */
         void SetNetworkPolicy(const NetworkPolicySettings& Settings);

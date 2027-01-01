@@ -47,6 +47,11 @@ namespace unsignedhx {
         bool bPrefetch = true;
         /** The offline downloader may run; otherwise its queue waits (DownloadProgress::bWaitingForNetwork). */
         bool bDownloads = true;
+        /**
+         * v24: the library may sync on its own (periodic, on focus, at startup). Off on mobile data
+         * with Data Saver. What the user asks for (Sync now, sign-in) and edits still go through.
+         */
+        bool bBackgroundSync = true;
         /** Quality for offline downloads. */
         AudioQuality DownloadQuality = AudioQuality::Auto;
 
@@ -57,7 +62,8 @@ namespace unsignedhx {
      * @brief The policy table (ADR-0342):
      * - Unmetered: UnmeteredQuality, prefetch, downloads. Data Saver doesn't apply to Wi-Fi.
      * - Metered: MeteredQuality (Data Saver caps Auto at Normal; an explicit High or Low stays),
-     *   prefetch only if bMeteredPrefetch and no Data Saver, downloads only if not bDownloadsUnmeteredOnly.
+     *   prefetch only if bMeteredPrefetch and no Data Saver, downloads only if not bDownloadsUnmeteredOnly,
+     *   no background library sync under Data Saver (v24).
      * - Offline: UnmeteredQuality (nothing streams anyway), no prefetch, no downloads.
      */
     NetworkPolicyDecision DecideNetworkPolicy(const NetworkPolicySettings& Settings, const NetworkConditions& Conditions);

@@ -53,6 +53,7 @@ add_executable(ytm_engine_tests
         engine/Audio/VisualizerTapTests.cpp
         engine/Library/SearchEngineTests.cpp
         engine/Cache/CacheTests.cpp
+        engine/Cache/OfflineDownloaderTests.cpp
         engine/Crypto/CryptoVectors.cpp
         engine/Crypto/CryptoVectorTests.cpp
         engine/Queue/QueueModelTests.cpp

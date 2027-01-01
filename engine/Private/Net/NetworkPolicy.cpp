@@ -31,6 +31,7 @@ NetworkPolicyDecision DecideNetworkPolicy(const NetworkPolicySettings& Settings,
         }
         Decision.bPrefetch = Settings.bMeteredPrefetch && !Conditions.bDataSaver;
         Decision.bDownloads = !Settings.bDownloadsUnmeteredOnly;
+        Decision.bBackgroundSync = !Conditions.bDataSaver;
         break;
     }
     return Decision;

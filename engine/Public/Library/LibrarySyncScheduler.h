@@ -131,6 +131,12 @@ namespace unsignedhx {
         void SetAppActive(bool bActive);
         /** @brief Periodic interval; 0 turns periodic, focus and stale-startup syncs off. */
         void SetPeriodicInterval(std::chrono::minutes Interval);
+        /**
+         * @brief v24: false = no automatic syncs (periodic, focus, stale cache at startup): Android's
+         *        Data Saver on mobile data. One that came due meanwhile runs when this turns true.
+         *        What the user asks for, a sign-in and a missing cache still sync.
+         */
+        void SetAutomaticAllowed(bool bAllowed);
         /** @brief Forgets pending targeted refreshes (they belong to the previous identity or session). */
         void DropPendingRefreshes();
 
@@ -198,6 +204,10 @@ namespace unsignedhx {
         std::chrono::minutes PeriodicInterval{60};
         /** When the periodic sync is next due. */
         Clock::time_point NextPeriodicAt;
+        /** SetAutomaticAllowed. */
+        bool bAutomaticAllowed = true;
+        /** An automatic sync came due while they were off. */
+        bool bAutomaticMissed = false;
         /** When the last full sync ended (set even if it failed, so failures don't hammer). */
         std::optional<Clock::time_point> LastSyncEnd;
         /** When the app went to the background (nullopt = active). */

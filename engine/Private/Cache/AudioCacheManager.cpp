@@ -117,6 +117,43 @@ namespace {
         return Db;
     }
 
+    /** Text limits for the stored titles: YouTube's own are far shorter. */
+    constexpr std::size_t MaxTextBytes = 512;
+    constexpr std::size_t MaxUrlBytes = 2048;
+    /** More than any playlist (5,000 tracks) several times over. */
+    constexpr std::size_t MaxQueuedDownloads = 50'000;
+
+    /** Text cut to Max bytes, never inside a UTF-8 character. */
+    std::string Clip(const std::string& Text, const std::size_t Max) {
+        if (Text.size() <= Max) {
+            return Text;
+        }
+        std::size_t End = Max;
+        while (End > 0 && (static_cast<unsigned char>(Text[End]) & 0xC0) == 0x80) {
+            --End;
+        }
+        return Text.substr(0, End);
+    }
+
+    /** A string member, clipped; empty when missing or of another type. */
+    std::string TextOf(const nlohmann::json& Row, const char* Key, const std::size_t Max) {
+        const auto It = Row.find(Key);
+        return It != Row.end() && It->is_string() ? Clip(It->get_ref<const std::string&>(), Max) : std::string();
+    }
+
+    /** Adds title, artists and cover to a row (only what there is, so plain cache rows don't grow). */
+    void PutTexts(nlohmann::json& Row, const std::string& Title, const std::string& Artists, const std::string& Thumbnail) {
+        if (!Title.empty()) {
+            Row["n"] = Clip(Title, MaxTextBytes);
+        }
+        if (!Artists.empty()) {
+            Row["a"] = Clip(Artists, MaxTextBytes);
+        }
+        if (!Thumbnail.empty() && Thumbnail.size() <= MaxUrlBytes) {
+            Row["h"] = Thumbnail;
+        }
+    }
+
     /** Type-checked inventory row (an authenticated file, but never trust shapes). nullopt = skip. */
     std::optional<CacheEntry> EntryFromJson(const nlohmann::json& Row) {
         if (!Row.is_object()) {
@@ -144,7 +181,31 @@ namespace {
         if (const auto L = Row.find("l"); L != Row.end() && L->is_number()) {
             Entry.LoudnessDb = CleanLoudness(L->get<double>());
         }
+        Entry.Title = TextOf(Row, "n", MaxTextBytes);
+        Entry.Artists = TextOf(Row, "a", MaxTextBytes);
+        Entry.Thumbnail = TextOf(Row, "h", MaxUrlBytes);
         return Entry;
+    }
+
+    /** Type-checked download queue row. nullopt = skip. */
+    std::optional<QueuedDownload> QueuedFromJson(const nlohmann::json& Row) {
+        if (!Row.is_object()) {
+            return std::nullopt;
+        }
+        QueuedDownload Item;
+        const auto V = Row.find("v");
+        if (V == Row.end() || !V->is_string() || V->get_ref<const std::string&>().empty() ||
+            V->get_ref<const std::string&>().size() > EncryptedFile::MaxBoundIdBytes) {
+            return std::nullopt;
+        }
+        Item.Track.VideoId = V->get<std::string>();
+        Item.Track.Title = TextOf(Row, "n", MaxTextBytes);
+        Item.Track.Artists = TextOf(Row, "a", MaxTextBytes);
+        Item.Track.Thumbnail = TextOf(Row, "h", MaxUrlBytes);
+        const auto F = Row.find("f");
+        Item.bFailed = F != Row.end() && F->is_boolean() && F->get<bool>();
+        Item.Error = TextOf(Row, "e", MaxTextBytes);
+        return Item;
     }
 
     bool IsValidVideoId(const std::string& VideoId) { return !VideoId.empty() && VideoId.size() <= EncryptedFile::MaxBoundIdBytes; }
@@ -190,7 +251,7 @@ Result<std::unique_ptr<AudioCacheManager>> AudioCacheManager::Create(const std::
         // Collect first, then delete: removing entries mid-walk is unspecified for the iterator.
         std::vector<std::filesystem::path> Stale;
         FsNoThrow::ForEachEntry(Directory, [&](const std::filesystem::directory_entry& Item) {
-            if (Item.path().extension() == ".ytmc" || Item.path().filename() == InventoryName) {
+            if (Item.path().extension() == ".ytmc" || Item.path().extension() == ".part" || Item.path().filename() == InventoryName) {
                 Stale.push_back(Item.path());
             }
         });
@@ -201,6 +262,7 @@ Result<std::unique_ptr<AudioCacheManager>> AudioCacheManager::Create(const std::
         Manager->LoadInventory();
     }
     Manager->SweepOrphans();
+    Manager->SweepPartials();
     Manager->EvictLocked();
     if (Result<void> Saved = Manager->SaveInventory(); !Saved) {
         YTM_LOG(LogCache, Warning, "Cache inventory not saved at startup: {}", Saved.error().ToString());
@@ -219,6 +281,14 @@ Result<std::filesystem::path> AudioCacheManager::FileFor(const std::string& Vide
 Result<std::filesystem::path> AudioCacheManager::GetFilePath(const std::string& VideoId) const {
     std::scoped_lock Lock(Mutex);
     return FileFor(VideoId);
+}
+
+Result<std::filesystem::path> AudioCacheManager::PartialFor(const std::string& VideoId) const {
+    Result<std::filesystem::path> Path = FileFor(VideoId);
+    if (Path) {
+        Path->replace_extension(".part");
+    }
+    return Path;
 }
 
 void AudioCacheManager::LoadInventory() {
@@ -253,6 +323,14 @@ void AudioCacheManager::LoadInventory() {
         if (Format != Json->end() && Format->is_number_integer() && Format->get<std::int64_t>() == InventoryFormat && Items != Json->end() &&
             Items->is_array()) {
             Rows = &*Items;
+        }
+        // Additive (ADR-0354): an older build ignores it, and a file without it has no queue.
+        if (const auto Waiting = Json->find("queue"); Rows && Waiting != Json->end() && Waiting->is_array()) {
+            for (const nlohmann::json& Row : *Waiting) {
+                if (std::optional<QueuedDownload> Item = QueuedFromJson(Row); Item && DownloadQueue.size() < MaxQueuedDownloads) {
+                    DownloadQueue.push_back(std::move(*Item));
+                }
+            }
         }
     }
     if (!Rows) {
@@ -348,6 +426,25 @@ void AudioCacheManager::SweepOrphans() {
     }
 }
 
+void AudioCacheManager::SweepPartials() {
+    std::set<std::filesystem::path> Keep;
+    for (const QueuedDownload& Item : DownloadQueue) {
+        if (const Result<std::filesystem::path> Path = PartialFor(Item.Track.VideoId); Path) {
+            Keep.insert(Path->filename());
+        }
+    }
+    std::vector<std::filesystem::path> Stale;
+    FsNoThrow::ForEachEntry(Directory, [&](const std::filesystem::directory_entry& Item) {
+        if (Item.path().extension() == ".part" && !Keep.contains(Item.path().filename())) {
+            Stale.push_back(Item.path());
+        }
+    });
+    std::error_code Ec;
+    for (const std::filesystem::path& Path : Stale) {
+        std::filesystem::remove(Path, Ec);
+    }
+}
+
 Result<void> AudioCacheManager::SaveInventory() const {
     nlohmann::json Rows = nlohmann::json::array();
     for (const auto& [Id, E] : Entries) {
@@ -355,9 +452,25 @@ Result<void> AudioCacheManager::SaveInventory() const {
         if (E.LoudnessDb) {
             Row["l"] = *E.LoudnessDb;
         }
+        PutTexts(Row, E.Title, E.Artists, E.Thumbnail);
         Rows.push_back(std::move(Row));
     }
-    const std::string Text = nlohmann::json({{"format", InventoryFormat}, {"entries", std::move(Rows)}}).dump();
+    nlohmann::json Document = {{"format", InventoryFormat}, {"entries", std::move(Rows)}};
+    if (!DownloadQueue.empty()) {
+        nlohmann::json Waiting = nlohmann::json::array();
+        for (const QueuedDownload& Item : DownloadQueue) {
+            nlohmann::json Row = {{"v", Item.Track.VideoId}};
+            PutTexts(Row, Item.Track.Title, Item.Track.Artists, Item.Track.Thumbnail);
+            if (Item.bFailed) {
+                Row["f"] = true;
+                Row["e"] = Clip(Item.Error, MaxTextBytes);
+            }
+            Waiting.push_back(std::move(Row));
+        }
+        Document["queue"] = std::move(Waiting);
+    }
+    // Titles are untrusted bytes: a broken UTF-8 sequence is replaced, never an exception.
+    const std::string Text = Document.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
     const Result<std::vector<std::uint8_t>> Nonce = AesGcm::RandomBytes(AesGcm::NonceBytes);
     if (!Nonce) {
         return std::unexpected(Nonce.error());
@@ -421,8 +534,11 @@ Result<void> AudioCacheManager::Store(const std::string& VideoId, const std::spa
         return Written;
     }
     CacheEntry& Entry = Entries[VideoId];
-    const bool bWasPinned = Entry.bPinned;
-    Entry = {VideoId, Plaintext.size(), NowUnix(), bWasPinned, Itag, CleanLoudness(LoudnessDb)};
+    Entry.VideoId = VideoId; // the pin and the download's texts stay
+    Entry.Bytes = Plaintext.size();
+    Entry.LastPlayedUnix = NowUnix();
+    Entry.Itag = Itag;
+    Entry.LoudnessDb = CleanLoudness(LoudnessDb);
     EvictLocked();
     return SaveInventory();
 }
@@ -435,9 +551,84 @@ Result<void> AudioCacheManager::SetPinned(const std::string& VideoId, const bool
     }
     It->second.bPinned = bPinned;
     if (!bPinned) {
+        // No longer a download: the title goes, the file is plain cache.
+        It->second.Title.clear();
+        It->second.Artists.clear();
+        It->second.Thumbnail.clear();
         EvictLocked(); // a released download now counts toward the limit
     }
     return SaveInventory();
+}
+
+Result<void> AudioCacheManager::PinDownload(const DownloadTrack& Track) {
+    std::scoped_lock Lock(Mutex);
+    const auto It = Entries.find(Track.VideoId);
+    if (It == Entries.end()) {
+        return MakeError(ErrorCode::NotFound, "not cached");
+    }
+    It->second.bPinned = true;
+    It->second.Title = Clip(Track.Title, MaxTextBytes);
+    It->second.Artists = Clip(Track.Artists, MaxTextBytes);
+    It->second.Thumbnail = Track.Thumbnail.size() <= MaxUrlBytes ? Track.Thumbnail : std::string();
+    RemovePartialLocked(Track.VideoId);
+    std::erase_if(DownloadQueue, [&Track](const QueuedDownload& Item) { return Item.Track.VideoId == Track.VideoId; });
+    return SaveInventory();
+}
+
+void AudioCacheManager::RemovePartialLocked(const std::string& VideoId) {
+    if (const Result<std::filesystem::path> Partial = PartialFor(VideoId); Partial) {
+        std::error_code Ec;
+        std::filesystem::remove(*Partial, Ec);
+    }
+}
+
+void AudioCacheManager::RemovePartial(const std::string& VideoId) {
+    std::scoped_lock Lock(Mutex);
+    RemovePartialLocked(VideoId);
+}
+
+Result<void> AudioCacheManager::RemoveDownloads() {
+    std::scoped_lock Lock(Mutex);
+    for (auto It = Entries.begin(); It != Entries.end();) {
+        if (!It->second.bPinned) {
+            ++It;
+            continue;
+        }
+        if (const Result<std::filesystem::path> Path = FileFor(It->first); Path) {
+            std::error_code Ec;
+            std::filesystem::remove(*Path, Ec); // open in the player (Windows): the next start sweeps it
+        }
+        It = Entries.erase(It);
+    }
+    return SaveInventory();
+}
+
+Result<void> AudioCacheManager::SetDownloadQueue(std::vector<QueuedDownload> Queue) {
+    std::scoped_lock Lock(Mutex);
+    if (Queue.size() > MaxQueuedDownloads) {
+        Queue.resize(MaxQueuedDownloads);
+    }
+    if (Queue == DownloadQueue) {
+        return {};
+    }
+    DownloadQueue = std::move(Queue);
+    SweepPartials();
+    return SaveInventory();
+}
+
+std::vector<QueuedDownload> AudioCacheManager::GetDownloadQueue() const {
+    std::scoped_lock Lock(Mutex);
+    return DownloadQueue;
+}
+
+Result<std::unique_ptr<PartialDownload>> AudioCacheManager::OpenPartial(const std::string& VideoId, const DownloadSourceId& Source,
+                                                                        std::vector<std::uint8_t>& OutBytes) {
+    std::scoped_lock Lock(Mutex);
+    const Result<std::filesystem::path> Path = PartialFor(VideoId);
+    if (!Path) {
+        return std::unexpected(Path.error());
+    }
+    return PartialDownload::Open(*Path, Cipher, VideoId, Source, OutBytes);
 }
 
 Result<void> AudioCacheManager::Remove(const std::string& VideoId) {

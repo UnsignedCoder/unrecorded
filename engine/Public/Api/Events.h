@@ -85,7 +85,7 @@ namespace unsignedhx::Events {
     /**
      * v22: what the engine does on the current network changed (ADR-0342): the network kind,
      * Data Saver or the user's per-network settings moved the stream quality, prefetch or
-     * downloads. Also sent once at startup.
+     * downloads. Also sent once at startup, and (v24) whenever the settings themselves changed.
      */
     struct NetworkPolicyChanged {
         NetworkPolicyDecision Decision;
@@ -162,6 +162,15 @@ namespace unsignedhx::Events {
     struct DownloadProgressChanged {
         DownloadProgress Progress;
     };
+
+    /**
+     * v24: one track's download state changed, or its bytes (at most about 4 per second); nullopt
+     * when many tracks did at once (queued, cancelled, removed): re-read what you show.
+     */
+    struct DownloadItemChanged {
+        std::optional<DownloadItem> Item;
+    };
+
     /**
      * v17: the migration or the two-way sync changed (Spotify connection, source counts, job
      * progress, review, sync pairs and their pending plans). Throttled to about 3 per second during

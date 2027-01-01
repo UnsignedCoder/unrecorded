@@ -13,6 +13,7 @@
 
 namespace unsignedhx {
     class HttpClient;
+    struct DownloadSource;
 
     /** @brief A resolved stream plus the byte source that reads it. */
     struct OpenedStream {
@@ -109,6 +110,15 @@ namespace unsignedhx {
      */
     Result<DownloadedTrack> DownloadStream(StreamResolver& Resolver, HttpClient& Http, const std::string& VideoId, const std::stop_token& Token,
                                            AudioQuality Quality = AudioQuality::Auto, std::uint64_t MaxBytes = 200ull * 1024 * 1024);
+
+    /**
+     * @brief Resolves VideoId and opens it as a download source (OfflineDownloader::OpenFn): the
+     *        same self-refreshing fetcher, plus the identity of the file (format, size and
+     *        googlevideo's `lmt`), so an interrupted download only continues into the same one.
+     * @param MaxBytes Refuse tracks larger than this.
+     */
+    Result<DownloadSource> OpenDownloadSource(StreamResolver& Resolver, HttpClient& Http, const std::string& VideoId, AudioQuality Quality = AudioQuality::Auto,
+                                              std::uint64_t MaxBytes = 200ull * 1024 * 1024);
 
     /** @brief Known, long-lived track the canary resolves by default. */
     inline constexpr const char* CanaryVideoId = "dQw4w9WgXcQ";
