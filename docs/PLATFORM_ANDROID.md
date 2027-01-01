@@ -22,7 +22,7 @@ flowchart LR
         LA["LoginActivity<br/>android.webkit.WebView"]
         FB["Fallback WebView<br/>(foreground only)"]
         HOST["AndroidHost (Kotlin + JNI)<br/>implements IAndroidHost"]
-        DLJ["DownloadJob<br/>user-initiated data transfer"]
+        DLJ["DownloadJobService<br/>user-initiated data transfer"]
         LR["LinkRouter<br/>(shared, strict parse)"]
     end
     subgraph ISO[":jsbox (isolated UID, no permissions)"]
@@ -57,14 +57,14 @@ flowchart LR
 
 | Process | What runs | Why |
 |---|---|---|
-| main | `UnrecordedApplication`, `EngineHost` + `Engine`, `MainActivity` (Qt), `PlaybackService`, `LoginActivity`, the fallback WebView host, `DownloadJob` | one engine, one set of caches and locks; the service can call the engine directly (Qt can't call native code from a service in another process) |
+| main | `UnrecordedApplication`, `EngineHost` + `Engine`, `MainActivity` (Qt), `PlaybackService`, `LoginActivity`, the fallback WebView host, `DownloadJobService`, `DownloadService` | one engine, one set of caches and locks; the service can call the engine directly (Qt can't call native code from a service in another process) |
 | `:jsbox` | `JsBoxService` with `isolatedProcess="true"` and `useAppZygote="true"` | runs YouTube's player JavaScript with no permissions, no files and a syscall filter (ADR-0255) |
 | WebView renderer | Chromium's own sandboxed renderer | the system's, for the login and fallback WebViews |
 | `:restart` | `RestartActivity` (not exported, translucent, no history) | relaunches `MainActivity` in a fresh main process when Qt already ran in the current one (ADR-0292); it loads no native code |
 
 **Lifetime:**
 
-1. `UnrecordedApplication.onCreate` loads `libytm_engine.so` and nothing else. The `Engine` is created lazily by `EngineHost::Get()`, called from the first of `MainActivity` (the Qt `main()`), `PlaybackService.onCreate` (a media button with no UI), or `DownloadJob`.
+1. `UnrecordedApplication.onCreate` loads `libytm_engine.so` and nothing else. The `Engine` is created lazily by `EngineHost::Get()`, called from the first of `MainActivity` (the Qt `main()`), `PlaybackService.onCreate` (a media button with no UI), or `DownloadJobService`.
 2. `EngineHost` constructs the `Engine` with an `AndroidHost` (implementing `IAndroidHost`, ADR-0251) and `Paths::InitialiseRoots(filesDir, noBackupFilesDir, cacheDir)`.
 3. Destroying `MainActivity` (swipe away, rotation without `configChanges`, low memory) tears down the QML engine and the bridges' Qt objects. It never tears down `Engine`. The bridges reattach on the next `main()`.
 4. With nothing playing, no download job and no activity, `EngineHost` releases the engine after 30 s: it flushes the settings and history, and the process may be cached or killed by the system. With playback paused, the session keeps the service alive for Media3's 10 minutes, then the service stops being foreground.
@@ -92,7 +92,7 @@ Two findings that apply to the real service too: Qt's `QtActivity.dispatchKeyEve
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
-  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>      <!-- only if UIDT jobs can't cover a case; prefer UIDT -->
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" android:maxSdkVersion="33"/>  <!-- API 34+ uses the job -->
   <uses-permission android:name="android.permission.RUN_USER_INITIATED_JOBS"/>
   <uses-permission android:name="android.permission.WAKE_LOCK"/>
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>              <!-- download progress only; the media notification is exempt -->
@@ -294,6 +294,37 @@ sequenceDiagram
 - **Jam and Connect:** the curl WebSocket API. The served leaf certificate comes from `CURLINFO_CERTINFO` for the identity binding (ADR-0190).
 - **Tested (14.1.3, `tools/android/host-selftest.ps1`, API 30 emulator):** `systemCaRoots()` returned 138 DER roots and not the user CA the script installs; curl with those roots refuses a server signed by that user CA ("SSL peer certificate ... was not OK"), and accepts it as a control when the CA is added. A global `http_proxy` reaches curl's terms through `SystemProxy`.
 
+## Downloads (14.7.2, ADR-0354, ADR-0355)
+
+The engine owns the queue and does the work; the system decides when it may. `DownloadHost` connects the two.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Idle: engine suspended
+    Idle --> Scheduled: something is pending and the app is visible
+    Scheduled --> Running: network matches (onStartJob) or the service starts
+    Running --> Scheduled: network lost (onStopJob returns true)
+    Running --> Idle: queue empty, or Cancel
+    Scheduled --> Idle: Cancel in the app
+    note right of Running
+        SetDownloadsSuspended(false)
+        notification with progress and Cancel
+    end note
+```
+
+| | API 34+ | API 30 to 33 |
+|---|---|---|
+| Runs in | `DownloadJobService`, job 4101, `setUserInitiated(true)` | `DownloadService`, foreground type `dataSync` |
+| Wi-Fi only | the job's constraint (`NOT_METERED`), and the engine's own policy | the engine's policy; the service stays and says "Waiting for Wi-Fi" |
+| Network lost | the system stops the job and runs it again when the network is back | the engine holds the queue (ADR-0343) |
+| Awake | the job | a partial wake lock while bytes can move |
+| Killed for memory | the system runs the job again | `START_STICKY`; from API 31 a restart in the background may be refused, and the queue waits for the app |
+| Reboot, force stop, task manager Stop | the queue waits until the app is opened | the same |
+
+- **Notification:** channel `downloads` (low importance), id 41, updated at most once a second. Cancel goes through `DownloadCancelReceiver` (not exported). Without the notification permission downloads still run.
+- **Without the UI:** a job can start the process. `EngineHost` then makes the engine with the network policy saved in `no_backup/network-policy.json`.
+- **Files:** `no_backup/cache/audio`, finished tracks as `.ytmc` and unfinished ones as `.part`, both encrypted ([CACHE_AND_ENCRYPTION.md](engine/CACHE_AND_ENCRYPTION.md)).
+
 ## The JS sandbox (14.1, ADR-0255)
 
 ```mermaid
@@ -405,7 +436,7 @@ flowchart LR
 | Track-change notification | none (the media notification updates; ADR-0262) |
 | Haptics, dynamic colour, insets, predictive back | `AndroidUi` (Kotlin) and `MobilePlatformAndroid.cpp` (ADR-0325, section above) |
 | Share | Android share sheet (`MobilePlatform.shareText`/`shareFile`, ADR-0325) |
-| Downloads | user-initiated data transfer job (API 34+), with a progress notification; on API 30 to 33, a `dataSync` foreground service limited to the active download batch |
+| Downloads | user-initiated data transfer job (API 34+), with a progress notification; on API 30 to 33, a `dataSync` foreground service limited to the active download batch (ADR-0355, "Downloads" below) |
 | Update check | notify-only (opens the GitHub release in the browser); `play` flavour has it compiled out (ADR-0261) |
 
 ## Packaging (14.10, ADR-0260, ADR-0261)
@@ -442,7 +473,7 @@ flowchart LR
 | 14.2 platform layer | process model, `EngineHost`, `AndroidHost`, manifest, network, Keystore, links, crash handling |
 | 14.3 playback service | media session, focus, buttons, resumption, locks |
 | 14.4 login | login and fallback WebViews, cookies.txt import, sign-out |
-| 14.7 downloads | UIDT jobs, network policy |
+| 14.7 downloads | UIDT jobs, network policy, "Downloads" |
 | 14.10 packaging | build, size, alignment, signing, release |
 
 ## Open questions / to fill in during implementation

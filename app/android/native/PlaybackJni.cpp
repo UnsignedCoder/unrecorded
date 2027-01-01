@@ -143,8 +143,6 @@ jboolean NativeStart(JNIEnv*, jclass) {
         S.PlaybackSub = E->Events().Subscribe<Events::PlaybackChanged>([](const Events::PlaybackChanged&) { MaybeNotify(false); });
         S.QueueSub = E->Events().Subscribe<Events::QueueChanged>([](const Events::QueueChanged&) { MaybeNotify(false); });
     }
-    // ADR-0331: a play that starts while the service is in the background asks it to come forward.
-    EngineHost::Get().SetForegroundRequester([] { CallStatic(OnForegroundWantedId); });
     return JNI_TRUE;
 }
 
@@ -401,6 +399,9 @@ bool RegisterPlaybackNatives(JNIEnv* Env) {
         __android_log_print(ANDROID_LOG_ERROR, Tag, "RegisterNatives failed for EngineSession");
         return false;
     }
+    // ADR-0331, ADR-0365: a play that waits for the foreground asks for the media service, running
+    // or not: a song started from the UI, a Jam or another Connect device may come before any service.
+    EngineHost::Get().SetForegroundRequester([] { CallStatic(OnForegroundWantedId); });
     return true;
 }
 

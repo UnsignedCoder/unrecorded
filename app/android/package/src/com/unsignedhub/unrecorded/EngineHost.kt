@@ -21,6 +21,7 @@ object EngineHost {
             System.loadLibrary("ytm_engine")
             val app = context.applicationContext
             nativeInit(app.filesDir.absolutePath, app.noBackupFilesDir.absolutePath, app.cacheDir.absolutePath)
+            EngineSession.onLibraryLoaded(app)
             loaded = true
             AndroidHost.onLibraryLoaded()
             WebBridge.onLibraryLoaded(app)

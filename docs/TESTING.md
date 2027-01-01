@@ -375,6 +375,22 @@ flowchart LR
 
 What an emulator can't show: how a haptic feels (the call and the View's answer are checked, not the motor), and the colours a real wallpaper on a given phone would give (the palette path is checked with the system's own palette overlay).
 
+## Download and offline checks on the emulator (14.7)
+
+`tools/android/downloads-check.ps1` clears the app's data on one emulator and runs real downloads from a slow local source (`-a <package>.action.DEBUG_DOWNLOADS`, debug builds only, ADR-0357). Nothing reaches YouTube. Take the emulator's lock first.
+
+```powershell
+. .\tools\dev-shell-android.ps1
+.\tools\android\downloads-check.ps1 -Serial emulator-5572 -Apk <debug apk> -Out D:\<build>\downloads   # then -Serial emulator-5570
+```
+
+```mermaid
+flowchart LR
+    Q["Queue 3 tracks"] --> J["Job (API 34+) or<br/>dataSync service"] --> A["Airplane mode<br/>on, off"] --> M["Metered Wi-Fi<br/>on, off"] --> K["Kill the process,<br/>start again"] --> C["Cancel in the<br/>notification"] --> O["Airplane mode:<br/>browse and play"]
+```
+
+A resume is proven by the offsets the source logs (`download source <id> read <n> at <offset>`): the first read after an interruption must be at 262144 or later. The airplane-mode part starts a new process, finds the banner, Library and the song through the accessibility tree, taps them, and expects the media session to play. Settings it changes (airplane mode, the metered flag) are put back at the end.
+
 ## Playback service checks on the emulator (14.3)
 
 `tools/android/playback-check.ps1` installs a debug APK and checks the media session, notification, focus, buttons, locks and resumption on one emulator, with the offline fixture tracks only (ADR-0334: nothing reaches YouTube). Take the emulator's lock first (`C:\wt\emu-locks\<serial>` when several agents share the emulators). It writes a PASS/FAIL report, the `dumpsys` output and logcat to `-Out`:

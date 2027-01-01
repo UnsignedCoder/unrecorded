@@ -50,7 +50,8 @@ class MainActivity : QtActivity() {
         // (seconds, debug builds only). A running engine can't switch; the handler below says so.
         if (debuggable() && intent?.action in FIXTURE_ACTIONS && !before.contains("engine=on") &&
             EngineSession.fixturesAvailable()) {
-            Log.i(TAG, "fixtures before the engine: ${EngineSession.enableFixtures()}")
+            val downloads = intent?.action == ACTION_DEBUG_DOWNLOADS
+            Log.i(TAG, "fixtures before the engine: ${if (downloads) DownloadHost.enableFixtures() else EngineSession.enableFixtures()}")
         }
         super.onCreate(savedInstanceState)
         AndroidUi.attach(this)
@@ -63,6 +64,7 @@ class MainActivity : QtActivity() {
     override fun onResume() {
         super.onResume()
         AndroidUi.onResume(this) // after Qt's, so the predictive back callback is on top (ADR-0327)
+        DownloadHost.setVisible(true)
     }
 
     override fun onPause() {
@@ -113,6 +115,7 @@ class MainActivity : QtActivity() {
 
     override fun onStop() {
         FallbackPlayer.setVisible(this, false)
+        DownloadHost.setVisible(false)
         super.onStop()
     }
 
@@ -134,6 +137,9 @@ class MainActivity : QtActivity() {
      * `-a <pkg>.action.DEBUG_FIXTURES` (switch to the offline test tracks and play them, ADR-0334), and
      * `-a <pkg>.action.DEBUG_JAM --es server ws://127.0.0.1:<port> --es token <join token>` (fixture
      * mode, then join a test Jam server through adb reverse as a guest; ROADMAP 14.3.6, ADR-0336).
+     *
+     * `-a <pkg>.action.DEBUG_DOWNLOADS [--ez queue true] [--ez wifiOnly false]` (ROADMAP 14.7.2): downloads come
+     * from a slow local source; queue three of them, and set "Download on Wi-Fi only".
      */
     private fun handleIntent(intent: Intent?) {
         if (intent == null) return
@@ -156,6 +162,14 @@ class MainActivity : QtActivity() {
                     if (ok) runOnUiThread { withController { Thread({ Log.i(TAG, "jam join ${EngineSession.jamJoin(server, token)}") }, "ytm-jam").start() } }
                 }, "ytm-fixtures").start()
             }
+            debug && intent.action == ACTION_DEBUG_DOWNLOADS && EngineSession.fixturesAvailable() -> Thread({
+                if (!DownloadHost.enableFixtures()) return@Thread
+                if (intent.hasExtra("wifiOnly")) {
+                    DownloadHost.ensureEngine()
+                    DownloadHost.setWifiOnly(intent.getBooleanExtra("wifiOnly", true))
+                }
+                if (intent.getBooleanExtra("queue", false)) Log.i(TAG, "fixture downloads queued: ${DownloadHost.queueFixtures()}")
+            }, "ytm-fixtures").start()
             debug && intent.action == ACTION_DEBUG_JAM_LEAVE -> EngineSession.jamLeave()
         }
     }
@@ -185,6 +199,7 @@ class MainActivity : QtActivity() {
         const val ACTION_DEBUG_FIXTURES = "com.unsignedhub.unrecorded.action.DEBUG_FIXTURES"
         const val ACTION_DEBUG_JAM = "com.unsignedhub.unrecorded.action.DEBUG_JAM"
         const val ACTION_DEBUG_JAM_LEAVE = "com.unsignedhub.unrecorded.action.DEBUG_JAM_LEAVE"
-        val FIXTURE_ACTIONS = setOf(ACTION_DEBUG_FIXTURES, ACTION_DEBUG_JAM)
+        const val ACTION_DEBUG_DOWNLOADS = "com.unsignedhub.unrecorded.action.DEBUG_DOWNLOADS"
+        val FIXTURE_ACTIONS = setOf(ACTION_DEBUG_FIXTURES, ACTION_DEBUG_JAM, ACTION_DEBUG_DOWNLOADS)
     }
 }

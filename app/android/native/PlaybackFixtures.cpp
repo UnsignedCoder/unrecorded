@@ -4,11 +4,16 @@
 
 #include <android/log.h>
 
+#include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
+#include <string>
 #include <system_error>
+#include <thread>
 
 #if YTM_PLAYBACK_FIXTURES
 #include "engine/Public/Cache/AudioCacheManager.h"
@@ -42,6 +47,15 @@ constexpr FixtureSpec Specs[] = {
     {"ytmFixture3", "Fixture tone C (660 Hz)", 660.0, 660.0, {60, 90, 200}},
 };
 constexpr int FixtureSeconds = 45;
+/** Long enough that two encrypted records are on disk well before a download ends. */
+constexpr int DownloadSeconds = 90;
+constexpr FixtureSpec DownloadSpecs[] = {
+    {"ytmDownlod1", "Download tone A (330 Hz)", 330.0, 330.0, {200, 140, 40}},
+    {"ytmDownlod2", "Download tone B (392 Hz)", 392.0, 392.0, {140, 60, 180}},
+    {"ytmDownlod3", "Download tone C (494 Hz)", 494.0, 494.0, {40, 170, 170}},
+};
+/** In the marker: this process runs the download fixtures. */
+constexpr const char* DownloadsWord = "downloads";
 /** The size PlaybackService asks the thumbnail cache for (EngineSession.ARTWORK_PX). */
 constexpr int ArtworkPx = 512;
 
@@ -71,9 +85,34 @@ std::vector<Track> Tracks() {
     return Out;
 }
 
+std::vector<Track> DownloadTracks() {
+    std::vector<Track> Out;
+    for (const FixtureSpec& Spec : DownloadSpecs) {
+        Track T;
+        T.VideoId = Spec.VideoId;
+        T.Title = Spec.Title;
+        T.Artists = {{"", "Unrecorded test"}};
+        T.DurationSeconds = DownloadSeconds;
+        Out.push_back(std::move(T));
+    }
+    return Out;
+}
+
 #if YTM_PLAYBACK_FIXTURES
 
 namespace {
+
+/** A tone as a fragmented M4A, like YouTube's audio files; empty if the encoder failed. */
+Testing::Mp4::ByteVec MakeTone(const FixtureSpec& Spec, const int Seconds) {
+    Testing::AacTone Tone = Testing::EncodeSineAac(Seconds + 0.5, Spec.LeftHz, Spec.RightHz, false, 6000.0);
+    if (Tone.Frames.empty()) return {};
+    Testing::Mp4::Spec S;
+    S.Fragments = static_cast<int>(std::max<std::size_t>(1, (Tone.Frames.size() + 42) / 43));
+    S.Frames = std::move(Tone.Frames);
+    S.bWithEdts = true;
+    S.EditMediaTime = 2048;
+    return Testing::Mp4::MakeFragmented(S);
+}
 
 /** A solid 64x64 24-bit BMP (BitmapFactory decodes BMP; no image encoder needed). */
 std::string SolidBmp(const std::array<std::uint8_t, 3>& Rgb) {
@@ -139,14 +178,8 @@ Result<void> SeedAudio(std::shared_ptr<IAndroidHost> Host) {
     if (!Cache) return std::unexpected(Cache.error());
     for (const FixtureSpec& Spec : Specs) {
         if ((*Cache)->IsCached(Spec.VideoId)) continue;
-        Testing::AacTone Tone = Testing::EncodeSineAac(FixtureSeconds + 0.5, Spec.LeftHz, Spec.RightHz, false, 6000.0);
-        if (Tone.Frames.empty()) return MakeError(ErrorCode::DeviceError, "the platform AAC encoder made no frames");
-        Testing::Mp4::Spec S;
-        S.Fragments = static_cast<int>(std::max<std::size_t>(1, (Tone.Frames.size() + 42) / 43));
-        S.Frames = std::move(Tone.Frames);
-        S.bWithEdts = true;
-        S.EditMediaTime = 2048;
-        const Testing::Mp4::ByteVec File = Testing::Mp4::MakeFragmented(S);
+        const Testing::Mp4::ByteVec File = MakeTone(Spec, FixtureSeconds);
+        if (File.empty()) return MakeError(ErrorCode::DeviceError, "the platform AAC encoder made no frames");
         if (Result<void> Stored = (*Cache)->Store(Spec.VideoId, File, 140); !Stored) return Stored;
         if (Result<void> Pinned = (*Cache)->SetPinned(Spec.VideoId, true); !Pinned) return Pinned;
         __android_log_print(ANDROID_LOG_INFO, Tag, "sealed %s (%zu bytes)", Spec.VideoId, File.size());
@@ -155,7 +188,7 @@ Result<void> SeedAudio(std::shared_ptr<IAndroidHost> Host) {
 }
 
 /** Offline, with a proxy nobody listens on: a request that slipped through could not leave the device. */
-class OfflineHost final : public IAndroidHost {
+class OfflineHost : public IAndroidHost {
 public:
     explicit OfflineHost(std::shared_ptr<IAndroidHost> InInner) : Inner(std::move(InInner)) {}
     Result<HostSealed> Seal(std::string_view KeyAlias, std::span<const std::uint8_t> Plaintext, std::span<const std::uint8_t> Aad) override {
@@ -174,9 +207,64 @@ public:
     void DetachJsBox(std::string_view Instance) override { Inner->DetachJsBox(Instance); }
     std::vector<HostExitReason> RecentExitReasons() override { return Inner->RecentExitReasons(); }
 
-private:
+protected:
     std::shared_ptr<IAndroidHost> Inner;
 };
+
+/** The real network state, the same dead proxy: the engine thinks it is online and still reaches nobody. */
+class DeadProxyHost final : public OfflineHost {
+public:
+    using OfflineHost::OfflineHost;
+    HostNetworkState CurrentNetwork() override { return Inner->CurrentNetwork(); }
+    void SetNetworkListener(NetworkListener Listener) override { Inner->SetNetworkListener(std::move(Listener)); }
+};
+
+/** One fixture download: bytes in memory behind a slow link that is as online as the device. */
+Result<DownloadSource> OpenTone(const std::shared_ptr<IAndroidHost>& Host, const std::string& VideoId, const std::stop_token& Token) {
+    const auto Spec = std::ranges::find(DownloadSpecs, VideoId, [](const FixtureSpec& S) { return std::string(S.VideoId); });
+    if (Spec == std::end(DownloadSpecs)) return MakeError(ErrorCode::NotFound, "no such fixture");
+    if (!Host->CurrentNetwork().bOnline) return MakeError(ErrorCode::NetworkUnavailable, "offline");
+    // Kept in the cache folder, so a later process offers exactly the same bytes (the encoder needn't be deterministic).
+    const std::filesystem::path File = Paths::GetCacheDir() / (VideoId + ".m4a");
+    std::error_code Ec;
+    if (!std::filesystem::exists(File, Ec)) {
+        const Testing::Mp4::ByteVec Made = MakeTone(*Spec, DownloadSeconds);
+        if (Made.empty()) return MakeError(ErrorCode::DeviceError, "the platform AAC encoder made no frames");
+        std::ofstream Out(File, std::ios::binary | std::ios::trunc);
+        Out.write(reinterpret_cast<const char*>(Made.data()), static_cast<std::streamsize>(Made.size()));
+        if (!Out) return MakeError(ErrorCode::IoError, "could not write the fixture track");
+    }
+    const std::uint64_t Size = std::filesystem::file_size(File, Ec);
+    __android_log_print(ANDROID_LOG_INFO, Tag, "download source %s opened (%llu bytes)", VideoId.c_str(), static_cast<unsigned long long>(Size));
+    DownloadSource Source;
+    Source.Id = {.Itag = 140, .TotalBytes = Size, .Version = "fixture-1"};
+    // 64 KB in 0.65 s; the last track takes about a minute, so there is time to find Cancel.
+    const int Steps = VideoId == std::rbegin(DownloadSpecs)->VideoId ? 65 : 13;
+    Source.Read = [Host, File, VideoId, Token, Size, Steps](const std::uint64_t Offset, const std::span<std::byte> Out) -> Result<std::size_t> {
+        if (Offset >= Size) return std::size_t{0};
+        const std::size_t Want = static_cast<std::size_t>(std::min<std::uint64_t>(std::min<std::size_t>(Out.size(), 64 * 1024), Size - Offset));
+        for (int Step = 0; Step < Steps; ++Step) {
+            std::this_thread::sleep_for(std::chrono::milliseconds{50});
+            if (Token.stop_requested()) return MakeError(ErrorCode::Cancelled, "cancelled");
+        }
+        if (!Host->CurrentNetwork().bOnline) return MakeError(ErrorCode::NetworkUnavailable, "connection lost");
+        std::ifstream In(File, std::ios::binary);
+        In.seekg(static_cast<std::streamoff>(Offset));
+        In.read(reinterpret_cast<char*>(Out.data()), static_cast<std::streamsize>(Want));
+        if (!In) return MakeError(ErrorCode::IoError, "fixture read failed");
+        __android_log_print(ANDROID_LOG_INFO, Tag, "download source %s read %zu at %llu", VideoId.c_str(), Want, static_cast<unsigned long long>(Offset));
+        return Want;
+    };
+    return Source;
+}
+
+/** The marker asks for the download fixtures. */
+bool DownloadsOn() {
+    std::ifstream In(Marker(Paths::GetDataDir().string()));
+    std::string Word;
+    In >> Word;
+    return Word == DownloadsWord;
+}
 
 } // namespace
 
@@ -187,8 +275,15 @@ bool IsEnabled(const std::string& FilesDir) {
     return std::filesystem::exists(Marker(FilesDir), Ec);
 }
 
-Result<void> Seed(const std::string& FilesDir, std::shared_ptr<IAndroidHost> Host) {
+Result<void> Seed(const std::string& FilesDir, std::shared_ptr<IAndroidHost> Host, const bool bDownloads) {
     if (!Host) return MakeError(ErrorCode::InvalidState, "no AndroidHost");
+    if (bDownloads) {
+        std::ofstream Out(Marker(FilesDir), std::ios::trunc);
+        Out << DownloadsWord << " fixture mode (debug builds only): downloads come from a local source\n";
+        if (!Out) return MakeError(ErrorCode::IoError, "could not write the fixture marker");
+        __android_log_print(ANDROID_LOG_INFO, Tag, "download fixtures on");
+        return {};
+    }
     if (Result<void> Audio = SeedAudio(std::move(Host)); !Audio) return Audio;
     if (Result<void> Art = SeedArtwork(); !Art) return Art;
     std::ofstream Out(Marker(FilesDir), std::ios::trunc);
@@ -200,12 +295,21 @@ Result<void> Seed(const std::string& FilesDir, std::shared_ptr<IAndroidHost> Hos
 
 std::shared_ptr<IAndroidHost> WrapOffline(std::shared_ptr<IAndroidHost> Inner) { return std::make_shared<OfflineHost>(std::move(Inner)); }
 
+std::shared_ptr<IAndroidHost> WrapDeadProxy(std::shared_ptr<IAndroidHost> Inner) { return std::make_shared<DeadProxyHost>(std::move(Inner)); }
+
+OfflineDownloader::OpenFn DownloadOpener(std::shared_ptr<IAndroidHost> Host) {
+    if (!DownloadsOn()) return {};
+    return [Host = std::move(Host)](const std::string& VideoId, const std::stop_token& Token) { return OpenTone(Host, VideoId, Token); };
+}
+
 #else // release: no fixtures
 
 bool Available() { return false; }
 bool IsEnabled(const std::string&) { return false; }
-Result<void> Seed(const std::string&, std::shared_ptr<IAndroidHost>) { return MakeError(ErrorCode::InvalidState, "no fixtures in release builds"); }
+Result<void> Seed(const std::string&, std::shared_ptr<IAndroidHost>, bool) { return MakeError(ErrorCode::InvalidState, "no fixtures in release builds"); }
 std::shared_ptr<IAndroidHost> WrapOffline(std::shared_ptr<IAndroidHost> Inner) { return Inner; }
+std::shared_ptr<IAndroidHost> WrapDeadProxy(std::shared_ptr<IAndroidHost> Inner) { return Inner; }
+OfflineDownloader::OpenFn DownloadOpener(std::shared_ptr<IAndroidHost>) { return {}; }
 
 #endif
 

@@ -74,12 +74,22 @@ public:
      * the audio cache, seeds their artwork into the thumbnail cache, and makes this and every later
      * process run the engine offline with a dead proxy, so nothing can reach YouTube. Returns
      * false in release builds, or once the Engine exists.
+     * @param bDownloads Download fixtures instead (ROADMAP 14.7.2): the engine sees the real network
+     *        state, still behind the dead proxy, and downloads come from a slow in-process source.
      */
-    bool EnableFixtures();
+    bool EnableFixtures(bool bDownloads = false);
     /** This build can run fixture mode (a debug build). */
     bool FixturesAvailable() const;
     /** Debug builds only: replaces the queue with the fixture tracks and plays from the first. */
     bool PlayFixtures();
+
+    /** Debug builds only: queues the fixture downloads (after EnableFixtures(true)). */
+    bool QueueFixtureDownloads();
+    /** Debug builds only, in fixture mode: the "Download on Wi-Fi only" setting, for the emulator checks. */
+    void SetFixtureWifiOnly(bool bWifiOnly);
+
+    /** Called once with the engine right after it is created (DownloadJni.cpp sets it). */
+    void SetEngineReady(std::function<void(Engine&)> Ready);
 
     /** PlaybackService reports whether it is in the foreground (opens or closes the output gate). */
     void SetForeground(bool bForeground);

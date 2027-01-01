@@ -13,6 +13,7 @@
 #include <mutex>
 
 #include "app/android/native/AndroidHost.h"
+#include "app/android/native/NetworkPolicyFile.h"
 #include "app/android/native/PlaybackFixtures.h"
 #include "engine/Public/Api/EngineApi.h"
 #include "engine/Public/Core/Logger.h"
@@ -48,6 +49,8 @@ struct EngineHost::State {
     std::atomic<Engine*> TheEngine{nullptr};
     /** Owner; never reset, so TheEngine stays valid until the process ends. */
     std::unique_ptr<Engine> Owned;
+    /** Told about the new engine (under CreateLock). */
+    std::function<void(Engine&)> Ready;
 
     std::mutex GateLock;
     std::condition_variable GateCv;
@@ -119,11 +122,14 @@ Result<Engine*> EngineHost::AcquireEngine(const EngineOptions& Options) {
     EngineOptions Final = Options;
     // ADR-0331: the AAudio stream opens only while the media service is in the foreground.
     Final.OutputGate = [this] { return WaitForForeground(GateTimeout); };
+    // ADR-0355: downloads wait until a transfer job or the dataSync service runs (DownloadJni.cpp).
+    Final.bDownloadsSuspended = true;
     if (bFixtures) {
         // ADR-0334: local tracks only, never the network (no canary, no fallback WebView either).
         Final.bRunCanary = false;
         Final.bAllowFallback = false;
-        Platform = fixtures::WrapOffline(std::move(Platform));
+        Final.DownloadOpener = fixtures::DownloadOpener(Platform); // empty unless download fixtures are on
+        Platform = Final.DownloadOpener ? fixtures::WrapDeadProxy(std::move(Platform)) : fixtures::WrapOffline(std::move(Platform));
     }
     const std::int64_t Started = MonotonicMs();
     Result<std::unique_ptr<Engine>> Made = Engine::Create(Final, std::move(Platform));
@@ -134,20 +140,30 @@ Result<Engine*> EngineHost::AcquireEngine(const EngineOptions& Options) {
     S->Owned = std::move(*Made);
     S->TheEngine.store(S->Owned.get());
     __android_log_print(ANDROID_LOG_INFO, Tag, "engine: created in %lld ms%s", static_cast<long long>(MonotonicMs() - Started),
-                        bFixtures ? " (fixture mode: offline)" : "");
+                        !bFixtures ? "" : Final.DownloadOpener ? " (fixture mode: downloads)" : " (fixture mode: offline)");
+    if (S->Ready) S->Ready(*S->Owned);
     return S->Owned.get();
 }
 
 Engine* EngineHost::EnsureEngine() {
     if (Engine* Existing = S->TheEngine.load()) return Existing;
-    // Nothing in the process made it yet (a media button or the system's resumption started the
-    // service before any UI): the defaults. The UI's settings-based options then find this one.
-    const Result<Engine*> Made = AcquireEngine(EngineOptions{});
+    // Nothing in the process made it yet (a media button, the system's resumption or a download job
+    // started it before any UI): the defaults, with the network policy of the last run. The UI's
+    // settings-based options then find this one.
+    EngineOptions Options;
+    if (const std::optional<NetworkPolicySettings> Policy = NetworkPolicyFile::Load()) {
+        Options.Quality = Policy->UnmeteredQuality;
+        Options.MeteredQuality = Policy->MeteredQuality;
+        Options.bMeteredPrefetch = Policy->bMeteredPrefetch;
+        Options.bDownloadsUnmeteredOnly = Policy->bDownloadsUnmeteredOnly;
+        Options.DownloadQuality = Policy->DownloadQuality;
+    }
+    const Result<Engine*> Made = AcquireEngine(Options);
     return Made ? *Made : nullptr;
 }
 
 Engine* EngineHost::GetEngine() const { return S->TheEngine.load(); }
-bool EngineHost::EnableFixtures() {
+bool EngineHost::EnableFixtures(const bool bDownloads) {
     if (!fixtures::Available()) return false;
     std::string FilesDir;
     {
@@ -161,7 +177,7 @@ bool EngineHost::EnableFixtures() {
         // Already on: nothing to do. Off with an engine running: it would need a new process.
         return S->bFixtures;
     }
-    if (const Result<void> Seeded = fixtures::Seed(FilesDir, GetAndroidHost()); !Seeded) {
+    if (const Result<void> Seeded = fixtures::Seed(FilesDir, GetAndroidHost(), bDownloads); !Seeded) {
         __android_log_print(ANDROID_LOG_ERROR, Tag, "fixtures: %s", Seeded.error().ToString().c_str());
         return false;
     }
@@ -183,6 +199,34 @@ bool EngineHost::PlayFixtures() {
     E->Queue().SetRepeat(RepeatMode::All);
     E->PlayTracks(fixtures::Tracks(), 0, QueueContext{});
     return true;
+}
+
+bool EngineHost::QueueFixtureDownloads() {
+    {
+        std::lock_guard Guard(S->Lock);
+        if (!S->bFixtures) return false;
+    }
+    Engine* E = EnsureEngine();
+    if (!E) return false;
+    std::vector<DownloadTrack> Wanted;
+    for (const Track& T : fixtures::DownloadTracks()) {
+        Wanted.push_back({.VideoId = T.VideoId, .Title = T.Title, .Artists = T.Artists.front().Name, .Thumbnail = {}});
+    }
+    E->QueueDownloads(Wanted);
+    return true;
+}
+
+void EngineHost::SetFixtureWifiOnly(const bool bWifiOnly) {
+    Engine* E = S->TheEngine.load();
+    if (!E || !Status().bFixtures) return;
+    NetworkPolicySettings Policy = E->GetNetworkPolicySettings();
+    Policy.bDownloadsUnmeteredOnly = bWifiOnly;
+    E->SetNetworkPolicy(Policy);
+}
+
+void EngineHost::SetEngineReady(std::function<void(Engine&)> Ready) {
+    std::lock_guard Create(S->CreateLock);
+    S->Ready = std::move(Ready);
 }
 
 void EngineHost::SetForeground(const bool bForeground) {

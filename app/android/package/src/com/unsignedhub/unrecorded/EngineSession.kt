@@ -1,8 +1,13 @@
 package com.unsignedhub.unrecorded
 
+import android.content.ComponentName
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.google.common.util.concurrent.ListenableFuture
 import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.atomic.AtomicBoolean
 import org.json.JSONObject
@@ -23,6 +28,9 @@ object EngineSession {
 
     /** The artwork size the session asks the thumbnail cache for (PlaybackFixtures.cpp seeds this size). */
     const val ARTWORK_PX = 512
+
+    /** How long [startService] stays connected: well past the gate's 5 s. */
+    private const val STARTER_HOLD_MS = 20_000L
 
     /** One reading of the engine. Text fields are untrusted data from YouTube: shown as text only. */
     data class Snapshot(
@@ -84,6 +92,15 @@ object EngineSession {
     @Volatile
     var foregroundWanted: (() -> Unit)? = null
 
+    /** Application context for [onForegroundWanted]; set when the engine library loads. */
+    @Volatile
+    private var app: Context? = null
+    private var starter: ListenableFuture<MediaController>? = null
+
+    fun onLibraryLoaded(context: Context) {
+        app = context.applicationContext
+    }
+
     /** Creates the engine (if it isn't yet) and starts listening to it. False if it couldn't be created. */
     fun start(context: Context): Boolean {
         EngineHost.initialise(context)
@@ -133,7 +150,27 @@ object EngineSession {
     /** Up-call from the player thread, which is waiting for the output gate. */
     @JvmStatic
     fun onForegroundWanted() {
-        main.post { foregroundWanted?.invoke() }
+        main.post { foregroundWanted?.invoke() ?: startService() }
+    }
+
+    /**
+     * Something plays and there is no media service yet (a song started in the UI, a Jam, a Connect
+     * transfer; ADR-0365). A controller connection creates it, as an activity of a Media3 app would;
+     * Media3 then puts it in the foreground because the player plays. The connection is dropped
+     * after a while, so the service isn't bound (and can stop) once playback is over. With the app
+     * in the background Android 12+ may refuse the foreground start; the song then stays silent and
+     * the gate gives up, exactly as before.
+     */
+    private fun startService() {
+        val context = app ?: return
+        if (starter != null) return
+        Log.i("ytm.session", "playing without a media service: starting it")
+        val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
+        starter = MediaController.Builder(context, token).buildAsync()
+        main.postDelayed({
+            starter?.let { MediaController.releaseFuture(it) }
+            starter = null
+        }, STARTER_HOLD_MS)
     }
 
     @JvmStatic private external fun nativeStart(): Boolean
