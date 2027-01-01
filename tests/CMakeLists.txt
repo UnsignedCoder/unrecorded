@@ -111,7 +111,9 @@ add_executable(ytm_engine_tests
         engine/Migration/MatcherPlannerTests.cpp
         engine/Migration/MigrationServiceTests.cpp
 )
-target_link_libraries(ytm_engine_tests PRIVATE ytm_engine GTest::gtest GTest::gtest_main unofficial::sqlite3::sqlite3)
+# Own main(): LIVE_* tests run only with YTM_TESTS_USE_REAL_PROFILE=1, whatever the filter (common/LiveTestMain.cpp).
+target_link_libraries(ytm_engine_tests PRIVATE ytm_engine GTest::gtest unofficial::sqlite3::sqlite3)
+target_sources(ytm_engine_tests PRIVATE common/LiveTestMain.cpp)
 # Never the real profile unless YTM_TESTS_USE_REAL_PROFILE=1 (the win-debug-live preset; tests/common/TestHomeGuard.cpp).
 target_sources(ytm_engine_tests PRIVATE common/TestHomeGuard.cpp)
 
