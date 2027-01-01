@@ -89,6 +89,10 @@ Track TrackFromVariant(const QVariantMap& Value) {
         const QVariantMap M = A.toMap();
         T.Artists.push_back(ArtistRef{S(M.value("id").toString()), S(M.value("name").toString())});
     }
+    // Downloads keep only the joined names: one artist without a link, rather than none.
+    if (const QString Joined = Value.value("artistsText").toString(); T.Artists.empty() && !Joined.isEmpty()) {
+        T.Artists.push_back(ArtistRef{{}, S(Joined)});
+    }
     T.Album = AlbumRef{S(Value.value("albumId").toString()), S(Value.value("albumName").toString())};
     T.DurationSeconds = Value.value("duration").toInt();
     T.DurationLabel = S(Value.value("durationLabel").toString());

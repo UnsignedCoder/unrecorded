@@ -82,6 +82,11 @@ private slots:
         QCOMPARE(Out.Artists[0].Id, std::string("UC1"));
         QCOMPARE(Out.Album.Name, std::string("Album"));
         QCOMPARE(Out.DurationSeconds, 200);
+        QVariantMap Joined = V; // a download row: the joined names only
+        Joined.remove("artists");
+        const Track FromDownload = Convert::TrackFromVariant(Joined);
+        QCOMPARE(FromDownload.Artists.size(), std::size_t{1});
+        QCOMPARE(FromDownload.Artists[0].Name, std::string("Ann, Bo"));
         QCOMPARE(Q("Beyoncé"), QStringLiteral("Beyoncé")); // UTF-8 both ways
         QCOMPARE(S(QStringLiteral("Beyoncé")), std::string("Beyoncé"));
     }

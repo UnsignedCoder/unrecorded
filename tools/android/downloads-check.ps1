@@ -201,7 +201,10 @@ try {
     Check 'it plays without a connection' (WaitFor { SessionPlaying } 20)
     Start-Sleep 4 # the mini player slides in
     Check 'and still plays a few seconds later' (SessionPlaying)
+    Check 'the mini player shows it' ($null -ne (Node 'Now playing: Download tone A \(330 Hz\) by Unrecorded test'))
     Shot 'offline-playing'
+    Online $true
+    Check 'back online: the banner goes' (WaitFor { $null -eq (Node "[^`"]*offline") -and $null -ne (Node 'Library') } 40)
 } finally {
     Online $true
     if ($ssid) { Shell "cmd netpolicy set metered-network '$ssid' false" | Out-Null }
