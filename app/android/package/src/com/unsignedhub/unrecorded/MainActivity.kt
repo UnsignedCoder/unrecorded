@@ -37,7 +37,10 @@ class MainActivity : QtActivity() {
         }
         super.onCreate(savedInstanceState)
         AndroidUi.attach(this)
+        FallbackPlayer.attach(this)
         handleSpikeIntent(intent)
+        LinkIntents.handle(this, intent, savedInstanceState)
+        if (savedInstanceState == null) Diagnostics.handleDebugIntent(this, intent)
     }
 
     override fun onResume() {
@@ -71,6 +74,8 @@ class MainActivity : QtActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleSpikeIntent(intent)
+        LinkIntents.handle(this, intent, null)
+        Diagnostics.handleDebugIntent(this, intent)
     }
 
     /**
@@ -83,9 +88,21 @@ class MainActivity : QtActivity() {
         return super.dispatchKeyEvent(event)
     }
 
+    /** The fallback player plays only while the app is visible (ADR-0258, ADR-0349). */
+    override fun onStart() {
+        super.onStart()
+        FallbackPlayer.setVisible(this, true)
+    }
+
+    override fun onStop() {
+        FallbackPlayer.setVisible(this, false)
+        super.onStop()
+    }
+
     override fun onDestroy() {
         var keep = !isChangingConfigurations && Spike.keepProcess(this)
         Log.i(TAG, "onDestroy (finishing=$isFinishing, keepProcess=$keep): ${EngineHost.status()}")
+        FallbackPlayer.detach(this)
         if (keep) keep = Spike.retainQt(this)
         AndroidUi.detach(this)
         super.onDestroy()

@@ -26,6 +26,7 @@
 #include "app/Public/Shell/StartupIncubation.h"
 #include "app/Public/Shell/StartupInfo.h"
 #include "app/android/native/EngineHost.h"
+#include "app/android/ui/AndroidLinks.h"
 #include "engine/Public/Api/EngineApi.h"
 #include "engine/Public/Core/LogCategories.h"
 #include "engine/Public/Core/Paths.h"
@@ -67,6 +68,11 @@ int main(int Argc, char* Argv[]) {
         QGuiApplication::setApplicationVersion(QString::fromUtf8(BuildVersion));
         QGuiApplication::setOrganizationName(QStringLiteral("unsignedhx"));
         Theme::Instance().SetFormFactor(Theme::FormFactor::Mobile);
+        // Links and shared text from intents (14.2.4, ADR-0320): the ones that started the app wait
+        // in LinkInbox (part of ytm_ui) until the shell's MLinkIntake says it is ready.
+        if (!android::InstallLinkIntake()) {
+            YTM_LOG(LogUI, Warning, "Link intake not bound: links arrive at the next start");
+        }
 
         QQmlApplicationEngine Qml;
         QObject::connect(&Qml, &QQmlApplicationEngine::objectCreationFailed, &App,

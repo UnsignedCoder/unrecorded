@@ -16,6 +16,7 @@
 #include <QJniObject>
 #include <QMetaObject>
 #include <QUrl>
+#include <QtCore/qcoreapplication_platform.h>
 #include <iterator>
 
 #include "app/Public/Design/Theme.h"
@@ -27,6 +28,8 @@ namespace {
     constexpr const char* UiClass = "com/unsignedhub/unrecorded/AndroidUi";
     /** The debug builds' test hook (debug/src/.../selftest/UiCheck.kt); absent from release builds. */
     constexpr const char* UiCheckClass = "com/unsignedhub/unrecorded/selftest/UiCheck";
+    /** Crash reports and the diagnostic bundle (Diagnostics.kt, 14.2.5, ADR-0322, ADR-0323). */
+    constexpr const char* DiagnosticsClass = "com/unsignedhub/unrecorded/Diagnostics";
     constexpr const char* Tag = "ytm.ui";
 
     // AndroidUi.kt's FLAG_* and BACK_* values.
@@ -46,9 +49,10 @@ namespace {
     }
 
     /** Clears a pending Java exception so it can't surface at an unrelated JNI call. */
-    void ClearException() {
+    /** @return True if a Java exception was pending (it is logged and cleared). */
+    bool ClearException() {
         QJniEnvironment Env;
-        Env.checkAndClearExceptions(QJniEnvironment::OutputMode::Verbose);
+        return Env.checkAndClearExceptions(QJniEnvironment::OutputMode::Verbose);
     }
 
     /** One line of what MobilePlatform, Theme and ThemeManager hold now (logs and the UI check). */
@@ -154,6 +158,10 @@ namespace {
         }
         if (Verb == QLatin1String("notifications")) {
             return Platform.requestNotifications() ? QStringLiteral("asked") : QStringLiteral("refused");
+        }
+        if (Verb == QLatin1String("diagnostics")) {
+            const qsizetype Reports = Platform.crashReports().size();
+            return Platform.shareDiagnosticBundle() ? QStringLiteral("bundle asked for (%1 reports)").arg(Reports) : QStringLiteral("refused");
         }
         if (Verb == QLatin1String("cert")) {
             const QString Sha = Platform.GetSigningCertificateSha256();
@@ -334,6 +342,26 @@ namespace {
             const jboolean bAsked = QJniObject::callStaticMethod<jboolean>(UiClass, "requestNotifications", "()Z");
             ClearException();
             return bAsked == JNI_TRUE;
+        }
+
+        bool ShareDiagnosticBundle() override {
+            const QJniObject Context = QNativeInterface::QAndroidApplication::context();
+            if (!Context.isValid()) {
+                return false;
+            }
+            QJniObject::callStaticMethod<void>(DiagnosticsClass, "shareBundle", "(Landroid/content/Context;)V", Context.object());
+            return !ClearException();
+        }
+
+        QStringList CrashReports() const override {
+            const QJniObject Context = QNativeInterface::QAndroidApplication::context();
+            if (!Context.isValid()) {
+                return {};
+            }
+            const QJniObject Names =
+                QJniObject::callStaticObjectMethod(DiagnosticsClass, "reportNames", "(Landroid/content/Context;)Ljava/lang/String;", Context.object());
+            ClearException();
+            return Names.isValid() ? Names.toString().split(QLatin1Char('\n'), Qt::SkipEmptyParts) : QStringList();
         }
 
     private:

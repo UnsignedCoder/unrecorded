@@ -63,6 +63,7 @@ qt_add_qml_module(ytm_ui
             Private/Design/AccessibilityState.cpp  Public/Design/AccessibilityState.h
             Private/Design/DynamicColourTheme.cpp  Public/Design/DynamicColourTheme.h
             Private/Platform/MobilePlatform.cpp    Public/Platform/MobilePlatform.h
+            Private/Platform/LinkInbox.cpp         Public/Platform/LinkInbox.h
             Private/Shell/WindowChrome.cpp         Public/Shell/WindowChrome.h
             Private/Shell/UiStallWatchdog.cpp      Public/Shell/UiStallWatchdog.h
             Private/Shell/StartupInfo.cpp          Public/Shell/StartupInfo.h
@@ -204,6 +205,7 @@ qt_add_qml_module(ytm_ui
             qml/mobile/MIconButton.qml
             qml/mobile/MLibraryPage.qml
             qml/mobile/MLinerNotesPage.qml
+            qml/mobile/MLinkIntake.qml
             qml/mobile/MListRow.qml
             qml/mobile/MLyricsCard.qml
             qml/mobile/MLyricsScreen.qml
@@ -374,6 +376,7 @@ target_include_directories(ytm_ui PUBLIC ${PROJECT_SOURCE_DIR} ${CMAKE_CURRENT_S
 # Phase 9 Windows integration: portable logic (unit-tested) plus the Win32/WinRT pieces (ADR-0047).
 target_sources(ytm_ui PRIVATE
         Private/Platform/LinkRouter.cpp        Public/Platform/LinkRouter.h
+        Private/Platform/LinkIntake.cpp        Public/Platform/LinkIntake.h
         Private/Platform/LaunchArguments.cpp   Public/Platform/LaunchArguments.h
         Private/Platform/HotkeyChord.cpp       Public/Platform/HotkeyChord.h
         Private/Platform/DiscordFrame.cpp      Public/Platform/DiscordFrame.h
@@ -567,6 +570,18 @@ if (Qt6Test_FOUND AND YTM_BUILD_TESTS)
     ytm_remove_banned_plugins(ytm_platform_tests)
     add_test(NAME ytm_platform_tests COMMAND ytm_platform_tests)
     set_tests_properties(ytm_platform_tests PROPERTIES ENVIRONMENT "YTM_TEST_HOME_ROOT=${CMAKE_CURRENT_BINARY_DIR}/test-home")
+
+    # 14.2.4: links and shared text from Android intents, run over the link corpus (ADR-0320).
+    # Same folder as ytm_platform_tests, so it reuses that windeployqt run.
+    qt_add_executable(ytm_link_tests ${PROJECT_SOURCE_DIR}/tests/app/LinkIntakeTests.cpp)
+    target_link_libraries(ytm_link_tests PRIVATE ytm_ui Qt6::Test)
+    target_compile_definitions(ytm_link_tests PRIVATE YTM_LINK_CORPUS_DIR="${PROJECT_SOURCE_DIR}/tests/fuzz/corpus/links")
+    add_dependencies(ytm_link_tests ytm_platform_tests)
+    if (MSVC)
+        target_compile_options(ytm_link_tests PRIVATE /wd4702)
+    endif ()
+    add_test(NAME ytm_link_tests COMMAND ytm_link_tests)
+    set_tests_properties(ytm_link_tests PROPERTIES ENVIRONMENT "YTM_TEST_HOME_ROOT=${CMAKE_CURRENT_BINARY_DIR}/test-home")
 
     # Shell pieces that need a real window (WindowChrome's native filter).
     qt_add_executable(ytm_shell_tests ${PROJECT_SOURCE_DIR}/tests/app/ShellTests.cpp)

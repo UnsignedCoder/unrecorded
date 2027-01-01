@@ -81,6 +81,8 @@ If popups never open, pages stay on their placeholder or `windowShown` never com
 
 **Crash test (9.9).** `CrashReporter.WritesAReportForEachKindOfCrash` re-runs `ytm_engine_tests` as a child (`--gtest_filter=CrashReporter.CrashChild --gtest_catch_exceptions=0`, mode and folder in `YTM_CRASH_TEST_MODE` / `YTM_CRASH_TEST_DIR`) with error dialogs off, crashes it four ways and checks each `crash-*.txt`. The app has no crash command.
 
+**Links and Android crashes (14.2.4, 14.2.5).** `ytm_link_tests` runs `LinkIntake` and `LinkInbox` on the desktop: the strict VIEW path, link extraction from shared text, search suggestions, the cold-start inbox, every file in `tests/fuzz/corpus/links` (one link or shared text per file; add a file for each new case) and 20 000 seeded mutations of them, checking that every accepted link also parses in `LinkRouter`. `CrashTraceTests` (in `ytm_engine_tests`) builds tombstones with a small protobuf writer and mutates them 5 000 times. `tst_mobile_links.qml` checks that only page links act without a tap. On the emulator (debug APK, no phone): `adb shell am start -a android.intent.action.VIEW -d 'unrecorded://…'`, `am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT '…'`, and `am start -n com.unsignedhub.unrecorded/.MainActivity -a com.unsignedhub.unrecorded.action.TEST_CRASH --es kind java|native`; after a restart, Settings > About counts the reports in `files/crash` (`run-as com.unsignedhub.unrecorded ls files/crash`). `ui-check.ps1` opens the bundle's share sheet through the UiCheck `diagnostics` action.
+
 **Live a11y probe.** A UI Automation script (`System.Windows.Automation` from PowerShell) can list the running app's focusable elements and their names, and press Tab by posting `WM_KEYDOWN` to the app's own window (nothing goes to the window in front). Always start the app with a throwaway `YTM_DESKTOP_HOME` and close it afterwards.
 
 Assert behaviour, not positioner geometry: Column/Row lay out only when the window renders a frame.
@@ -330,6 +332,22 @@ What differs from the desktop run:
 - **ytm-cli** runs offline: `android_cli_version`, `android_cli_paths` and `android_cli_scrub` (a recorded fixture through the scrubber into the run's scratch home, `@HOME@`).
 - **Crypto known-answer vectors** (`CryptoVectors.*`, `ConnectCrypto.*`) run unchanged against the OpenSSL backend; so do the 4 GiB refusals, which found a missing size check in the POSIX AES-GCM and HMAC (fixed: they refuse inputs over 4 GiB like Windows).
 - The search benchmark has an optimised twin, `Optimised.SearchEngine.FiftyThousandTracksUnderBudget` (`ytm_search_bench_tests`, -O2 NDEBUG), for the PERFORMANCE.md number. The emulator is not the reference phone.
+- **The JS sandbox** (14.1.6, ADR-0339). `JsSandboxTests` and `CipherSolverTests` stay Windows-only in ctest: a bare executable can't bind the isolated `JsBoxService`. Their Android counterparts run inside the app, in the debug-only `HostSelfTest` instrumentation, against the real service: run `tools\android\host-selftest.ps1 -Serial <emulator> -Apk <debug apk> -PlayerFixture local\fixtures\base_<id>.js` once per image (API 30 and 37). It checks the box's isolation through `Inspect()` (isolated UID, `Seccomp: 2` with our own filter, `socket()` fails with `EPERM`, no access to the app's data), the limits and deadline, the host timeout and rebind, the idle unbind, the watchdog, and the recorded player's signature and n outputs (pushed for the run and removed after; without `-PlayerFixture` those checks are skipped with a note). No live YouTube traffic.
+
+## Sign-in and fallback WebView tests on the emulator (14.4, ADR-0348)
+
+`selftest.WebSelfTest` (debug APK only) drives the real `LoginActivity`, `FallbackPlayer` and `WebProfile` through the engine's own entry points (`RunInteractiveLogin`, `DeleteLoginProfile`, `WebViewFallbackDriver`). It never loads Google: a debug-only responder answers accounts.google.com and music.youtube.com with made-up pages from `app/android/package/debug/assets/selftest/` after the real allowlists have accepted the request, and the WebView's proxy points at 127.0.0.1:9, so anything else fails on the device. No test signs in.
+
+```powershell
+. .\tools\dev-shell-android.ps1
+.\tools\android\login-selftest.ps1 -Serial emulator-5572 -Apk <android-x64-debug>\app\android\android-build\build\outputs\apk\debug\android-build-debug.apk
+```
+
+The script takes the shared emulator lock (`C:\wt\emu-locks\<serial>`, waits while another run holds it), installs the APK, runs the instrumentation, saves the report and logcat to `-Out`, and fails on any `FAIL` line, a missing `RESULT ok`, or a made-up session value (`selftest-fake-…`) anywhere in logcat. What it checks: the guard (an activity with no sign-in waiting closes and loads nothing), Cancel, add-account mode, sign-out during sign-in, the WebView settings, `FLAG_SECURE`, filtered touches, no JS bridge in the page, hostile links and http blocked, the session through JNI into `CredentialStore` and back, the cookies.txt picker (a wrong file first, then a right one; no persisted URI permission), the fallback bridge (origin and main-frame gate, the desktop parser dropping a malformed message, play, position, duration, seek, cubic volume, an ad, navigation off music.youtube.com refused, background pauses, Play refused in the background, nothing resumes by itself), the wipe (the scan finds the made-up session in the profile's files before, nowhere after, and the cookie database is gone) and a sign-in after the wipe.
+
+Results on 2027-01-01: **API 37** (WebView 145) 60 checks pass; **API 30** (WebView 83) 35 pass: that WebView has no document-start scripts, so the fallback refuses with `WebViewOutdated` (checked) and the bridge checks don't run there. The API 30 image has no Play Store to update its WebView; real API 30 phones get updates.
+
+`selftest.LoginSpike` is not a test: it is the 14.4.0 spike a person runs with `tools/android/login-spike.ps1` (AUTH.md).
 
 ## Phone UI on the emulator (14.2.6, 14.5.7)
 

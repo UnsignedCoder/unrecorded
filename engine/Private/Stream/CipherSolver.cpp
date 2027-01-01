@@ -97,20 +97,14 @@ Result<void> CipherSolver::PreparePlayer(const std::string& PlayerId, const std:
         return {};
     }
     LoadedPlayerId.clear();
-    if (Result<void> R = LoadSolverLocked(); !R) {
-        return R;
+    Result<void> Adopted = AdoptCachedLocked(PlayerId);
+    if (Adopted) {
+        return {};
     }
-
+    if (Adopted.error().Code != ErrorCode::NotFound) {
+        return Adopted;
+    }
     const std::filesystem::path CacheFile = CacheDir.empty() ? std::filesystem::path() : CacheDir / (PlayerId + ".pp.js");
-    if (!CacheFile.empty()) {
-        if (Result<std::string> Cached = ReadText(CacheFile); Cached && !Cached->empty()) {
-            if (Sandbox.Call("ytmAdopt", {*Cached}, std::chrono::milliseconds(2000))) {
-                LoadedPlayerId = PlayerId;
-                YTM_LOG(LogStream, Info, "Cipher solver ready for player {} (cached preprocessing)", PlayerId);
-                return {};
-            }
-        }
-    }
     if (BaseJs.empty()) {
         return MakeError(ErrorCode::NotFound, "player not cached and no base.js given");
     }
@@ -133,6 +127,35 @@ Result<void> CipherSolver::PreparePlayer(const std::string& PlayerId, const std:
         }
     }
     LoadedPlayerId = PlayerId;
+    PreparedBox = Sandbox.CurrentBox();
+    return {};
+}
+
+Result<void> CipherSolver::AdoptCachedLocked(const std::string& PlayerId) {
+    if (Result<void> R = LoadSolverLocked(); !R) {
+        return R;
+    }
+    if (CacheDir.empty()) {
+        return MakeError(ErrorCode::NotFound, "no player cache");
+    }
+    Result<std::string> Cached = ReadText(CacheDir / (PlayerId + ".pp.js"));
+    if (!Cached || Cached->empty() || !Sandbox.Call("ytmAdopt", {*Cached}, std::chrono::milliseconds(2000))) {
+        return MakeError(ErrorCode::NotFound, "player not cached");
+    }
+    LoadedPlayerId = PlayerId;
+    PreparedBox = Sandbox.CurrentBox();
+    YTM_LOG(LogStream, Info, "Cipher solver ready for player {} (cached preprocessing)", PlayerId);
+    return {};
+}
+
+Result<void> CipherSolver::ReadoptLocked() {
+    const std::string PlayerId = LoadedPlayerId;
+    LoadedPlayerId.clear();
+    YTM_LOG(LogStream, Debug, "JS sandbox was replaced; loading player {} again", PlayerId);
+    if (Result<void> R = AdoptCachedLocked(PlayerId); !R) {
+        // Not cached (or no cache): the next PreparePlayer starts over from base.js.
+        return MakeError(ErrorCode::InvalidState, "the JS sandbox restarted and player " + PlayerId + " must be prepared again: " + R.error().Message);
+    }
     return {};
 }
 
@@ -165,7 +188,21 @@ Result<CipherSolver::Solutions> CipherSolver::Solve(const std::vector<std::strin
     if (Requests.empty()) {
         return Out;
     }
+    // Code loaded into a box dies with it: a replaced box gets the solver and player back first.
+    if (Sandbox.CurrentBox() != PreparedBox) {
+        if (Result<void> Back = ReadoptLocked(); !Back) {
+            return std::unexpected(Back.error());
+        }
+    }
+    const std::uint64_t Box = PreparedBox;
     Result<std::string> Reply = Sandbox.Call("ytmSolve", {Requests.dump()}, std::chrono::milliseconds(10'000));
+    if (!Reply && Sandbox.CurrentBox() != Box && Sandbox.CurrentBox() != 0) {
+        // The box had died since the last call and this one started a fresh, empty box: once more.
+        if (Result<void> Back = ReadoptLocked(); !Back) {
+            return std::unexpected(Back.error());
+        }
+        Reply = Sandbox.Call("ytmSolve", {Requests.dump()}, std::chrono::milliseconds(10'000));
+    }
     if (!Reply) {
         return std::unexpected(Reply.error());
     }

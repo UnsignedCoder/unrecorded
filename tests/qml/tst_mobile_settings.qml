@@ -361,6 +361,10 @@ TestCase {
         MobilePlatform.simulate({ signingCertificate: "AB:CD:EF:01:23:45:67:89:AB" })
         verify(findChild(page, "aboutCertificate").visible)
         compare(findChild(page, "aboutCertificate").text, "AB:CD:EF:01 23:45:67:89 AB")
+        // The diagnostic bundle is the phone's (ADR-0323); the desktop has Help > Diagnostics.
+        verify(!findChild(page, "aboutShareDiagnostics").visible, "no phone bundle off Android")
+        verify(!MobilePlatform.shareDiagnosticBundle())
+        compare(MobilePlatform.crashReports().length, 0)
     }
 
     // --- 14.6.8: banners ---

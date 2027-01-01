@@ -1,0 +1,32 @@
+<!doctype html>
+<!-- Fake music.youtube.com watch page for the fallback self-test (ADR-0348). A real <video>
+     element whose state the page fakes (no media is fetched), so the real controller script
+     (injected at document start) reports playing/pause/seek/ad like on YouTube Music. -->
+<html><head><meta charset="utf-8"><title>watch</title></head>
+<body>
+<div id="player"></div>
+<iframe src="https://www.youtube.com/selftest-frame" title="frame"></iframe>
+<img src="https://evil.example/ad.png" alt="">
+<script>
+(function () {
+  var st = { paused: true, t: 0, vol: 1, muted: false };
+  var v = document.createElement('video');
+  function fire(e) { v.dispatchEvent(new Event(e)); }
+  Object.defineProperty(v, 'paused', { get: function () { return st.paused; } });
+  Object.defineProperty(v, 'ended', { get: function () { return false; } });
+  Object.defineProperty(v, 'readyState', { get: function () { return 4; } });
+  Object.defineProperty(v, 'duration', { get: function () { return 200; } });
+  Object.defineProperty(v, 'currentTime', { get: function () { return st.t; }, set: function (x) { st.t = x; fire('seeked'); } });
+  Object.defineProperty(v, 'volume', { get: function () { return st.vol; }, set: function (x) { if (x !== st.vol) { st.vol = x; fire('volumechange'); } } });
+  Object.defineProperty(v, 'muted', { get: function () { return st.muted; }, set: function (x) { if (x !== st.muted) { st.muted = x; fire('volumechange'); } } });
+  v.play = function () { if (st.paused) { st.paused = false; fire('playing'); } return Promise.resolve(); };
+  v.pause = function () { if (!st.paused) { st.paused = true; fire('pause'); } };
+  setInterval(function () { if (!st.paused) { st.t += 0.25; fire('timeupdate'); } }, 250);
+  window.__selftest = { st: st, setAd: function (on) { document.body.classList.toggle('ad-showing', on); fire('timeupdate'); } };
+  document.getElementById('player').appendChild(v);
+  // Anything on the page can use the channel: a malformed message must be dropped by the engine.
+  if (window.unrecorded) window.unrecorded.postMessage('{"type":"state"}');
+  new Image().src = '/selftest-report?main=' + (typeof window.unrecorded);
+})();
+</script>
+</body></html>

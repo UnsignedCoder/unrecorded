@@ -73,6 +73,14 @@ namespace unsignedhx {
         virtual bool OpenSystemSettings(const QString& Page) = 0;
         /** @brief Asks for POST_NOTIFICATIONS (API 33+; the settings page when already refused). @return False off Android. */
         virtual bool RequestNotifications() = 0;
+        /**
+         * @brief Writes the redacted diagnostic bundle on a worker thread and opens the share sheet
+         *        with it (Diagnostics.shareBundle, 14.2.5, ADR-0323).
+         * @return False where there is no bundle to share this way (the desktop has its own menu item).
+         */
+        virtual bool ShareDiagnosticBundle() = 0;
+        /** @brief The crash and exit reports' file names in files/crash, newest first; empty off Android. */
+        virtual QStringList CrashReports() const = 0;
     };
 
     /** @brief The backend for this build's platform (defined in the platform's implementation file). */
@@ -242,6 +250,10 @@ namespace unsignedhx {
         Q_INVOKABLE bool openSystemSettings(const QString& Page);
         /** @brief Asks for the notification permission (API 33+), else opens the settings page. */
         Q_INVOKABLE bool requestNotifications();
+        /** @brief Settings > About's "Share diagnostic bundle" (ADR-0323). @return False off Android. */
+        Q_INVOKABLE bool shareDiagnosticBundle();
+        /** @brief The crash reports kept on the phone (file names, newest first); read when About opens. */
+        Q_INVOKABLE QStringList crashReports() const;
         /**
          * @brief Desktop preview and tests: overrides parts of the system state. Keys: insetTop,
          *        insetBottom, insetLeft, insetRight, fontScale, animatorScale, screenReader,

@@ -1,0 +1,17 @@
+<!doctype html>
+<!-- Fake music.youtube.com after a sign-in (WebView self-test, ADR-0348): sets fake session
+     cookies the way Google does, so LoginActivity hands them to the engine. Not real values. -->
+<html><head><meta charset="utf-8"><title>ytm-home</title></head>
+<body>
+<script>
+  function set(name, value) {
+    document.cookie = name + '=' + value + '; Domain=.youtube.com; Path=/; Secure; SameSite=Lax; Max-Age=86400';
+  }
+  set('SAPISID', 'selftest-fake-sapisid-0000');
+  set('__Secure-3PAPISID', 'selftest-fake-3papisid-0000');
+  set('SID', 'selftest-fake-sid-0000');
+  set('HSID', 'selftest-fake-hsid-0000');
+  try { localStorage.setItem('selftest', '1'); } catch (e) {}
+</script>
+<p>Fake YouTube Music home (self-test)</p>
+</body></html>

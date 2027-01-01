@@ -24,6 +24,7 @@ add_executable(ytm_engine_tests
         engine/Core/FsNoThrowTests.cpp
         engine/Core/AwaitCompletionTests.cpp
         engine/Diagnostics/DiagnosticsTests.cpp
+        engine/Diagnostics/CrashTraceTests.cpp
         engine/Auth/AccountIdentityTests.cpp
         engine/Auth/AccountDirectoryTests.cpp
         engine/Auth/AccountFilesTests.cpp
@@ -31,6 +32,7 @@ add_executable(ytm_engine_tests
         engine/Auth/SecretProtectorTests.cpp
         engine/Auth/WebView2RuntimeTests.cpp
         engine/Auth/LoginProfileTests.cpp
+        engine/Auth/PlatformLoginTests.cpp
         engine/Net/HttpClientTests.cpp
         engine/InnerTube/InnerTubeTests.cpp
         engine/InnerTube/ParserTests.cpp
@@ -76,6 +78,7 @@ add_executable(ytm_engine_tests
         engine/Stream/StreamResolverTests.cpp
         engine/Stream/StreamSourceTests.cpp
         engine/Playback/FallbackBackendTests.cpp
+        engine/Playback/FallbackViewTests.cpp
         engine/Playback/PlaybackReporterTests.cpp
         engine/Playback/PlaybackControllerTests.cpp
         engine/Playback/TrackTransitionTests.cpp

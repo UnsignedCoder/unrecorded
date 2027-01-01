@@ -79,6 +79,9 @@ dependencies {
     implementation 'androidx.core:core:1.17.0'
     // The system splash on Android 11 and 12+ alike (14.5.7, ADR-0328); see docs/DEPENDENCIES.md.
     implementation 'androidx.core:core-splashscreen:1.2.0'
+    // The fallback player's bridge (addDocumentStartJavaScript, addWebMessageListener) and the
+    // self-test's proxy override (ROADMAP 14.4, ADR-0258); gate: docs/DEPENDENCIES.md.
+    implementation 'androidx.webkit:webkit:1.18.0'
 }
 
 android {
@@ -98,10 +101,12 @@ android {
             assets.srcDirs = ['assets']
             jniLibs.srcDirs = ['libs']
         }
-        // Debug builds only: the AndroidHost self-test instrumentation (ADR-0293).
+        // Debug builds only: the AndroidHost and WebView self-test instrumentations (ADR-0293, ADR-0348).
         debug {
             manifest.srcFile 'debug/AndroidManifest.xml'
             kotlin.srcDirs = ['debug/src']
+            // The self-tests' local fake pages (fake sign-in, fake watch page; ADR-0348).
+            assets.srcDirs = ['debug/assets']
         }
     }
 

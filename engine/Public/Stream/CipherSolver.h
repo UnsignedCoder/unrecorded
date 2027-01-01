@@ -81,6 +81,13 @@ namespace unsignedhx {
         /** Forgets the prepared player, in memory and its on-disk cache (caller holds Mutex). */
         void DropPreparedLocked();
         Result<void> LoadSolverLocked();
+        /** Loads the solver and adopts PlayerId's cached preprocessing; NotFound if none is cached (caller holds Mutex). */
+        Result<void> AdoptCachedLocked(const std::string& PlayerId);
+        /**
+         * The box was replaced since the player was prepared (timeout, crash, Android's idle
+         * unbind): puts solver and player back from the disk cache, or forgets the player (caller holds Mutex).
+         */
+        Result<void> ReadoptLocked();
 
         /** The sandbox all JS runs in. */
         JsSandbox& Sandbox;
@@ -90,6 +97,8 @@ namespace unsignedhx {
         std::filesystem::path CacheDir;
         /** Player id whose preprocessed code is currently loaded in the sandbox. */
         std::string LoadedPlayerId;
+        /** JsSandbox::CurrentBox() when LoadedPlayerId was loaded into it. */
+        std::uint64_t PreparedBox = 0;
         /** Guards all state; sandbox calls are serialised anyway. */
         mutable std::mutex Mutex;
     };

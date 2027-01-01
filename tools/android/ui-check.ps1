@@ -10,7 +10,7 @@
 #   3. the calls, through the debug build's UiCheck instrumentation: haptics (the constant and the
 #      View's answer in the log), keep-screen-on (the window flag in dumpsys), the obscured-touch
 #      filter, the share sheet for text and for a PNG through the FileProvider (the chooser on
-#      screen), refused shares, the document picker (a pushed file picked through DocumentsUI and
+#      screen), the diagnostic bundle (About's share), refused shares, the document picker (a pushed file picked through DocumentsUI and
 #      copied back), the battery and notification pages, the signing certificate, leaving;
 #   4. predictive back on API 34+ with gesture navigation: an edge swipe, cancelled and committed.
 # Screenshots and logcat go to -Out; the report is ui-check.txt (PASS/FAIL lines, RESULT).
@@ -39,7 +39,7 @@ function Shot([string]$name) {
     Get-YtmAdbOutput $Serial @('pull', '/data/local/tmp/ytm-ui-check.png', (Join-Path $Out "$name.png")) | Out-Null
     Shell "rm -f /data/local/tmp/ytm-ui-check.png" | Out-Null
 }
-function UiLog { Get-YtmAdbOutput $Serial @('logcat', '-d', '-v', 'brief', '-s', 'ytm.ui:*', 'ytm.uicheck:*', 'ytm.host:*') }
+function UiLog { Get-YtmAdbOutput $Serial @('logcat', '-d', '-v', 'brief', '-s', 'ytm.ui:*', 'ytm.uicheck:*', 'ytm.host:*', 'ytm.diag:*') }
 <# Waits (up to Seconds) for a logcat line matching Pattern written after the last ClearLog. #>
 function WaitLog([string]$pattern, [int]$seconds = 15) {
     $until = (Get-Date).AddSeconds($seconds)
@@ -240,6 +240,17 @@ try {
     Check ((UiLog) -match 'share sheet: image/png') 'the PNG went through the FileProvider'
     $staged = Shell "run-as $pkg ls cache/share"
     Check ($staged -match '^[0-9a-f-]{36}\.png') "the file was staged under a random name in cache/share ($staged)"
+    StopUiCheck $run | Out-Null
+    Shell "input keyevent KEYCODE_BACK" | Out-Null
+
+    # Settings > About's diagnostic bundle (14.2.5) through the same provider as the share sheet.
+    $run = StartUiCheckAndWait 'diagnostics,wait:8000'
+    $diag = WaitLog 'bundle ready; opening the share sheet' 15
+    Shot '7b-diagnostics'
+    $top = TopActivity
+    Check ([bool]$diag -and $top -match 'Chooser|ResolverActivity|intentresolver') "the diagnostic bundle opens the share sheet ($top)"
+    $bundles = Shell "run-as $pkg ls cache/diagnostics"
+    Check ($bundles -match '\.zip') "the bundle was written to cache/diagnostics ($bundles)"
     StopUiCheck $run | Out-Null
     Shell "input keyevent KEYCODE_BACK" | Out-Null
 

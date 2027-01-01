@@ -6,7 +6,7 @@ import YtmDesktop
 // read from the installed package through MobilePlatform, a placeholder until the release key
 // exists and off Android), the update check (notify only: it asks GitHub for the latest release
 // and opens the release page; nothing is downloaded), the licence and the third-party software
-// the phone build ships.
+// the phone build ships. On the phone, "Share diagnostic bundle" (ADR-0323).
 MPage {
     id: page
     readonly property var props: route.props || {}
@@ -15,6 +15,8 @@ MPage {
 
     function setting(key) { return AppSettings.revision >= 0 ? AppSettings.value(key) : undefined }
     readonly property string fingerprint: MobilePlatform.signingCertificateSha256
+    /** Read when the page opens; reports are written at the next start after a crash. */
+    readonly property int crashReportCount: MobilePlatform.android ? MobilePlatform.crashReports().length : 0
     /** The fingerprint in four-pair groups, so it wraps between groups and reads in chunks. */
     function grouped(hex) {
         const pairs = hex.split(":")
@@ -110,6 +112,28 @@ MPage {
                               ? qsTr("SHA-256 of the certificate this app was signed with. It must match the one in the README of the GitHub release you installed from.")
                               : qsTr("SHA-256: not available in this build. Release builds show the fingerprint of their signing certificate here, to check against the README of the GitHub release.")
                     }
+                }
+            }
+            // Crash reports stay on the phone until the user shares them (14.2.5, ADR-0323): the
+            // redacted bundle goes through the share sheet, to whatever app the user picks.
+            MSettingsHeader { visible: MobilePlatform.android; text: qsTr("Diagnostics"); sideMargin: page.sideMargin }
+            MListRow {
+                objectName: "aboutShareDiagnostics"
+                visible: MobilePlatform.android
+                width: parent.width
+                size: "twoLine"
+                leading: "icon"
+                iconName: "share"
+                showMore: false
+                leftPadding: page.sideMargin
+                rightPadding: page.sideMargin
+                title: qsTr("Share diagnostic bundle")
+                subtitle: page.crashReportCount > 0
+                          ? qsTr("%n crash report(s) kept on this phone; logs and settings without account data", "", page.crashReportCount)
+                          : qsTr("Logs and settings without account data")
+                onClicked: {
+                    if (!MobilePlatform.shareDiagnosticBundle())
+                        page.toast(qsTr("Couldn't make the diagnostic bundle"), "", null)
                 }
             }
             MSettingsHeader { text: qsTr("Updates"); sideMargin: page.sideMargin }

@@ -114,7 +114,7 @@ Two findings that apply to the real service too: Qt's `QtActivity.dispatchKeyEve
               android:configChanges="…see above…"     android:windowSoftInputMode="adjustResize">
       <intent-filter> MAIN / LAUNCHER </intent-filter>
       <intent-filter> VIEW, BROWSABLE, DEFAULT; scheme "unrecorded" </intent-filter>
-      <intent-filter> VIEW, BROWSABLE, DEFAULT; https, host = Jam/Connect host (App Links, autoVerify) </intent-filter>
+      <!-- App Links (https, Jam host, autoVerify) wait for a Jam domain: ADR-0321 -->
       <intent-filter> SEND; mimeType "text/plain" </intent-filter>
     </activity>
 
@@ -133,9 +133,9 @@ Two findings that apply to the real service too: Qt's `QtActivity.dispatchKeyEve
       <intent-filter> android.intent.action.MEDIA_BUTTON </intent-filter>
     </receiver>
 
-    <provider android:name="androidx.core.content.FileProvider" android:exported="false"
+    <provider android:name=".ShareFileProvider" android:exported="false"
               android:grantUriPermissions="true" android:authorities="${applicationId}.share">
-      <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/share_paths"/>  <!-- cache-path share/ only -->
+      <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/share_paths"/>  <!-- cache-path share/ and diagnostics/ only -->
     </provider>
   </application>
 </manifest>
@@ -150,7 +150,7 @@ Two findings that apply to the real service too: Qt's `QtActivity.dispatchKeyEve
   - Every `PendingIntent` is `FLAG_IMMUTABLE` with an explicit component. One exception, API 30 only: the media session's media-button `PendingIntent` (`setMediaButtonReceiver`) is `FLAG_MUTABLE` with an explicit component, because the system adds the `KeyEvent` with `fillIn`; an immutable one arrives with no key (seen in the 14.2.0 spike). API 31+ uses `setMediaButtonBroadcastReceiver(ComponentName)` and no `PendingIntent`. `MediaButtonReceiver` reads only the key code from it.
   - `taskAffinity=""` on every activity plus `singleTask` on the main one blocks task hijacking (StrandHogg; minSdk 30 is past the Android 10 platform fix).
 - **Media controllers:** `PlaybackService.onConnect` accepts the system UI, `ControllerInfo.isTrusted()` callers (Bluetooth, Assistant, the system media resumption) and our own package. Others get the session's default read-only commands: no custom commands, no "play from search/URI".
-- **No content provider other than the share `FileProvider`.** It shares only `cacheDir/share/`, which the share-card flow writes to, and it's cleaned after 1 hour. Read permission is granted only per-intent to the share target (no "Dirty Stream" surface: we never receive files through our own provider, and imports come from `ACTION_OPEN_DOCUMENT` streams, never from a sender-chosen file name).
+- **No content provider other than the share `FileProvider`** (`ShareFileProvider`, ADR-0325, ADR-0323; the debug APK's test-only providers aside). It shares only `cacheDir/share/`, which the share-card flow writes to, and `cacheDir/diagnostics/`, where the diagnostic bundle goes. Both are cleaned after 1 hour. Read permission is granted only per-intent to the share target (no "Dirty Stream" surface: we never receive files through our own provider, and imports come from `ACTION_OPEN_DOCUMENT` streams, never from a sender-chosen file name).
 - **`android:extractNativeLibs="false"`:** libraries load straight from the APK, 16 KB-aligned (ADR-0260). That also satisfies target-37's read-only `System.load` rule.
 
 ## Media session, notification, focus and buttons (14.3, ADR-0254)
@@ -211,6 +211,15 @@ sequenceDiagram
 | Fallback lifetime | attached to `MainActivity` while it's visible; paused when the app goes to the background (free-tier YouTube doesn't play in the background either); never inside the service |
 | cookies.txt import | `ACTION_OPEN_DOCUMENT` (`text/plain`); parsed in memory by the desktop's importer; the URI is not persisted |
 
+**As built (2027-01-01, ADR-0347 to ADR-0351).** The Kotlin side is `LoginActivity.kt`, `FallbackPlayer.kt`, `WebLockdown.kt` (the settings above, a `WebChromeClient` that denies permissions, popups and file choosers, and the one `shouldInterceptRequest` gate), `WebProfile.kt` (the wipe) and `WebBridge.kt` (the JNI surface; natives registered by `app/android/native/WebJni.cpp`). Details beyond the table:
+
+- The engine opens `LoginActivity` through `PlatformLogin` and waits; the activity hands the cookie header over JNI and gets a code back (AUTH.md "Android"). Not exported, `taskAffinity=""`, excluded from recents, `FLAG_SECURE`, and `filterTouchesWhenObscured` on its root view. It sets YouTube's consent cookie (`SOCS=CAI`) so the EU consent page doesn't stand between sign-in and the cookie capture.
+- Settings also include `saveFormData` off and `javaScriptCanOpenWindowsAutomatically` off; DOM storage stays on (Google's sign-in needs it).
+- A main-frame request goes through the navigation check (login or fallback list), every sub-resource through `FallbackProtocol::IsAllowedRequest`; a refused one gets an empty 403, so nothing reaches the network.
+- The fallback's listener only carries strings: the desktop's controller script wraps `window.unrecorded` into the `chrome.webview` shape and JSON-encodes both ways (ADR-0349). Only the main frame's reply proxy gets commands. A WebView without `DOCUMENT_START_SCRIPT` or `WEB_MESSAGE_LISTENER` makes the fallback refuse with `WebViewOutdated`.
+- Sign-out's wipe also clears HTTP-auth data, deletes `cache/WebView/`, and retries the deletes 20 x 250 ms while Chromium closes its files.
+- **Tested** on the API 30 and API 37 emulators by `tools/android/login-selftest.ps1` (TESTING.md "Sign-in and fallback WebView tests"), with made-up pages for Google's hostnames and nothing on the network (ADR-0348).
+
 ## Storage and secrets (ADR-0259)
 
 | Path | Holds | Backed up? |
@@ -259,26 +268,29 @@ sequenceDiagram
     participant E as Engine (JsSandbox, Android)
     participant H as AndroidHost
     participant S as JsBoxService (:jsbox, isolated UID)
-    E->>H: BindJsBox(instance = "jsbox-<n>")
-    H->>S: bindIsolatedService(BIND_AUTO_CREATE, instance)
-    S-->>H: IBinder (IJsBox)
     E->>E: socketpair(AF_UNIX, SOCK_STREAM)
-    E->>H: SendFd(fd_child)
-    H->>S: IJsBox.attach(ParcelFileDescriptor)
-    S->>S: QuickJS runtime: memory limit, stack limit, interrupt deadline
-    S->>S: seccomp-bpf (TSYNC): deny socket/exec/ptrace/bpf/perf/userfaultfd/keyctl/mount…
+    E->>H: AttachJsBox(instance = "jsbox_<n>", fd_child)
+    H->>S: bindIsolatedService(BIND_AUTO_CREATE, instance)
+    S-->>H: Binder (one transaction, ATTACH)
+    H->>S: ATTACH(ParcelFileDescriptor), caller UID checked
+    S->>S: seccomp-bpf (TSYNC, no new privs): socket → EPERM; exec/ptrace/bpf/perf/keyctl/mount… → SIGSYS
+    S->>S: loop thread: QuickJS 256 MB heap, 16 MB stack, interrupt deadline, watchdog
     E->>S: {"id":1,"op":"load","source":"…"} (JSON lines)
     S-->>E: {"id":1,"ok":true}
-    E->>S: {"id":2,"op":"call","fn":"n","args":["…"]}
+    E->>S: {"id":2,"op":"call","fn":"ytmSolve","args":["…"]}
     S-->>E: {"id":2,"ok":true,"result":"…"}
-    Note over E,S: deadline overrun → watchdog _exit; E unbinds, next call binds "jsbox-<n+1>"
-    Note over E,S: 60 s idle → unbind; the process goes away
+    Note over E,S: reply later than timeout + 0.5 s → E unbinds and closes; next call binds "jsbox_<n+1>"
+    Note over E,S: op past timeout + 1 s → the box's watchdog _exits; E sees the socket close
+    Note over E,S: 60 s idle → unbind and close; the box reads EOF and exits
 ```
 
-- **The loop is shared.** `RunJsBoxLoop(int Fd)` from `jsbox/` serves both the desktop's stdio and Android's socket.
-- **No new attack surface on the binder.** The AIDL interface has one method, `attach(ParcelFileDescriptor)`. The service accepts exactly one attach per instance.
-- **The isolated process gets nothing else.** It has no intents, no content resolver use, no files, and no network: isolated processes have no `INTERNET` and the seccomp filter blocks socket creation anyway.
-- **`Inspect()` proves the boundary in tests.** It returns the UID (must be isolated, ≥ 90000), seccomp mode (2), and the result of a test `socket()` call (must fail). The engine tests check all three on the emulator.
+- **The loop is shared.** `RunJsBoxLoop` (`jsbox/JsBoxLoop.h`) serves the desktop's stdio and Android's socket; `libytm_jsbox.so` is `jsbox/Android/` around it.
+- **No new attack surface on the binder.** No AIDL: `JsBoxService` answers one transaction, `ATTACH` (interface token, the app's UID only, one `ParcelFileDescriptor`), and accepts one socket per process (ADR-0338).
+- **The isolated process gets nothing else.** It has no intents, no content resolver use, no files, and no network: isolated processes have no `INTERNET` and the seccomp filter blocks socket creation anyway. The filter is ours, on top of the zygote's (ADR-0337); `userfaultfd` stays allowed for ART's GC.
+- **A replaced box is invisible upstream.** `JsSandbox::CurrentBox()` changes when a box starts; `CipherSolver` then loads the solver and the cached player into the new box before solving (ADR-0338).
+- **The solver ships as APK assets.** `assets/ejs` is copied to `noBackupFilesDir/jsbox/ejs` at start; `CipherSolver` checks its SHA-256 before each load.
+- **`Inspect()` proves the boundary in tests.** It returns the UID (isolated, 90000 to 99999 within the user), `Seccomp` from `/proc/self/status` (2), whether our own filter is in, NoNewPrivs, and the errno of `socket(AF_UNIX)`, `socket(AF_INET)` and of opening the app's data folder. `HostSelfTest` checks them on a fresh and on a rebound box (ADR-0339).
+- **Tested (14.1.6, `tools/android/host-selftest.ps1 -PlayerFixture …`, API 30 and API 37 emulators):** isolated UIDs from 90000, `Seccomp: 2` with our filter, `socket()` → `EPERM`; a wedged box times out at the host in about 0.8 s and the next call gets a new pid; the idle unbind ends the process; the watchdog closes the socket 1.2 s into a 200 ms op; the 256 MB heap cap stops a memory bomb in 1 to 1.5 s with the box still usable; the recorded player `b485e332` preprocesses in the box (9 s on the API 30 emulator, 16 s on API 37) and solves its recorded 3 signature and 3 n pairs, also after the box was replaced.
 
 ## Audio output and decoding (ADR-0256)
 
@@ -325,10 +337,12 @@ flowchart LR
 | Input | Handling |
 |---|---|
 | `unrecorded://…` (VIEW) | `LinkRouter` (shared): the same strict grammar and allowlist as the desktop. Jam and Connect links **prefill** the join or pair sheet and never act on their own (ADR-0076) |
-| `https://<jam host>/j/…` (App Links, verified) | as above |
+| `https://<jam host>/j/…` (App Links, verified) | not yet: the Jam servers have no domain (IP certificates, ADR-0186), so nothing can be verified (ADR-0321) |
 | `ACTION_SEND text/plain` (shared from another app, a camera QR scan, the YouTube app) | the text is searched for one music.youtube.com / youtube.com / youtu.be / Jam / Connect URL; first match goes to `LinkRouter`; anything else goes into the search field. Never fetched blindly |
 | Share out (song, playlist, lyrics card) | `Intent.createChooser(ACTION_SEND)`: text links as `text/plain`; share cards as a PNG through the `FileProvider` with a per-intent read grant |
 | Clipboard | "Copy link" writes plain text; we never read the clipboard on our own. Pairing codes and the Jam join token copied to the clipboard are marked `ClipDescription.EXTRA_IS_SENSITIVE` (API 33+), so the system's clipboard preview hides them |
+
+**As built (14.2.4, ADR-0320):** `LinkIntents.kt` takes VIEW (`unrecorded:` only) and SEND (`text/plain`, at most 8 KB) in `MainActivity.onCreate` (not on a restore or a launch from recents) and `onNewIntent`, keeps up to 4 until Qt's `main()` drains them, and logs only the source and length. `AndroidLinks.cpp` hands them to `LinkInbox`, which decides with `LinkIntake` (`app/Private/Platform/`): VIEW goes to `LinkRouter` whole; SEND finds the first `https://`, `http://` or `unrecorded://` that starts a word, trims trailing punctuation and routes it; text without a link of ours becomes a search suggestion (controls removed, at most 200 characters). The inbox keeps actions until the shell calls `ready()` (cold start). `MLinkIntake.qml` in `MShell` opens pages at once (album, artist, playlist) and asks with a sheet for everything else: "Play this song?", "Join this Jam?" (prefilled; joins only on a tap), "Search for this?". A refused link shows a snackbar. Since the APK runs the shell (ADR-0326), `main()` binds `AndroidLinks` before the window loads. Links then wait in the inbox through the startup animation and the first run, and `MLinkIntake` takes them once the shell exists.
 
 ## Tapjacking, overlays and screenshots
 
@@ -336,6 +350,8 @@ flowchart LR
 - **Screenshots:** `FLAG_SECURE` is **not** set app-wide (people screenshot their music), only on `LoginActivity`, so a password field never ends up in the recents thumbnail.
 
 ## Crash handling and diagnostics
+
+**As built (14.2.5, ADR-0322 to ADR-0324):** `Diagnostics.kt` installs the Java crash writer first in `UnrecordedApplication.onCreate` (main process) and reads `getHistoricalProcessExitReasons` on a worker thread after the engine library loads: every exit newer than the last one seen (`noBackupFilesDir/exit-seen`) that is a crash, native crash, ANR, low-memory kill, signal, init failure or excessive-resource kill becomes `files/crash/crash-<time>-exit-<reason>.txt`. Native-crash tombstones (protobuf, API 31+; Android 11 keeps none) and ANR traces go through `CrashTrace` (`engine/Private/Diagnostics/`, a bounded parser): signal, fault address, abort message (URL queries removed) and the crashing thread's frames with build IDs; for an ANR only the `main` thread. The newest 20 reports are kept. "Share diagnostic bundle" runs `DiagnosticBundle` (the desktop's, which now also reads `files/crash`) into `cache/diagnostics/` and opens `Intent.createChooser` with a `ShareFileProvider` URI (authority `<package>.share`, shared with `AndroidUi.share`; roots `cache/share/` and `cache/diagnostics/` only, not exported, read grant per intent; merged 2027-01-01, ADR-0323, ADR-0325). Settings > About shows "Share diagnostic bundle" and the number of crash reports (`MobilePlatform.shareDiagnosticBundle`, `crashReports`); bundles older than an hour are deleted. The file log in `files/logs` is on from `EngineHost::InitialiseDirs`. Debug builds: `am start -n com.unsignedhub.unrecorded/.MainActivity -a com.unsignedhub.unrecorded.action.TEST_CRASH --es kind java|native` and `...action.SHARE_DIAGNOSTICS`. The unstripped libraries are copied to `<build>/symbols/<abi>/` on every build (BUILD.md).
 
 - **Native crashes:**
   - Android's tombstones (`ApplicationExitInfo.getTraceInputStream` for native crashes, API 30+) are read at the next start.
@@ -399,8 +415,8 @@ flowchart LR
 ## Open questions / to fill in during implementation
 
 - **Engine survival:** answered by the 14.2.0 spike (ADR-0292): the engine survives, Qt can't re-enter `main()`, and a new UI restarts the process through `RestartActivity`.
-- **Seccomp:** may an app's isolated process install its own seccomp-bpf filter on every supported release (API 30 to 37)? It's inferred from Chromium, not stated in the Android docs (14.1 check).
-- **WebView sign-in:** does the music.youtube.com sign-in work in an Android WebView today? Which UA should the engine send with the cookies (14.4.0 spike, done by the user signing in themselves on a test device)?
+- **Seccomp:** answered by 14.1.6 (ADR-0337): the isolated process installs its own filter on the API 30 and API 37 images; the fallback (process isolation alone) stays in the code for a release that refuses it.
+- **WebView sign-in:** does the music.youtube.com sign-in work in an Android WebView today? Which UA should the engine send with the cookies? The 14.4.0 spike answers both: the user signs in themselves on the API 37 emulator with `tools/android/login-spike.ps1` (AUTH.md "14.4.0 spike"). Prepared, not run yet.
 - **Native AAC on devices:** the `AMediaCodec` AAC decoder's behaviour on HE-AAC (itag 139) across OEMs.
 - **CT:** Certificate Transparency for native curl traffic (a known gap; OpenSSL's CT support with a log list, or leave the gap and rely on pinned hosts and the Jam identity proof).
 - **System roots:** the exact path of the updatable Conscrypt CA store on Android 14+ if `AndroidCAStore` ever stops listing it (unverified).

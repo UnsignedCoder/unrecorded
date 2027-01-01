@@ -21,6 +21,9 @@ namespace {
         bool Share(const QString&, const QString&, const QString&, const QString&) override { return false; }
         bool OpenSystemSettings(const QString&) override { return false; }
         bool RequestNotifications() override { return false; }
+        /** The desktop's bundle is Help > Diagnostics (DiagnosticBundle), not the phone's share sheet. */
+        bool ShareDiagnosticBundle() override { return false; }
+        QStringList CrashReports() const override { return {}; }
     };
 } // namespace
 

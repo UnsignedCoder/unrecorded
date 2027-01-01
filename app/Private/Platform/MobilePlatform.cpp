@@ -309,4 +309,8 @@ bool MobilePlatform::openSystemSettings(const QString& Page) {
 
 bool MobilePlatform::requestNotifications() { return Backend->RequestNotifications(); }
 
+bool MobilePlatform::shareDiagnosticBundle() { return Backend->ShareDiagnosticBundle(); }
+
+QStringList MobilePlatform::crashReports() const { return Backend->CrashReports(); }
+
 } // namespace unsignedhx

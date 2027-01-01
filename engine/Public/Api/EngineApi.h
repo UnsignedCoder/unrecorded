@@ -179,8 +179,11 @@ namespace unsignedhx {
         bool IsSignedIn() const;
         /** @brief The account as last read (empty until fetched). */
         std::optional<AccountInfo> GetAccount() const;
-        /** @brief Opens the Google sign-in window (its own thread and message loop) and stores the session. */
-        void SignIn(Completion<AccountInfo> Done);
+        /**
+         * @brief Opens the Google sign-in window (its own thread and message loop) and stores the session.
+         * @param bAddAccount Google's add-account page (1.7.3): another account joins the session.
+         */
+        void SignIn(Completion<AccountInfo> Done, bool bAddAccount = false);
         /** @brief Deletes the stored session and login profile. */
         void SignOut(Completion<void> Done);
         /** @brief Current native/fallback decision. */

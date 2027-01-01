@@ -1311,6 +1311,8 @@ private slots:
 
         QVERIFY(!P.openSystemSettings(QStringLiteral("developer"))); // not on the list
         QVERIFY(!P.openSystemSettings(QStringLiteral("battery")));   // on the list, no system on the desktop
+        QVERIFY(!P.shareDiagnosticBundle()); // the phone's bundle (ADR-0323); the desktop has Help > Diagnostics
+        QVERIFY(P.crashReports().isEmpty());
         QVERIFY(!P.IsBatteryOptimized());
         QVERIFY(P.IsNotificationsAllowed());
         QVERIFY(P.simulate({{"batteryOptimized", true}, {"notificationsAllowed", false}}));
