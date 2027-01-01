@@ -22,7 +22,8 @@ namespace unsignedhx {
      * - **Chunking:** fixed-size ranges (default 512 KiB; never over 10 MB per request, which
      *   googlevideo throttles). googlevideo wants the `&range=a-b` query form, not a Range header.
      * - **Read-ahead:** a background thread keeps the next ReadAheadChunks chunks fetched, so
-     *   the decoder never waits on the network in steady state.
+     *   the decoder never waits on the network in steady state. It starts with the first ReadAt,
+     *   so a refresher and an observer set right after construction see every request and chunk.
      * - **Expiry:** on HTTP 403/410 it calls the UrlRefresher (Phase 3 re-resolves the stream)
      *   and retries the chunk once.
      * - **Write-through:** OnChunk observers receive every fetched chunk (the Phase 5 audio
@@ -96,6 +97,7 @@ namespace unsignedhx {
         std::map<std::uint64_t, std::string> Chunks;        ///< index -> bytes
         std::set<std::uint64_t> InFlight;                    ///< indexes being fetched
         std::uint64_t ReadIndex = 0;                         ///< chunk the decoder is reading
+        bool bReadStarted = false;                           ///< read-ahead waits for the first ReadAt
         std::set<std::pair<std::uint64_t, std::uint64_t>> EverFetched; ///< for buffered ranges
         std::uint64_t Requests = 0;
         UrlRefresher Refresher;
