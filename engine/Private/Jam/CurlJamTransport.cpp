@@ -25,8 +25,9 @@
 //     no redirects, cookies (compiled out), authentication or Origin.
 //   - WebSocket: CURLOPT_CONNECT_ONLY = 2, then curl_ws_send / curl_ws_recv on a non-blocking
 //     socket. One reader blocks in Receive, one writer in SendText (blocking until the whole
-//     message is handed to the socket, like WinHttpWebSocketSend: that is the back-pressure),
-//     and Abort from any thread wakes both through curl_multi_wakeup. Calls into the easy handle
+//     message is handed to the socket, like WinHttpWebSocketSend: that is the back-pressure;
+//     the send timeout, like WinHTTP's, fails only a send that makes no progress for that long
+//     (ADR-0352)), and Abort from any thread wakes both through curl_multi_wakeup. Calls into the easy handle
 //     are serialised by a mutex that is never held while waiting.
 //   - TLS: TLS 1.2+, the leaf certificate's SHA-256 from CURLINFO_CERTINFO (curl puts the
 //     peer's leaf first on every backend, Schannel included) for the ADR-0190 channel binding.
@@ -182,7 +183,9 @@ namespace {
         Result<void> SendText(const std::string_view Text) override {
             // One message at a time: Close() can come from the reader while a send waits.
             std::scoped_lock Serial(SendMutex);
-            const auto Deadline = std::chrono::steady_clock::now() + SendTimeout;
+            // SendTimeout bounds a stall (no byte accepted), not the whole message, as WinHTTP's
+            // send timeout does: a large message to a slow but reading peer must not fail.
+            auto Deadline = std::chrono::steady_clock::now() + SendTimeout;
             std::size_t Offset = 0;
             for (;;) {
                 CURLcode Code = CURLE_OK;
@@ -200,6 +203,7 @@ namespace {
                         return {};
                     }
                     if (Sent > 0) {
+                        Deadline = std::chrono::steady_clock::now() + SendTimeout; // progress: the stall clock restarts
                         continue;
                     }
                 } else if (Code != CURLE_AGAIN) {

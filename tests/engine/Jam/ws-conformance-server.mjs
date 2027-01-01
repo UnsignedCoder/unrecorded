@@ -251,26 +251,40 @@ function onUpgrade(req, socket) {
         }
     };
 
+    // Incoming chunks are joined only once the frame being parsed is complete. Joining on every
+    // chunk copied a 32 MB message about 500 times (quadratic: ~6 s of server time in the
+    // back-pressure test, longer than the transports' 5 s send timeout).
+    let pending = [];
+    let pendingLength = 0;
+    let need = 2; // bytes the parser needs before it can make progress
     socket.on('data', (chunk) => {
-        buffer = Buffer.concat([buffer, chunk]);
+        pending.push(chunk);
+        pendingLength += chunk.length;
+        if (buffer.length + pendingLength < need) return;
+        buffer = Buffer.concat([buffer, ...pending]);
+        pending = [];
+        pendingLength = 0;
+        const wait = (bytes) => {
+            need = bytes;
+        };
         for (;;) {
-            if (buffer.length < 2) return;
+            if (buffer.length < 2) return wait(2);
             const fin = (buffer[0] & 0x80) !== 0;
             const opcode = buffer[0] & 0x0f;
             const masked = (buffer[1] & 0x80) !== 0;
             let len = buffer[1] & 0x7f;
             let offset = 2;
             if (len === 126) {
-                if (buffer.length < 4) return;
+                if (buffer.length < 4) return wait(4);
                 len = buffer.readUInt16BE(2);
                 offset = 4;
             } else if (len === 127) {
-                if (buffer.length < 10) return;
+                if (buffer.length < 10) return wait(10);
                 len = Number(buffer.readBigUInt64BE(2));
                 offset = 10;
             }
             if (!masked) return socket.destroy(); // clients must mask
-            if (buffer.length < offset + 4 + len) return;
+            if (buffer.length < offset + 4 + len) return wait(offset + 4 + len);
             const mask = buffer.subarray(offset, offset + 4);
             const payload = Buffer.from(buffer.subarray(offset + 4, offset + 4 + len));
             for (let i = 0; i < payload.length; ++i) payload[i] ^= mask[i & 3];
