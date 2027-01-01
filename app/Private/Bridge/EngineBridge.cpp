@@ -89,6 +89,8 @@ EngineBridge::EngineBridge(Engine* InEngine, QObject* Parent, std::filesystem::p
             }
         });
     }));
+    // The event only reports changes: an app started in airplane mode is offline from the first frame.
+    bOnline = EngineRef->IsOnline();
     Subscriptions.push_back(Bus.Subscribe<Events::LibraryUpdated>([this, Self = QPointer<QObject>(this)](const Events::LibraryUpdated&) {
         PostToGui(Self, [this] {
             ++LibraryRevision;

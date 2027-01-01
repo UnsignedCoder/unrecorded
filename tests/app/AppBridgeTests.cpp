@@ -51,6 +51,7 @@
 #include "engine/Public/Library/LibraryCache.h"
 #include "engine/Public/Queue/QueueModel.h"
 #include "tests/common/FakeDownloadSource.h"
+#include "tests/engine/Api/FakeAndroidHost.h"
 
 using namespace unsignedhx;
 
@@ -2110,6 +2111,29 @@ private slots:
         Actions.cancelDownloads();
         Actions.removeAllDownloads();
         QVERIFY(Actions.GetDownloads().isEmpty());
+    }
+
+    void AnAppStartedInAirplaneModeIsOfflineFromTheStart() {
+        const QTemporaryDir Home;
+        const QByteArray Before = qgetenv("YTM_DESKTOP_HOME");
+        qputenv("YTM_DESKTOP_HOME", Home.path().toUtf8());
+        const auto Restore = qScopeGuard([&Before] {
+            if (Before.isNull()) {
+                qunsetenv("YTM_DESKTOP_HOME");
+            } else {
+                qputenv("YTM_DESKTOP_HOME", Before);
+            }
+        });
+        const auto Host = std::make_shared<test::FakeAndroidHost>();
+        Host->PushNetwork({.bOnline = false, .bUnmetered = false, .bDataSaver = false});
+        auto Made = Engine::Create({.bNullAudio = true, .bRunCanary = false, .bAllowFallback = false}, Host);
+        QVERIFY(Made.has_value());
+        EngineBridge Bridge(Made->get());
+        QVERIFY(!Bridge.IsOnline()); // NetworkChanged only reports changes: nothing was sent
+        QSignalSpy Changed(&Bridge, &EngineBridge::onlineChanged);
+        Host->PushNetwork({.bOnline = true, .bUnmetered = true, .bDataSaver = false});
+        QTRY_VERIFY(Bridge.IsOnline());
+        QCOMPARE(Changed.count(), 1);
     }
 
     void DownloadsShowTheirStateUntilTheyAreRemoved() {
