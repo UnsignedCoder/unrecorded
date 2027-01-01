@@ -1,31 +1,23 @@
 package com.unsignedhub.unrecorded
 
 import android.app.Activity
-import android.content.Context
 import android.content.Intent
 import android.system.Os
 import android.util.Log
-import java.io.File
 import org.qtproject.qt.android.QtActivityBase
 
 /**
- * The 14.2.0 lifetime spike's switch (ADR-0292). With `files/spike-keep-process` present, destroying
- * MainActivity stops Qt's main() the way Qt's embedded delegate does (terminate, no System.exit) instead
- * of QtActivityBase.onDestroy's `System.exit(0)`, so the process, EngineHost and the playing service
- * survive. Qt can't run main() twice in one process, so the next MainActivity restarts the process
- * through RestartActivity (restartIfQtStopped). Without the file, Qt's stock behaviour runs. 14.3
- * makes this the default. Create it with
- * `adb -s emulator-5570 shell run-as com.unsignedhub.unrecorded touch files/spike-keep-process`.
+ * How the main process outlives Qt (ADR-0292; the default since 14.3, ADR-0336). Destroying
+ * MainActivity stops Qt's main() the way Qt's embedded delegate does (terminate, no System.exit)
+ * instead of QtActivityBase.onDestroy's `System.exit(0)`, so the process, EngineHost and the playing
+ * service survive. Qt can't run main() twice in one process, so the next MainActivity restarts the
+ * process through RestartActivity (restartIfQtStopped). The 14.2.0 spike's file switch is gone.
  */
-internal object Spike {
-    private const val TAG = "ytm.spike"
-    private const val KEEP_FILE = "spike-keep-process"
+internal object QtLifetime {
+    private const val TAG = "ytm.lifetime"
 
-    fun keepProcess(context: Context): Boolean = File(context.filesDir, KEEP_FILE).exists()
-
-    /** Application.onCreate: with the switch on, Qt's thread must not call exit() when main() returns. */
-    fun applyProcessSwitches(context: Context) {
-        if (!keepProcess(context)) return
+    /** Application.onCreate: Qt's thread must not call exit() when main() returns. */
+    fun applyProcessSwitches() {
         Os.setenv("QT_ANDROID_NO_EXIT_CALL", "1", true)
         Log.i(TAG, "keep-process mode: QT_ANDROID_NO_EXIT_CALL=1")
     }
@@ -85,7 +77,7 @@ internal object Spike {
      * On a relaunch in a kept process: Qt 6.12 can't run main() twice in one process (the spike's
      * second run aborted with "GetMethodID received NULL jclass": terminateQtNativeApplication clears
      * the plugin's JNI class references, which only JNI_OnLoad sets). So the process is restarted the
-     * way QtActivityBase.restartApplication does it, and if the tone was playing the new process is
+     * way QtActivityBase.restartApplication does it, and if the engine was playing the new process is
      * told to resume it. Returns true when the restart was started.
      */
     fun restartIfQtStopped(activity: Activity, mainEntries: Int, mainExits: Int, playing: Boolean): Boolean {
@@ -103,5 +95,5 @@ internal object Spike {
         return true
     }
 
-    const val EXTRA_RESUME = "com.unsignedhub.unrecorded.extra.SPIKE_RESUME"
+    const val EXTRA_RESUME = "com.unsignedhub.unrecorded.extra.RESUME"
 }

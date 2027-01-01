@@ -22,7 +22,7 @@ class RestartActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val mainPid = intent.getIntExtra(EXTRA_MAIN_PID, -1)
-        val resume = intent.getBooleanExtra(Spike.EXTRA_RESUME, false)
+        val resume = intent.getBooleanExtra(QtLifetime.EXTRA_RESUME, false)
         Log.i(TAG, "waiting for pid $mainPid to exit (resume=$resume)")
         handler.post(object : Runnable {
             override fun run() {
@@ -34,7 +34,7 @@ class RestartActivity : Activity() {
                 Log.i(TAG, "main process gone after ${waited * 50} ms; launching MainActivity")
                 val launch = Intent(this@RestartActivity, MainActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
-                if (resume) launch.putExtra(Spike.EXTRA_RESUME, true)
+                if (resume) launch.putExtra(QtLifetime.EXTRA_RESUME, true)
                 startActivity(launch)
                 // Not killed here: in the spike, killing this process right after startActivity left the
                 // launch pending until something else started the main process. It's left to be cached.

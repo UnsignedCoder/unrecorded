@@ -50,6 +50,21 @@ Kotlin stdlib (the library asks for 2.0.21) and `androidx.annotation` 1.8.1 reso
 | Gradle dependency verification | `verification-metadata.xml` regenerated as BUILD.md says (`--write-verification-metadata sha256`, offline, after one online build): **4 components added, nothing else changed**; `assembleDebug` passes with it in place |
 | Provenance | `tools/verify-gradle-cache.py` over the shared Gradle cache: 736 of 737 files OK (252 on Google Maven, 484 on Maven Central), including every file of the four components. The one unvouched file, `lifecycle-runtime-android` 2.8.0, is not in our metadata (another worktree's build put it in the shared cache) |
 
+## Audit 2026-12-31: Media3 session for the playback service (ROADMAP 14.3.1, ADR-0254, ADR-0330)
+
+**Result: `androidx.media3:media3-session` 1.11.2 added. Its tree pulled in Guava 33.3.1-android, which has one advisory, so Guava is constrained to 33.8.0-android. After that, OSV reports 0 advisories on all 36 runtime components.** Nothing was installed on a phone.
+
+**What it adds at run time** (`releaseRuntimeClasspath`): `media3-session`, `media3-common`, `media3-datasource`, `media3-database` **1.11.2** (newest stable: Google Maven's `maven-metadata.xml` lists 1.12 only as alpha, beta and rc), `androidx.media:media` 1.7.0, lifecycle-common/runtime/service 2.8.0 (up from 2.6.2), concurrent-futures 1.2.0 (from 1.1.0), exifinterface 1.3.6, profileinstaller 1.3.1 (from 1.3.0), and `com.google.guava:guava` **33.8.0-android** with failureaccess 1.0.3 and listenablefuture 9999.0-empty-to-avoid-conflict-with-guava. Only `media3-session` is declared. Guava is a `constraints` entry in `app/android/package/build.gradle`, with the advisory as its reason.
+
+| Check | Result |
+|---|---|
+| CVE: OSV querybatch, Maven ecosystem, the whole runtime classpath (36 components) | first pass: **GHSA-xxph-c9ww-hj94 (CVE-2026-102554)** on `guava` 33.3.1-android (Media3's pin; fixed in 33.7.2-android) → **constrained to 33.8.0-android**, the newest Android-flavour release on Maven Central. **Final pass: 0.** |
+| Provenance | `tools/verify-gradle-cache.py`: **727 of 727 files (363 module versions) OK**: 243 on Google Maven, 484 on Maven Central. One file, `lifecycle-runtime-android` 2.8.0's AAR, is cached under the name its Gradle Module Metadata gives it (`lifecycle-runtime-release.aar`), so the script first reported "no repository publishes a .sha1". The script now reads the cached `.module` for the published file name (a plain file name only) and checks that instead. Its SHA-1 `cf0da082…d89f9` equals Google Maven's. |
+| Gradle dependency verification | the new components' SHA-256 entries were generated with `--write-verification-metadata sha256` and copied into `app/android/package/gradle/verification-metadata.xml` (15 components added, none changed or removed; 293 in all). `assembleDebug --offline` passes with it. |
+| Use | `PlaybackService` (`MediaSessionService`), `EnginePlayer` (`SimpleBasePlayer`), `MediaButtonReceiver`, `ThumbnailBitmapLoader`; the debug `SessionProbe` uses `MediaController`. There's no ExoPlayer and no network data source, so Media3 never fetches anything: artwork comes from the engine's `ThumbnailCache`, https only. |
+
+**Watch items:** drop the Guava constraint when a Media3 release pins a fixed Guava. The local Jam server used for the 14.3.6 run (`server/jam`, `npm ci --omit=dev`) had `ws` 8.23.0 under four DoS advisories (GHSA-rx28-c24h-x234, -w7p6-25gg-jppr, -8862-65x6-997w, -25qv-j4h4-x525); fixed in 5b988b0 (ws 8.23.4, "Audit 2027-01-01: `server/jam` ws 8.23.0 → 8.23.4"). The run listened on 127.0.0.1 only.
+
 ## Audit 2026-12-30: Android app Gradle and Kotlin dependencies (Phase 14.2.1, ADR-0289)
 
 **Result: one advisory in the Kotlin toolchain is fixed by pinning Kotlin 2.4.21; 49 advisories (distinct GHSA ids) in AGP's build tooling are fixed by forcing patched releases; after that, OSV reports 0 advisories across all 278 resolved components.** Nothing was installed on a phone.

@@ -4,6 +4,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <filesystem>
+#include <limits>
 #include <map>
 #include <mutex>
 #include <set>
@@ -430,6 +431,38 @@ TEST(PlaybackController, MuteHoldsOnTheFallbackAcrossTracksPausesAndFades) {
     C.SetVolume(0.4f); // unmute
     C.WaitIdle();
     EXPECT_FLOAT_EQ(Fallback.GetVolumes().back(), 0.4f);
+}
+
+// 14.3.3 (ADR-0332): an audio-focus duck is an amplitude factor on top of the volume and the
+// Connect fade. The backend's volume goes through a cubic curve, so the controller hands it the
+// cube root: cube(volume sent) == cube(volume) x duck. It holds across loads and undoes exactly.
+TEST(PlaybackController, DuckGainScalesTheAmplitudeAndHoldsAcrossTracks) {
+    QueueModel Queue;
+    Queue.SetQueue(Tracks({"aaaaaaaaaaa", "bbbbbbbbbbb"}), 0, {});
+    FakeBackend Native("native");
+    PlaybackController C(Queue, {.Native = &Native});
+    C.SetVolume(0.5f);
+    C.PlayCurrent();
+    C.WaitIdle();
+    EXPECT_FLOAT_EQ(Native.GetVolumes().back(), 0.5f);
+    C.SetDuckGain(0.2f);
+    C.WaitIdle();
+    EXPECT_FLOAT_EQ(C.GetDuckGain(), 0.2f);
+    const float Ducked = Native.GetVolumes().back();
+    EXPECT_NEAR(Ducked * Ducked * Ducked, 0.5f * 0.5f * 0.5f * 0.2f, 1e-6f);
+    Native.FinishTrack(); // the next track keeps the duck
+    C.WaitIdle();
+    ASSERT_EQ(C.GetSnapshot().Current->Song.VideoId, "bbbbbbbbbbb");
+    EXPECT_FLOAT_EQ(Native.GetVolumes().back(), Ducked);
+    C.SetDuckGain(1.0f);
+    C.WaitIdle();
+    EXPECT_FLOAT_EQ(Native.GetVolumes().back(), 0.5f);
+    // A bad value is "no duck", never silence or a boost.
+    C.SetDuckGain(std::numeric_limits<float>::quiet_NaN());
+    C.SetDuckGain(7.0f);
+    C.WaitIdle();
+    EXPECT_FLOAT_EQ(C.GetDuckGain(), 1.0f);
+    EXPECT_FLOAT_EQ(Native.GetVolumes().back(), 0.5f);
 }
 
 TEST(PlaybackController, OfflinePlaysCachedTracksAndSkipsTheRest) {
@@ -944,6 +977,38 @@ TEST(PlaybackController, SleepGainMultipliesWithTheVolumeAndTheHandoffFade) {
     C.WaitIdle();
     EXPECT_EQ(C.GetSnapshot().Current->Song.VideoId, "bbbbbbbbbbb");
     EXPECT_FLOAT_EQ(Native.GetVolumes().back(), 0.4f);
+}
+
+// v23: an audio-focus duck during the sleep timer's fade multiplies it (ADR-0332, ADR-0344): the
+// fade keeps going under the duck, and the duck ending returns to the fade's level, not the volume.
+TEST(PlaybackController, DuckGainComposesWithTheSleepFade) {
+    QueueModel Queue;
+    Queue.SetQueue(Tracks({"aaaaaaaaaaa"}), 0, {});
+    FakeBackend Native("native");
+    PlaybackController C(Queue, {.Native = &Native});
+    C.SetVolume(0.8f);
+    C.PlayCurrent();
+    C.WaitIdle();
+    C.SetSleepGain(0.5f);
+    C.SetDuckGain(0.2f);
+    C.WaitIdle();
+    const float Both = Native.GetVolumes().back();
+    EXPECT_NEAR(Both * Both * Both, 0.4f * 0.4f * 0.4f * 0.2f, 1e-6f);
+    C.SetSleepGain(0.25f); // the fade goes on under the duck
+    C.WaitIdle();
+    const float Later = Native.GetVolumes().back();
+    EXPECT_NEAR(Later * Later * Later, 0.2f * 0.2f * 0.2f * 0.2f, 1e-6f);
+    C.SetDuckGain(1.0f); // focus back: the fade's level, not the full volume
+    C.WaitIdle();
+    EXPECT_FLOAT_EQ(Native.GetVolumes().back(), 0.2f);
+    C.SetSleepGain(1.0f); // the timer cancelled while ducked, then the duck: each undoes only itself
+    C.SetDuckGain(0.2f);
+    C.WaitIdle();
+    const float DuckOnly = Native.GetVolumes().back();
+    EXPECT_NEAR(DuckOnly * DuckOnly * DuckOnly, 0.8f * 0.8f * 0.8f * 0.2f, 1e-6f);
+    C.SetDuckGain(1.0f);
+    C.WaitIdle();
+    EXPECT_FLOAT_EQ(Native.GetVolumes().back(), 0.8f);
 }
 
 TEST(PlaybackController, StopAfterTrackCompletesTheTrackDropsTheQueuedOneAndCuesTheNext) {

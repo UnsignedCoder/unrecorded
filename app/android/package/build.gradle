@@ -82,6 +82,16 @@ dependencies {
     // The fallback player's bridge (addDocumentStartJavaScript, addWebMessageListener) and the
     // self-test's proxy override (ROADMAP 14.4, ADR-0258); gate: docs/DEPENDENCIES.md.
     implementation 'androidx.webkit:webkit:1.18.0'
+    // The media session, notification and media-button receiver (ROADMAP 14.3, ADR-0254, ADR-0330).
+    // Latest 1.11 patch; the dependency gate is recorded in docs/DEPENDENCIES.md.
+    implementation 'androidx.media3:media3-session:1.11.2'
+    constraints {
+        // media3-common 1.11.2 asks for guava 33.3.1-android, which has GHSA-xxph-c9ww-hj94
+        // (CVE-2026-102554, deserialization memory exhaustion; fixed in 33.7.2-android).
+        implementation('com.google.guava:guava:33.8.0-android') {
+            because 'GHSA-xxph-c9ww-hj94 (docs/DEPENDENCIES.md)'
+        }
+    }
 }
 
 android {

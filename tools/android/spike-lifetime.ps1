@@ -1,17 +1,17 @@
-# The 14.2.0 lifetime spike (ADR-0253, ADR-0292), run on an emulator against an installed debug APK:
-#   1. launch MainActivity (Qt main() run 1) and start the test tone in PlaybackService;
-#   2. destroy MainActivity (its task removed, as by a swipe in Recents) while the tone plays: is the process,
-#      EngineHost and the tone still alive?
+# The 14.2.0 lifetime spike (ADR-0253, ADR-0292), run on an emulator against an installed debug APK.
+# Since 14.3 it plays the offline fixture tracks through the real engine (ADR-0334) and keep-process
+# is the default (QtLifetime.kt, ADR-0336):
+#   1. launch MainActivity (Qt main() run 1) and play the fixtures through PlaybackService;
+#   2. destroy MainActivity (its task removed, as by a swipe in Recents) while it plays: is the process,
+#      EngineHost and playback still alive?
 #   3. launch MainActivity again: does Qt's main() run a second time in the same process?
 #   4. stop playback, kill the cached process, then press MEDIA_PLAY: does the media button bring the
-#      process, EngineHost and the tone back with no activity?
-# -KeepProcess turns on the spike switch (files/spike-keep-process, Spike.kt) before the run.
+#      process, EngineHost and the cued song back with no activity?
 # Only emulators (AndroidEmulatorCommon.ps1); adb always gets -s. Writes logcat and screenshots to -Out.
-#   tools\android\spike-lifetime.ps1 -Serial emulator-5570 -Apk <apk> [-KeepProcess] [-Out build\spike]
+#   tools\android\spike-lifetime.ps1 -Serial emulator-5570 -Apk <apk> [-Out build\spike]
 param(
     [string]$Serial = "",
     [string]$Apk = "",
-    [switch]$KeepProcess,
     [string]$Out = "build/spike"
 )
 $ErrorActionPreference = 'Stop'
@@ -20,7 +20,7 @@ $serial = Resolve-YtmEmulatorSerial $Serial
 Assert-YtmEmulatorDevice $serial
 $pkg = 'com.unsignedhub.unrecorded'
 New-Item -ItemType Directory -Force $Out | Out-Null
-$mode = if ($KeepProcess) { 'keep' } else { 'stock' }
+$mode = 'keep'
 
 function Shell([string[]]$a) { Get-YtmAdbOutput $serial (@('shell') + $a) }
 function ProcId { Shell @('pidof', $pkg) }
@@ -35,8 +35,6 @@ function Service { (Shell @('dumpsys', 'activity', 'services', "$pkg/.PlaybackSe
 Remove-Item (Join-Path $Out "spike-$mode.txt") -ErrorAction SilentlyContinue
 if ($Apk) { Invoke-YtmAdb $serial @('install', '-r', '-t', $Apk) | Out-Null; Note "installed $Apk" }
 Shell @('am', 'force-stop', $pkg) | Out-Null
-if ($KeepProcess) { Shell @('run-as', $pkg, 'touch', 'files/spike-keep-process') | Out-Null }
-else { Shell @('run-as', $pkg, 'rm', '-f', 'files/spike-keep-process') | Out-Null }
 Invoke-YtmAdb $serial @('logcat', '-c') | Out-Null
 Note "mode=$mode serial=$serial sdk=$(Shell @('getprop','ro.build.version.sdk'))"
 
@@ -45,8 +43,8 @@ Shell @('am', 'start', '-W', '-n', "$pkg/.MainActivity") | Out-Null
 Start-Sleep 5
 $pid1 = ProcId; Note "1 launched: pid=$pid1"
 Shot '1-launched'
-Shell @('am', 'start', '-n', "$pkg/.MainActivity", '-a', "$pkg.action.SPIKE_PLAY") | Out-Null
-Start-Sleep 3
+Shell @('am', 'start', '-n', "$pkg/.MainActivity", '-a', "$pkg.action.DEBUG_FIXTURES") | Out-Null
+Start-Sleep 8
 Note "1 playing: service=$([bool](Service))"
 
 # 2. Destroy the activity while playing: remove its task, as a swipe in Recents does (the activity is
@@ -86,6 +84,6 @@ Shell @('input', 'keyevent', 'KEYCODE_MEDIA_STOP') | Out-Null
 Start-Sleep 2
 
 $log = Join-Path $Out "logcat-$mode.txt"
-Get-YtmAdbOutput $serial @('logcat', '-d', '-v', 'time', '-s', 'ytm.host', 'ytm.jni', 'ytm.app', 'ytm.main', 'ytm.spike',
+Get-YtmAdbOutput $serial @('logcat', '-d', '-v', 'time', '-s', 'ytm.host', 'ytm.jni', 'ytm.app', 'ytm.main', 'ytm.lifetime', 'ytm.session', 'ytm.fixtures',
     'ytm.playback', 'ytm.mediabutton', 'ytm.restart', 'ActivityManager', 'AndroidRuntime', 'DEBUG', 'libc', 'Qt', 'qt.qpa', 'QtCore') | Set-Content -Encoding ascii $log
 Note "logcat: $log"

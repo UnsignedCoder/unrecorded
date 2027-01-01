@@ -34,10 +34,6 @@ void NativeAttach(JNIEnv* Env, jclass, jstring Who) {
     EngineHost::Get().Attach(Name.c_str());
 }
 
-jboolean NativeStartTone(JNIEnv*, jclass) { return EngineHost::Get().StartTone() ? JNI_TRUE : JNI_FALSE; }
-
-void NativeStopTone(JNIEnv*, jclass) { EngineHost::Get().StopTone(); }
-
 jint NativeMainEntries(JNIEnv*, jclass) { return EngineHost::Get().Status().MainEntries; }
 
 jstring NativeStatus(JNIEnv* Env, jclass) { return Env->NewStringUTF(EngineHost::Get().StatusLine().c_str()); }
@@ -45,8 +41,6 @@ jstring NativeStatus(JNIEnv* Env, jclass) { return Env->NewStringUTF(EngineHost:
 const JNINativeMethod EngineHostMethods[] = {
     {"nativeInit", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V", reinterpret_cast<void*>(&NativeInit)},
     {"nativeAttach", "(Ljava/lang/String;)V", reinterpret_cast<void*>(&NativeAttach)},
-    {"nativeStartTone", "()Z", reinterpret_cast<void*>(&NativeStartTone)},
-    {"nativeStopTone", "()V", reinterpret_cast<void*>(&NativeStopTone)},
     {"nativeMainEntries", "()I", reinterpret_cast<void*>(&NativeMainEntries)},
     {"nativeStatus", "()Ljava/lang/String;", reinterpret_cast<void*>(&NativeStatus)},
 };
@@ -73,6 +67,8 @@ bool Register(JNIEnv* Env, const char* ClassName, const JNINativeMethod* Methods
 namespace unsignedhx::android {
 /** Registers the AndroidHost natives (AndroidHostJni.cpp). */
 bool RegisterAndroidHostNatives(JavaVM* Vm, JNIEnv* Env);
+/** Registers the EngineSession natives (PlaybackJni.cpp). */
+bool RegisterPlaybackNatives(JNIEnv* Env);
 /** Registers the Diagnostics natives (DiagnosticsJni.cpp, 14.2.5). */
 bool RegisterDiagnosticsNatives(JNIEnv* Env);
 /** Registers the WebView natives and the sign-in/fallback hooks (WebJni.cpp). */
@@ -84,6 +80,7 @@ extern "C" YTM_HOST_API jint JNI_OnLoad(JavaVM* Vm, void*) {
     if (Vm->GetEnv(reinterpret_cast<void**>(&Env), JNI_VERSION_1_6) != JNI_OK) return JNI_ERR;
     if (!Register(Env, EngineHostClass, EngineHostMethods, static_cast<jint>(std::size(EngineHostMethods)))) return JNI_ERR;
     if (!unsignedhx::android::RegisterAndroidHostNatives(Vm, Env)) return JNI_ERR;
+    if (!unsignedhx::android::RegisterPlaybackNatives(Env)) return JNI_ERR;
     if (!unsignedhx::android::RegisterDiagnosticsNatives(Env)) return JNI_ERR;
     if (!unsignedhx::android::RegisterWebNatives(Env)) return JNI_ERR;
     __android_log_print(ANDROID_LOG_INFO, Tag, "libytm_engine.so loaded; natives registered");

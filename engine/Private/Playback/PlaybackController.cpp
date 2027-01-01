@@ -1,6 +1,7 @@
 #include "engine/Public/Playback/PlaybackController.h"
 
 #include <algorithm>
+#include <cmath>
 #include <future>
 
 #include "engine/Public/Cache/AudioCacheManager.h"
@@ -315,6 +316,18 @@ void PlaybackController::SetFadeGain(const float Gain) {
     });
 }
 
+void PlaybackController::SetDuckGain(const float Gain) {
+    // NaN or out of range means "no duck": a bad value must never silence or boost the output.
+    const float Clamped = std::isfinite(Gain) ? std::clamp(Gain, 0.0f, 1.0f) : 1.0f;
+    DuckGainValue.store(Clamped);
+    Post([this, Clamped] {
+        DuckGain = Clamped;
+        if (Active) {
+            Active->SetVolume(OutputVolume());
+        }
+    });
+}
+
 void PlaybackController::SetSleepGain(const float Gain) {
     Post([this, Gain] {
         SleepGain = std::clamp(Gain, 0.0f, 1.0f);
@@ -322,6 +335,13 @@ void PlaybackController::SetSleepGain(const float Gain) {
             Active->SetVolume(OutputVolume());
         }
     });
+}
+
+float PlaybackController::OutputVolume() const {
+    // The sleep fade is a volume factor like the handoff fade. The backends map volume through a
+    // cubic curve (Player::SetVolume), so the duck, an amplitude factor, goes in as its cube root:
+    // a duck of 0.2 is 0.2 of the amplitude at any volume and at any point of a sleep fade.
+    return Volume * FadeGain * SleepGain * std::cbrt(DuckGain);
 }
 
 void PlaybackController::SetStopAfterTrack(const bool bEnabled) {

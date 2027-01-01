@@ -63,6 +63,13 @@ namespace unsignedhx {
         bool bExclusive = false;
         /** Ring buffer size (the jitter buffer). 2s matches the Jam doc §10.3. */
         std::chrono::milliseconds BufferLength{2000};
+        /**
+         * Asked on the caller's thread right before a real output stream opens or restarts (not
+         * for the null or manual outputs); false keeps it closed and the load fails as
+         * DeviceError. Null = always allowed. Android sets it so the AAudio stream opens only
+         * once the media service is in the foreground (ADR-0331); it may block a few seconds.
+         */
+        std::function<bool()> OutputGate;
     };
 
     /**
@@ -204,6 +211,8 @@ namespace unsignedhx {
         /** Decode thread: writes Samples into the ring, waiting while full. False if interrupted by stop/seek. */
         bool WriteAll(const std::stop_token& Token, const float* Samples, std::size_t Count);
         void SetState(PlayerState NewState);
+        /** Asks Options.OutputGate (true without one); logs a refusal. */
+        bool OutputAllowed() const;
         void StartDevice(const PcmFormat& Format);
         void StopDevice();
         /** Callback (or Load with no device running): the single writer of the position clock. */

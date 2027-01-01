@@ -375,6 +375,20 @@ flowchart LR
 
 What an emulator can't show: how a haptic feels (the call and the View's answer are checked, not the motor), and the colours a real wallpaper on a given phone would give (the palette path is checked with the system's own palette overlay).
 
+## Playback service checks on the emulator (14.3)
+
+`tools/android/playback-check.ps1` installs a debug APK and checks the media session, notification, focus, buttons, locks and resumption on one emulator, with the offline fixture tracks only (ADR-0334: nothing reaches YouTube). Take the emulator's lock first (`C:\wt\emu-locks\<serial>` when several agents share the emulators). It writes a PASS/FAIL report, the `dumpsys` output and logcat to `-Out`:
+
+```powershell
+. .\tools\dev-shell-android.ps1
+.\tools\android\playback-check.ps1 -Serial emulator-5572 -Apk <android-build>\build\outputs\apk\debug\android-build-debug.apk -Out D:\<build>\playback
+.\tools\android\playback-check.ps1 -Serial emulator-5572 -Out D:\<build>\playback-fgs -FgsTimeout   # adds the 10 min 30 s pause
+```
+
+What stands in for hardware: `cmd media_session dispatch` (API 31+) and `input keyevent` (also for play, pause, next and previous on API 30, where the dispatch command crashes Media3 1.11.2, ADR-0333) for headset and Bluetooth buttons; `selftest.SessionProbe` (`am instrument`) as a Media3 controller; `selftest.FocusProbe` (a debug receiver in its own process) as another app taking focus; `AUDIO_BECOMING_NOISY` sent under `adb root` (a protected broadcast) for unplugged headphones; `KEYCODE_SLEEP` and `dumpsys deviceidle force-idle` for screen off and Doze. The list of what can't be emulated is in PLATFORM_ANDROID.md, "Media session".
+
+**Jam with the screen off (14.3.6).** The emulator joins as a guest; the host is `ytm-cli jam-client` on the PC (a simulated player), both on a local `server/jam` (`npm ci --omit=dev`, `JAM_HOST=127.0.0.1`, a fixed `JAM_PORT`) reached from the emulator with `adb reverse`. The host queues the fixture ids (`--add ytmFixture1:45`), the guest joins with `am start -n com.unsignedhub.unrecorded/.MainActivity -a com.unsignedhub.unrecorded.action.DEBUG_JAM --es server http://127.0.0.1:<port> --es token <link>` and logs `status … sync=… drift=…` every 10 s under the tag `ytm.jam`. Then `KEYCODE_SLEEP`, and the drift log is read afterwards.
+
 ## Concurrency tests
 
 Any test touching threads (TaskPool, EventBus, RangeFetcher, Player, ring buffers) must pass **100 consecutive repeats** before commit:

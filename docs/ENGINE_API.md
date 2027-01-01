@@ -2,7 +2,7 @@
 
 > **When to read this:** adding or changing a command or event that a UI uses, or syncing the `ui/web` branch after an API change.
 
-**Status:** **v1 frozen 2026-11-26, now v22** (`EngineApiVersion = 22`; v16 to v18 were taken by parallel branches, tag `engine-api-v1`). Headers: `engine/Public/Api/EngineApi.h` and `engine/Public/Api/Events.h`, plus the model, queue and playback types they use. Implementation: `engine/Private/Api/Engine.cpp`.
+**Status:** **v1 frozen 2026-11-26, now v23** (`EngineApiVersion = 23`; v16 to v18 were taken by parallel branches, tag `engine-api-v1`). Headers: `engine/Public/Api/EngineApi.h` and `engine/Public/Api/Events.h`, plus the model, queue and playback types they use. Implementation: `engine/Private/Api/Engine.cpp`.
 
 ## Contract shape
 
@@ -127,6 +127,17 @@ sequenceDiagram
 
 > **Version numbers on parallel branches:** `phase/13-assistant` adds v10 on top of mainline v9; the numbers are reconciled when branches merge.
 
+### v23 (2027-01-01: the Android media service, ADR-0330 to ADR-0332, Phase 14.3)
+
+> Branch `phase/14-playback`, written as v21 and moved on top of v22 at the merge.
+
+Additions only. Desktop callers compile and behave as before.
+
+| Addition | What for |
+|---|---|
+| `EngineOptions::OutputGate` (`PlayerOptions::OutputGate`) | Asked right before the native player opens or restarts its output; Android passes the foreground-service gate (ADR-0331). Null = always allowed. On Android the stream also stops on pause, so every resume passes the gate |
+| `PlaybackController::SetDuckGain`, `GetDuckGain` | Audio-focus ducking (ADR-0332), an amplitude factor. It composes with the volume, the Connect fade and the v22 sleep fade: the output volume is `Volume * FadeGain * SleepGain * cbrt(Duck)` |
+| `PlaybackSessionState` (`engine/Public/Playback/PlaybackSessionState.h`) | What a system media session shows, from a `PlaybackSnapshot` (ADR-0330); the same mapping as the desktop's `MediaSessionState` |
 ### v22 (2026-12-31: the network policy and the sleep timer, ADR-0342 to ADR-0346, Phase 14.7.1 and 14.8.3)
 
 > Branch `phase/14-engine-v21`. ROADMAP called both features "v21", but v21 had already shipped with the platform host, so they share v22. Other branches may also take v22. Reconcile at merge.
@@ -406,6 +417,7 @@ Additions only (no signature changes), for the settings page and error UX (plan 
 
 | Version | Date | Change |
 |---|---|---|
+| v23 | 2027-01-01 | The Android media service (ADR-0330 to ADR-0332): `EngineOptions::OutputGate`, `PlaybackController::SetDuckGain`/`GetDuckGain`, `PlaybackSessionState` |
 | v22 | 2026-12-31 | The network policy and the sleep timer (ADR-0342 to ADR-0346): `SetNetworkPolicy`, `NetworkPolicyChanged`, `AudioQuality::High`, `SetSleepTimer`/`SetSleepTimerEndOfTrack`/`CancelSleepTimer`, `SleepTimerChanged` |
 | v21 | 2026-12-30 | The platform host (ADR-0251): `Create(Options, IAndroidHost)`, `IsOnline` |
 | v20 | 2026-12-28 | Gapless and crossfade wired to the queue (ADR-0247): `EngineOptions::bGapless`, `Engine::SetGapless`; crossfade/gapless now take effect on the native player |

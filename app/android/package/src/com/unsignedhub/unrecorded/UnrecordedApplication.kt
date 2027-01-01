@@ -17,7 +17,7 @@ class UnrecordedApplication : QtApplication() {
             return
         }
         Diagnostics.installCrashWriter(this) // first: a crash during start-up is the one worth having
-        Spike.applyProcessSwitches(this)
+        QtLifetime.applyProcessSwitches()
         AndroidHost.start(this) // the context, before the library: engine threads may call it at once
         EngineHost.initialise(this)
         Diagnostics.recordExitReasons(this) // needs the library (CrashTrace); runs on its own thread

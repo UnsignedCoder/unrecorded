@@ -20,13 +20,19 @@ add_library(ytm_engine_shared SHARED
         native/JniOnLoad.cpp
         native/AndroidHostJni.cpp
         native/HostSelfTest.cpp
+        native/PlaybackJni.cpp
+        native/PlaybackFixtures.cpp
         native/DiagnosticsJni.cpp
         native/WebJni.cpp
         native/WebSelfTest.cpp)
 set_target_properties(ytm_engine_shared PROPERTIES OUTPUT_NAME ytm_engine)
+find_package(nlohmann_json CONFIG REQUIRED)
 target_link_libraries(ytm_engine_shared
         PUBLIC ytm_compile_options
-        PRIVATE "$<LINK_LIBRARY:WHOLE_ARCHIVE,ytm_engine>" aaudio log android)
+        PRIVATE "$<LINK_LIBRARY:WHOLE_ARCHIVE,ytm_engine>" nlohmann_json::nlohmann_json aaudio log android mediandk)
+# Debug builds can run the engine offline on locally made test tracks (ADR-0334); release builds
+# compile PlaybackFixtures.cpp's stubs only. The tone encoder is the tests' header-only one.
+target_compile_definitions(ytm_engine_shared PRIVATE "YTM_PLAYBACK_FIXTURES=$<IF:$<CONFIG:Debug>,1,0>")
 # Every symbol must resolve at link time (a missing platform function fails here, not at
 # System.loadLibrary), and the library is 16 KB page-aligned (ADR-0260, target 37).
 target_link_options(ytm_engine_shared PRIVATE "LINKER:--no-undefined" "LINKER:-z,max-page-size=16384")

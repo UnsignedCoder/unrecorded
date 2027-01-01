@@ -200,6 +200,14 @@ namespace unsignedhx {
          */
         void SetFadeGain(float Gain);
         /**
+         * @brief Audio-focus ducking (Android, ADR-0254, ADR-0332): an amplitude factor on top of the
+         *        volume, the handoff fade and the sleep fade, 0..1 (1 = none; NaN = none). Kept
+         *        across loads. v23.
+         */
+        void SetDuckGain(float Gain);
+        /** @brief The duck last set (1 = none). Thread-safe. v23. */
+        float GetDuckGain() const { return DuckGainValue.load(); }
+        /**
          * @brief The sleep timer's fade, 0..1 (1 = none), on top of the volume and the handoff
          *        fade. v22 (SleepTimer, ADR-0344).
          */
@@ -427,10 +435,13 @@ namespace unsignedhx {
         float Volume = 1.0f;
         /** Connect handoff fade (worker thread only). */
         float FadeGain = 1.0f;
+        /** Audio-focus duck (worker thread only); DuckGainValue mirrors it for GetDuckGain. */
+        float DuckGain = 1.0f;
+        std::atomic<float> DuckGainValue{1.0f};
         /** Sleep timer fade (worker thread only). */
         float SleepGain = 1.0f;
-        /** Worker: Volume * FadeGain * SleepGain. */
-        float OutputVolume() const { return Volume * FadeGain * SleepGain; }
+        /** Worker: what the active backend's SetVolume gets (volume x handoff fade x sleep fade x duck). */
+        float OutputVolume() const;
         /** Worker: the stop-after-track fired at a natural end. */
         void StopAfterTrack();
         /** See SetStopAfterTrack. */

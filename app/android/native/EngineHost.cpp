@@ -1,19 +1,19 @@
-// EngineHost (ADR-0253, ADR-0286): see EngineHost.h.
+// EngineHost (ADR-0253, ADR-0286, ADR-0331): see EngineHost.h.
 
 #include "app/android/native/EngineHost.h"
 
-#include <aaudio/AAudio.h>
 #include <android/log.h>
 #include <time.h>
 #include <unistd.h>
 
 #include <atomic>
-#include <cmath>
+#include <condition_variable>
 #include <cstdio>
+#include <memory>
 #include <mutex>
-#include <numbers>
 
 #include "app/android/native/AndroidHost.h"
+#include "app/android/native/PlaybackFixtures.h"
 #include "engine/Public/Api/EngineApi.h"
 #include "engine/Public/Core/Logger.h"
 #include "engine/Public/Core/Paths.h"
@@ -22,70 +22,14 @@ namespace unsignedhx::android {
 namespace {
 
 constexpr const char* Tag = "ytm.host";
+/** How long the player waits for PlaybackService to reach the foreground before it gives up. */
+constexpr std::chrono::seconds GateTimeout{5};
 
 std::int64_t MonotonicMs() {
     timespec Now{};
     clock_gettime(CLOCK_MONOTONIC, &Now);
     return static_cast<std::int64_t>(Now.tv_sec) * 1000 + Now.tv_nsec / 1'000'000;
 }
-
-/** The spike's audio: 440 Hz at -24 dBFS, float stereo, generated on AAudio's callback thread. */
-struct Tone {
-    AAudioStream* Stream = nullptr;
-    double Phase = 0.0;
-    std::int32_t SampleRate = 48000;
-
-    static aaudio_data_callback_result_t OnData(AAudioStream*, void* User, void* Audio, std::int32_t Frames) {
-        auto* Self = static_cast<Tone*>(User);
-        auto* Out = static_cast<float*>(Audio);
-        const double Step = 2.0 * std::numbers::pi * 440.0 / Self->SampleRate;
-        for (std::int32_t I = 0; I < Frames; ++I) {
-            const float Sample = static_cast<float>(0.063 * std::sin(Self->Phase));
-            Out[2 * I] = Sample;
-            Out[2 * I + 1] = Sample;
-            Self->Phase += Step;
-            if (Self->Phase > 2.0 * std::numbers::pi) Self->Phase -= 2.0 * std::numbers::pi;
-        }
-        return AAUDIO_CALLBACK_RESULT_CONTINUE;
-    }
-
-    bool Start() {
-        if (Stream) return true;
-        AAudioStreamBuilder* Builder = nullptr;
-        if (AAudio_createStreamBuilder(&Builder) != AAUDIO_OK) return false;
-        AAudioStreamBuilder_setFormat(Builder, AAUDIO_FORMAT_PCM_FLOAT);
-        AAudioStreamBuilder_setChannelCount(Builder, 2);
-        AAudioStreamBuilder_setUsage(Builder, AAUDIO_USAGE_MEDIA);
-        AAudioStreamBuilder_setContentType(Builder, AAUDIO_CONTENT_TYPE_MUSIC);
-        AAudioStreamBuilder_setPerformanceMode(Builder, AAUDIO_PERFORMANCE_MODE_POWER_SAVING);
-        AAudioStreamBuilder_setDataCallback(Builder, &Tone::OnData, this);
-        const aaudio_result_t Opened = AAudioStreamBuilder_openStream(Builder, &Stream);
-        AAudioStreamBuilder_delete(Builder);
-        if (Opened != AAUDIO_OK) {
-            __android_log_print(ANDROID_LOG_ERROR, Tag, "tone: openStream failed: %s", AAudio_convertResultToText(Opened));
-            Stream = nullptr;
-            return false;
-        }
-        SampleRate = AAudioStream_getSampleRate(Stream);
-        const aaudio_result_t Started = AAudioStream_requestStart(Stream);
-        if (Started != AAUDIO_OK) {
-            __android_log_print(ANDROID_LOG_ERROR, Tag, "tone: requestStart failed: %s", AAudio_convertResultToText(Started));
-            AAudioStream_close(Stream);
-            Stream = nullptr;
-            return false;
-        }
-        __android_log_print(ANDROID_LOG_INFO, Tag, "tone: playing at %d Hz", SampleRate);
-        return true;
-    }
-
-    void Stop() {
-        if (!Stream) return;
-        AAudioStream_requestStop(Stream);
-        AAudioStream_close(Stream);
-        Stream = nullptr;
-        __android_log_print(ANDROID_LOG_INFO, Tag, "tone: stopped");
-    }
-};
 
 } // namespace
 
@@ -95,10 +39,20 @@ struct EngineHost::State {
     std::atomic<std::int32_t> MainEntries{0};
     std::atomic<std::int32_t> MainExits{0};
     std::string StartedBy;
+    std::string FilesDir;
     bool bDirsSet = false;
-    Tone TheTone;
-    std::mutex EngineLock; ///< held while the engine is created (seconds), apart from Lock
-    std::atomic<Engine*> TheEngine{nullptr}; ///< leaked with the host (see Get)
+    bool bFixtures = false;
+
+    /** Serialises engine creation (it reads files and may take a moment; Lock stays free meanwhile). */
+    std::mutex CreateLock;
+    std::atomic<Engine*> TheEngine{nullptr};
+    /** Owner; never reset, so TheEngine stays valid until the process ends. */
+    std::unique_ptr<Engine> Owned;
+
+    std::mutex GateLock;
+    std::condition_variable GateCv;
+    bool bForeground = false;
+    std::function<void()> Requester;
 };
 
 EngineHost::EngineHost() : S(new State) {
@@ -106,8 +60,8 @@ EngineHost::EngineHost() : S(new State) {
 }
 
 EngineHost& EngineHost::Get() {
-    // Leaked on purpose: the host lives until the process dies, and a static destructor would
-    // race the AAudio callback thread at exit.
+    // Leaked on purpose: the host and its engine live until the process dies; static destructors
+    // at exit would race the engine's and AAudio's threads.
     static EngineHost* Instance = new EngineHost();
     return *Instance;
 }
@@ -119,7 +73,9 @@ void EngineHost::InitialiseDirs(const std::string& FilesDir, const std::string& 
         __android_log_print(ANDROID_LOG_ERROR, Tag, "InitialiseRoots failed: %s", Done.error().ToString().c_str());
         return;
     }
+    S->FilesDir = FilesDir;
     S->bDirsSet = true;
+    S->bFixtures = fixtures::IsEnabled(FilesDir);
     // The rotating log the diagnostic bundle reads (ADR-0322); logcat keeps getting Warning+ via LogSink.
     if (!Logger::GetLogger().EnableFileOutput(Paths::GetLogsDir()))
         __android_log_print(ANDROID_LOG_WARN, Tag, "file log not enabled");
@@ -142,52 +98,151 @@ void EngineHost::NoteMainExited() {
     __android_log_print(ANDROID_LOG_INFO, Tag, "Qt main() returned: exit %d in pid %d", Exits, static_cast<int>(getpid()));
 }
 
-bool EngineHost::StartTone() {
-    std::lock_guard Guard(S->Lock);
-    return S->TheTone.Start();
-}
-
-void EngineHost::StopTone() {
-    std::lock_guard Guard(S->Lock);
-    S->TheTone.Stop();
-}
-
 Result<Engine*> EngineHost::AcquireEngine(const EngineOptions& Options) {
-    std::lock_guard Guard(S->EngineLock);
-    if (Engine* Existing = S->TheEngine.load()) {
-        return Existing;
+    if (Engine* Existing = S->TheEngine.load()) return Existing;
+    std::lock_guard Create(S->CreateLock);
+    if (Engine* Existing = S->TheEngine.load()) return Existing;
+    bool bFixtures = false;
+    {
+        std::lock_guard Guard(S->Lock);
+        if (!S->bDirsSet) {
+            __android_log_print(ANDROID_LOG_ERROR, Tag, "engine: requested before InitialiseDirs");
+            return MakeError(ErrorCode::InvalidState, "EngineHost: directories not set");
+        }
+        bFixtures = S->bFixtures;
     }
-    const std::int64_t Start = MonotonicMs();
-    Result<std::unique_ptr<Engine>> Created = Engine::Create(Options, GetAndroidHost());
-    if (!Created) {
-        __android_log_print(ANDROID_LOG_ERROR, Tag, "engine: create failed: %s", Created.error().ToString().c_str());
-        return std::unexpected(Created.error());
+    std::shared_ptr<IAndroidHost> Platform = GetAndroidHost();
+    if (!Platform) {
+        __android_log_print(ANDROID_LOG_ERROR, Tag, "engine: requested before the AndroidHost was bound");
+        return MakeError(ErrorCode::InvalidState, "EngineHost: no AndroidHost");
     }
-    S->TheEngine.store(Created->release());
-    __android_log_print(ANDROID_LOG_INFO, Tag, "engine: created in %lld ms", static_cast<long long>(MonotonicMs() - Start));
-    return S->TheEngine.load();
+    EngineOptions Final = Options;
+    // ADR-0331: the AAudio stream opens only while the media service is in the foreground.
+    Final.OutputGate = [this] { return WaitForForeground(GateTimeout); };
+    if (bFixtures) {
+        // ADR-0334: local tracks only, never the network (no canary, no fallback WebView either).
+        Final.bRunCanary = false;
+        Final.bAllowFallback = false;
+        Platform = fixtures::WrapOffline(std::move(Platform));
+    }
+    const std::int64_t Started = MonotonicMs();
+    Result<std::unique_ptr<Engine>> Made = Engine::Create(Final, std::move(Platform));
+    if (!Made) {
+        __android_log_print(ANDROID_LOG_ERROR, Tag, "engine: create failed: %s", Made.error().ToString().c_str());
+        return std::unexpected(Made.error());
+    }
+    S->Owned = std::move(*Made);
+    S->TheEngine.store(S->Owned.get());
+    __android_log_print(ANDROID_LOG_INFO, Tag, "engine: created in %lld ms%s", static_cast<long long>(MonotonicMs() - Started),
+                        bFixtures ? " (fixture mode: offline)" : "");
+    return S->Owned.get();
+}
+
+Engine* EngineHost::EnsureEngine() {
+    if (Engine* Existing = S->TheEngine.load()) return Existing;
+    // Nothing in the process made it yet (a media button or the system's resumption started the
+    // service before any UI): the defaults. The UI's settings-based options then find this one.
+    const Result<Engine*> Made = AcquireEngine(EngineOptions{});
+    return Made ? *Made : nullptr;
 }
 
 Engine* EngineHost::GetEngine() const { return S->TheEngine.load(); }
+bool EngineHost::EnableFixtures() {
+    if (!fixtures::Available()) return false;
+    std::string FilesDir;
+    {
+        std::lock_guard Guard(S->Lock);
+        if (!S->bDirsSet) return false;
+        FilesDir = S->FilesDir;
+    }
+    std::lock_guard Create(S->CreateLock);
+    if (S->TheEngine.load()) {
+        std::lock_guard Guard(S->Lock);
+        // Already on: nothing to do. Off with an engine running: it would need a new process.
+        return S->bFixtures;
+    }
+    if (const Result<void> Seeded = fixtures::Seed(FilesDir, GetAndroidHost()); !Seeded) {
+        __android_log_print(ANDROID_LOG_ERROR, Tag, "fixtures: %s", Seeded.error().ToString().c_str());
+        return false;
+    }
+    std::lock_guard Guard(S->Lock);
+    S->bFixtures = true;
+    return true;
+}
+
+bool EngineHost::FixturesAvailable() const { return fixtures::Available(); }
+
+bool EngineHost::PlayFixtures() {
+    {
+        std::lock_guard Guard(S->Lock);
+        if (!S->bFixtures) return false;
+    }
+    Engine* E = EnsureEngine();
+    if (!E) return false;
+    // Repeat all: the three short tones loop for as long as a test needs playback (14.3.6).
+    E->Queue().SetRepeat(RepeatMode::All);
+    E->PlayTracks(fixtures::Tracks(), 0, QueueContext{});
+    return true;
+}
+
+void EngineHost::SetForeground(const bool bForeground) {
+    bool bChanged = false;
+    {
+        std::lock_guard Guard(S->GateLock);
+        bChanged = S->bForeground != bForeground;
+        S->bForeground = bForeground;
+    }
+    S->GateCv.notify_all();
+    if (bChanged) __android_log_print(ANDROID_LOG_INFO, Tag, "output gate %s", bForeground ? "open (service in the foreground)" : "closed");
+}
+
+void EngineHost::SetForegroundRequester(std::function<void()> Requester) {
+    std::lock_guard Guard(S->GateLock);
+    S->Requester = std::move(Requester);
+}
+
+bool EngineHost::WaitForForeground(const std::chrono::milliseconds Timeout) {
+    std::unique_lock Guard(S->GateLock);
+    if (S->bForeground) return true;
+    std::function<void()> Requester = S->Requester;
+    Guard.unlock();
+    __android_log_print(ANDROID_LOG_INFO, Tag, "output gate: waiting for the media service to reach the foreground");
+    if (Requester) Requester();
+    Guard.lock();
+    const bool bOpen = S->GateCv.wait_for(Guard, Timeout, [this] { return S->bForeground; });
+    if (!bOpen) __android_log_print(ANDROID_LOG_WARN, Tag, "output gate: no foreground service after %lld ms", static_cast<long long>(Timeout.count()));
+    return bOpen;
+}
 
 HostStatus EngineHost::Status() const {
-    std::lock_guard Guard(S->Lock);
     HostStatus Out;
     Out.Pid = static_cast<std::int32_t>(getpid());
-    Out.CreatedAtMs = S->CreatedAtMs;
+    {
+        std::lock_guard Guard(S->Lock);
+        Out.CreatedAtMs = S->CreatedAtMs;
+        Out.StartedBy = S->StartedBy;
+        Out.bFixtures = S->bFixtures;
+    }
     Out.MainEntries = S->MainEntries.load();
     Out.MainExits = S->MainExits.load();
-    Out.bToneRunning = S->TheTone.Stream != nullptr;
-    Out.StartedBy = S->StartedBy;
+    {
+        std::lock_guard Guard(S->GateLock);
+        Out.bForeground = S->bForeground;
+    }
+    if (Engine* E = S->TheEngine.load()) {
+        Out.bEngine = true;
+        const PlayerState State = E->Playback().GetSnapshot().State;
+        Out.bPlaying = State == PlayerState::Playing || State == PlayerState::Loading || State == PlayerState::Buffering;
+    }
     return Out;
 }
 
 std::string EngineHost::StatusLine() const {
     const HostStatus St = Status();
-    char Buffer[256];
-    std::snprintf(Buffer, sizeof(Buffer), "pid=%d hostAgeMs=%lld mainEntries=%d mainExits=%d tone=%s startedBy=%s", St.Pid,
-                  static_cast<long long>(MonotonicMs() - St.CreatedAtMs), St.MainEntries, St.MainExits, St.bToneRunning ? "on" : "off",
-                  St.StartedBy.empty() ? "-" : St.StartedBy.c_str());
+    char Buffer[320];
+    std::snprintf(Buffer, sizeof(Buffer), "pid=%d hostAgeMs=%lld mainEntries=%d mainExits=%d engine=%s playing=%s foreground=%s fixtures=%s startedBy=%s",
+                  St.Pid, static_cast<long long>(MonotonicMs() - St.CreatedAtMs), St.MainEntries, St.MainExits, St.bEngine ? "on" : "off",
+                  St.bPlaying ? "on" : "off", St.bForeground ? "on" : "off", St.bFixtures ? "on" : "off", St.StartedBy.empty() ? "-" : St.StartedBy.c_str());
     return Buffer;
 }
 

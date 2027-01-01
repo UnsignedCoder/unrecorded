@@ -36,7 +36,7 @@ namespace unsignedhx {
     class IAndroidHost;
 
     /** @brief Engine API level. Bumped on every change to this header or Events.h (ENGINE_API.md changelog). */
-    inline constexpr int EngineApiVersion = 22;
+    inline constexpr int EngineApiVersion = 23;
 
     /** @brief Completion of an async command. Runs on an engine worker thread, never the caller's. */
     template <typename T>
@@ -109,6 +109,12 @@ namespace unsignedhx {
          * switch and a missing library always sync. SetLibrarySyncInterval() changes it live.
          */
         int LibrarySyncIntervalMinutes = 60;
+        /**
+         * v23: asked right before the native player opens or restarts its audio output
+         * (PlayerOptions::OutputGate); false keeps it closed. Android passes EngineHost's
+         * foreground-service gate (ADR-0331). Null (the desktop) = always allowed.
+         */
+        std::function<bool()> OutputGate;
     };
 
     /** @brief The one-time history import as the UI sees it (v6). The continuation token stays in the engine. */

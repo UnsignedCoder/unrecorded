@@ -1,12 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Merged into debug builds only (build.gradle's debug source set): the AndroidHost self-test,
-     run with `am instrument -w` by tools/android/host-selftest.ps1 (ADR-0293), and the phone UI's
-     test hook, run by tools/android/ui-check.ps1 (ADR-0325). -->
+     run with `am instrument -w` by tools/android/host-selftest.ps1 (ADR-0293), the phone UI's
+     test hook, run by tools/android/ui-check.ps1 (ADR-0325), and the audio-focus probe that plays
+     "another app" in the playback checks (tools/android/playback-check.ps1, ADR-0332). -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <instrumentation
         android:name="com.unsignedhub.unrecorded.selftest.HostSelfTest"
         android:targetPackage="com.unsignedhub.unrecorded"
         android:label="AndroidHost self-test" />
+    <instrumentation
+        android:name="com.unsignedhub.unrecorded.selftest.SessionProbe"
+        android:targetPackage="com.unsignedhub.unrecorded"
+        android:label="Media session probe" />
     <instrumentation
         android:name="com.unsignedhub.unrecorded.selftest.UiCheck"
         android:targetPackage="com.unsignedhub.unrecorded"
@@ -33,5 +38,9 @@
             android:name="com.unsignedhub.unrecorded.selftest.SelfTestDocsProvider"
             android:authorities="com.unsignedhub.unrecorded.selftest.docs"
             android:exported="false" />
+        <receiver
+            android:name="com.unsignedhub.unrecorded.selftest.FocusProbe"
+            android:exported="true"
+            android:process=":focusprobe" />
     </application>
 </manifest>
