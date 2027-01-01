@@ -265,28 +265,28 @@ struct Engine::Impl {
             return;
         }
         const NetworkConditions Conditions{.Kind = Network->GetKind(), .bDataSaver = Network->IsDataSaver()};
-        NetworkPolicyDecision Decision;
+        NetworkPolicyDecision Next;
         bool bChanged = false;
         {
             std::scoped_lock Lock(PolicyMutex);
-            Decision = DecideNetworkPolicy(PolicySettings, Conditions);
-            bChanged = !Policy || *Policy != Decision;
-            Policy = Decision;
+            Next = DecideNetworkPolicy(PolicySettings, Conditions);
+            bChanged = !Policy || *Policy != Next;
+            Policy = Next;
         }
         if (Native) {
-            Native->SetQuality(Decision.StreamQuality);
+            Native->SetQuality(Next.StreamQuality);
         }
         if (Controller) {
-            Controller->SetPrefetchAllowed(Decision.bPrefetch);
+            Controller->SetPrefetchAllowed(Next.bPrefetch);
         }
         if (Downloads) {
-            Downloads->SetHeld(!Decision.bDownloads);
+            Downloads->SetHeld(!Next.bDownloads);
         }
         if (bChanged) {
-            YTM_LOG(LogNet, Info, "Network policy: {}{}, stream {}, prefetch {}, downloads {} ({})", ToString(Decision.Kind),
-                    Decision.bDataSaver ? " + Data Saver" : "", ToString(Decision.StreamQuality), Decision.bPrefetch ? "on" : "off",
-                    Decision.bDownloads ? "on" : "waiting", ToString(Decision.DownloadQuality));
-            Bus.Publish(Events::NetworkPolicyChanged{Decision});
+            YTM_LOG(LogNet, Info, "Network policy: {}{}, stream {}, prefetch {}, downloads {} ({})", ToString(Next.Kind),
+                    Next.bDataSaver ? " + Data Saver" : "", ToString(Next.StreamQuality), Next.bPrefetch ? "on" : "off",
+                    Next.bDownloads ? "on" : "waiting", ToString(Next.DownloadQuality));
+            Bus.Publish(Events::NetworkPolicyChanged{Next});
         }
     }
     /** The built-in assistant (13.7): its own pool and HttpClient; `<DataDir>/assistant`. */
