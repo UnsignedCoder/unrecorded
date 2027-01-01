@@ -146,6 +146,7 @@ Result<std::size_t> RangeFetcher::ReadAt(const std::uint64_t Offset, const std::
         {
             std::scoped_lock Lock(Mutex);
             ReadIndex = Index;
+            bReadStarted = true;
         }
         Cv.notify_all(); // wake read-ahead for the new position
         if (Result<void> Ready = EnsureChunk(Index, {}); !Ready) {
@@ -172,6 +173,12 @@ void RangeFetcher::ReadAheadLoop(const std::stop_token Token) {
         {
             std::unique_lock Lock(Mutex);
             const auto FindMissing = [&] {
+                // Nothing before the first ReadAt: the owner sets the refresher and the chunk
+                // observer right after construction, and a chunk fetched before that would never
+                // reach the write-through cache (the observer missed it; the test flaked on it).
+                if (!bReadStarted) {
+                    return false;
+                }
                 for (std::uint64_t I = ReadIndex; I <= ReadIndex + static_cast<std::uint64_t>(Opts.ReadAheadChunks) && I < ChunkCount(); ++I) {
                     if (!Chunks.contains(I) && !InFlight.contains(I)) {
                         Next = I;

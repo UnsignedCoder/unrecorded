@@ -121,6 +121,20 @@ TEST(RangeFetcher, ObserverSeesEveryChunkForWriteThroughCaching) {
     EXPECT_EQ(Reassembled, Server.Blob);
 }
 
+TEST(RangeFetcher, ReadAheadWaitsForTheFirstRead) {
+    // The read-ahead thread used to start at chunk 0 in the constructor, before the owner could
+    // set the chunk observer (or the URL refresher): a chunk fetched in that gap never reached the
+    // write-through cache. That was the flake in ObserverSeesEveryChunkForWriteThroughCaching.
+    FakeServer Server{Pattern(250'000)};
+    RangeFetcher Fetcher("https://new", Server.Blob.size(), Server.Fn(), {.ChunkBytes = 100'000, .ReadAheadChunks = 5});
+    std::this_thread::sleep_for(100ms); // the old thread fetched chunk 0 well within this
+    EXPECT_EQ(Server.Calls.load(), 0) << "no request before the first ReadAt";
+    EXPECT_TRUE(Fetcher.GetBufferedRanges().empty());
+    std::string One(1, '\0');
+    ASSERT_TRUE(Fetcher.ReadAt(0, std::as_writable_bytes(std::span(One))));
+    EXPECT_TRUE(Eventually([&] { return Server.Calls.load() == 3; })) << "then read-ahead fetches the rest";
+}
+
 namespace unsignedhx {
     /** Reaches RangeFetcher::EnsureChunk with a stop token the test controls. */
     struct RangeFetcherTestAccess {
