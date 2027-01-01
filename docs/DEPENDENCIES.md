@@ -488,3 +488,7 @@ Windows integration (9.1 to 9.6) uses only Win32, Qt and the C++/WinRT projectio
 ### Migration and sync (2026-11-28, ADR-0191 to ADR-0195)
 
 No new dependency. PKCE uses CNG (`BCryptGenRandom`, SHA-256 via `Hash::Sha256`), the OAuth loopback listener uses Winsock (`ws2_32`, a KnownDLL that libcurl already links, so the M9-08 delay-load list is unchanged), Spotify calls use the existing libcurl `HttpClient` (now with PUT and DELETE), JSON the existing nlohmann_json through `ParseJson` limits.
+
+### Audit 2027-01-01: `server/jam` ws 8.23.0 → 8.23.4
+
+OSV lists four advisories for ws 8.23.0 (GHSA-rx28-c24h-x234, GHSA-w7p6-25gg-jppr, GHSA-8862-65x6-997w, GHSA-25qv-j4h4-x525), all fixed in **8.23.4**. Gate: 8.23.4 is the newest release on the registry; OSV reports nothing for it; same registry package and maintainer; `npm audit`: 0 vulnerabilities; lockfile integrity `sha512-fCvBW950sCPQdxt9hnxMvBNfEuoVX+yoX47AfFV1lrNkH2UVa51ek9M44MbNYqJ8yL6akB3JNdzSYGjeDv3DMw==`. Installed with `--save-exact --ignore-scripts`; the server suite passes (162 pass, 14 skipped, 0 fail). No deployed server was touched: a redeploy picks it up.
