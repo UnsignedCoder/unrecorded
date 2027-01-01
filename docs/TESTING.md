@@ -389,7 +389,7 @@ flowchart LR
     Q["Queue 3 tracks"] --> J["Job (API 34+) or<br/>dataSync service"] --> A["Airplane mode<br/>on, off"] --> M["Metered Wi-Fi<br/>on, off"] --> K["Kill the process,<br/>start again"] --> C["Cancel in the<br/>notification"] --> O["Airplane mode:<br/>browse and play"]
 ```
 
-A resume is proven by the offsets the source logs (`download source <id> read <n> at <offset>`): the first read after an interruption must be at 262144 or later. The airplane-mode part starts a new process, finds the banner, Library and the song through the accessibility tree, taps them, and expects the media session to play. Settings it changes (airplane mode, the metered flag) are put back at the end.
+A resume is proven by the offsets the source logs (`download source <id> read <n> at <offset>`): the first read after an interruption must be at 262144 or later. The airplane-mode part starts a new process, finds the banner, Library and the song through the accessibility tree, taps them, and expects the media session to play and the mini player to name the song and its artist. Back online, the banner must go: that proves engine events reach the UI library. The third track is slow on purpose, so Cancel can be tapped in the shade. A run takes about 4 minutes, more on a busy PC (the device encodes the three tones first). On API 37 the emulator's GLES renderer draws striped fills; they aren't ours. Settings it changes (airplane mode, the metered flag) are put back at the end.
 
 ## Playback service checks on the emulator (14.3)
 
