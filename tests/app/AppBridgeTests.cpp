@@ -786,6 +786,54 @@ private slots:
         QCOMPARE(Bridge.GetLike(), QStringLiteral("like"));
     }
 
+    void PlayerBridgeRoutesTheSleepTimerAndShowsTheEngineState() {
+        std::vector<std::pair<QString, long long>> Requests;
+        PlayerBridge::Hooks H;
+        H.SetSleepTimer = [&](const QString& Mode, std::chrono::milliseconds Length) { Requests.emplace_back(Mode, Length.count()); };
+        PlayerBridge Bridge(nullptr, {}, H);
+        QSignalSpy Changed(&Bridge, &PlayerBridge::sleepTimerChanged);
+        QSignalSpy Toasts(&Bridge, &PlayerBridge::toast);
+
+        // Requests go to the hook (the engine in the app); the state waits for the engine's answer.
+        Bridge.startSleepTimer(15);
+        Bridge.startSleepTimer(0);     // clamped to 1 minute
+        Bridge.startSleepTimer(10000); // clamped to 24 hours
+        Bridge.sleepAtEndOfTrack();
+        Bridge.cancelSleepTimer();
+        QCOMPARE(Requests.size(), size_t{5});
+        QCOMPARE(Requests[0], std::make_pair(QStringLiteral("duration"), 15LL * 60000));
+        QCOMPARE(Requests[1].second, 60000LL);
+        QCOMPARE(Requests[2].second, 24LL * 3600000);
+        QCOMPARE(Requests[3].first, QStringLiteral("endOfTrack"));
+        QCOMPARE(Requests[4].first, QStringLiteral("off"));
+        QVERIFY(!Bridge.IsSleepTimerActive());
+        QCOMPARE(Changed.count(), 0);
+
+        // The engine's state shows as is; a repeat changes nothing.
+        using namespace std::chrono_literals;
+        const SleepTimerState Running{.Mode = SleepTimerMode::Duration, .Remaining = 8s, .Length = 60s, .bFading = true};
+        Bridge.ApplySleepTimer(Running, false);
+        Bridge.ApplySleepTimer(Running, false);
+        QCOMPARE(Changed.count(), 1);
+        QVERIFY(Bridge.IsSleepTimerActive());
+        QCOMPARE(Bridge.GetSleepTimerMode(), QStringLiteral("duration"));
+        QCOMPARE(Bridge.GetSleepTimerRemaining(), qint64{8000});
+        QVERIFY(Bridge.IsSleepTimerFading());
+        QCOMPARE(Toasts.count(), 0);
+
+        // It fired: off, and a toast says why the music stopped.
+        Bridge.ApplySleepTimer({}, true);
+        QVERIFY(!Bridge.IsSleepTimerActive());
+        QCOMPARE(Bridge.GetSleepTimerMode(), QStringLiteral("off"));
+        QCOMPARE(Toasts.count(), 1);
+        QCOMPARE(Toasts.at(0).at(0).toString(), QStringLiteral("Sleep timer: paused"));
+
+        Bridge.ApplySleepTimer(SleepTimerState{.Mode = SleepTimerMode::EndOfTrack, .Remaining = 30s}, false);
+        QCOMPARE(Bridge.GetSleepTimerMode(), QStringLiteral("endOfTrack"));
+        Bridge.ApplySleepTimer({}, true);
+        QCOMPARE(Toasts.at(1).at(0).toString(), QStringLiteral("Sleep timer: stopped at the end of the song"));
+    }
+
     void PlayerBridgeDrivesShuffleRepeatAndSavesTheQueue() {
         QueueModel Queue;
         Queue.SetQueue({MakeTrack("aaaaaaaaaaa", "A"), MakeTrack("bbbbbbbbbbb", "B"), MakeTrack("aaaaaaaaaaa", "A again")}, 0,
@@ -1321,6 +1369,46 @@ private slots:
         QVERIFY(P.simulate({{"reset", true}}));
         QVERIFY(!P.IsBatteryOptimized());
         QVERIFY(P.GetLastShare().isEmpty());
+    }
+
+    // v22 (ADR-0342): the five keys become the engine's network policy, at startup and live.
+    void PhoneDataSettingsBecomeTheNetworkPolicy() {
+        // Defaults: Wi-Fi Auto, mobile Normal, no mobile prefetch, downloads on Wi-Fi only.
+        NetworkPolicySettings P = SettingsBridge::NetworkPolicyFrom("auto", "normal", false, true, "normal", true);
+        QCOMPARE(P.UnmeteredQuality, AudioQuality::Auto);
+        QCOMPARE(P.MeteredQuality, AudioQuality::Normal);
+        QVERIFY(!P.bMeteredPrefetch);
+        QVERIFY(P.bDownloadsUnmeteredOnly);
+        QVERIFY(P.DownloadQuality == AudioQuality::Normal);
+        // Mobile "auto" is "Same as on Wi-Fi"; "high" is an explicit High (not capped by Data Saver).
+        QCOMPARE(SettingsBridge::NetworkPolicyFrom("low", "auto", false, true, "normal", true).MeteredQuality, AudioQuality::Low);
+        QCOMPARE(SettingsBridge::NetworkPolicyFrom("auto", "high", true, false, "high", true).MeteredQuality, AudioQuality::High);
+        P = SettingsBridge::NetworkPolicyFrom("normal", "low", true, false, "high", true);
+        QCOMPARE(P.UnmeteredQuality, AudioQuality::Normal);
+        QVERIFY(P.bMeteredPrefetch);
+        QVERIFY(!P.bDownloadsUnmeteredOnly);
+        QVERIFY(P.DownloadQuality == AudioQuality::High);
+        // The desktop keeps downloading at the engine's Auto, as before v22.
+        QVERIFY(!SettingsBridge::NetworkPolicyFrom("auto", "normal", false, true, "high", false).DownloadQuality.has_value());
+
+        QTemporaryDir Dir;
+        const std::filesystem::path File = Dir.filePath("settings.json").toStdWString();
+        {
+            SettingsBridge Bridge(File, nullptr);
+            QCOMPARE(Bridge.setValue("network.mobile_quality", QStringLiteral("high")), QString());
+            QCOMPARE(Bridge.setValue("network.mobile_prefetch", true), QString());
+            QCOMPARE(Bridge.setValue("downloads.wifi_only", false), QString());
+            QCOMPARE(Bridge.setValue("playback.quality", QStringLiteral("low")), QString());
+        }
+        Settings Saved;
+        QVERIFY(Saved.Load(File));
+        EngineOptions Options;
+        SettingsBridge::ApplyToEngineOptions(Saved, Options);
+        QCOMPARE(Options.Quality, AudioQuality::Low);
+        QCOMPARE(Options.MeteredQuality, AudioQuality::High);
+        QVERIFY(Options.bMeteredPrefetch);
+        QVERIFY(!Options.bDownloadsUnmeteredOnly);
+        QCOMPARE(Options.DownloadQuality.has_value(), SettingsBridge::IsPhoneBuild());
     }
 
     // ADR-0150 / ADR-0152: the motion and sidebar keys are allowlisted, validated and applied live.
@@ -2070,7 +2158,8 @@ private slots:
         QVERIFY(Bridge.setValue("jam.server_url", "  wss://jam.example.org/room  ").isEmpty());
         QVERIFY(Bridge.setValue("cache.max_mb", 512).isEmpty());
         QCOMPARE(Changed.count(), 6);
-        QVERIFY(Bridge.needsRestart("playback.quality"));
+        QVERIFY(!Bridge.needsRestart("playback.quality")); // live since v22 (Engine::SetNetworkPolicy)
+        QVERIFY(Bridge.needsRestart("playback.exclusive"));
         QVERIFY(!Bridge.needsRestart("playback.crossfade_seconds"));
         QVERIFY(Bridge.choices("startup.page").contains("library"));
 

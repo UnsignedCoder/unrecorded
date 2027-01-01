@@ -34,6 +34,7 @@ add_executable(ytm_engine_tests
         engine/Auth/LoginProfileTests.cpp
         engine/Auth/PlatformLoginTests.cpp
         engine/Net/HttpClientTests.cpp
+        engine/Net/NetworkPolicyTests.cpp
         engine/InnerTube/InnerTubeTests.cpp
         engine/InnerTube/ParserTests.cpp
         engine/InnerTube/PagesV3Tests.cpp
@@ -81,6 +82,7 @@ add_executable(ytm_engine_tests
         engine/Playback/FallbackViewTests.cpp
         engine/Playback/PlaybackReporterTests.cpp
         engine/Playback/PlaybackControllerTests.cpp
+        engine/Playback/SleepTimerTests.cpp
         engine/Playback/TrackTransitionTests.cpp
         engine/Api/EngineApiTests.cpp
         engine/Api/EngineLayoutTests.cpp

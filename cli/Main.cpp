@@ -121,8 +121,11 @@ namespace {
         explicit StreamStack(CliSession& Session) : Resolver(Session.Http, Session.InnerTube, Solver, Paths::GetCacheDir() / "player") {}
     };
 
-    /** @brief Parses "normal" / "low"; anything else is Auto. */
+    /** @brief Parses "normal" / "low" / "high"; anything else is Auto. */
     AudioQuality ParseQuality(std::string_view Text) {
+        if (Text == "high") {
+            return AudioQuality::High;
+        }
         if (Text == "normal") {
             return AudioQuality::Normal;
         }
@@ -205,7 +208,7 @@ namespace {
                     "  play-file <file.m4a> [volume] [--spectrum]\n"
                     "                                  play a local MP4/AAC file through the engine\n"
                     "                                  (--spectrum: print the visualizer's bands)\n"
-                    "  resolve <videoId> [auto|normal|low]  resolve a playable stream (no audio)\n"
+                    "  resolve <videoId> [auto|normal|low|high]  resolve a playable stream (no audio)\n"
                     "  record-player                   save the current player + solver outputs to local/fixtures (3.2.5)\n"
                     "  canary [videoId]                stream health check: resolve, fetch the head + a deep range\n"
                     "  play [--volume v] [--exclusive] [--native|--fallback] [--spectrum] <videoId...>\n"

@@ -192,6 +192,7 @@ qt_add_qml_module(ytm_ui
             qml/mobile/MCard.qml
             qml/mobile/MChip.qml
             qml/mobile/MChoiceSheet.qml
+            qml/mobile/MSleepTimerSheet.qml
             qml/mobile/MConfirmSheet.qml
             qml/mobile/MContextSheet.qml
             qml/mobile/MDemoContent.qml
@@ -334,6 +335,7 @@ qt_add_qml_module(ytm_ui
             qml/design/icons/grid-view.svg
             qml/design/icons/list-view.svg
             qml/design/icons/sort.svg
+            qml/design/icons/sleep-timer.svg
             resources/themes/amoled.json
             resources/themes/catppuccin_mocha.json
             resources/themes/daylight.json

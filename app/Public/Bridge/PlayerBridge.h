@@ -18,6 +18,7 @@
 #include "engine/Public/Core/EventBus.h"
 #include "engine/Public/Core/Result.h"
 #include "engine/Public/Playback/PlaybackController.h"
+#include "engine/Public/Playback/SleepTimer.h"
 
 class QQmlEngine;
 class QJSEngine;
@@ -97,6 +98,14 @@ namespace unsignedhx {
         /** Last mini player window position (screen coordinates), and whether one is saved. */
         Q_PROPERTY(QPoint miniPlayerPosition READ GetMiniPlayerPosition WRITE setMiniPlayerPosition NOTIFY miniPlayerPositionChanged)
         Q_PROPERTY(bool miniPlayerPositionSaved READ IsMiniPlayerPositionSaved NOTIFY miniPlayerPositionChanged)
+        /** v22 sleep timer (ADR-0346): running. */
+        Q_PROPERTY(bool sleepTimerActive READ IsSleepTimerActive NOTIFY sleepTimerChanged)
+        /** "off", "duration" or "endOfTrack". */
+        Q_PROPERTY(QString sleepTimerMode READ GetSleepTimerMode NOTIFY sleepTimerChanged)
+        /** Time left in ms (duration: until the pause; end of track: of the track, 0 while unknown). */
+        Q_PROPERTY(qint64 sleepTimerRemaining READ GetSleepTimerRemaining NOTIFY sleepTimerChanged)
+        /** The last 10 s: the volume is fading out. */
+        Q_PROPERTY(bool sleepTimerFading READ IsSleepTimerFading NOTIFY sleepTimerChanged)
 
     public:
         /** Engine-dependent actions; defaults call the Engine. Replaced in tests. */
@@ -107,6 +116,11 @@ namespace unsignedhx {
             std::function<void(const std::string& Title, const std::vector<std::string>& VideoIds, std::function<void(Result<std::string>)> Done)> CreatePlaylist;
             /** A Google session is loaded (rating and saving playlists need one). */
             std::function<bool()> IsSignedIn;
+            /**
+             * Sleep timer request: Mode "duration" (Length), "endOfTrack" or "off". Unset in no-engine
+             * mode: the bridge shows the request itself (QML tests, previews).
+             */
+            std::function<void(const QString& Mode, std::chrono::milliseconds Length)> SetSleepTimer;
         };
 
         /** @param InEngine The engine, or null (no-engine mode: tests, skin previews). */
@@ -148,6 +162,20 @@ namespace unsignedhx {
         bool IsSavingQueue() const { return bSavingQueue; }
         QPoint GetMiniPlayerPosition() const { return MiniPlayerPos; }
         bool IsMiniPlayerPositionSaved() const { return bMiniPlayerPosSaved; }
+        bool IsSleepTimerActive() const { return Sleep.Mode != SleepTimerMode::Off; }
+        QString GetSleepTimerMode() const;
+        qint64 GetSleepTimerRemaining() const { return Sleep.Remaining.count(); }
+        bool IsSleepTimerFading() const { return Sleep.bFading; }
+
+        // --- Sleep timer (v22, ADR-0346) ---
+        /** @brief Pause after Minutes (1..1440), fading out over the last 10 s. Replaces a running timer. */
+        Q_INVOKABLE void startSleepTimer(int Minutes);
+        /** @brief Stop when the current track ends. */
+        Q_INVOKABLE void sleepAtEndOfTrack();
+        /** @brief Turn the sleep timer off. */
+        Q_INVOKABLE void cancelSleepTimer();
+        /** @brief Applies an engine sleep-timer state (GUI thread). Public for tests. bEnded: it fired (a toast says so). */
+        void ApplySleepTimer(const SleepTimerState& State, bool bEnded);
 
         // --- Transport ---
         Q_INVOKABLE void togglePause();
@@ -208,6 +236,7 @@ namespace unsignedhx {
         void queueStateChanged();
         void savingQueueChanged();
         void miniPlayerPositionChanged();
+        void sleepTimerChanged();
         /** Result of saveQueueAsPlaylist. */
         void queueSaved(bool ok, const QString& message, const QString& playlistId);
         /** A non-blocking message for the toast area. */
@@ -252,6 +281,10 @@ namespace unsignedhx {
         bool bSavingQueue = false;
         QPoint MiniPlayerPos;
         bool bMiniPlayerPosSaved = false;
+        /** The engine's sleep timer as last reported. */
+        SleepTimerState Sleep;
+        /** Routes a sleep-timer request to the engine, the hook or (no-engine mode) the bridge itself. */
+        void RequestSleepTimer(const QString& Mode, std::chrono::milliseconds Length);
         /** Optimistic seek target (-1 = none) and when to stop waiting for the engine to reach it. */
         qint64 PendingSeekMs = -1;
         std::chrono::steady_clock::time_point PendingSeekUntil;

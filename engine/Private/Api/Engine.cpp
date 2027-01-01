@@ -53,10 +53,12 @@
 #include "engine/Public/Crypto/KeystoreEnvelope.h"
 #include "engine/Public/Net/SystemProxy.h"
 #include "engine/Public/Net/NetworkMonitor.h"
+#include "engine/Public/Net/NetworkPolicy.h"
 #include "engine/Public/Net/PlatformNetConfig.h"
 #include "engine/Public/Playback/FallbackBackend.h"
 #include "engine/Public/Playback/NativeBackend.h"
 #include "engine/Public/Playback/PlaybackReporter.h"
+#include "engine/Public/Playback/SleepTimer.h"
 #include "engine/Public/Stream/CipherSolver.h"
 #include "engine/Public/Stream/JsSandbox.h"
 #include "engine/Public/Stream/StreamSource.h"
@@ -232,6 +234,61 @@ struct Engine::Impl {
     std::unique_ptr<PlaybackController> Controller;
     /** Offline downloads (null without an audio cache). Joined before the cache goes away. */
     std::unique_ptr<OfflineDownloader> Downloads;
+    /** v22 sleep timer (ADR-0344). After Controller: destroyed first, its hooks call the controller. */
+    std::unique_ptr<SleepTimer> Sleep;
+
+    // --- Network policy (v22, ADR-0342) ---
+    /** Serialises ApplyNetworkPolicy (decide, apply, publish) and shutdown. */
+    std::mutex PolicyApplyMutex;
+    /** Guards PolicySettings and Policy. */
+    mutable std::mutex PolicyMutex;
+    NetworkPolicySettings PolicySettings;
+    /** The decision last applied (nullopt before the first). */
+    std::optional<NetworkPolicyDecision> Policy;
+    /** Set in ~Engine: no more applies (the controller is going away). Guarded by PolicyApplyMutex. */
+    bool bPolicyStopped = false;
+
+    /** The current decision (or what it would be before the first apply). */
+    NetworkPolicyDecision CurrentPolicy() const {
+        std::scoped_lock Lock(PolicyMutex);
+        if (Policy) {
+            return *Policy;
+        }
+        return DecideNetworkPolicy(PolicySettings, NetworkConditions{.Kind = Network ? Network->GetKind() : NetworkKind::Unmetered,
+                                                                     .bDataSaver = Network && Network->IsDataSaver()});
+    }
+
+    /** Re-decides from the settings and the network; applies and publishes a changed decision. Any thread. */
+    void ApplyNetworkPolicy() {
+        std::scoped_lock Serial(PolicyApplyMutex);
+        if (bPolicyStopped || !Network) {
+            return;
+        }
+        const NetworkConditions Conditions{.Kind = Network->GetKind(), .bDataSaver = Network->IsDataSaver()};
+        NetworkPolicyDecision Next;
+        bool bChanged = false;
+        {
+            std::scoped_lock Lock(PolicyMutex);
+            Next = DecideNetworkPolicy(PolicySettings, Conditions);
+            bChanged = !Policy || *Policy != Next;
+            Policy = Next;
+        }
+        if (Native) {
+            Native->SetQuality(Next.StreamQuality);
+        }
+        if (Controller) {
+            Controller->SetPrefetchAllowed(Next.bPrefetch);
+        }
+        if (Downloads) {
+            Downloads->SetHeld(!Next.bDownloads);
+        }
+        if (bChanged) {
+            YTM_LOG(LogNet, Info, "Network policy: {}{}, stream {}, prefetch {}, downloads {} ({})", ToString(Next.Kind),
+                    Next.bDataSaver ? " + Data Saver" : "", ToString(Next.StreamQuality), Next.bPrefetch ? "on" : "off",
+                    Next.bDownloads ? "on" : "waiting", ToString(Next.DownloadQuality));
+            Bus.Publish(Events::NetworkPolicyChanged{Next});
+        }
+    }
     /** The built-in assistant (13.7): its own pool and HttpClient; `<DataDir>/assistant`. */
     // The assistant folder holds the sealed API keys (keys/): never backed up on Android
     // (`no_backup/`, ADR-0259); the same folder as before on desktop, where both roots are one.
@@ -853,6 +910,17 @@ Engine::~Engine() {
     if (Pimpl->Host) {
         Pimpl->Host->SetNetworkListener({}); // returns once no host callback still runs against Network
     }
+    if (Pimpl->Network) {
+        Pimpl->Network->SetConditionsCallback({});
+    }
+    {
+        std::scoped_lock Lock(Pimpl->PolicyApplyMutex); // waits out an apply in flight (the desktop poller's thread)
+        Pimpl->bPolicyStopped = true;
+    }
+    if (Pimpl->Controller) {
+        Pimpl->Controller->SetStoppedAfterTrackCallback({});
+    }
+    Pimpl->Sleep.reset(); // joins the timer thread; its hooks use the controller
     struct ClearHost {
         std::shared_ptr<IAndroidHost> Host;
         ~ClearHost() {
@@ -899,6 +967,11 @@ Result<std::unique_ptr<Engine>> Engine::Create(const EngineOptions& Options, std
     std::unique_ptr<Engine> Self(new Engine());
     Impl& I = *Self->Pimpl;
     I.Options = Options;
+    I.PolicySettings = NetworkPolicySettings{.UnmeteredQuality = Options.Quality,
+                                             .MeteredQuality = Options.MeteredQuality,
+                                             .bMeteredPrefetch = Options.bMeteredPrefetch,
+                                             .bDownloadsUnmeteredOnly = Options.bDownloadsUnmeteredOnly,
+                                             .DownloadQuality = Options.DownloadQuality};
     // v21 (ADR-0251): with a platform host, online/offline comes from its network callback.
     if (Host) {
         // Secrets first (ADR-0287): CredentialStore and the cache key below open UNRA envelopes
@@ -991,7 +1064,8 @@ Result<std::unique_ptr<Engine>> Engine::Create(const EngineOptions& Options, std
                          if (!I.InnerTube.HasSession()) {
                              return MakeError(ErrorCode::NotSignedIn, "prefetch needs a signed-in session");
                          }
-                         return DownloadStream(I.Resolver, I.Http, Id, Token);
+                         // v22: prefetched copies get the quality a stream would on this network.
+                         return DownloadStream(I.Resolver, I.Http, Id, Token, I.CurrentPolicy().StreamQuality);
                      },
                      .OnInstance = [&I](const PlaybackInstanceEvent& E) { I.OnInstance(E); },
                  });
@@ -1005,10 +1079,30 @@ Result<std::unique_ptr<Engine>> Engine::Create(const EngineOptions& Options, std
                 if (!I.InnerTube.HasSession()) {
                     return MakeError(ErrorCode::NotSignedIn, "downloads need a signed-in session"); // ADR-0017: signed-out streams stop after a minute
                 }
-                return DownloadStream(I.Resolver, I.Http, Id, Token);
+                return DownloadStream(I.Resolver, I.Http, Id, Token, I.CurrentPolicy().DownloadQuality);
             },
             [&I](const DownloadProgress& P) { I.Bus.Publish(Events::DownloadProgressChanged{P}); });
     }
+    // v22 sleep timer (ADR-0344): the fade is the controller's sleep gain; end of track is its stop-after-track.
+    I.Sleep = std::make_unique<SleepTimer>(SleepTimer::Hooks{
+        .Now = {},
+        .TrackRemaining = [&I]() -> std::optional<std::chrono::milliseconds> {
+            const PlaybackSnapshot S = I.Controller->GetSnapshot();
+            if (!S.Current || S.Duration.count() <= 0 || (S.State != PlayerState::Playing && S.State != PlayerState::Paused)) {
+                return std::nullopt;
+            }
+            return std::max(std::chrono::milliseconds{0}, S.Duration - I.Controller->GetLivePosition());
+        },
+        .SetGain = [&I](const float Gain) { I.Controller->SetSleepGain(Gain); },
+        .Pause = [&I] { I.Controller->SetPaused(true); },
+        .SetStopAfterTrack = [&I](const bool bEnabled) { I.Controller->SetStopAfterTrack(bEnabled); },
+        .OnChanged = [&I](const SleepTimerState& State, const bool bEnded) { I.Bus.Publish(Events::SleepTimerChanged{State, bEnded}); },
+    });
+    I.Controller->SetStoppedAfterTrackCallback([&I] {
+        if (I.Sleep) {
+            I.Sleep->OnStoppedAfterTrack();
+        }
+    });
     I.Controller->SetChangeCallback([&I](const PlaybackSnapshot& S) {
         I.Bus.Publish(Events::PlaybackChanged{S});
         // v16: remember the song and position, so the next start shows it where it was. Saved at
@@ -1036,6 +1130,9 @@ Result<std::unique_ptr<Engine>> Engine::Create(const EngineOptions& Options, std
         }
     });
     I.Network->SetChangeCallback([&I](bool bOnline) { I.Bus.Publish(Events::NetworkChanged{bOnline}); });
+    // v22 (ADR-0342): quality, prefetch and downloads follow the network kind and Data Saver.
+    I.Network->SetConditionsCallback([&I] { I.ApplyNetworkPolicy(); });
+    I.ApplyNetworkPolicy();
     I.CueRestored(); // v16: the last song shows in the player, paused where it was (nothing loads until play)
     I.Library.SetUpdatedCallback([&I](std::shared_ptr<const LibrarySnapshot> Snapshot) { I.OnLibrary(std::move(Snapshot)); });
     I.Scheduler = std::make_unique<LibrarySyncScheduler>(
@@ -1770,7 +1867,14 @@ void Engine::SetDownloaded(const std::string& VideoId, const bool bDownloaded, C
             if (!I.InnerTube.HasSession()) {
                 return MakeError(ErrorCode::NotSignedIn, "sign in to download");
             }
-            Result<DownloadedTrack> Fetched = DownloadStream(I.Resolver, I.Http, VideoId, Token);
+            // v22 (ADR-0343): an explicit download obeys "Download using mobile data" too.
+            const NetworkPolicyDecision Policy = I.CurrentPolicy();
+            if (!Policy.bDownloads) {
+                return MakeError(ErrorCode::NetworkUnavailable, Policy.Kind == NetworkKind::Metered
+                                                                    ? "downloads wait for Wi-Fi (Settings: Download using mobile data)"
+                                                                    : "offline");
+            }
+            Result<DownloadedTrack> Fetched = DownloadStream(I.Resolver, I.Http, VideoId, Token, Policy.DownloadQuality);
             if (!Fetched) {
                 return std::unexpected(Fetched.error());
             }
@@ -1802,6 +1906,42 @@ void Engine::SetCrossfadeSeconds(const int Seconds) {
 
 void Engine::SetGapless(const bool bEnabled) {
     Pimpl->Controller->SetGapless(bEnabled);
+}
+
+void Engine::SetNetworkPolicy(const NetworkPolicySettings& Settings) {
+    {
+        std::scoped_lock Lock(Pimpl->PolicyMutex);
+        if (Pimpl->PolicySettings == Settings) {
+            return;
+        }
+        Pimpl->PolicySettings = Settings;
+    }
+    Pimpl->ApplyNetworkPolicy();
+}
+
+NetworkPolicySettings Engine::GetNetworkPolicySettings() const {
+    std::scoped_lock Lock(Pimpl->PolicyMutex);
+    return Pimpl->PolicySettings;
+}
+
+NetworkPolicyDecision Engine::GetNetworkPolicy() const {
+    return Pimpl->CurrentPolicy();
+}
+
+void Engine::SetSleepTimer(const std::chrono::milliseconds Length) {
+    Pimpl->Sleep->Start(Length);
+}
+
+void Engine::SetSleepTimerEndOfTrack() {
+    Pimpl->Sleep->StartEndOfTrack();
+}
+
+void Engine::CancelSleepTimer() {
+    Pimpl->Sleep->Cancel();
+}
+
+SleepTimerState Engine::GetSleepTimer() const {
+    return Pimpl->Sleep->GetState();
 }
 
 MusicApi& Engine::Music() { return Pimpl->Api; }

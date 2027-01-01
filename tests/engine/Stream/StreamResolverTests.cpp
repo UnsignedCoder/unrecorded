@@ -94,6 +94,9 @@ TEST(StreamParsing, ParsesPlayerResponseAndSelectsAac) {
     std::vector<AudioFormat> Premium = {{.Itag = 140, .MimeType = "audio/mp4"}, {.Itag = 141, .MimeType = "audio/mp4"}};
     EXPECT_EQ(SelectFormat(Premium, AudioQuality::Auto)->Itag, 141);
     EXPECT_EQ(SelectFormat(Premium, AudioQuality::Normal)->Itag, 140);
+    EXPECT_EQ(SelectFormat(Premium, AudioQuality::High)->Itag, 141);
+    EXPECT_EQ(SelectFormat(Premium, AudioQuality::Low)->Itag, 140) << "no 139 offered";
+    EXPECT_EQ(SelectFormat(Info.AudioFormats, AudioQuality::High)->Itag, 140) << "High falls back to 128k like Auto";
 }
 
 TEST(StreamParsing, MapsPlayabilityFailures) {

@@ -11,6 +11,7 @@
 #include <QtQml/qqmlregistration.h>
 
 #include "engine/Public/Core/EventBus.h"
+#include "engine/Public/Net/NetworkPolicy.h"
 
 class QQmlEngine;
 class QJSEngine;
@@ -91,6 +92,16 @@ namespace unsignedhx {
         static QString ValidateJamServerUrl(const QString& Url);
         /** @brief Reads the startup-time keys (quality, device, exclusive, cache size, normalisation, crossfade) into Options. */
         static void ApplyToEngineOptions(const Settings& Store, EngineOptions& Options);
+        /**
+         * @brief v22 network policy (ADR-0342) from the stored keys: `playback.quality` (Wi-Fi),
+         *        `network.mobile_quality` ("auto" = same as on Wi-Fi), `network.mobile_prefetch`,
+         *        `downloads.wifi_only`, `downloads.quality`. Values must be sanitised already.
+         * @param bPhone False (the desktop): downloads keep the engine's Auto quality, as before v22.
+         */
+        static NetworkPolicySettings NetworkPolicyFrom(const QString& WifiQuality, const QString& MobileQuality, bool bMobilePrefetch, bool bWifiOnly,
+                                                       const QString& DownloadQuality, bool bPhone);
+        /** @brief True on Android: the phone-only keys (download quality) reach the engine. */
+        static bool IsPhoneBuild();
         /** @brief Applies saved per-category log levels (unknown categories and levels are ignored). */
         static void ApplyLogLevels(const Settings& Store);
         /**

@@ -10,8 +10,10 @@
 #include "engine/Public/Library/LibraryCache.h"
 #include "engine/Public/Library/LibrarySyncScheduler.h"
 #include "engine/Public/Migration/MigrationService.h"
+#include "engine/Public/Net/NetworkPolicy.h"
 #include "engine/Public/Playback/BackendPolicy.h"
 #include "engine/Public/Playback/PlaybackController.h"
+#include "engine/Public/Playback/SleepTimer.h"
 
 /**
  * Engine API v1 events (docs/ENGINE_API.md, "Event catalogue").
@@ -78,6 +80,25 @@ namespace unsignedhx::Events {
     /** Network went offline or came back. */
     struct NetworkChanged {
         bool bOnline = true;
+    };
+
+    /**
+     * v22: what the engine does on the current network changed (ADR-0342): the network kind,
+     * Data Saver or the user's per-network settings moved the stream quality, prefetch or
+     * downloads. Also sent once at startup.
+     */
+    struct NetworkPolicyChanged {
+        NetworkPolicyDecision Decision;
+    };
+
+    /**
+     * v22: the sleep timer started, stopped or ticked (ADR-0344). At most once per second while
+     * it runs, plus every start, cancel and expiry. bEnded: it fired (paused or stopped after the
+     * track); State.Mode is Off then.
+     */
+    struct SleepTimerChanged {
+        SleepTimerState State;
+        bool bEnded = false;
     };
 
     /** A new library snapshot is live (`library-updated`). */

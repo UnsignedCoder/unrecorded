@@ -531,4 +531,117 @@ TestCase {
                 verify(item.width >= 47.5 && item.height >= 47.5, `${item.objectName || item.text} at 200 % (${data.tag})`)
         }
     }
+
+    // --- The sleep timer (14.8.3, ADR-0346): the glyph, the ⋮ entry and the sheet ---
+    function openSleepSheet(shell) {
+        const sheet = findChild(shell, "sleepTimerSheet")
+        verify(sheet)
+        tryVerify(() => sheet.opened)
+        const panel = findChild(sheet, "sheetPanel")
+        tryVerify(() => Math.abs(panel.y - sheet.restY) < 1)
+        waitForRendering(shell)
+        return sheet
+    }
+
+    function test_sleepGlyphShowsTheTimeLeft() {
+        const shell = makeShell()
+        const np = openPlayer(shell)
+        const glyph = findChild(np, "nowPlayingSleep")
+        verify(glyph)
+        verify(!glyph.visible || glyph.height === 0, "hidden while no timer runs")
+        shell.player.startSleepTimer(15)
+        tryVerify(() => glyph.visible && glyph.height > 0)
+        waitForRendering(shell)
+        compare(findChild(np, "nowPlayingSleepText").text, "15:00")
+        const text = findChild(np, "nowPlayingSleepText")
+        verify(text.width > 20 && glyph.width >= text.x + text.width, "the time left is laid out: " + glyph.width)
+        const artist = findChild(np, "nowPlayingArtist")
+        verify(glyph.y >= artist.y + artist.height, "under the artist")
+        shell.player.sleepAtEndOfTrack()
+        compare(findChild(np, "nowPlayingSleepText").text, "End of song")
+        compare(glyph.Accessible.name, "Sleep timer: stops at the end of the song")
+        shell.player.cancelSleepTimer()
+        tryVerify(() => !glyph.visible || glyph.height === 0)
+    }
+
+    function test_moreMenuOpensTheSleepTimerSheet() {
+        const shell = makeShell()
+        const np = openPlayer(shell)
+        mouseClick(findChild(np, "nowPlayingMore"))
+        const menu = shell.menuHost.sheet
+        verify(menu.opened)
+        const entry = menu.entries.find(e => e.text === "Sleep timer")
+        verify(entry, "Sleep timer in " + menu.entries.map(e => e.text))
+        menu.choose(entry)
+        verify(!menu.opened)
+        const sheet = openSleepSheet(shell)
+        verify(!findChild(sheet, "sleep_off").visible)
+        mouseClick(findChild(sheet, "sleep_30"))
+        verify(!sheet.opened)
+        verify(shell.player.sleepTimerActive)
+        compare(shell.player.sleepTimerRemaining, 30 * 60000)
+        tryCompare(findChild(np, "nowPlayingSleepText"), "text", "30:00")
+    }
+
+    function test_trackMenusElsewhereHaveNoSleepTimer() {
+        const shell = makeShell()
+        shell.menuHost.openTrack(tc.demoQueue[1], null, 0, 0)
+        const menu = shell.menuHost.sheet
+        verify(menu.opened)
+        verify(menu.entries.every(e => e.text.indexOf("Sleep timer") < 0))
+    }
+
+    function test_sleepSheetEndOfSongCustomAndTurnOff() {
+        const shell = makeShell()
+        const np = openPlayer(shell)
+        shell.player.startSleepTimer(10)
+        const glyph = findChild(np, "nowPlayingSleep")
+        tryVerify(() => glyph.visible && glyph.height > 0)
+        waitForRendering(shell) // the title column places the glyph at the next frame
+        const asked = spyOn(np, "sleepTimerRequested")
+        mouseClick(glyph) // the glyph opens the sheet too
+        compare(asked.count, 1)
+        let sheet = openSleepSheet(shell)
+        compare(findChild(sheet, "sleepTimerStatus").text, "Pauses in 10:00")
+        verify(findChild(sheet, "sleep_off").visible)
+        mouseClick(findChild(sheet, "sleep_endOfTrack"))
+        compare(shell.player.sleepTimerMode, "endOfTrack")
+        tryCompare(findChild(np, "nowPlayingSleepText"), "text", "End of song")
+
+        sheet.open(glyph)
+        sheet = openSleepSheet(shell)
+        compare(findChild(sheet, "sleepTimerStatus").text, "Stops at the end of this song")
+        // Custom: 90 minutes, 5-minute steps up to 2 hours, 15-minute steps beyond.
+        compare(sheet.customMinutes, 90)
+        const custom = findChild(sheet, "sleep_custom")
+        compare(custom.title, "1 h 30 min")
+        mouseClick(findChild(sheet, "sleepCustomMore"))
+        compare(sheet.customMinutes, 95)
+        for (let i = 0; i < 5; ++i)
+            sheet.stepCustom(1)
+        compare(sheet.customMinutes, 120)
+        sheet.stepCustom(1)
+        compare(sheet.customMinutes, 135)
+        compare(custom.title, "2 h 15 min")
+        sheet.stepCustom(-1)
+        compare(sheet.customMinutes, 120)
+        compare(custom.title, "2 hours")
+        mouseClick(findChild(sheet, "sleepCustomLess"))
+        compare(sheet.customMinutes, 115)
+        verify(sheet.opened, "the steppers keep the sheet open")
+        for (let i = 0; i < 40; ++i)
+            sheet.stepCustom(-1)
+        compare(sheet.customMinutes, 5)
+        verify(!findChild(sheet, "sleepCustomLess").enabled)
+        sheet.customMinutes = 45
+        sheet.start(sheet.customMinutes)
+        compare(shell.player.sleepTimerMode, "duration")
+        compare(shell.player.sleepTimerRemaining, 45 * 60000)
+
+        sheet.open(glyph)
+        sheet = openSleepSheet(shell)
+        mouseClick(findChild(sheet, "sleep_off"))
+        verify(!shell.player.sleepTimerActive)
+        tryVerify(() => !glyph.visible || glyph.height === 0)
+    }
 }
