@@ -24,11 +24,11 @@ namespace unsignedhx {
         /** YouTube video id. */
         std::string VideoId;
         /** Title, as shown when the download was asked for. */
-        std::string Title;
+        std::string Title{};
         /** Artists, joined for display. */
-        std::string Artists;
+        std::string Artists{};
         /** Cover URL (the image cache has it offline once it was shown). */
-        std::string Thumbnail;
+        std::string Thumbnail{};
 
         bool operator==(const DownloadTrack&) const = default;
     };
@@ -40,7 +40,7 @@ namespace unsignedhx {
         /** It failed: it waits for the user to try again. */
         bool bFailed = false;
         /** Why (our own text). */
-        std::string Error;
+        std::string Error{};
 
         bool operator==(const QueuedDownload&) const = default;
     };

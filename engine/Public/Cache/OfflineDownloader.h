@@ -63,7 +63,7 @@ namespace unsignedhx {
         /** Size of the whole file (0 until known). */
         std::uint64_t TotalBytes = 0;
         /** Why it failed. */
-        std::string Error;
+        std::string Error{};
     };
 
     /** @brief The queue in one look, for a notification or a header (v24). Cheap: no list copy. */
