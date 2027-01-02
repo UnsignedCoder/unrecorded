@@ -59,6 +59,21 @@ flowchart TD
 - **Eviction:** LRU to a size limit, after every Store, when a download is released and at startup (the limit may have been lowered while the app was closed). The limit (Settings > Storage) applies to the cache only: pinned offline downloads are never evicted and don't count toward it, so they can't push played songs out (ADR-0240). Settings shows the cache and the downloads as two separate sizes.
 - **Loudness:** each row keeps YouTube's `loudnessDb` for the track (`l`, finite and within ±100 dB), so a cached or downloaded play is normalised like a streamed one. Rows stored before this have none and play without normalisation until they are cached again.
 - **Offline downloads** (`OfflineDownloader`, API v3, plan 7.7.1): "Download" on a playlist or album queues its tracks on one worker thread. Each track that is already cached is just pinned; others are fetched whole through `DownloadStream` (sequential, so a long playlist never becomes a burst), stored and pinned. Signed out it refuses (ADR-0017: signed-out streams stop after about a minute), and each failure is counted in `Events::DownloadProgressChanged`. Unpinning leaves the file as ordinary cache for LRU to evict later.
+- **Resume (ADR-0354):** a download writes every 256 KiB to `<name>.part` as its own sealed record. The next attempt resolves the stream again and compares format, total size and `lmt` with the sealed header: the same file continues after the last record that authenticates, anything else starts over. The finished track goes through `Store` as before, then the partial file is deleted.
+
+```mermaid
+flowchart LR
+    R["Resolve the stream"] --> C{"Header matches<br/>itag, size, lmt?"}
+    C -->|no| N["Start over"]
+    C -->|yes| V["Authenticate the records,<br/>cut off at the first bad one"]
+    V --> G["Fetch from there"]
+    N --> G
+    G -->|"each 256 KiB"| P["Append a sealed record"]
+    P --> G
+    G -->|complete| S["Store .ytmc, pin,<br/>delete .part"]
+```
+
+- **The queue and titles** are in the sealed inventory (title, artists, cover URL per download; the unfinished queue in order), so both survive a restart and neither is readable on disk. The startup sweep deletes partial files without a queued track.
 - **ThumbnailCache:** disk + memory LRU, size variants through URL params (`=w544-h544`), host allowlist. Disk files are written atomically. At construction, `.tmp` leftovers are deleted and the disk is trimmed to its cap. After that, every insert adds to a running total and trims again once the total passes the cap. A file trimmed between lookup and read is re-fetched rather than served empty.
 - **LyricsCache:** stores provider results with source attribution (see `LYRICS.md`).
 

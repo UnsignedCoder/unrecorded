@@ -81,6 +81,21 @@ TestCase {
         verify(!entry(m, "Copy link").enabled) // malformed id: no link
     }
 
+    function test_trackMenuFollowsTheDownload_data() {
+        return [
+            { tag: "none", state: "", text: "Download", enabled: false }, // signed out
+            { tag: "queued", state: "queued", text: "Cancel download", enabled: true },
+            { tag: "downloading", state: "downloading", text: "Cancel download", enabled: true },
+            { tag: "failed", state: "failed", text: "Retry download", enabled: false }
+        ]
+    }
+    function test_trackMenuFollowsTheDownload(data) {
+        const m = shown(trackMenuComp, { track: tc.song, downloadState: data.state })
+        const item = entry(m, data.text)
+        verify(item !== null)
+        compare(item.enabled, data.enabled)
+    }
+
     function test_cardMenuByKind() {
         const album = shown(cardMenuComp, { card: { kind: "album", browseId: "MPREb_abc", artists: [{ id: "UCabcdefghijklmnopqrstuv", name: "Ann" }] } })
         verify(entry(album, "Play next").visible)

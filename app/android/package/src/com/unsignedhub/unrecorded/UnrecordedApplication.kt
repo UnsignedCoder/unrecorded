@@ -19,6 +19,7 @@ class UnrecordedApplication : QtApplication() {
         Diagnostics.installCrashWriter(this) // first: a crash during start-up is the one worth having
         QtLifetime.applyProcessSwitches()
         AndroidHost.start(this) // the context, before the library: engine threads may call it at once
+        DownloadHost.start(this) // as above: the engine tells it about leftover downloads
         EngineHost.initialise(this)
         Diagnostics.recordExitReasons(this) // needs the library (CrashTrace); runs on its own thread
     }

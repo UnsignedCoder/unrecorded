@@ -17,7 +17,7 @@ MPage {
     id: page
     title: qsTr("Library")
 
-    readonly property var sections: [
+    readonly property var allSections: [
         { key: "playlists", label: qsTr("Playlists") },
         { key: "songs", label: qsTr("Songs") },
         { key: "albums", label: qsTr("Albums") },
@@ -25,9 +25,16 @@ MPage {
         { key: "subscriptions", label: qsTr("Subscriptions") },
         { key: "downloads", label: qsTr("Downloads") }
     ]
+    /** Offline, what still plays comes first (14.7.3). */
+    readonly property var sections: MOffline.active ? [allSections[allSections.length - 1]].concat(allSections.slice(0, -1)) : allSections
+    /** The user picked a section: going offline doesn't move them any more. */
+    property bool sectionChosen: false
+    onVisibleChanged: if (visible && MOffline.active && !sectionChosen) section = "downloads"
     property string section: {
+        if (MOffline.active)
+            return "downloads"
         const start = String(AppSettings.value("library.default_tab") || "playlists")
-        return sections.some(s => s.key === start) ? start : "playlists"
+        return allSections.some(s => s.key === start) ? start : "playlists"
     }
     property string sort: "default"
     property string layout: String(AppSettings.value("library.layout") || "list") === "grid" ? "grid" : "list"
@@ -141,6 +148,17 @@ MPage {
 
     // --- Downloads ---
     readonly property var downloadRows: (fixtures ? fixtures.downloads : Actions.downloads) || []
+    /** Unfinished downloads (the running one first, failed ones last) and the line above them. */
+    readonly property var queueRows: (fixtures ? fixtures.downloadQueue : Actions.downloadQueue) || []
+    readonly property var queueState: (fixtures ? fixtures.downloadSummary : Actions.downloadSummary) || ({})
+    readonly property int queuePending: queueState.pending || 0
+    readonly property string queueText: {
+        if (queuePending === 0)
+            return queueRows.length === 1 ? qsTr("1 download failed") : qsTr("%1 downloads failed").arg(queueRows.length)
+        if (queueState.waitingForNetwork || MOffline.active)
+            return MOffline.active ? qsTr("%1 waiting for a connection").arg(queuePending) : qsTr("%1 waiting for Wi-Fi").arg(queuePending)
+        return qsTr("Downloading %1 of %2").arg(Math.min((queueState.done || 0) + 1, queueState.total || queuePending)).arg(queueState.total || queuePending)
+    }
     readonly property real downloadBytes: downloadRows.reduce((sum, d) => sum + (d.videoId === pendingKey ? 0 : Number(d.bytes || 0)), 0)
     function fillDownloads() { downloadsModel.setRows(downloadRows.map(d => Object.assign({ kind: "song", durationLabel: "" }, d))) }
     onDownloadRowsChanged: fillDownloads()
@@ -238,6 +256,7 @@ MPage {
                     checked: page.section === modelData.key
                     Accessible.role: Accessible.PageTab
                     onClicked: {
+                        page.sectionChosen = true
                         page.section = modelData.key
                         checked = Qt.binding(() => page.section === modelData.key)
                     }
@@ -300,7 +319,7 @@ MPage {
             MListRow {
                 objectName: "libraryDownloadsRow"
                 width: parent.width
-                visible: page.section === "playlists" && page.signedIn
+                visible: page.section === "playlists" && (page.signedIn || MOffline.active)
                 size: "twoLine"
                 leading: "icon"
                 iconName: "downloaded"
@@ -310,6 +329,62 @@ MPage {
                                                        : qsTr("Songs kept on this phone")
                 showMore: false
                 onClicked: page.section = "downloads"
+            }
+            // What isn't here yet: how far the queue is, and its songs (the next 20).
+            Column {
+                objectName: "downloadQueue"
+                width: parent.width
+                visible: page.isDownloads && page.queueRows.length > 0
+                Item {
+                    width: parent.width
+                    implicitHeight: Math.max(queueText.implicitHeight + 2 * MTokens.space.s, queueAction.height)
+                    MText {
+                        id: queueText
+                        objectName: "downloadQueueText"
+                        anchors.left: parent.left
+                        anchors.leftMargin: page.sideMargin
+                        anchors.right: queueAction.left
+                        anchors.rightMargin: MTokens.space.s
+                        anchors.verticalCenter: parent.verticalCenter
+                        role: "body"
+                        secondary: true
+                        wrapMode: Text.Wrap
+                        text: page.queueText
+                    }
+                    MButton {
+                        id: queueAction
+                        objectName: "downloadQueueAction"
+                        anchors.right: parent.right
+                        anchors.rightMargin: page.sideMargin - MTokens.space.m
+                        anchors.verticalCenter: parent.verticalCenter
+                        variant: "text"
+                        text: page.queuePending > 0 ? qsTr("Cancel all") : qsTr("Retry all")
+                        onClicked: page.queuePending > 0 ? Actions.cancelDownloads() : Actions.retryDownloads()
+                    }
+                }
+                Repeater {
+                    model: page.isDownloads ? page.queueRows.slice(0, 20) : []
+                    delegate: MListRow {
+                        id: queueRow
+                        required property var modelData
+                        required property int index
+                        objectName: "downloadQueueRow_" + index
+                        width: page.width
+                        size: "song"
+                        kindLabel: qsTr("Song")
+                        title: modelData.title || ""
+                        subtitle: modelData.state === "failed" && modelData.error ? modelData.error : (modelData.artistsText || "")
+                        artworkUrl: modelData.thumbnail || ""
+                        artworkTint: modelData.tint || Theme.surfaceRaised
+                        Accessible.description: trackState
+                        download: {
+                            const live = Actions.downloadActivity >= 0 ? Actions.downloadStatus(modelData.videoId) : ({})
+                            return live.state ? live : ({ state: modelData.state, progress: modelData.progress || 0 })
+                        }
+                        onClicked: if (modelData.state === "failed") Actions.setDownloaded(modelData, true)
+                        onMoreRequested: anchor => ItemMenus.openTrack(Object.assign({ artists: [] }, modelData), anchor, 0, 0, null)
+                    }
+                }
             }
             Grid {
                 id: playRow
@@ -365,7 +440,7 @@ MPage {
             MEmptyState {
                 objectName: "downloadsEmpty"
                 width: parent.width
-                visible: page.isDownloads && page.shownCount === 0
+                visible: page.isDownloads && page.shownCount === 0 && page.queueRows.length === 0
                 iconName: "download"
                 title: qsTr("No downloads yet")
                 body: qsTr("Download songs, albums and playlists from their ⋮ menu to play them without a connection.")
@@ -417,7 +492,8 @@ MPage {
                 trailingText: page.isSongs ? (swipe.model.durationLabel || "") : ""
                 a11yActions: page.isDownloads ? [{ name: qsTr("Remove download"), run: () => swipe.remove() }, { name: qsTr("More options"), run: () => row.moreRequested(row) }]
                                               : [{ name: qsTr("More options"), run: () => row.moreRequested(row) }]
-                onClicked: {
+                trackId: swipe.card || page.isDownloads ? "" : (swipe.model.videoId || "")
+                onActivated: {
                     if (page.isDownloads) {
                         const tracks = page.downloadTracks()
                         page.playTracks(tracks, Math.max(0, tracks.findIndex(t => t.videoId === swipe.model.videoId)), qsTr("Downloads"))

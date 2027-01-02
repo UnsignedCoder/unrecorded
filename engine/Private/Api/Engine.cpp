@@ -234,6 +234,46 @@ struct Engine::Impl {
     std::unique_ptr<PlaybackController> Controller;
     /** Offline downloads (null without an audio cache). Joined before the cache goes away. */
     std::unique_ptr<OfflineDownloader> Downloads;
+    /** SetDownloaded(true) callers waiting for their track (v24). */
+    std::mutex DownloadWaitersMutex;
+    std::multimap<std::string, Completion<void>> DownloadWaiters;
+
+    /** Answers the SetDownloaded callers whose track is no longer queued or running. */
+    void AnswerDownloadWaiters() {
+        std::vector<std::pair<Completion<void>, Result<void>>> Ready;
+        {
+            std::scoped_lock Lock(DownloadWaitersMutex);
+            for (auto It = DownloadWaiters.begin(); It != DownloadWaiters.end();) {
+                const DownloadItem Item = Downloads->GetItem(It->first);
+                if (Item.State == DownloadState::Queued || Item.State == DownloadState::Downloading) {
+                    ++It;
+                    continue;
+                }
+                Result<void> Outcome;
+                if (Item.State == DownloadState::Failed) {
+                    Outcome = MakeError(ErrorCode::NetworkUnavailable, Item.Error);
+                } else if (Item.State == DownloadState::None) {
+                    Outcome = MakeError(ErrorCode::Cancelled, "the download was cancelled");
+                }
+                Ready.emplace_back(std::move(It->second), std::move(Outcome));
+                It = DownloadWaiters.erase(It);
+            }
+        }
+        for (auto& [Done, Outcome] : Ready) {
+            if (Done) {
+                Done(std::move(Outcome));
+            }
+        }
+    }
+
+    /** Saves the download queue on the pool (it re-seals the inventory). */
+    void SaveDownloadQueue() {
+        Pool.Submit([this](std::stop_token) {
+            if (Downloads) {
+                Downloads->Persist();
+            }
+        });
+    }
     /** v22 sleep timer (ADR-0344). After Controller: destroyed first, its hooks call the controller. */
     std::unique_ptr<SleepTimer> Sleep;
 
@@ -259,7 +299,7 @@ struct Engine::Impl {
     }
 
     /** Re-decides from the settings and the network; applies and publishes a changed decision. Any thread. */
-    void ApplyNetworkPolicy() {
+    void ApplyNetworkPolicy(const bool bSettingsChanged = false) {
         std::scoped_lock Serial(PolicyApplyMutex);
         if (bPolicyStopped || !Network) {
             return;
@@ -270,7 +310,7 @@ struct Engine::Impl {
         {
             std::scoped_lock Lock(PolicyMutex);
             Next = DecideNetworkPolicy(PolicySettings, Conditions);
-            bChanged = !Policy || *Policy != Next;
+            bChanged = bSettingsChanged || !Policy || *Policy != Next;
             Policy = Next;
         }
         if (Native) {
@@ -281,6 +321,9 @@ struct Engine::Impl {
         }
         if (Downloads) {
             Downloads->SetHeld(!Next.bDownloads);
+        }
+        if (Scheduler) {
+            Scheduler->SetAutomaticAllowed(Next.bBackgroundSync); // v24: Data Saver on mobile data
         }
         if (bChanged) {
             YTM_LOG(LogNet, Info, "Network policy: {}{}, stream {}, prefetch {}, downloads {} ({})", ToString(Next.Kind),
@@ -955,7 +998,11 @@ Engine::~Engine() {
         // reference to the tap, so member order (Analyzer before Native) is safe either way.
         Pimpl->Native->GetPlayer().GetAudioTap().SetEnabled(false);
     }
-    Pimpl->Downloads.reset(); // joins the download worker
+    if (Pimpl->Downloads) {
+        Pimpl->Downloads->Stop();    // joins the download worker; its callbacks still find Downloads
+        Pimpl->Downloads->Persist(); // a queue change the pool didn't get to save
+    }
+    Pimpl->Downloads.reset();
     Pimpl->SaveQueue();
     Pimpl->Reporter.Flush();
 }
@@ -1075,13 +1122,25 @@ Result<std::unique_ptr<Engine>> Engine::Create(const EngineOptions& Options, std
     if (I.AudioCache) {
         I.Downloads = std::make_unique<OfflineDownloader>(
             *I.AudioCache,
-            [&I](const std::string& Id, const std::stop_token& Token) -> Result<DownloadedTrack> {
+            [&I](const std::string& Id, const std::stop_token& Token) -> Result<DownloadSource> {
+                if (I.Options.DownloadOpener) {
+                    return I.Options.DownloadOpener(Id, Token);
+                }
                 if (!I.InnerTube.HasSession()) {
                     return MakeError(ErrorCode::NotSignedIn, "downloads need a signed-in session"); // ADR-0017: signed-out streams stop after a minute
                 }
-                return DownloadStream(I.Resolver, I.Http, Id, Token, I.CurrentPolicy().DownloadQuality);
+                return OpenDownloadSource(I.Resolver, I.Http, Id, I.CurrentPolicy().DownloadQuality);
             },
-            [&I](const DownloadProgress& P) { I.Bus.Publish(Events::DownloadProgressChanged{P}); });
+            OfflineDownloader::Callbacks{.OnProgress = [&I](const DownloadProgress& P) { I.Bus.Publish(Events::DownloadProgressChanged{P}); },
+                                         .OnItem =
+                                             [&I](const std::optional<DownloadItem>& Item) {
+                                                 I.Bus.Publish(Events::DownloadItemChanged{Item});
+                                                 if (!Item || (Item->State != DownloadState::Downloading && Item->State != DownloadState::Queued)) {
+                                                     I.AnswerDownloadWaiters();
+                                                 }
+                                             }},
+            // Held until ApplyNetworkPolicy below decides: a queue from the last run must not start on mobile data.
+            OfflineDownloader::Options{.bHeld = true, .bSuspended = Options.bDownloadsSuspended});
     }
     // v22 sleep timer (ADR-0344): the fade is the controller's sleep gain; end of track is its stop-after-track.
     I.Sleep = std::make_unique<SleepTimer>(SleepTimer::Hooks{
@@ -1135,7 +1194,7 @@ Result<std::unique_ptr<Engine>> Engine::Create(const EngineOptions& Options, std
     I.ApplyNetworkPolicy();
     I.CueRestored(); // v16: the last song shows in the player, paused where it was (nothing loads until play)
     I.Library.SetUpdatedCallback([&I](std::shared_ptr<const LibrarySnapshot> Snapshot) { I.OnLibrary(std::move(Snapshot)); });
-    I.Scheduler = std::make_unique<LibrarySyncScheduler>(
+    auto Scheduler = std::make_unique<LibrarySyncScheduler>(
         I.Sync, LibrarySyncScheduler::Hooks{
                     .HasSession = [&I] { return I.InnerTube.HasSession(); },
                     .Now = {},
@@ -1147,7 +1206,13 @@ Result<std::unique_ptr<Engine>> Engine::Create(const EngineOptions& Options, std
                     },
                     .OnRefreshed = {},
                 });
-    I.Scheduler->SetPeriodicInterval(std::chrono::minutes{std::clamp(Options.LibrarySyncIntervalMinutes, 0, 24 * 60)});
+    Scheduler->SetPeriodicInterval(std::chrono::minutes{std::clamp(Options.LibrarySyncIntervalMinutes, 0, 24 * 60)});
+    Scheduler->SetAutomaticAllowed(I.CurrentPolicy().bBackgroundSync);
+    {
+        std::scoped_lock Serial(I.PolicyApplyMutex); // the network callback already runs ApplyNetworkPolicy
+        I.Scheduler = std::move(Scheduler);
+    }
+    I.ApplyNetworkPolicy(); // a change between the two lines above
     I.Scheduler->Start();
 
     I.Pool.Submit([&I, PagesEpoch, DetailsEpoch](std::stop_token) {
@@ -1855,34 +1920,43 @@ void Engine::ClearAudioCache(Completion<void> Done) {
 
 void Engine::SetDownloaded(const std::string& VideoId, const bool bDownloaded, Completion<void> Done) {
     Impl& I = *Pimpl;
-    I.Run<void>(std::move(Done), [&I, VideoId, bDownloaded](const std::stop_token& Token) -> Result<void> {
-        if (!I.AudioCache) {
-            return MakeError(ErrorCode::InvalidState, "the audio cache isn't available");
+    I.Pool.Submit([&I, VideoId, bDownloaded, Done = std::move(Done)](std::stop_token) mutable {
+        const auto Answer = [&Done](Result<void> Outcome) {
+            if (Done) {
+                Done(std::move(Outcome));
+            }
+        };
+        if (!I.AudioCache || !I.Downloads) {
+            Answer(MakeError(ErrorCode::InvalidState, "the audio cache isn't available"));
+            return;
         }
         if (!bDownloaded) {
-            return I.AudioCache->IsCached(VideoId) ? I.AudioCache->SetPinned(VideoId, false) : Result<void>{};
+            Answer(I.Downloads->Unpin({VideoId}));
+            return;
         }
         if (!I.AudioCache->IsCached(VideoId)) {
             // Signed out, streams stop after about a minute (ADR-0017): a download would be truncated.
-            if (!I.InnerTube.HasSession()) {
-                return MakeError(ErrorCode::NotSignedIn, "sign in to download");
+            if (!I.InnerTube.HasSession() && !I.Options.DownloadOpener) {
+                Answer(MakeError(ErrorCode::NotSignedIn, "sign in to download"));
+                return;
             }
-            // v22 (ADR-0343): an explicit download obeys "Download using mobile data" too.
-            const NetworkPolicyDecision Policy = I.CurrentPolicy();
-            if (!Policy.bDownloads) {
-                return MakeError(ErrorCode::NetworkUnavailable, Policy.Kind == NetworkKind::Metered
+            // v22 (ADR-0343): an explicit download obeys "Download using mobile data" too. Who waits
+            // for an answer gets one now; QueueDownloads leaves the track waiting for Wi-Fi instead.
+            if (const NetworkPolicyDecision Policy = I.CurrentPolicy(); !Policy.bDownloads) {
+                Answer(MakeError(ErrorCode::NetworkUnavailable, Policy.Kind == NetworkKind::Metered
                                                                     ? "downloads wait for Wi-Fi (Settings: Download using mobile data)"
-                                                                    : "offline");
-            }
-            Result<DownloadedTrack> Fetched = DownloadStream(I.Resolver, I.Http, VideoId, Token, Policy.DownloadQuality);
-            if (!Fetched) {
-                return std::unexpected(Fetched.error());
-            }
-            if (Result<void> Stored = I.AudioCache->Store(VideoId, Fetched->Bytes, Fetched->Itag, Fetched->LoudnessDb); !Stored) {
-                return Stored;
+                                                                    : "offline"));
+                return;
             }
         }
-        return I.AudioCache->SetPinned(VideoId, true);
+        // v24: one path for every download, so this one resumes and shows its state too.
+        {
+            std::scoped_lock Lock(I.DownloadWaitersMutex);
+            I.DownloadWaiters.emplace(VideoId, std::move(Done));
+        }
+        I.Downloads->Enqueue({DownloadTrack{.VideoId = VideoId}});
+        I.Downloads->Persist();
+        I.AnswerDownloadWaiters(); // already a download: nothing was queued
     });
 }
 
@@ -1916,7 +1990,7 @@ void Engine::SetNetworkPolicy(const NetworkPolicySettings& Settings) {
         }
         Pimpl->PolicySettings = Settings;
     }
-    Pimpl->ApplyNetworkPolicy();
+    Pimpl->ApplyNetworkPolicy(/*bSettingsChanged*/ true);
 }
 
 NetworkPolicySettings Engine::GetNetworkPolicySettings() const {
@@ -1994,8 +2068,62 @@ void Engine::NarrateLinerNotes(const int Year, Completion<std::string> Done) {
 // --- Offline downloads ---
 
 void Engine::DownloadTracks(const std::vector<std::string>& VideoIds) {
+    std::vector<DownloadTrack> Tracks;
+    Tracks.reserve(VideoIds.size());
+    for (const std::string& Id : VideoIds) {
+        Tracks.push_back({.VideoId = Id});
+    }
+    QueueDownloads(Tracks);
+}
+
+void Engine::QueueDownloads(const std::vector<DownloadTrack>& Tracks) {
     if (Pimpl->Downloads) {
-        Pimpl->Downloads->Enqueue(VideoIds);
+        Pimpl->Downloads->Enqueue(Tracks);
+        Pimpl->SaveDownloadQueue();
+    }
+}
+
+void Engine::RetryDownloads() {
+    if (Pimpl->Downloads) {
+        Pimpl->Downloads->RetryFailed();
+        Pimpl->SaveDownloadQueue();
+    }
+}
+
+void Engine::CancelDownloads() {
+    Impl& I = *Pimpl;
+    I.Pool.Submit([&I](std::stop_token) { // rewrites the sealed inventory: pool, not the caller's thread
+        if (I.Downloads) {
+            I.Downloads->CancelAll();
+        }
+    });
+}
+
+void Engine::RemoveAllDownloads(Completion<void> Done) {
+    Impl& I = *Pimpl;
+    I.Run<void>(std::move(Done), [&I](const std::stop_token&) -> Result<void> {
+        if (!I.Downloads) {
+            return MakeError(ErrorCode::InvalidState, "audio cache unavailable");
+        }
+        return I.Downloads->RemoveAll();
+    });
+}
+
+DownloadItem Engine::GetDownloadItem(const std::string& VideoId) const {
+    return Pimpl->Downloads ? Pimpl->Downloads->GetItem(VideoId) : DownloadItem{.Track = {.VideoId = VideoId}};
+}
+
+std::vector<DownloadItem> Engine::GetDownloadItems() const {
+    return Pimpl->Downloads ? Pimpl->Downloads->GetItems() : std::vector<DownloadItem>{};
+}
+
+DownloadSummary Engine::GetDownloadSummary() const {
+    return Pimpl->Downloads ? Pimpl->Downloads->GetSummary() : DownloadSummary{};
+}
+
+void Engine::SetDownloadsSuspended(const bool bSuspend) {
+    if (Pimpl->Downloads) {
+        Pimpl->Downloads->SetSuspended(bSuspend);
     }
 }
 

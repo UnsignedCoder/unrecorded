@@ -441,8 +441,9 @@ MPage {
                 artworkUrl: swipe.model.thumbnail || ""
                 artworkTint: swipe.model.tint || Theme.surfaceRaised
                 trailingText: page.editing ? "" : (swipe.model.durationLabel || "")
-                dimmed: swipe.model.playable === false
-                Accessible.description: [swipe.current ? qsTr("Now playing") : "", swipe.model.downloaded ? qsTr("Downloaded") : ""].filter(s => s !== "").join(", ")
+                dimmed: swipe.model.available === false
+                trackId: page.editing ? "" : (swipe.model.videoId || "")
+                Accessible.description: [swipe.current ? qsTr("Now playing") : "", row.trackState].filter(s => s !== "").join(", ")
                 a11yActions: {
                     const actions = []
                     if (page.canEdit) {
@@ -463,13 +464,6 @@ MPage {
                             name: "visualizer"
                             size: 20
                             color: Theme.accent
-                        }
-                        Icon {
-                            visible: swipe.model.downloaded === true && !page.editing
-                            anchors.verticalCenter: parent.verticalCenter
-                            name: "downloaded"
-                            size: 16
-                            color: Theme.textSecondary
                         }
                         // The drag handle (edit mode): 48 dp, press and drag.
                         Item {
@@ -501,7 +495,7 @@ MPage {
                     }
                 }
                 showMore: !page.editing
-                onClicked: page.src.playAt(swipe.index)
+                onActivated: page.src.playAt(swipe.index)
                 onMoreRequested: anchor => page.openTrackMenu(swipe.index, anchor)
             }
         }

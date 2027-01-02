@@ -30,11 +30,24 @@ T.AbstractButton {
     property bool destructive: false
     /** Dimmed (not available offline, region-blocked). */
     property bool dimmed: false
+    /**
+     * The song this row stands for (14.7): it then shows its download ring, dims while it can't
+     * play offline, and `activated` is a tap that may play it (a dimmed row explains instead).
+     */
+    property string trackId: ""
+    /** The download's {state, progress}; pages with made-up content set it. */
+    property var download: trackId !== "" && Actions.downloadActivity >= 0 ? Actions.downloadStatus(trackId) : ({})
+    readonly property bool offlineBlocked: trackId !== "" && !MOffline.playable(trackId)
+    /** What TalkBack adds for the download and the offline state. */
+    readonly property string trackState: [ring.item ? ring.item.spoken : "", offlineBlocked ? qsTr("Not available offline") : ""].filter(s => s !== "").join(", ")
     /** The same actions as the gestures, for TalkBack and keyboards (ADR-0283). */
     property var a11yActions: showMore ? [{ name: qsTr("More options"), run: () => control.moreRequested(moreButton) }] : []
 
     /** ⋮ or a long-press: show the context sheet for this row. */
     signal moreRequested(Item anchor)
+    /** A tap, unless the song can't play offline. */
+    signal activated()
+    onClicked: offlineBlocked ? MOffline.explain() : activated()
 
     readonly property int nominalHeight: size === "oneLine" ? MTokens.rowOneLine : size === "twoLine" ? MTokens.rowTwoLine : MTokens.rowSong
     readonly property int artSize: size === "twoLine" ? 56 : size === "song" ? MTokens.miniArtwork : 40
@@ -46,6 +59,7 @@ T.AbstractButton {
     focusPolicy: Qt.StrongFocus
     Accessible.role: Accessible.Button
     Accessible.name: (kindLabel !== "" ? kindLabel + ", " : "") + title + (subtitle !== "" ? ", " + subtitle : "") + (trailingText !== "" ? ", " + trailingText : "")
+    Accessible.description: trackState
     Accessible.onPressAction: control.clicked()
 
     onPressAndHold: {
@@ -61,7 +75,7 @@ T.AbstractButton {
     }
     contentItem: Item {
         implicitHeight: texts.implicitHeight
-        opacity: control.dimmed ? 0.5 : 1
+        opacity: control.dimmed || control.offlineBlocked ? 0.5 : 1
         Item {
             id: lead
             width: control.leading === "none" ? 0 : control.leading === "icon" ? MTokens.icon : control.leading === "text" ? Math.max(MTokens.icon, number.implicitWidth) : control.artSize
@@ -136,6 +150,18 @@ T.AbstractButton {
                 active: control.trailing !== null
                 sourceComponent: control.trailing
                 anchors.verticalCenter: parent.verticalCenter
+            }
+            Loader {
+                id: ring
+                objectName: "rowDownload"
+                active: (control.download.state || "") !== ""
+                visible: active
+                anchors.verticalCenter: parent.verticalCenter
+                sourceComponent: MDownloadRing {
+                    status: control.download.state || ""
+                    progress: control.download.progress || 0
+                    onRetryRequested: Actions.setDownloaded({ videoId: control.trackId, title: control.title }, true)
+                }
             }
             MIconButton {
                 id: moreButton

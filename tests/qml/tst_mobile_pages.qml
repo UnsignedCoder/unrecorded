@@ -29,10 +29,13 @@ TestCase {
         AppSettings.setValue("ui.motion.enabled", true)
         AppSettings.setValue("library.layout", "list")
         AppSettings.setValue("library.default_tab", "playlists")
+        MOffline.active = false // off Android's own connection state: these tests say what it is
     }
     function cleanup() {
         MobilePlatform.simulate({ reset: true })
         MOverlays.closeAll()
+        MOffline.active = false
+        MOffline.kept = () => false
         AppSettings.setValue("library.layout", "list")
     }
     function makeShell(props) {
@@ -208,6 +211,95 @@ TestCase {
         tryCompare(list, "count", 5)
         compare(fx.downloads.length, 5)
         verify(!fx.downloads.some(d => d.title === title))
+    }
+
+    // --- 14.7.2: the download queue ---
+    function test_downloadQueueShowsProgressAndActions() {
+        const shell = makeShell()
+        const page = library(shell)
+        const fx = shell.demo.library
+        mouseClick(chip(page, "downloads"))
+        const block = findChild(page, "downloadQueue")
+        verify(!block.visible, "nothing is downloading")
+        fx.downloadQueue = [
+            { videoId: "queueTrk001", title: "Running", artistsText: "Ann", state: "downloading", progress: 0.42 },
+            { videoId: "queueTrk002", title: "Next", artistsText: "Ann", state: "queued" },
+            { videoId: "queueTrk003", title: "Broken", artistsText: "Ann", state: "failed", error: "HTTP 500" }
+        ]
+        fx.downloadSummary = { pending: 2, failed: 1, done: 3, total: 5 }
+        tryVerify(() => block.visible)
+        waitForRendering(page)
+        compare(findChild(page, "downloadQueueText").text, "Downloading 4 of 5")
+        compare(findChild(page, "downloadQueueAction").text, "Cancel all")
+        const running = findChild(page, "downloadQueueRow_0")
+        compare(running.Accessible.description, "Downloading, 42 %")
+        compare(findChild(running, "ringPercent").text, "42")
+        compare(findChild(page, "downloadQueueRow_1").Accessible.description, "Waiting to download")
+        compare(findChild(page, "downloadQueueRow_2").subtitle, "HTTP 500")
+        compare(findChild(page, "downloadQueueRow_2").Accessible.description, "Download failed")
+        fx.downloadSummary = { pending: 2, failed: 1, waitingForNetwork: true }
+        compare(findChild(page, "downloadQueueText").text, "2 waiting for Wi-Fi")
+        MOffline.active = true
+        compare(findChild(page, "downloadQueueText").text, "2 waiting for a connection")
+        fx.downloadQueue = [fx.downloadQueue[2]]
+        fx.downloadSummary = { pending: 0, failed: 1 }
+        compare(findChild(page, "downloadQueueText").text, "1 download failed")
+        compare(findChild(page, "downloadQueueAction").text, "Retry all")
+    }
+
+    // --- 14.7.3: offline mode ---
+    function test_offlineLibraryPutsDownloadsFirst() {
+        MOffline.active = true
+        const shell = makeShell()
+        verify(shell.offlineBanner.visible)
+        const page = library(shell)
+        compare(page.sections[0].key, "downloads")
+        compare(page.sections.length, 6)
+        compare(page.section, "downloads")
+        tryCompare(findChild(page, "libraryList"), "count", 6)
+        // Back online: the usual order, and the page stays where the user looks.
+        MOffline.active = false
+        compare(page.sections[0].key, "playlists")
+        tryVerify(() => !shell.offlineBanner.visible)
+    }
+
+    function test_offlineKeepsTheSectionTheUserPicked() {
+        const shell = makeShell()
+        const page = library(shell)
+        mouseClick(chip(page, "albums"))
+        MOffline.active = true
+        shell.navigator.selectTab(0, true)
+        settled(shell)
+        shell.navigator.selectTab(2, true)
+        settled(shell)
+        compare(shell.currentPage.section, "albums")
+    }
+
+    function test_offlineDimsSongsThatArentHere() {
+        const shell = makeShell()
+        const page = library(shell)
+        const fx = shell.demo.library
+        mouseClick(chip(page, "songs"))
+        tryCompare(page.src, "count", 14)
+        waitForRendering(page)
+        const here = page.src.get(0).videoId
+        MOffline.kept = id => id === here
+        MOffline.active = true
+        const list = findChild(page, "libraryList")
+        const first = findChild(list.itemAtIndex(0), "libraryRow_0")
+        const second = findChild(list.itemAtIndex(1), "libraryRow_1")
+        verify(!first.offlineBlocked)
+        compare(first.contentItem.opacity, 1)
+        verify(second.offlineBlocked)
+        compare(second.contentItem.opacity, 0.5)
+        verify(second.Accessible.description.indexOf("Not available offline") >= 0)
+        page.src.lastAction = ""
+        second.clicked()
+        compare(page.src.lastAction, "", "a dimmed song doesn't start")
+        tryVerify(() => shell.snackbar.shown)
+        compare(shell.snackbar.text, "Not available offline")
+        MOffline.active = false
+        compare(second.contentItem.opacity, 1)
     }
 
     function test_libraryNewPlaylistCreatesFromTheSheet() {

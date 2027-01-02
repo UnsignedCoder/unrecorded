@@ -4,7 +4,8 @@
 #include <functional>
 #include <memory>
 #include <mutex>
-#include <typeindex>
+#include <string_view>
+#include <typeinfo>
 #include <unordered_map>
 #include <vector>
 
@@ -20,7 +21,7 @@ namespace unsignedhx {
     class EventSubscription {
     public:
         EventSubscription() = default;
-        EventSubscription(std::weak_ptr<EventBus*> InBus, std::type_index InType, std::uint64_t InId)
+        EventSubscription(std::weak_ptr<EventBus*> InBus, std::string_view InType, std::uint64_t InId)
             : Bus(std::move(InBus)), Type(InType), Id(InId) {}
         ~EventSubscription() { Reset(); }
 
@@ -35,8 +36,8 @@ namespace unsignedhx {
     private:
         /** Weak link to the bus. If the bus died first, Reset() becomes a no-op. */
         std::weak_ptr<EventBus*> Bus;
-        /** Event type this subscription listens to. */
-        std::type_index Type{typeid(void)};
+        /** Event type this subscription listens to (EventBus::KeyOf). */
+        std::string_view Type;
         /** Listener id within that type's list; 0 = empty handle. */
         std::uint64_t Id = 0;
     };
@@ -70,10 +71,10 @@ namespace unsignedhx {
         [[nodiscard]] EventSubscription Subscribe(std::function<void(const TEvent&)> Callback) {
             std::scoped_lock Lock(Mutex);
             const std::uint64_t Id = ++NextId;
-            auto& Listeners = ListenersByType[std::type_index(typeid(TEvent))];
+            auto& Listeners = ListenersByType[KeyOf<TEvent>()];
             Listeners.push_back(Listener{Id, std::make_shared<std::function<void(const void*)>>(
                 [Callback = std::move(Callback)](const void* Event) { Callback(*static_cast<const TEvent*>(Event)); })});
-            return EventSubscription(SelfToken, std::type_index(typeid(TEvent)), Id);
+            return EventSubscription(SelfToken, KeyOf<TEvent>(), Id);
         }
 
         /**
@@ -87,7 +88,7 @@ namespace unsignedhx {
             std::vector<std::shared_ptr<std::function<void(const void*)>>> Snapshot;
             {
                 std::scoped_lock Lock(Mutex);
-                const auto It = ListenersByType.find(std::type_index(typeid(TEvent)));
+                const auto It = ListenersByType.find(KeyOf<TEvent>());
                 if (It == ListenersByType.end()) {
                     return;
                 }
@@ -105,15 +106,26 @@ namespace unsignedhx {
         template <typename TEvent>
         std::size_t GetSubscriberCount() const {
             std::scoped_lock Lock(Mutex);
-            const auto It = ListenersByType.find(std::type_index(typeid(TEvent)));
+            const auto It = ListenersByType.find(KeyOf<TEvent>());
             return It == ListenersByType.end() ? 0 : It->second.size();
         }
 
     private:
         friend class EventSubscription;
 
+        /**
+         * The key of an event type: its name, not its std::type_index. On Android the engine and the
+         * UI are two shared libraries, each with its own typeinfo object for the same event, and
+         * libc++ compares those by address: a UI subscription would never match an engine publish
+         * (ADR-0368). Neither library is ever unloaded, so the name outlives every key.
+         */
+        template <typename TEvent>
+        static std::string_view KeyOf() {
+            return typeid(TEvent).name();
+        }
+
         /** Removes one listener; called by EventSubscription::Reset. */
-        void Unsubscribe(std::type_index Type, std::uint64_t Id) {
+        void Unsubscribe(std::string_view Type, std::uint64_t Id) {
             std::scoped_lock Lock(Mutex);
             const auto It = ListenersByType.find(Type);
             if (It == ListenersByType.end()) {
@@ -130,7 +142,7 @@ namespace unsignedhx {
         /** Guards ListenersByType and NextId. */
         mutable std::mutex Mutex;
         /** Listeners grouped by event type. */
-        std::unordered_map<std::type_index, std::vector<Listener>> ListenersByType;
+        std::unordered_map<std::string_view, std::vector<Listener>> ListenersByType;
         /** Monotonic id source for listeners. */
         std::uint64_t NextId = 0;
         /** Lifetime token: subscriptions hold a weak_ptr to it, so they know if the bus is gone. */

@@ -1,11 +1,13 @@
 #pragma once
 #include <functional>
+#include <optional>
 #include <vector>
 
 #include <QHash>
 #include <QObject>
 #include <QSet>
 #include <QString>
+#include <QTimer>
 #include <QVariantList>
 #include <QVariantMap>
 #include <QtQml/qqmlregistration.h>
@@ -18,6 +20,7 @@ class QJSEngine;
 namespace unsignedhx {
     class Engine;
     struct LibrarySnapshot;
+    struct DownloadItem;
 
     /**
      * @brief The actions behind every track and card context menu (plan 7.11), as a QML singleton (`Actions`).
@@ -45,6 +48,12 @@ namespace unsignedhx {
         Q_PROPERTY(QVariantList downloads READ GetDownloads NOTIFY downloadsChanged)
         /** Bumped whenever the set of downloads changes (bindings that call isDownloaded() read it). */
         Q_PROPERTY(int downloadsRevision READ GetDownloadsRevision NOTIFY downloadsChanged)
+        /** Downloads that aren't finished: the running one, the queue in order, then the failed ones: [{videoId, title, artistsText, thumbnail, state, error}]. */
+        Q_PROPERTY(QVariantList downloadQueue READ GetDownloadQueue NOTIFY downloadQueueChanged)
+        /** {pending, failed, done, total, waitingForNetwork} of the download queue. */
+        Q_PROPERTY(QVariantMap downloadSummary READ GetDownloadSummary NOTIFY downloadQueueChanged)
+        /** Bumped whenever a download's state or progress changes (bindings that call downloadStatus() read it). */
+        Q_PROPERTY(int downloadActivity READ GetDownloadActivity NOTIFY downloadActivityChanged)
 
     public:
         /** @param InEngine The engine, or null (no-engine mode). */
@@ -71,6 +80,9 @@ namespace unsignedhx {
         QVariantList GetEditablePlaylists() const { return EditablePlaylists; }
         QVariantList GetDownloads() const { return Downloads; }
         int GetDownloadsRevision() const { return DownloadsRevision; }
+        QVariantList GetDownloadQueue() const { return DownloadQueue; }
+        QVariantMap GetDownloadSummary() const { return DownloadSummaryMap; }
+        int GetDownloadActivity() const { return DownloadActivity; }
 
         // --- Queue ---
         /**
@@ -105,11 +117,23 @@ namespace unsignedhx {
         /** @brief True if VideoId is an offline download (cached set; read downloadsRevision in bindings). */
         Q_INVOKABLE bool isDownloaded(const QString& VideoId) const { return DownloadedIds.contains(VideoId); }
         /**
-         * @brief Downloads (pins) a track or releases it.
-         * @param Track The track map (its title is remembered in memory only, for the downloads list).
+         * @brief Queues a track for download (again, if it failed), or removes or cancels its download.
+         * @param Track The track map (title, artists and cover go into the sealed inventory, ADR-0354).
          * @param bDownloaded True to download, false to remove the download.
          */
         Q_INVOKABLE void setDownloaded(const QVariantMap& Track, bool bDownloaded);
+        /**
+         * @brief Where a track's download stands, for the ring in a row (read downloadActivity in bindings).
+         * @return {state: "queued"|"downloading"|"downloaded"|"failed", progress: 0..1, error}, or an
+         *         empty map if the track is no download.
+         */
+        Q_INVOKABLE QVariantMap downloadStatus(const QString& VideoId) const;
+        /** @brief Queues every failed download again. */
+        Q_INVOKABLE void retryDownloads();
+        /** @brief Drops everything queued or running; finished downloads stay. */
+        Q_INVOKABLE void cancelDownloads();
+        /** @brief Deletes every download from this device and cancels the rest. */
+        Q_INVOKABLE void removeAllDownloads();
         /** @brief Re-reads the downloads from the engine's cache inventory. */
         Q_INVOKABLE void refreshDownloads();
 
@@ -125,10 +149,16 @@ namespace unsignedhx {
     signals:
         void playlistsChanged();
         void downloadsChanged();
+        void downloadQueueChanged();
+        void downloadActivityChanged();
         /** A confirmation or an error for the shell's toast area. */
         void toast(const QString& message);
 
     private:
+        /** One track's download changed (GUI thread); nullopt = many. */
+        void OnDownloadItem(const std::optional<DownloadItem>& Item);
+        /** Rebuilds DownloadQueue and DownloadSummaryMap. */
+        void RefreshDownloadQueue();
         /** Rebuilds EditablePlaylists from the library snapshot (GUI thread). */
         void RefreshPlaylists();
         /** Turns an engine failure into a toast ("Sign in to ..." for NotSignedIn). */
@@ -138,8 +168,15 @@ namespace unsignedhx {
         QVariantList EditablePlaylists;
         QVariantList Downloads;
         QSet<QString> DownloadedIds;
-        /** Titles of tracks downloaded this session (memory only: the cache inventory is sealed on purpose). */
-        QHash<QString, QVariantMap> KnownTracks;
+        QVariantList DownloadQueue;
+        QVariantMap DownloadSummaryMap;
+        /** Downloads asked for one by one here (id → title): each gets a toast when it ends. */
+        QHash<QString, QString> Announce;
+        /** Re-reads the lists once after a burst of item events. */
+        QTimer DownloadsTimer;
+        int DownloadActivity = 0;
+        /** "state id" of the last item event, to tell a state change from new bytes. */
+        QString LastItem;
         int DownloadsRevision = 0;
         std::vector<EventSubscription> Subscriptions;
     };

@@ -9,6 +9,7 @@
 #include "engine/Public/Cache/AudioCacheManager.h"
 #include "engine/Public/Cache/OfflineDownloader.h"
 #include "engine/Public/InnerTube/Parsers/Pages.h"
+#include "tests/common/FakeDownloadSource.h"
 #include "tests/common/TestTempDir.h"
 #include "tests/common/SecretStorage.h"
 
@@ -172,18 +173,18 @@ TEST(OfflineDownloader, DownloadsPinsSkipsDuplicatesAndReportsFailures) {
     std::mutex SeenMutex;
     OfflineDownloader Downloads(
         **Cache,
-        [&](const std::string& Id, const std::stop_token&) -> Result<DownloadedTrack> {
+        [&](const std::string& Id, const std::stop_token&) -> Result<DownloadSource> {
             ++Fetches;
             if (Id == "brokenTrack") {
                 return MakeError(ErrorCode::HttpError, "403");
             }
-            return DownloadedTrack{Bytes, 141};
+            return Testing::SourceOf(Bytes, 141);
         },
-        [&](const DownloadProgress& P) {
+        {.OnProgress = [&](const DownloadProgress& P) {
             std::scoped_lock Lock(SeenMutex);
             Seen.push_back(P);
-        });
-    Downloads.Enqueue({"newTrack001", "cachedTrack", "brokenTrack", "newTrack001"});
+        }, .OnItem = {}});
+    Downloads.Enqueue({{.VideoId = "newTrack001"}, {.VideoId = "cachedTrack"}, {.VideoId = "brokenTrack"}, {.VideoId = "newTrack001"}});
     Downloads.WaitIdle();
 
     EXPECT_EQ(Fetches.load(), 2); // duplicate dropped, cached one not fetched
@@ -202,7 +203,7 @@ TEST(OfflineDownloader, DownloadsPinsSkipsDuplicatesAndReportsFailures) {
     }
 
     // Re-queueing pinned tracks does nothing; unpinning keeps the file as ordinary cache.
-    Downloads.Enqueue({"newTrack001"});
+    Downloads.Enqueue({{.VideoId = "newTrack001"}});
     EXPECT_FALSE(Downloads.IsPending("newTrack001"));
     ASSERT_TRUE(Downloads.Unpin({"newTrack001"}));
     EXPECT_FALSE(Downloads.IsDownloaded("newTrack001"));

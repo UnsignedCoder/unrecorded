@@ -2,7 +2,7 @@
 
 > **When to read this:** adding or changing a command or event that a UI uses, or syncing the `ui/web` branch after an API change.
 
-**Status:** **v1 frozen 2026-11-26, now v23** (`EngineApiVersion = 23`; v16 to v18 were taken by parallel branches, tag `engine-api-v1`). Headers: `engine/Public/Api/EngineApi.h` and `engine/Public/Api/Events.h`, plus the model, queue and playback types they use. Implementation: `engine/Private/Api/Engine.cpp`.
+**Status:** **v1 frozen 2026-11-26, now v24** (`EngineApiVersion = 24`; v16 to v18 were taken by parallel branches, tag `engine-api-v1`). Headers: `engine/Public/Api/EngineApi.h` and `engine/Public/Api/Events.h`, plus the model, queue and playback types they use. Implementation: `engine/Private/Api/Engine.cpp`.
 
 ## Contract shape
 
@@ -126,6 +126,27 @@ sequenceDiagram
 ## Changelog
 
 > **Version numbers on parallel branches:** `phase/13-assistant` adds v10 on top of mainline v9; the numbers are reconciled when branches merge.
+
+### v24 (2027-01-01: downloads that resume, ADR-0354 to ADR-0356, Phase 14.7.2)
+
+> Branch `phase/14-downloads`. Other branches may also take v24. Reconcile at merge.
+
+Additions, plus three behaviour changes.
+
+| Addition | What for |
+|---|---|
+| `DownloadTrack`, `Engine::QueueDownloads(tracks)` | `DownloadTracks` with each track's title, artists and cover, kept in the sealed inventory |
+| `DownloadState`, `DownloadItem`, `GetDownloadItem(id)`, `GetDownloadItems()` | One track's state, bytes and error; the running track, the queue in order, then the failed ones |
+| `DownloadSummary`, `GetDownloadSummary()` | Counters and the running track, without copying the queue |
+| `RetryDownloads()`, `CancelDownloads()`, `RemoveAllDownloads(done)` | Failed ones again; drop what isn't finished; delete everything |
+| `SetDownloadsSuspended(b)`, `EngineOptions::bDownloadsSuspended` | The platform's gate: Android lifts it only inside a job or service (ADR-0355). Off on the desktop |
+| `EngineOptions::DownloadOpener` | Tests and debug fixtures: where downloads come from instead of YouTube |
+| `Events::DownloadItemChanged{Item}` | A state change or new bytes (about 4 per second); `nullopt` when many changed |
+| `NetworkPolicyDecision::bBackgroundSync` | Off under Data Saver on mobile data: no automatic library syncs (ADR-0356) |
+
+- Unfinished downloads survive a restart and continue from the bytes on disk.
+- `SetDownloaded(id, true)` joins the queue, and `done` runs when that track is finished, failed or cancelled. It is still refused with `NetworkUnavailable` while the policy holds downloads (ADR-0343); `QueueDownloads` waits instead.
+- `NetworkPolicyChanged` is also sent when only the settings changed.
 
 ### v23 (2027-01-01: the Android media service, ADR-0330 to ADR-0332, Phase 14.3)
 
@@ -417,6 +438,7 @@ Additions only (no signature changes), for the settings page and error UX (plan 
 
 | Version | Date | Change |
 |---|---|---|
+| v24 | 2027-01-01 | Downloads that resume (ADR-0354 to ADR-0356): `QueueDownloads`, `GetDownloadItem(s)`, `GetDownloadSummary`, `RetryDownloads`, `CancelDownloads`, `RemoveAllDownloads`, `SetDownloadsSuspended`, `DownloadItemChanged`, `bBackgroundSync` |
 | v23 | 2027-01-01 | The Android media service (ADR-0330 to ADR-0332): `EngineOptions::OutputGate`, `PlaybackController::SetDuckGain`/`GetDuckGain`, `PlaybackSessionState` |
 | v22 | 2026-12-31 | The network policy and the sleep timer (ADR-0342 to ADR-0346): `SetNetworkPolicy`, `NetworkPolicyChanged`, `AudioQuality::High`, `SetSleepTimer`/`SetSleepTimerEndOfTrack`/`CancelSleepTimer`, `SleepTimerChanged` |
 | v21 | 2026-12-30 | The platform host (ADR-0251): `Create(Options, IAndroidHost)`, `IsOnline` |

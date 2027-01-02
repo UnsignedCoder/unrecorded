@@ -176,8 +176,9 @@ Column {
                 subtitle: row.artistsText(modelData) + (modelData.durationLabel ? " \u2022 " + modelData.durationLabel : "")
                 artworkUrl: modelData.thumbnail || ""
                 artworkTint: MTokens.tintFor(modelData.videoId || modelData.title || "")
-                dimmed: modelData.playable === false
-                onClicked: row.playTracks(row.tracks, index)
+                dimmed: modelData.available === false
+                trackId: modelData.videoId || ""
+                onActivated: row.playTracks(row.tracks, index)
                 onMoreRequested: anchor => row.menu(modelData, anchor)
             }
         }

@@ -114,7 +114,7 @@ Window {
         case "history": return [() => nav.go("history", { title: qsTr("History"), fixture: demoListening.history, stats: demoListening.stats })]
         case "liner": return [() => nav.go("liner", { title: qsTr("Liner Notes"), fixture: demoListening.liner })]
         case "about": return [() => nav.go("about", { title: qsTr("About") })]
-        case "offline": return [() => { shell.offline = true }, () => nav.go("history", { title: qsTr("History"), fixture: demoListening.history, stats: demoListening.stats }),
+        case "offline": return [() => { MOffline.active = true }, () => nav.go("history", { title: qsTr("History"), fixture: demoListening.history, stats: demoListening.stats }),
                                 () => { demoListening.history.error = qsTr("The listening history couldn't be read."); demoListening.history.clear() }]
         default: return []
         }

@@ -2,6 +2,7 @@
 
 #include <format>
 
+#include "engine/Public/Cache/OfflineDownloader.h"
 #include "engine/Public/Core/LogCategories.h"
 #include "engine/Public/Core/Logger.h"
 
@@ -116,6 +117,25 @@ Result<DownloadedTrack> DownloadStream(StreamResolver& Resolver, HttpClient& Htt
         Offset += *Got;
     }
     return Out;
+}
+
+Result<DownloadSource> OpenDownloadSource(StreamResolver& Resolver, HttpClient& Http, const std::string& VideoId, const AudioQuality Quality,
+                                          const std::uint64_t MaxBytes) {
+    Result<OpenedStream> Opened = OpenStream(Resolver, Http, VideoId, Quality);
+    if (!Opened) {
+        return std::unexpected(Opened.error());
+    }
+    const ResolvedStream& Stream = Opened->Stream;
+    if (Stream.ContentLength > MaxBytes) {
+        return MakeError(ErrorCode::InvalidArgument, std::format("track too large to cache ({} bytes)", Stream.ContentLength));
+    }
+    std::string Version = StreamParsing::GetQueryParam(Stream.Url, "lmt");
+    if (Version.size() > 64) {
+        Version.clear(); // not a timestamp; the downloader's byte check still applies
+    }
+    return DownloadSource{.Id = {.Itag = Stream.Itag, .TotalBytes = Stream.ContentLength, .Version = std::move(Version)},
+                          .LoudnessDb = Stream.LoudnessDb,
+                          .Read = [Source = Opened->Source](const std::uint64_t Offset, const std::span<std::byte> Out) { return Source->ReadAt(Offset, Out); }};
 }
 
 Result<CanaryReport> RunStreamCanary(StreamResolver& Resolver, HttpClient& Http, const std::string& VideoId) {

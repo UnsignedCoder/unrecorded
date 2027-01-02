@@ -101,7 +101,7 @@ namespace unsignedhx {
         using MutatorFn = std::function<void(const QString& PlaylistId, std::vector<PlaylistEdit> Edits, std::function<void(Result<void>)> Done)>;
         /** Offline download hooks. */
         struct Downloader {
-            std::function<void(const std::vector<std::string>& VideoIds)> Download;
+            std::function<void(const std::vector<DownloadTrack>& Tracks)> Download;
             /** Unpins the tracks; Done runs once the removal has landed, on any thread. */
             std::function<void(const std::vector<std::string>& VideoIds, std::function<void(Result<void>)> Done)> Remove;
             std::function<bool(const std::string& VideoId)> IsDownloaded;

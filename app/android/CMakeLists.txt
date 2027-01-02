@@ -23,6 +23,7 @@ add_library(ytm_engine_shared SHARED
         native/PlaybackJni.cpp
         native/PlaybackFixtures.cpp
         native/DiagnosticsJni.cpp
+        native/DownloadJni.cpp
         native/WebJni.cpp
         native/WebSelfTest.cpp)
 set_target_properties(ytm_engine_shared PROPERTIES OUTPUT_NAME ytm_engine)

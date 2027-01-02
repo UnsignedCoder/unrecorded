@@ -14,6 +14,7 @@
 #include "engine/Public/Cache/OfflineDownloader.h"
 #include "engine/Public/Net/NetworkMonitor.h"
 #include "engine/Public/Net/NetworkPolicy.h"
+#include "tests/common/FakeDownloadSource.h"
 #include "tests/common/SecretStorage.h"
 #include "tests/common/TestTempDir.h"
 #include "tests/engine/Api/FakeAndroidHost.h"
@@ -86,6 +87,7 @@ TEST(NetworkPolicy, DataSaverCapsAutoAndStopsPrefetchOnMobileDataOnly) {
     EXPECT_EQ(D.StreamQuality, AudioQuality::Normal) << "Auto is no override: capped at Normal";
     EXPECT_FALSE(D.bPrefetch) << "no background fetching under Data Saver";
     EXPECT_TRUE(D.bDownloads) << "downloads follow the user's mobile-data switch";
+    EXPECT_FALSE(D.bBackgroundSync) << "no library sync on its own either (v24)";
     S.MeteredQuality = AudioQuality::High;
     EXPECT_EQ(Decide(S, NetworkKind::Metered, true).StreamQuality, AudioQuality::High) << "an explicit High is the user's override";
     S.MeteredQuality = AudioQuality::Low;
@@ -95,6 +97,7 @@ TEST(NetworkPolicy, DataSaverCapsAutoAndStopsPrefetchOnMobileDataOnly) {
     EXPECT_EQ(D.StreamQuality, AudioQuality::Auto);
     EXPECT_TRUE(D.bPrefetch);
     EXPECT_TRUE(D.bDownloads);
+    EXPECT_TRUE(D.bBackgroundSync);
 }
 
 TEST(NetworkMonitor, ConditionsCallbackFiresOnKindAndDataSaverChanges) {
@@ -134,7 +137,7 @@ TEST(OfflineDownloader, HeldQueueWaitsAndResumesWithoutCountingFailures) {
     std::vector<DownloadProgress> Seen;
     OfflineDownloader Downloads(
         **Cache,
-        [&](const std::string& Id, const std::stop_token& Token) -> Result<DownloadedTrack> {
+        [&](const std::string& Id, const std::stop_token& Token) -> Result<DownloadSource> {
             ++Fetches;
             if (Id == "slowTrack01" && Fetches.load() == 1) {
                 // The first attempt blocks until the hold cancels it.
@@ -144,14 +147,14 @@ TEST(OfflineDownloader, HeldQueueWaitsAndResumesWithoutCountingFailures) {
                 Cv.wait(Lock, Token, [] { return false; });
                 return MakeError(ErrorCode::Cancelled, "cancelled");
             }
-            return DownloadedTrack{Bytes, 140};
+            return Testing::SourceOf(Bytes);
         },
-        [&](const DownloadProgress& P) {
+        {.OnProgress = [&](const DownloadProgress& P) {
             std::scoped_lock Lock(M);
             Seen.push_back(P);
             Cv.notify_all();
-        });
-    Downloads.Enqueue({"slowTrack01", "nextTrack01"});
+        }, .OnItem = {}});
+    Downloads.Enqueue({{.VideoId = "slowTrack01"}, {.VideoId = "nextTrack01"}});
     {
         std::unique_lock Lock(M);
         ASSERT_TRUE(Cv.wait_for(Lock, 5s, [&] { return bFirstStarted; }));
@@ -226,7 +229,7 @@ TEST(NetworkPolicy, EngineFollowsTheHostsNetworkKindAndDataSaver) {
         EXPECT_EQ(D.StreamQuality, AudioQuality::Normal);
         EXPECT_FALSE(D.bPrefetch);
         EXPECT_FALSE(E.Playback().IsPrefetchAllowed());
-        ASSERT_TRUE(WaitUntil([&] { return Count() == 2; }, 5s));
+        ASSERT_TRUE(WaitUntil([&] { return Count() == 3; }, 5s)); // v24: the settings alone are an event too (Android saves them)
 
         // A settings change applies at once on the current network.
         Settings.MeteredQuality = AudioQuality::High;
@@ -235,11 +238,11 @@ TEST(NetworkPolicy, EngineFollowsTheHostsNetworkKindAndDataSaver) {
         D = E.GetNetworkPolicy();
         EXPECT_EQ(D.StreamQuality, AudioQuality::High);
         EXPECT_TRUE(D.bDownloads);
-        ASSERT_TRUE(WaitUntil([&] { return Count() == 3; }, 5s));
+        ASSERT_TRUE(WaitUntil([&] { return Count() == 4; }, 5s));
         E.SetNetworkPolicy(Settings); // same settings: no event
         Host->PushNetwork(HostNetworkState{.bOnline = true, .bUnmetered = false, .bDataSaver = true}); // same network: no event
         std::this_thread::sleep_for(100ms);
-        EXPECT_EQ(Count(), 3u);
+        EXPECT_EQ(Count(), 4u);
     }
     EXPECT_FALSE(Host->HasListener());
 }

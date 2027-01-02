@@ -1,6 +1,7 @@
 #include "engine/Public/Library/LibrarySyncScheduler.h"
 
 #include <algorithm>
+#include <utility>
 
 #include "engine/Public/Core/LogCategories.h"
 
@@ -134,7 +135,11 @@ void LibrarySyncScheduler::OnEngineStarted(const bool bHasCache, const std::chro
         if (!bHasCache) {
             Trigger = SyncTrigger::FirstStart;
         } else if (PeriodicInterval.count() > 0 && CacheAge >= PeriodicInterval) {
-            Trigger = SyncTrigger::Startup;
+            if (bAutomaticAllowed) {
+                Trigger = SyncTrigger::Startup;
+            } else {
+                bAutomaticMissed = true;
+            }
         } else if (PeriodicInterval.count() > 0) {
             // A fresh cache: the next periodic sync is due when the cache reaches the interval.
             NextPeriodicAt = Now() + std::chrono::duration_cast<Clock::duration>(PeriodicInterval - CacheAge);
@@ -181,7 +186,7 @@ void LibrarySyncScheduler::SetAppActive(const bool bActive) {
         const bool bAwayLongEnough = Since && At - *Since >= Delays.FocusAway;
         const bool bGapSinceSync = !LastSyncEnd || At - *LastSyncEnd >= Delays.AutoMinGap;
         const bool bSession = Callbacks.HasSession && Callbacks.HasSession();
-        if (PeriodicInterval.count() > 0 && bSession && bAwayLongEnough && bGapSinceSync && !bRunning && !PendingFull) {
+        if (PeriodicInterval.count() > 0 && bAutomaticAllowed && bSession && bAwayLongEnough && bGapSinceSync && !bRunning && !PendingFull) {
             QueueFullLocked(SyncTrigger::FocusRegained, At + Delays.FocusDebounce, {});
             bQueued = true;
         }
@@ -197,6 +202,27 @@ void LibrarySyncScheduler::SetPeriodicInterval(const std::chrono::minutes Interv
         PeriodicInterval = std::max(std::chrono::minutes{0}, Interval);
         NextPeriodicAt = (LastSyncEnd ? *LastSyncEnd : Now()) + PeriodicInterval;
     }
+    Poke();
+}
+
+void LibrarySyncScheduler::SetAutomaticAllowed(const bool bAllowed) {
+    {
+        std::scoped_lock Lock(Mutex);
+        if (bAutomaticAllowed == bAllowed) {
+            return;
+        }
+        bAutomaticAllowed = bAllowed;
+        if (!bAllowed) {
+            // One that is waiting but hasn't started waits too.
+            if (PendingFull && !IsUserFacing(PendingFull->Trigger) && PendingFull->Dones.empty()) {
+                PendingFull.reset();
+                bAutomaticMissed = true;
+            }
+        } else if (std::exchange(bAutomaticMissed, false) && PeriodicInterval.count() > 0) {
+            NextPeriodicAt = Now();
+        }
+    }
+    YTM_LOG(LogLibrary, Info, "Automatic library syncs {}", bAllowed ? "on" : "paused (Data Saver)");
     Poke();
 }
 
@@ -256,7 +282,9 @@ int LibrarySyncScheduler::RunDue(const std::stop_token& Token) {
         const Clock::time_point At = Now();
         if (PeriodicInterval.count() > 0 && At >= NextPeriodicAt) {
             NextPeriodicAt = At + PeriodicInterval;
-            if (!PendingFull && Callbacks.HasSession && Callbacks.HasSession()) {
+            if (!bAutomaticAllowed) {
+                bAutomaticMissed = true;
+            } else if (!PendingFull && Callbacks.HasSession && Callbacks.HasSession()) {
                 QueueFullLocked(SyncTrigger::Periodic, At, {});
             }
         }

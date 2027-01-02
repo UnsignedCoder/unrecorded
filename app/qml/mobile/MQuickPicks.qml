@@ -74,8 +74,9 @@ ListView {
                 subtitle: view.artistsText(modelData) + (modelData.albumName ? " \u2022 " + modelData.albumName : "")
                 artworkUrl: modelData.thumbnail || ""
                 artworkTint: MTokens.tintFor(modelData.videoId || modelData.title || "")
-                dimmed: modelData.playable === false
-                onClicked: view.play(trackIndex)
+                dimmed: modelData.available === false
+                trackId: modelData.videoId || ""
+                onActivated: view.play(trackIndex)
                 onMoreRequested: anchor => view.trackMenu(modelData, anchor)
             }
         }

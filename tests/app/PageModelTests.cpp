@@ -363,7 +363,13 @@ private slots:
         std::set<std::string> Pinned{"bbbbbbbbbbb"};
         std::vector<std::string> Queued;
         Model.SetSignedInCheck([] { return true; });
-        Model.SetDownloader({.Download = [&](const std::vector<std::string>& Ids) { Queued = Ids; },
+        Model.SetDownloader({.Download = [&](const std::vector<DownloadTrack>& Tracks) {
+                                 Queued.clear();
+                                 for (const DownloadTrack& T : Tracks) {
+                                     Queued.push_back(T.VideoId);
+                                     QVERIFY(!T.Title.empty()); // the downloads list shows it offline
+                                 }
+                             },
                              .Remove = [&](const std::vector<std::string>& Ids, std::function<void(Result<void>)> Done) {
                                  for (const auto& Id : Ids) { Pinned.erase(Id); }
                                  Done({});
@@ -391,7 +397,7 @@ private slots:
         std::set<std::string> Pinned{"aaaaaaaaaaa", "bbbbbbbbbbb"};
         std::function<void(Result<void>)> PendingDone;
         Model.SetSignedInCheck([] { return true; });
-        Model.SetDownloader({.Download = [](const std::vector<std::string>&) {},
+        Model.SetDownloader({.Download = [](const std::vector<DownloadTrack>&) {},
                              .Remove = [&](const std::vector<std::string>&, std::function<void(Result<void>)> Done) { PendingDone = std::move(Done); },
                              .IsDownloaded = [&](const std::string& Id) { return Pinned.contains(Id); },
                              .IsPending = [](const std::string&) { return false; }});
@@ -420,7 +426,7 @@ private slots:
         CollectionPageModel Model;
         bool bCalled = false;
         Model.SetSignedInCheck([] { return false; });
-        Model.SetDownloader({.Download = [&](const std::vector<std::string>&) { bCalled = true; }});
+        Model.SetDownloader({.Download = [&](const std::vector<DownloadTrack>&) { bCalled = true; }});
         Model.Show(OwnedHeader(), Playlist4());
         QSignalSpy Toasts(&Model, &CollectionPageModel::toast);
         Model.download();
@@ -670,7 +676,7 @@ private slots:
         CollectionPageModel Model;
         std::vector<std::string> Queued;
         Model.SetSignedInCheck([] { return true; });
-        Model.SetDownloader({.Download = [&](const std::vector<std::string>& Ids) { Queued.insert(Queued.end(), Ids.begin(), Ids.end()); },
+        Model.SetDownloader({.Download = [&](const std::vector<DownloadTrack>& Tracks) { for (const DownloadTrack& T : Tracks) { Queued.push_back(T.VideoId); } },
                              .IsDownloaded = [](const std::string&) { return false; }});
         Model.SetStore(&Store);
         Model.SetKind(QStringLiteral("playlist"));

@@ -169,7 +169,7 @@ Item {
                     secondary: true
                     horizontalAlignment: Text.AlignHCenter
                     wrapMode: Text.Wrap
-                    text: root.source.error
+                    text: EngineBridge.online ? root.source.error : qsTr("You're offline. It will work again once you're back online.")
                 }
                 MButton {
                     objectName: "shelfRetry"

@@ -73,6 +73,8 @@ bool RegisterPlaybackNatives(JNIEnv* Env);
 bool RegisterDiagnosticsNatives(JNIEnv* Env);
 /** Registers the WebView natives and the sign-in/fallback hooks (WebJni.cpp). */
 bool RegisterWebNatives(JNIEnv* Env);
+/** Registers the DownloadHost natives (DownloadJni.cpp, 14.7.2). */
+bool RegisterDownloadNatives(JNIEnv* Env);
 } // namespace unsignedhx::android
 
 extern "C" YTM_HOST_API jint JNI_OnLoad(JavaVM* Vm, void*) {
@@ -83,6 +85,7 @@ extern "C" YTM_HOST_API jint JNI_OnLoad(JavaVM* Vm, void*) {
     if (!unsignedhx::android::RegisterPlaybackNatives(Env)) return JNI_ERR;
     if (!unsignedhx::android::RegisterDiagnosticsNatives(Env)) return JNI_ERR;
     if (!unsignedhx::android::RegisterWebNatives(Env)) return JNI_ERR;
+    if (!unsignedhx::android::RegisterDownloadNatives(Env)) return JNI_ERR;
     __android_log_print(ANDROID_LOG_INFO, Tag, "libytm_engine.so loaded; natives registered");
     return JNI_VERSION_1_6;
 }

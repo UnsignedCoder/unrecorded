@@ -597,3 +597,35 @@ TEST(LibraryScheduler, TheWorkerRunsEveryJobOneAtATime) {
     EXPECT_EQ(Server.MaxInFlight.load(), 1) << "never two requests at once";
     EXPECT_EQ(Cache.GetLibrary()->Playlists.size(), 7u);
 }
+
+// v24: Android's Data Saver on mobile data pauses what the app does on its own, nothing else.
+TEST(LibraryAutoSync, DataSaverPausesOnlyTheAutomaticSyncs) {
+    Rig R;
+    R.Scheduler.SetPeriodicInterval(60min);
+    R.Scheduler.SetAutomaticAllowed(false);
+    R.Advance(61min);
+    R.Pump();
+    EXPECT_TRUE(R.Finished.empty()) << "the periodic sync waits";
+    R.Scheduler.OnEngineStarted(true, 3h);
+    R.Pump();
+    EXPECT_TRUE(R.Finished.empty()) << "so does the one for a stale cache at startup";
+    R.Scheduler.SetAppActive(false);
+    R.Advance(10min);
+    R.Scheduler.SetAppActive(true);
+    R.Advance(5s);
+    R.Pump();
+    EXPECT_TRUE(R.Finished.empty()) << "and the one on focus";
+
+    R.Scheduler.RequestFullSync(SyncTrigger::Manual);
+    R.Pump();
+    EXPECT_EQ(R.Finished, std::vector{SyncTrigger::Manual}) << "Sync now still works";
+
+    R.Advance(61min);
+    R.Pump();
+    EXPECT_EQ(R.Finished.size(), 1u);
+    R.Scheduler.SetAutomaticAllowed(true);
+    R.Pump();
+    EXPECT_EQ(R.Finished, (std::vector{SyncTrigger::Manual, SyncTrigger::Periodic})) << "the missed one runs now";
+    R.Pump();
+    EXPECT_EQ(R.Finished.size(), 2u) << "once";
+}
