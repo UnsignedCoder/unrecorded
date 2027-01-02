@@ -93,6 +93,12 @@ function Tap([string]$pattern, [int]$seconds = 20) {
     Shell "input tap $($script:hit.X) $($script:hit.Y)" | Out-Null
     return $true
 }
+<# Another run may have replaced the app: the one installed must be the one under test. #>
+function Assert-Apk {
+    if (-not $Apk) { return }
+    $there = ((Shell "md5sum `$(pm path $pkg | cut -d: -f2)") -split '\s+')[0]
+    if ($there -ne (Get-FileHash $Apk -Algorithm MD5).Hash) { throw 'the app on the emulator is not the APK under test (did another run install its own?)' }
+}
 function SessionPlaying {
     $text = Shell 'dumpsys media_session'
     $at = $text.IndexOf("package=$pkg")
@@ -110,9 +116,13 @@ try {
     ClearLog
     Note "serial=$serial sdk=$sdk"
 
+    Assert-Apk
     # 1. The transfer runs where the system allows it.
     Start-Fixtures
-    Check 'the app starts with the download fixtures' (WaitFor { (Log) -match 'fixture mode: downloads' } 40)
+    $fixtures = WaitFor { (Log) -match 'fixture mode: downloads' } 40
+    Check 'the app starts with the download fixtures' $fixtures
+    # Without them (an APK of another branch, a release build) the app would talk to YouTube: stop here.
+    if (-not $fixtures) { Shell "am force-stop $pkg" | Out-Null; throw 'the installed app has no download fixtures' }
     Check 'the first run can be skipped' (Tap 'Skip' 30)
     Start-Fixtures '--ez queue true'
     Check 'the download reads its source' (WaitFor { (Offsets 'ytmDownlod1').Count -ge 1 } $toneWait)
@@ -186,6 +196,7 @@ try {
     Check 'no partial file is left' ($files -notmatch '\.part')
 
     # 7. Airplane mode: browse and play (a new process, so nothing is left in memory).
+    Assert-Apk
     Shell "am force-stop $pkg" | Out-Null
     Online $false
     ClearLog
